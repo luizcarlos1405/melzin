@@ -1,0 +1,6 @@
+{
+  "name": "fixture-configured",
+  "private": true,
+  "type": "module",
+  "description": "A project whose stories, preview file, aliases and static folder are where melzin.config.js says, for Melzin's tests"
+}

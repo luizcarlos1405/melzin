@@ -1,0 +1,6 @@
+{
+  "name": "fixture-app",
+  "private": true,
+  "type": "module",
+  "description": "A plain Svelte project with no Vite config, for Melzin's tests"
+}

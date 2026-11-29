@@ -1,0 +1,18 @@
+/* The app's global styles. Meteor's build loads them through client/main.js; Melzin, through
+   melzin.preview.ts. The font comes from public/, at /fonts/. */
+@font-face {
+  font-family: 'Fixture Sans';
+  src: url('/fonts/fixture-sans.woff2') format('woff2');
+  font-display: block;
+}
+
+:root {
+  --accent: rgb(107, 52, 16);
+  --card: rgb(255, 243, 214);
+}
+
+body {
+  margin: 0;
+  background: rgb(28, 16, 7);
+  font-family: 'Fixture Sans', system-ui, sans-serif;
+}

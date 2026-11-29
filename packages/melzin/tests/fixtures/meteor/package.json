@@ -1,0 +1,15 @@
+{
+  "name": "fixture-meteor",
+  "private": true,
+  "type": "module",
+  "description": "Laid out like a Meteor 3.4 app built with Rspack, with no Vite config and no Melzin config, for Melzin's tests",
+  "scripts": {
+    "start": "meteor run"
+  },
+  "meteor": {
+    "mainModule": {
+      "client": "client/main.js",
+      "server": "server/main.js"
+    }
+  }
+}

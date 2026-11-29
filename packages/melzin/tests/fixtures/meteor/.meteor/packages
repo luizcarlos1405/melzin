@@ -1,0 +1,5 @@
+# Meteor packages used by this app, one per line (a fixture: Melzin never reads it).
+meteor-base@1.5.2
+mongo@2.1.1
+rspack@1.0.0
+static-html@1.4.0
