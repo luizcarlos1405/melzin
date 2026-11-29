@@ -1,10 +1,13 @@
 // Frames in a real browser: each story from its URL, built from the fixture's own component files
 // with its preview file, on Melzin's own Vite server.
 
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import type { Browser, Page } from 'playwright-core'
 import type { MelzinServer } from '../src/server.ts'
-import { BROWSER_PATH, launchBrowser, openFrame, readFrame, serve, styleOf } from './helpers.ts'
+import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, launchBrowser, openFrame, readFrame, serve, styleOf } from './helpers.ts'
+
+// A cold CI runner takes seconds to start a browser, and Vite to prebundle Svelte for a fixture.
+setDefaultTimeout(TEST_TIMEOUT)
 
 describe.skipIf(BROWSER_PATH === undefined)('frames', () => {
   let browser: Browser
@@ -13,17 +16,17 @@ describe.skipIf(BROWSER_PATH === undefined)('frames', () => {
   beforeAll(async () => {
     browser = await launchBrowser()
     page = await browser.newPage()
-  })
+  }, HOOK_TIMEOUT)
   afterAll(async () => {
     await browser?.close()
-  })
+  }, HOOK_TIMEOUT)
 
   describe('a plain Svelte app with a preview file', () => {
     let server: MelzinServer
     beforeAll(async () => {
       server = await serve('app')
-    })
-    afterAll(() => server?.close())
+    }, HOOK_TIMEOUT)
+    afterAll(() => server?.close(), HOOK_TIMEOUT)
 
     test('every story has a frame URL in the index', async () => {
       const index = await (await fetch(new URL('/__melzin/index.json', server.url))).json()
@@ -164,8 +167,8 @@ describe.skipIf(BROWSER_PATH === undefined)('frames', () => {
     let server: MelzinServer
     beforeAll(async () => {
       server = await serve('meteor')
-    })
-    afterAll(() => server?.close())
+    }, HOOK_TIMEOUT)
+    afterAll(() => server?.close(), HOOK_TIMEOUT)
 
     test('renders its stories with its /imports/… modules, its global styles and its public/ files', async () => {
       const failed: string[] = []
@@ -194,8 +197,8 @@ describe.skipIf(BROWSER_PATH === undefined)('frames', () => {
     let server: MelzinServer
     beforeAll(async () => {
       server = await serve('configured')
-    })
-    afterAll(() => server?.close())
+    }, HOOK_TIMEOUT)
+    afterAll(() => server?.close(), HOOK_TIMEOUT)
 
     test('finds only the stories its globs name', () => {
       expect(server.index.stories().map((story) => `${story.file}#${story.story}`)).toEqual(['stories/Badge.stories.js#Default'])

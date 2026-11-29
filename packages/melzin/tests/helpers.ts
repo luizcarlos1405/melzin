@@ -10,6 +10,10 @@ import { startServer, type MelzinServer, type ServerOptions } from '../src/serve
 
 export const FIXTURES = join(import.meta.dir, 'fixtures')
 
+/** How long a browser test, and a hook that starts a browser or a server, may take: CI is slower. */
+export const TEST_TIMEOUT = 30_000
+export const HOOK_TIMEOUT = 60_000
+
 /**
  * A Chromium-family browser to drive: MELZIN_TEST_BROWSER, else the first on the PATH. CI has
  * Google Chrome. Without one the browser tests are skipped, except in CI, where they fail.

@@ -1,13 +1,15 @@
 // What the server notices while it runs: story files added and changed, and a preview file created.
 
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Browser, Page } from 'playwright-core'
 import type { MelzinServer } from '../src/server.ts'
 import { startServer } from '../src/server.ts'
-import { BROWSER_PATH, launchBrowser, openFrame, styleOf } from './helpers.ts'
+import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, launchBrowser, openFrame, styleOf } from './helpers.ts'
+
+setDefaultTimeout(TEST_TIMEOUT)
 
 /** Retries `check` until it passes, for what the file watcher does in its own time. */
 async function eventually<T>(check: () => Promise<T>, timeout = 10_000): Promise<T> {
@@ -40,12 +42,12 @@ describe.skipIf(BROWSER_PATH === undefined)('while it runs', () => {
     server = await startServer({ root, port: 0, logLevel: 'silent', cacheDir: join(root, '.cache') })
     browser = await launchBrowser()
     page = await browser.newPage()
-  })
+  }, HOOK_TIMEOUT)
   afterAll(async () => {
     await browser?.close()
     await server?.close()
     await rm(root, { recursive: true, force: true })
-  })
+  }, HOOK_TIMEOUT)
 
   const listed = async () => {
     const index = await (await fetch(new URL('/__melzin/index.json', server.url))).json()
