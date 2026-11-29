@@ -1,7 +1,9 @@
 # Melzin example: chores
 
 This week's chores: tick them off, filter the list, and see how far along the week is. It shows the
-attribute and class bindings (SPEC D37, POC.md §19) on a small Bun backend that owns the chores.
+attribute and class bindings (D37 in [SPEC.md](https://github.com/luizcarlos1405/melzin/blob/directives-final/SPEC.md)
+and §19 in [POC.md](https://github.com/luizcarlos1405/melzin/blob/directives-final/POC.md), kept at the
+`directives-final` tag) on a small Bun backend that owns the chores.
 
 ## Run it
 
@@ -37,4 +39,5 @@ From the repo root, run `bun install` once. Then, from `examples/chores/`:
   `data-[x=v]:` value is the same in every snapshot, so done and open, each priority, each filter and
   the empty states all have one.
 
-Adding a chore needs a text field, which comes with forms (SPEC D38, POC.md §20).
+Adding a chore needs a text field, which would have come with forms (D38 in
+[SPEC.md](https://github.com/luizcarlos1405/melzin/blob/directives-final/SPEC.md)).

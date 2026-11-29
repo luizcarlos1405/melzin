@@ -13,7 +13,8 @@ bunx melzin css        # the project's Tailwind CSS
 ```
 
 `@melzin/cli/tools` exports the same checker, CSS builder and view-file helpers for server code. The view
-format is described in the [authoring guide](https://github.com/luizcarlos1405/melzin/blob/main/docs/authoring.md).
+format is described in the [authoring guide](https://github.com/luizcarlos1405/melzin/blob/directives-final/docs/authoring.md),
+kept at the `directives-final` tag.
 
 > Early proof of concept: the format can still change.
 
