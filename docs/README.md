@@ -1,0 +1,75 @@
+# Melzin's design
+
+Melzin is a design tool for AI authors, where the design is the Svelte component you ship. This folder describes
+how it works and records the decisions behind it, one file each in [decisions/](decisions/). The work to get there
+is planned in the issues, starting at [#2](https://github.com/luizcarlos1405/melzin/issues/2).
+
+> Melzin is being rebuilt on Svelte 5. Until the rebuild replaces it, the code on `main` is still the directive
+> version. Its SPEC.md, POC.md and authoring guide are kept at the
+> [`directives-final`](https://github.com/luizcarlos1405/melzin/tree/directives-final) tag.
+
+## How it works
+
+None of this is built yet: it's the plan the rebuild follows.
+
+1. **Explore.** A design starts as a `.svelte` file with only HTML and `<style>`. Alternatives live in `explore/`,
+   and the canvas shows them side by side.
+2. **States.** Once a design is approved, the same file gets typed props, and its states become stories in a file
+   next to it: typical, empty, long text, many items. The canvas shows every story at each size and theme. Pictures
+   of the approved design become a baseline that the component has to keep matching.
+3. **Contracts.** The view gets callbacks for what it sends out. The app renders it from a host, such as a `mount`
+   call, a page or a Meteor container, which feeds it data and handles its callbacks.
+
+`melzin check` keeps this true in CI. It renders every story, checks the isolation rules, and reports drift from
+the approved pictures.
+
+## Terms
+
+- **View:** a Svelte component that follows the isolation rules ([4](decisions/004-isolation-instead-of-purity.md))
+  and has stories. Only files with stories count, so an existing app can adopt Melzin one component at a time.
+- **Story:** a named state of a view, with the props it gets and any steps that bring it there
+  ([5](decisions/005-states-are-stories.md)).
+- **Host:** the app code that renders a view, feeds it data and handles its callbacks.
+- **Canvas:** Melzin's infinite canvas, showing every story at each size and theme
+  ([6](decisions/006-melzin-has-its-own-canvas.md)).
+- **Stage:** exploration, states or contracts, the three passes a design goes through
+  ([3](decisions/003-design-in-three-stages.md)).
+- **Alternative:** a design direction in `explore/`, whose files stand in for the components at the same path
+  ([9](decisions/009-alternatives-live-in-explore.md)).
+- **Baseline:** the pictures of an approved design, which its component has to keep matching
+  ([10](decisions/010-baselines-and-a-ci-gate.md)).
+- **Sample, default and placeholder:** a sample is what a story shows ("Ana Souza"), and it never reaches
+  production. A default is what production shows when a value is missing. A placeholder is what shows while data
+  loads.
+
+## Principles
+
+- **Prefer known patterns.** Models and developers already know Svelte, Storybook's story format, ESLint and
+  decision records. Melzin invents only what nothing else covers.
+- **The AI is the main author** ([1](decisions/001-the-ai-is-the-main-author.md)). Whatever it needs to check its
+  own work is a command that answers in text.
+- **Every state is visible.** If the canvas can't show a state, it isn't designed.
+- **Data in, callbacks out.** A view never reaches into the app ([4](decisions/004-isolation-instead-of-purity.md)).
+- **Props are shaped for the screen.** The host turns domain data into what the view shows, so the view doesn't dig
+  through domain data.
+- **Stories are the AI's test suite.** Hostile states find a design's limits before users do: long text, no items,
+  many items and missing values.
+
+## Decisions
+
+| | Decision | Status |
+|---|---|---|
+| [1](decisions/001-the-ai-is-the-main-author.md) | The AI is the main author | accepted |
+| [2](decisions/002-views-are-svelte-components.md) | Views are Svelte 5 components | accepted |
+| [3](decisions/003-design-in-three-stages.md) | Design happens in three stages | accepted |
+| [4](decisions/004-isolation-instead-of-purity.md) | Isolation instead of purity | accepted |
+| [5](decisions/005-states-are-stories.md) | States are stories in Storybook's format | accepted |
+| [6](decisions/006-melzin-has-its-own-canvas.md) | Melzin has its own canvas, built from htmlboard's code | accepted |
+| [7](decisions/007-plain-svelte-and-its-own-vite-server.md) | Plain Svelte, on Melzin's own Vite server | accepted |
+| [8](decisions/008-styling-is-the-projects-choice.md) | Styling is the project's choice | accepted |
+| [9](decisions/009-alternatives-live-in-explore.md) | Alternatives live in `explore/` | accepted |
+| [10](decisions/010-baselines-and-a-ci-gate.md) | Approved designs are baselines, and CI renders every story | accepted |
+
+A decision gets a record when it's hard to reverse, or when someone would otherwise argue it again. Smaller choices
+live in the code and the issues. An accepted record isn't rewritten: a change gets a new record, and the old one
+says which record supersedes it. Record numbers never change.
