@@ -1,0 +1,186 @@
+// The types of story files and of the preview file, shaped like Storybook's for Svelte, so a file
+// written for one works in the other. `StoryObj<typeof meta>` checks a story's args against its
+// component's props: what the default export doesn't set, the story has to.
+
+import type { BoundFunctions, queries } from '@testing-library/dom'
+import type { UserEvent } from '@testing-library/user-event'
+import type { Component, ComponentProps } from 'svelte'
+
+/** Any Svelte 5 component. */
+export type AnyComponent = Component<any, any, any>
+
+/** A story's args: the props its component gets. */
+export type Args = Record<string, any>
+
+/** What Melzin reads from a story's `parameters.melzin`. */
+export interface MelzinParameters {
+  /**
+   * The instant the frame's frozen clock shows, to `Date.now()`, `new Date()` and `Temporal.Now`.
+   * Every frame has one. Default: 2026-01-15T12:00:00Z.
+   */
+  now?: Date | string | number
+}
+
+/** A story's parameters, merged deeply from the preview file, the default export and the story. */
+export interface Parameters {
+  melzin?: MelzinParameters
+  [name: string]: unknown
+}
+
+/** A component to render, with its props: what a story renders, and what a decorator wraps it in. */
+export interface StoryResult {
+  Component?: AnyComponent
+  props?: Record<string, any>
+}
+
+/** What a story or a decorator knows about the story being rendered. */
+export interface StoryContext<TArgs = Args> {
+  /** Storybook's id for the story, like `components-poll--as-designed`. */
+  id: string
+  /** The story's name, like "As Designed". */
+  name: string
+  /** The story file's title: its `title`, or its path without `.stories.ts`. */
+  title: string
+  /**
+   * The props the component gets. Every `on*` prop the story doesn't set reads as a logger, so the
+   * view's callbacks show up in the frame's console instead of failing.
+   */
+  args: TArgs
+  parameters: Parameters
+  component: AnyComponent
+  /** The element the story renders into. */
+  canvasElement: HTMLElement
+  /** Always `'story'`; Storybook also has docs pages. */
+  viewMode: 'story'
+  /** Storybook's globals, loaders and arg types aren't used by Melzin, so these stay empty. */
+  globals: Record<string, any>
+  loaded: Record<string, any>
+  argTypes: Record<string, any>
+  /** Aborted when the frame goes away. */
+  abortSignal: AbortSignal
+}
+
+/** What a `play` function gets: the story's context, plus what it needs to act on the story. */
+export interface PlayContext<TArgs = Args> extends StoryContext<TArgs> {
+  /** Testing Library's queries, bound to the story's element: `canvas.getByRole('button')`. */
+  canvas: BoundFunctions<typeof queries>
+  /** Testing Library's user-event, set up for this story: `await userEvent.click(button)`. */
+  userEvent: UserEvent
+  /** Runs part of a `play` function under a label, as Storybook's `step` does. */
+  step: (label: string, play: (context: PlayContext<TArgs>) => unknown) => Promise<void>
+  context: PlayContext<TArgs>
+}
+
+/** Steps that bring a story to the state it shows, run after it mounts. */
+export type PlayFunction<TArgs = Args> = (context: PlayContext<TArgs>) => unknown
+
+/** The story a decorator wraps. Calling it renders that story, with changed context if given. */
+export type StoryFunction<TArgs = Args> = (update?: { args?: TArgs; parameters?: Parameters }) => StoryResult
+
+/**
+ * Wraps a story, as Storybook's Svelte decorators do: return a component (it gets the story as its
+ * `children`), `{ Component, props }`, or what calling `story()` returned, to leave the story as it is.
+ */
+export type Decorator<TArgs = Args> = (story: StoryFunction<TArgs>, context: StoryContext<TArgs>) => AnyComponent | StoryResult
+
+type OneOrMany<T> = T | T[]
+
+/** What a story file's default export can set, as in Storybook's `Meta`. */
+export interface ComponentAnnotations<TArgs = Args, TComponent extends AnyComponent = AnyComponent> {
+  /** The component its stories render. */
+  component?: TComponent
+  /** Where its stories go; by default, the file's path without `.stories.ts`. */
+  title?: string
+  id?: string
+  /** Args every story in the file starts from. */
+  args?: Partial<TArgs>
+  parameters?: Parameters
+  decorators?: OneOrMany<Decorator<TArgs>>
+  /** Runs after each story of the file mounts, unless the story has its own. */
+  play?: PlayFunction<TArgs>
+  /** Which named exports are stories: export names, or a pattern. Every named export, by default. */
+  includeStories?: string[] | RegExp
+  /** Named exports that aren't stories, such as sample data: export names, or a pattern. */
+  excludeStories?: string[] | RegExp
+  tags?: string[]
+  /** Storybook's arg types, for its controls. Melzin doesn't read them. */
+  argTypes?: Partial<Record<keyof TArgs, unknown>> & Record<string, unknown>
+}
+
+interface BaseStoryAnnotations<TArgs> {
+  /** Its name, when it isn't the export's name in words. */
+  name?: string
+  parameters?: Parameters
+  decorators?: OneOrMany<Decorator<TArgs>>
+  play?: PlayFunction<TArgs>
+  tags?: string[]
+  argTypes?: Partial<Record<keyof TArgs, unknown>> & Record<string, unknown>
+}
+
+/**
+ * A story object (CSF 3). When `TRequiredArgs` still has required props, `args` has to give them;
+ * otherwise `args` is optional.
+ */
+export type StoryAnnotations<TArgs = Args, TRequiredArgs = Partial<TArgs>> = BaseStoryAnnotations<TArgs> &
+  ({} extends TRequiredArgs ? { args?: TRequiredArgs } : { args: TRequiredArgs })
+
+/** The `on*` props that take a function: a story can leave these out, since each gets a logger. */
+export type CallbackProps<TProps> = {
+  [K in keyof TProps]-?: K extends `on${string}` ? (NonNullable<TProps[K]> extends (...args: any[]) => any ? K : never) : never
+}[keyof TProps]
+
+type Simplify<T> = { [K in keyof T]: T[K] } & {}
+type SetOptional<T, K extends keyof T> = Simplify<Omit<T, K> & Partial<Pick<T, K>>>
+
+/**
+ * A story file's default export. `Meta<typeof Poll>` types its args as `Poll`'s props:
+ *
+ *     const meta = { component: Poll, args: { question: 'Lunch?' } } satisfies Meta<typeof Poll>
+ *     export default meta
+ */
+export type Meta<TComponentOrArgs = Args> = TComponentOrArgs extends AnyComponent
+  ? ComponentAnnotations<ComponentProps<TComponentOrArgs>, TComponentOrArgs>
+  : ComponentAnnotations<TComponentOrArgs>
+
+/**
+ * A story. `StoryObj<typeof meta>` makes a story give every required prop that the default export's
+ * args don't, except callbacks:
+ *
+ *     type Story = StoryObj<typeof meta>
+ *     export const Empty: Story = { args: { options: [] } }
+ */
+export type StoryObj<TMetaOrComponentOrArgs = Args> = TMetaOrComponentOrArgs extends {
+  component: infer C
+  args?: infer Defaults
+}
+  ? C extends AnyComponent
+    ? StoryAnnotations<
+        ComponentProps<C>,
+        SetOptional<ComponentProps<C>, Extract<keyof ComponentProps<C>, keyof Defaults> | CallbackProps<ComponentProps<C>>>
+      >
+    : never
+  : TMetaOrComponentOrArgs extends AnyComponent
+    ? StoryAnnotations<ComponentProps<TMetaOrComponentOrArgs>, SetOptional<ComponentProps<TMetaOrComponentOrArgs>, CallbackProps<ComponentProps<TMetaOrComponentOrArgs>>>>
+    : StoryAnnotations<TMetaOrComponentOrArgs>
+
+/** Svelte contexts for every story: a `Map`, or an object whose keys are the context keys. */
+export type ContextEntries = Map<unknown, unknown> | Record<string | symbol, unknown>
+
+/**
+ * The preview file's default export, like Storybook's `preview.ts`: what every story gets. It's also
+ * where the app's global styles and fonts are imported.
+ */
+export interface Preview {
+  /** Args every story starts from. */
+  args?: Args
+  parameters?: Parameters
+  /** Decorators around every story, outside the story file's own. */
+  decorators?: OneOrMany<Decorator>
+  /**
+   * Svelte contexts the stories' components can read with `getContext`: entries, or a function of
+   * the story that returns them, to vary them with its parameters. Melzin's own; Storybook ignores it.
+   */
+  context?: ContextEntries | ((context: StoryContext) => ContextEntries)
+  tags?: string[]
+  argTypes?: Record<string, unknown>
+}
