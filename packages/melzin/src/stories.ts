@@ -1,0 +1,305 @@
+// Finds the project's story files and lists their stories without running them: each file is parsed
+// (TypeScript included, with Vite's parser) for its named exports and what its default export says
+// statically, as Storybook's indexer does. The frames then run the files themselves.
+
+import { readFile } from 'node:fs/promises'
+import { isAbsolute, relative, resolve, sep } from 'node:path'
+import picomatch from 'picomatch'
+import { glob } from 'tinyglobby'
+import { parseSync } from 'vite'
+import { autoTitle, isExportStory, storyNameFromExport, toId, type StoryFilters } from './csf.ts'
+
+/** Where stories are, by default: every `.stories.ts` and `.stories.js` file. */
+export const DEFAULT_STORIES = ['**/*.stories.{ts,js}']
+
+/** Never searched for stories: dependencies and build output, Meteor's included. */
+export const IGNORED = [
+  '**/node_modules/**',
+  '**/.git/**',
+  '**/.meteor/local/**',
+  '**/.svelte-kit/**',
+  '**/dist/**',
+  '**/build/**',
+  '**/coverage/**',
+  '**/storybook-static/**',
+]
+
+export interface StoryEntry {
+  /** Storybook's id for it, like `src-poll--as-designed`. */
+  id: string
+  /** Its file, from the project's root, with forward slashes. */
+  file: string
+  /** Its export name. */
+  story: string
+  /** Its name: the story's own `name`, or the export name in words. */
+  name: string
+  /** Its file's title. */
+  title: string
+}
+
+export interface StoryFile {
+  file: string
+  title: string
+  stories: StoryEntry[]
+  /** What's wrong with the file, or what the index couldn't read in it. */
+  problems: string[]
+}
+
+/** Lists a story file's stories from its source. Never throws: what's wrong goes in `problems`. */
+export function indexStoryFile(file: string, source: string): StoryFile {
+  const fallbackTitle = autoTitle(file)
+  let program: Program
+  try {
+    const result = parseSync(file, source)
+    const error = result.errors[0]
+    if (error !== undefined) return { file, title: fallbackTitle, stories: [], problems: [`it doesn't parse: ${error.message}`] }
+    program = result.program as unknown as Program
+  } catch (error) {
+    return { file, title: fallbackTitle, stories: [], problems: [`it doesn't parse: ${error instanceof Error ? error.message : String(error)}`] }
+  }
+
+  const problems: string[] = []
+  const declarations = topLevelDeclarations(program)
+  const exported: { name: string; init?: Node }[] = []
+  let meta: Node | undefined
+  let hasDefault = false
+
+  for (const node of program.body) {
+    if (node.type === 'ExportDefaultDeclaration') {
+      hasDefault = true
+      meta = resolveObject(node.declaration, declarations)
+    } else if (node.type === 'ExportNamedDeclaration') {
+      if (node.exportKind === 'type') continue
+      const declaration = node.declaration
+      if (declaration) {
+        if (declaration.type === 'VariableDeclaration') {
+          for (const declarator of declaration.declarations ?? []) {
+            for (const name of bindingNames(declarator.id)) exported.push({ name, init: declarator.init ?? undefined })
+          }
+        } else if ((declaration.type === 'FunctionDeclaration' || declaration.type === 'ClassDeclaration') && declaration.id?.name) {
+          exported.push({ name: declaration.id.name })
+        }
+      }
+      for (const specifier of node.specifiers ?? []) {
+        if (specifier.exportKind === 'type') continue
+        const name = nameOf(specifier.exported)
+        if (name === 'default') {
+          hasDefault = true
+          meta = node.source ? undefined : resolveObject(specifier.local, declarations)
+        } else if (name !== undefined) {
+          const local = nameOf(specifier.local)
+          exported.push({ name, init: node.source || local === undefined ? undefined : declarations.get(local) })
+        }
+      }
+    } else if (node.type === 'ExportAllDeclaration') {
+      problems.push('it has `export *`, whose stories can only be found by running it: export each story by name')
+    }
+  }
+
+  if (!hasDefault) problems.push('it has no default export: export default { component: YourComponent }')
+  const metaObject = meta === undefined ? undefined : objectProperties(meta)
+  const title = stringProperty(metaObject, 'title') ?? fallbackTitle
+  const idBase = stringProperty(metaObject, 'id') ?? title
+  const filters: StoryFilters = {}
+  for (const key of ['includeStories', 'excludeStories'] as const) {
+    const value = metaObject?.get(key)
+    if (value === undefined) continue
+    const filter = staticFilter(value)
+    if (filter === undefined) problems.push(`its ${key} isn't a list of names or a pattern written in place, so the index ignores it`)
+    else filters[key] = filter
+  }
+
+  const stories = exported
+    .filter(({ name }) => isExportStory(name, filters))
+    .map(({ name, init }): StoryEntry => {
+      const story = init === undefined ? undefined : resolveObject(init, declarations)
+      const storyName = stringProperty(story === undefined ? undefined : objectProperties(story), 'name')
+      return { id: toId(idBase, name), file, story: name, name: storyName ?? storyNameFromExport(name), title }
+    })
+  if (stories.length === 0 && hasDefault) problems.push('it has no stories: add a named export, like export const AsDesigned = {}')
+  return { file, title, stories, problems }
+}
+
+/** The project's story files and their stories, kept up to date as files change. */
+export class StoryIndex {
+  readonly root: string
+  readonly patterns: readonly string[]
+  readonly ignore: readonly string[]
+  readonly #files = new Map<string, StoryFile>()
+  readonly #matches: (file: string) => boolean
+
+  constructor(root: string, patterns: readonly string[], ignore: readonly string[]) {
+    this.root = root
+    this.patterns = patterns
+    this.ignore = ignore
+    const isMatch = picomatch([...patterns], { ignore: [...ignore], dot: false })
+    this.#matches = (file) => isMatch(file)
+  }
+
+  /** Finds and indexes every story file. */
+  async build(): Promise<void> {
+    const files = await glob([...this.patterns], { cwd: this.root, ignore: [...this.ignore], dot: false, onlyFiles: true, expandDirectories: false })
+    this.#files.clear()
+    await Promise.all(files.map((file) => this.#read(file)))
+  }
+
+  /** True when a file, from the root with forward slashes, is a story file by the patterns. */
+  matches(file: string): boolean {
+    return this.#matches(file)
+  }
+
+  /** The file's path from the root, with forward slashes, or undefined when it's outside the root. */
+  relative(path: string): string | undefined {
+    const from = relative(this.root, resolve(this.root, path))
+    if (from === '' || from === '..' || from.startsWith(`..${sep}`) || isAbsolute(from)) return undefined
+    return from.split(sep).join('/')
+  }
+
+  /**
+   * Updates the index after a file was added, changed or removed (an absolute path). Returns true
+   * when it was a story file.
+   */
+  async update(path: string, removed: boolean): Promise<boolean> {
+    const file = this.relative(path)
+    if (file === undefined || !this.matches(file)) return false
+    if (removed) this.#files.delete(file)
+    else await this.#read(file)
+    return true
+  }
+
+  get(file: string): StoryFile | undefined {
+    return this.#files.get(file)
+  }
+
+  /** Every story file, by path. */
+  files(): StoryFile[] {
+    return [...this.#files.values()].sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0))
+  }
+
+  stories(): StoryEntry[] {
+    return this.files().flatMap((file) => file.stories)
+  }
+
+  /** What's wrong across files: each problem with its file, and stories that share an id. */
+  problems(): { file: string; message: string }[] {
+    const found = this.files().flatMap((file) => file.problems.map((message) => ({ file: file.file, message })))
+    const seen = new Map<string, StoryEntry>()
+    for (const story of this.stories()) {
+      const first = seen.get(story.id)
+      if (first === undefined) seen.set(story.id, story)
+      else found.push({ file: story.file, message: `${story.story} has the id ${story.id}, like ${first.story} in ${first.file}: give one file a title of its own` })
+    }
+    return found
+  }
+
+  async #read(file: string): Promise<void> {
+    let source: string
+    try {
+      source = await readFile(resolve(this.root, file), 'utf8')
+    } catch {
+      this.#files.delete(file) // gone between the search and the read
+      return
+    }
+    this.#files.set(file, indexStoryFile(file, source))
+  }
+}
+
+// The few ESTree shapes the index reads, loosely typed: Vite's parser returns oxc's ESTree.
+interface Node {
+  type: string
+  [key: string]: any
+}
+interface Program {
+  body: Node[]
+}
+
+function topLevelDeclarations(program: Program): Map<string, Node | undefined> {
+  const found = new Map<string, Node | undefined>()
+  for (const statement of program.body) {
+    const declaration = statement.type === 'ExportNamedDeclaration' ? statement.declaration : statement
+    if (declaration?.type !== 'VariableDeclaration') continue
+    for (const declarator of declaration.declarations ?? []) {
+      if (declarator.id?.type === 'Identifier') found.set(declarator.id.name, declarator.init ?? undefined)
+    }
+  }
+  return found
+}
+
+/** Follows `meta`, `{…} satisfies Meta<…>`, `{…} as Meta` and parentheses to an object literal. */
+function resolveObject(node: Node | undefined, declarations: Map<string, Node | undefined>, depth = 0): Node | undefined {
+  if (node === undefined || node === null || depth > 8) return undefined
+  switch (node.type) {
+    case 'ObjectExpression':
+      return node
+    case 'TSSatisfiesExpression':
+    case 'TSAsExpression':
+    case 'TSNonNullExpression':
+    case 'TSTypeAssertion':
+    case 'ParenthesizedExpression':
+      return resolveObject(node.expression, declarations, depth + 1)
+    case 'Identifier':
+      return resolveObject(declarations.get(node.name), declarations, depth + 1)
+    default:
+      return undefined
+  }
+}
+
+function objectProperties(node: Node): Map<string, Node> {
+  const properties = new Map<string, Node>()
+  for (const property of node.properties ?? []) {
+    if (property.type !== 'Property' || property.computed) continue
+    const key = nameOf(property.key)
+    if (key !== undefined) properties.set(key, property.value)
+  }
+  return properties
+}
+
+function stringProperty(properties: Map<string, Node> | undefined, key: string): string | undefined {
+  const value = properties?.get(key)
+  if (value === undefined) return undefined
+  if (value.type === 'Literal' && typeof value.value === 'string') return value.value.trim() === '' ? undefined : value.value
+  if (value.type === 'TemplateLiteral' && value.expressions.length === 0) {
+    const text = value.quasis[0]?.value?.cooked
+    return typeof text === 'string' && text.trim() !== '' ? text : undefined
+  }
+  return undefined
+}
+
+function staticFilter(node: Node): string[] | RegExp | undefined {
+  if (node.type === 'ArrayExpression') {
+    const names = node.elements.map((element: Node | null) => (element?.type === 'Literal' && typeof element.value === 'string' ? element.value : undefined))
+    return names.every((name: string | undefined) => name !== undefined) ? names : undefined
+  }
+  if (node.type === 'Literal' && node.regex) {
+    try {
+      return new RegExp(node.regex.pattern, node.regex.flags)
+    } catch {
+      return undefined
+    }
+  }
+  return undefined
+}
+
+function nameOf(node: Node | undefined): string | undefined {
+  if (node?.type === 'Identifier') return node.name
+  if (node?.type === 'Literal' && typeof node.value === 'string') return node.value
+  return undefined
+}
+
+function bindingNames(pattern: Node | undefined): string[] {
+  if (!pattern) return []
+  switch (pattern.type) {
+    case 'Identifier':
+      return [pattern.name]
+    case 'ObjectPattern':
+      return pattern.properties.flatMap((property: Node) => bindingNames(property.type === 'RestElement' ? property.argument : property.value))
+    case 'ArrayPattern':
+      return pattern.elements.flatMap((element: Node | null) => bindingNames(element ?? undefined))
+    case 'AssignmentPattern':
+      return bindingNames(pattern.left)
+    case 'RestElement':
+      return bindingNames(pattern.argument)
+    default:
+      return []
+  }
+}
