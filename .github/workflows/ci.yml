@@ -16,12 +16,14 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.2
-      # melzin runs on Node 22 as well as Bun: the CLI tests start it under both. The frame tests
-      # drive the runner's Google Chrome.
+      # melzin runs on Node 22 as well as Bun, and installs with npm and pnpm: the CLI tests and the
+      # packed install use them. The frame tests drive the runner's Google Chrome.
       - uses: actions/setup-node@v5
         with:
           node-version: 22
+      - run: npm install --global pnpm@11
       - run: bun install --frozen-lockfile
       - run: bun run build
       - run: bun test
       - run: bun run typecheck
+      - run: bun scripts/check-packed-install.ts
