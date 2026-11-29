@@ -43,6 +43,3 @@ there.
 | Cream | `#FFF3D6` | the brackets and wordmark on dark backgrounds |
 | Paper | `#FFF8EB` | light backgrounds |
 | Night | `#1C1007` | dark backgrounds |
-
-The preview shell keeps its own copies of `favicon.svg`, `zin-ops.svg` and `zin-soneca.svg` in
-`packages/melzin/shell/`, so the package works without this folder.

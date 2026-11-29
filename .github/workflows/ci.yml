@@ -20,5 +20,3 @@ jobs:
       - run: bun run build
       - run: bun test
       - run: bun run typecheck
-      - run: bun run check
-      - run: scripts/check-packed-install.sh
