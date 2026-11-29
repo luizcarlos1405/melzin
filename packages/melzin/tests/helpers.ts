@@ -1,0 +1,82 @@
+// What the end-to-end tests share: a browser to load frames in, and Melzin servers on the fixtures.
+
+import { existsSync } from 'node:fs'
+import { mkdtemp } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { chromium, type Browser, type Page } from 'playwright-core'
+import type { FrameState } from '../src/frame-state.ts'
+import { startServer, type MelzinServer, type ServerOptions } from '../src/server.ts'
+
+export const FIXTURES = join(import.meta.dir, 'fixtures')
+
+/**
+ * A Chromium-family browser to drive: MELZIN_TEST_BROWSER, else the first on the PATH. CI has
+ * Google Chrome. Without one the browser tests are skipped, except in CI, where they fail.
+ */
+export const BROWSER_PATH: string | undefined = (() => {
+  const named = process.env.MELZIN_TEST_BROWSER
+  if (named) return named
+  for (const name of ['google-chrome-stable', 'google-chrome', 'chromium', 'chromium-browser', 'microsoft-edge']) {
+    const path = Bun.which(name)
+    if (path !== null) return path
+  }
+  const downloaded = chromium.executablePath()
+  return existsSync(downloaded) ? downloaded : undefined
+})()
+
+if (BROWSER_PATH === undefined && process.env.CI) throw new Error('The browser tests need Chrome or Chromium: set MELZIN_TEST_BROWSER to one.')
+
+export function launchBrowser(): Promise<Browser> {
+  return chromium.launch({ executablePath: BROWSER_PATH, timeout: 30_000 })
+}
+
+/** A Melzin server on a fixture, quiet, on a free port, with its Vite cache out of the fixture. */
+export async function serve(fixture: string, options: ServerOptions = {}): Promise<MelzinServer> {
+  const cacheDir = await mkdtemp(join(tmpdir(), 'melzin-vite-'))
+  return startServer({ root: join(FIXTURES, fixture), port: 0, logLevel: 'silent', cacheDir, ...options })
+}
+
+export interface Frame {
+  status: FrameState['status']
+  error?: string
+  events: FrameState['events']
+  story?: FrameState['story']
+  title: string
+  /** The rendered story's text as the browser lays it out, with whitespace collapsed. */
+  text: string
+}
+
+/** Opens a story's frame and waits until it's ready or has failed. */
+export async function openFrame(page: Page, server: MelzinServer, file: string, story: string): Promise<Frame> {
+  const url = new URL(`/__melzin/frame?file=${encodeURIComponent(file)}&story=${encodeURIComponent(story)}`, server.url)
+  await page.goto(url.href)
+  await page.waitForFunction(() => ['ready', 'error'].includes(document.documentElement.getAttribute('data-melzin-status') ?? ''), null, { timeout: 20_000 })
+  return readFrame(page)
+}
+
+export function readFrame(page: Page): Promise<Frame> {
+  return page.evaluate(() => {
+    const frame = window.__melzin
+    const result: Frame = {
+      status: frame.status,
+      events: frame.events,
+      title: document.title,
+      text: (document.getElementById('melzin-root')?.innerText ?? '').replace(/\s+/g, ' ').trim(),
+    }
+    if (frame.error !== undefined) result.error = frame.error
+    if (frame.story !== undefined) result.story = frame.story
+    return result
+  })
+}
+
+/** A style of the first element that matches, as the browser computed it. */
+export function styleOf(page: Page, selector: string, property: string): Promise<string | null> {
+  return page.evaluate(
+    ([selector, property]) => {
+      const element = document.querySelector(selector!)
+      return element === null ? null : getComputedStyle(element).getPropertyValue(property!)
+    },
+    [selector, property],
+  )
+}

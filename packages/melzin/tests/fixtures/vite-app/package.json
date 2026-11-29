@@ -1,0 +1,6 @@
+{
+  "name": "fixture-vite-app",
+  "private": true,
+  "type": "module",
+  "description": "An app built with Vite, whose stories need a plugin from its own vite.config.ts, for Melzin's tests"
+}
