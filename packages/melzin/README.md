@@ -1,0 +1,144 @@
+# melzin
+
+[Melzin](https://github.com/luizcarlos1405/melzin) is a design tool for AI authors, where the design is the Svelte
+component you ship. This package is its command, `melzin`, and the types for its stories. The command starts
+Melzin's own Vite server, which renders every story of the project in a frame of its own. It uses the project's own
+component files, its own Svelte and its global styles, whatever builds the app: Vite, Rspack in Meteor 3.4 and
+later, Bun or SvelteKit.
+
+> Melzin is being rebuilt on Svelte 5, and this is its first piece. The canvas that shows every story at each size
+> and theme comes next. The plan is in [#2](https://github.com/luizcarlos1405/melzin/issues/2).
+
+## Install and run
+
+```bash
+npm install --save-dev melzin     # or: pnpm add -D melzin, bun add -d melzin
+npx melzin                        # or: pnpm exec melzin, bunx --bun melzin
+```
+
+It needs Svelte 5 in the project (`svelte` is a peer dependency, so frames compile with the project's own), and
+Node 22.12 or later, or Bun 1.4 or later. Run it from the project's root:
+
+```
+Melzin 0.2.0, with Svelte 5.59.2
+  4 stories in 1 file
+  preview file: melzin.preview.ts
+
+  http://localhost:4321/
+```
+
+`http://localhost:4321/` lists every story, each a link to its frame. `--port`, `--host` and `--config` change
+where it listens and which config it reads.
+
+## Stories
+
+A view's states are stories in Storybook's Component Story Format, in a file next to the component. Melzin finds
+`**/*.stories.ts` and `**/*.stories.js` files, outside `node_modules` and build folders such as `.meteor/local`:
+
+```ts
+// src/Poll.stories.ts
+import type { Meta, StoryObj } from 'melzin'
+import Poll from './Poll.svelte'
+
+const meta = {
+  component: Poll,
+  args: { question: 'What should we eat?', options: [{ id: 'pizza', label: 'Pizza', votes: 3 }] },
+} satisfies Meta<typeof Poll>
+export default meta
+type Story = StoryObj<typeof meta>
+
+export const AsDesigned: Story = {}
+export const Empty: Story = { args: { options: [] } }
+export const AfterVoting: Story = {
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByRole('button', { name: 'Vote for Pizza' }))
+  },
+}
+```
+
+- From the default export, Melzin reads `component`, `args`, `parameters`, `decorators` and `title`. From each
+  story, it reads `args`, `parameters`, `decorators`, `play` and `name`. `includeStories` and `excludeStories` say
+  which named exports are stories.
+- `Meta` and `StoryObj` are shaped like Storybook's, so the type checker checks a story's args against its
+  component's props. A story has to give every required prop the default export doesn't, except callbacks.
+- The same files work in Storybook. Melzin doesn't need it, and doesn't run `render`, `loaders` or `beforeEach`
+  yet: a story that uses them says so in its frame. `.stories.svelte` files come later.
+
+## Frames
+
+Each story has one URL: `/__melzin/frame?file=src/Poll.stories.ts&story=AsDesigned`. The frame mounts the
+component with the merged args, inside its decorators: the story's own innermost, then the file's, then the preview
+file's.
+
+- **Callbacks log.** Every `on*` prop a story doesn't set gets a logger, so `onvote({ optionId })` shows up in the
+  frame's console as `[melzin] vote { optionId: 'pizza' }` instead of failing. A prop that starts with `on` and a
+  letter is a callback, so name other props differently.
+- **`play` runs after mount,** with the `canvas` (Testing Library's queries) and `userEvent` that Storybook passes,
+  and `step`.
+- **The clock is frozen and randomness seeded,** so a story renders the same on every load and every machine.
+  `Date.now()`, `new Date()` and `Temporal.Now` show 2026-01-15T12:00:00Z, or the instant in the story's
+  `parameters: { melzin: { now: '2030-05-01T08:00:00Z' } }`. Timers keep running. `Math.random()`,
+  `crypto.getRandomValues()` and `crypto.randomUUID()` give the same values for the same story each time.
+- **Errors are reported, not hidden.** A story that throws, a failing `play`, or a story file Melzin can't read
+  shows what went wrong in the frame.
+
+A frame says where it is for whatever drives it: `<html data-melzin-status>` is `loading`, `rendering`,
+`playing`, `ready` or `error`, and `window.__melzin` has the status, the error, the story and the callbacks the
+view called. `/__melzin/index.json` lists every story with its frame's URL, and what's wrong in the story files.
+
+## The preview file
+
+`melzin.preview.ts` (or `.js`) at the root is like Storybook's `preview.ts`. It imports the app's global styles and
+fonts, and its default export sets what every story gets:
+
+```ts
+// melzin.preview.ts
+import type { Preview } from 'melzin'
+import Page from './src/lib/Page.svelte'
+import './src/app.css'
+
+export default {
+  decorators: [() => Page],
+  context: ({ parameters }) => new Map([['locale', parameters.locale ?? 'en']]),
+} satisfies Preview
+```
+
+`context` sets Svelte contexts for every story's components: a `Map`, an object, or a function of the story that
+returns one. It's Melzin's own, so Storybook ignores it; a decorator component that calls `setContext` works in
+both. When a frame looks bare, a preview file that doesn't load what the app loads is the first thing to check.
+
+## Config
+
+Most projects need none. `melzin.config.ts` (or `.mts`, `.js`, `.mjs`) at the root says what Melzin can't infer:
+
+```ts
+// melzin.config.ts
+import { defineConfig } from 'melzin/config'
+
+export default defineConfig({
+  stories: ['src/**/*.stories.ts', '!src/legacy/**'],
+  preview: 'src/melzin.preview.ts',
+  alias: { $lib: 'src/lib' },
+  publicDir: 'static',
+})
+```
+
+| Option | What it is | Default |
+|---|---|---|
+| `stories` | globs for story files, and `!` globs to leave some out | `**/*.stories.{ts,js}` |
+| `preview` | the preview file | `melzin.preview.ts` or `.js` |
+| `alias` | import aliases, with paths from the root | none |
+| `publicDir` | the folder served at `/`, or `false` | `public` |
+| `viteConfig` | load the app's own Vite config: `true`, or its path | `false` |
+| `vite` | Vite config merged over Melzin's, or a function that returns the config to use | none |
+
+**A Meteor app** (one with a `.meteor/` folder) needs no config: its `/imports/…` imports and its `public/` folder
+work as in the app. Melzin doesn't need Meteor running or installed, so a view can't import `meteor/*`.
+
+**The app's own Vite config** isn't loaded by default, since a SvelteKit or Meteor config brings plugins that need
+their framework. `viteConfig: true` loads it under Melzin's, with its Svelte plugin instead of Melzin's. `vite`
+adds what the stories need, such as Tailwind's plugin: `vite: { plugins: [tailwindcss()] }`.
+
+## License
+
+MIT

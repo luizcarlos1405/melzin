@@ -4,13 +4,13 @@ Melzin is a design tool for AI authors, where the design is the Svelte component
 how it works and records the decisions behind it, one file each in [decisions/](decisions/). The work to get there
 is planned in the issues, starting at [#2](https://github.com/luizcarlos1405/melzin/issues/2).
 
-> Melzin is being rebuilt on Svelte 5. Until the rebuild replaces it, the code on `main` is still the directive
-> version. Its SPEC.md, POC.md and authoring guide are kept at the
-> [`directives-final`](https://github.com/luizcarlos1405/melzin/tree/directives-final) tag.
+> Melzin is being rebuilt on Svelte 5. The directive version's code, SPEC.md, POC.md and authoring guide are kept
+> at the [`directives-final`](https://github.com/luizcarlos1405/melzin/tree/directives-final) tag.
 
 ## How it works
 
-None of this is built yet: it's the plan the rebuild follows.
+This is the plan the rebuild follows. So far, each story renders in a frame of its own, on Melzin's own Vite server
+([packages/melzin](../packages/melzin/README.md)). The rest isn't built yet.
 
 1. **Explore.** A design starts as a `.svelte` file with only HTML and `<style>`. Alternatives live in `explore/`,
    and the canvas shows them side by side.
