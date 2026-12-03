@@ -1,0 +1,284 @@
+// The canvas's DOM: a frame for each design, with its page loaded in it, and over them, in screen px,
+// the names, the titles, the outlines and the size of the design selected. It writes what the core
+// says (the board, the layout, the overlay), and only what changed since it last wrote it.
+//
+// It also measures the pages of the designs without a height of their own, and says what it found
+// (onMeasured): once a page loads, once its fonts have come, and when its content changes. Not when
+// its frame grows, or a page always a bit taller than its frame would grow forever.
+
+import type { Layout } from '../core/layout.ts'
+import type { Overlay } from '../core/state.ts'
+import type { Board, Design, Rect } from '../core/types.ts'
+
+/** A page's content changes this close together are measured once. */
+const MEASURE_MS = 50
+
+export interface Measure {
+  /** The width the page is laid out at: its window's, from inside it. */
+  width: number
+  height: number
+  /** Its fonts have come: before, its text takes more lines. */
+  fonts: boolean
+}
+
+export interface StageElements {
+  viewport: HTMLElement
+  world: HTMLElement
+  labels: HTMLElement
+  hover: HTMLElement
+  selection: HTMLElement
+  size: HTMLElement
+  zoom: HTMLElement
+}
+
+interface Frame {
+  design: Design
+  frame: HTMLDivElement
+  page: HTMLDivElement
+  iframe: HTMLIFrameElement | null
+  label: HTMLDivElement
+  /** Stops listening to the page: its content's changes, its fonts. */
+  stop: () => void
+}
+
+/** Writes a value only when it differs from the one written last. */
+class Writer {
+  readonly #last = new WeakMap<object, Map<string, unknown>>()
+
+  /** Sets a style property, by its CSS name. */
+  style(element: HTMLElement, property: string, value: string): void {
+    if (this.#changed(element, `style:${property}`, value)) element.style.setProperty(property, value)
+  }
+
+  text(element: HTMLElement, value: string): void {
+    if (this.#changed(element, 'text', value)) element.textContent = value
+  }
+
+  hidden(element: HTMLElement, value: boolean): void {
+    if (element.hidden !== value) element.hidden = value
+  }
+
+  toggle(element: HTMLElement, name: string, on: boolean): void {
+    if (element.classList.contains(name) !== on) element.classList.toggle(name, on)
+  }
+
+  #changed(element: object, key: string, value: unknown): boolean {
+    let values = this.#last.get(element)
+    if (values === undefined) this.#last.set(element, (values = new Map()))
+    if (values.get(key) === value) return false
+    values.set(key, value)
+    return true
+  }
+}
+
+export class Stage {
+  readonly #elements: StageElements
+  readonly #onMeasured: (id: string, measure: Measure) => void
+  readonly #write = new Writer()
+  readonly #frames = new Map<string, Frame>()
+  readonly #titles = new Map<string, HTMLDivElement>()
+  /** The labels shown when it last painted. */
+  #named = new Set<string>()
+  #titled = new Set<string>()
+
+  constructor(elements: StageElements, onMeasured: (id: string, measure: Measure) => void) {
+    this.#elements = elements
+    this.#onMeasured = onMeasured
+  }
+
+  /** Makes a frame for each of the board's designs and a title for each of its sections, and drops the others. */
+  sync(board: Board): void {
+    const ids = new Set(board.designs.map((design) => design.id))
+    for (const [id, frame] of this.#frames) {
+      if (!ids.has(id)) this.#remove(frame)
+    }
+    for (const design of board.designs) {
+      const frame = this.#frames.get(design.id)
+      if (frame === undefined || frame.design.url !== design.url || frame.design.width !== design.width || frame.design.height !== design.height) {
+        if (frame !== undefined) this.#remove(frame)
+        this.#frames.set(design.id, this.#make(design))
+      } else {
+        frame.design = design
+        this.#write.text(frame.label, design.name)
+        if (frame.iframe !== null) frame.iframe.title = design.name
+      }
+    }
+
+    const sections = new Set(board.sections.map((section) => section.id))
+    for (const [id, title] of this.#titles) {
+      if (!sections.has(id)) {
+        title.remove()
+        this.#titles.delete(id)
+        this.#titled.delete(id)
+      }
+    }
+    for (const section of board.sections) {
+      let title = this.#titles.get(section.id)
+      if (title === undefined) {
+        title = element('div', 'section-title')
+        title.hidden = true
+        // Titles before the names, in the board's order
+        this.#elements.labels.insertBefore(title, this.#elements.labels.querySelector('.label'))
+        this.#titles.set(section.id, title)
+      }
+      this.#write.text(title, section.name)
+    }
+  }
+
+  /** Puts each frame where the layout says; one it leaves out is hidden, keeping its page's window. */
+  place(layout: Layout): void {
+    for (const [id, frame] of this.#frames) {
+      const rect = layout.designs.get(id)
+      this.#write.toggle(frame.frame, 'is-out', rect === undefined)
+      if (rect === undefined) continue
+      this.#write.style(frame.frame, 'left', `${rect.x}px`)
+      this.#write.style(frame.frame, 'top', `${rect.y}px`)
+      this.#write.style(frame.frame, 'width', `${rect.width}px`)
+      this.#write.style(frame.frame, 'height', `${rect.height}px`)
+    }
+  }
+
+  /** Writes what the canvas draws over its designs, and where its layer of designs is. */
+  paint(overlay: Overlay): void {
+    const { viewport, world, hover, selection, size, zoom } = this.#elements
+    this.#write.style(world, 'transform', overlay.transform)
+    this.#write.toggle(world, 'is-moving', overlay.moving)
+    this.#write.toggle(viewport, 'is-panning', overlay.panning)
+    this.#write.style(viewport, '--grid', `${overlay.grid.size}px`)
+    this.#write.style(viewport, 'background-position', `${overlay.grid.x}px ${overlay.grid.y}px`)
+    this.#write.text(zoom, `${overlay.zoom}%`)
+
+    const titled = new Set<string>()
+    for (const title of overlay.titles) {
+      const node = this.#titles.get(title.id)
+      if (node === undefined) continue
+      titled.add(title.id)
+      this.#write.hidden(node, false)
+      this.#write.style(node, 'font-size', `${title.font}px`)
+      this.#write.style(node, 'line-height', `${title.line}px`)
+      this.#write.toggle(node, 'is-over', title.over)
+      this.#write.style(node, 'transform', `translate(${title.x}px, ${title.y}px)`)
+    }
+    for (const id of this.#titled) if (!titled.has(id)) this.#hide(this.#titles.get(id))
+    this.#titled = titled
+
+    const named = new Set<string>()
+    for (const name of overlay.names) {
+      const label = this.#frames.get(name.id)?.label
+      if (label === undefined) continue
+      named.add(name.id)
+      this.#write.hidden(label, false)
+      this.#write.style(label, 'width', `${name.width}px`)
+      this.#write.style(label, 'transform', `translate(${name.x}px, ${name.y}px)`)
+      this.#write.toggle(label, 'is-selected', name.mark === 'selected')
+      this.#write.toggle(label, 'is-hover', name.mark === 'hover')
+    }
+    for (const id of this.#named) if (!named.has(id)) this.#hide(this.#frames.get(id)?.label)
+    this.#named = named
+
+    this.#outline(hover, overlay.hover)
+    this.#outline(selection, overlay.selection)
+    this.#write.hidden(size, overlay.size === null)
+    if (overlay.size !== null) {
+      this.#write.text(size, overlay.size.text)
+      this.#write.style(size, 'transform', `translate(${overlay.size.x}px, ${overlay.size.y}px) translateX(-50%)`)
+    }
+  }
+
+  #hide(node: HTMLElement | undefined): void {
+    if (node !== undefined) this.#write.hidden(node, true)
+  }
+
+  #outline(node: HTMLElement, rect: Rect | null): void {
+    this.#write.hidden(node, rect === null)
+    if (rect === null) return
+    this.#write.style(node, 'transform', `translate(${rect.x}px, ${rect.y}px)`)
+    this.#write.style(node, 'width', `${rect.width}px`)
+    this.#write.style(node, 'height', `${rect.height}px`)
+  }
+
+  #make(design: Design): Frame {
+    const frame = element('div', 'frame')
+    const page = element('div', 'page')
+    frame.append(page)
+    const label = element('div', 'label', design.name)
+    label.hidden = true
+    this.#elements.labels.append(label)
+    const made: Frame = { design, frame, page, iframe: null, label, stop: () => {} }
+    this.#elements.world.append(frame)
+    this.#load(made)
+    return made
+  }
+
+  #remove(frame: Frame): void {
+    frame.stop()
+    frame.frame.remove()
+    frame.label.remove()
+    this.#frames.delete(frame.design.id)
+    this.#named.delete(frame.design.id)
+  }
+
+  /** Loads a design's page in its frame. */
+  #load(frame: Frame): void {
+    const iframe = element('iframe')
+    iframe.title = frame.design.name
+    iframe.tabIndex = -1
+    iframe.setAttribute('scrolling', 'no')
+    iframe.addEventListener('load', () => {
+      if (frame.iframe === iframe) this.#loaded(frame, iframe)
+    })
+    iframe.src = frame.design.url
+    frame.iframe = iframe
+    frame.page.append(iframe)
+  }
+
+  #loaded(frame: Frame, iframe: HTMLIFrameElement): void {
+    frame.stop()
+    const doc = iframe.contentDocument
+    const view = iframe.contentWindow as (Window & typeof globalThis) | null
+    // A page of another origin can't be measured; one with a height of its own needn't be.
+    if (doc === null || view === null || frame.design.height !== undefined) return
+    let stopped = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const measure = () => {
+      if (!stopped && frame.iframe === iframe && iframe.contentDocument === doc) this.#measure(frame.design.id, doc)
+    }
+    measure()
+    // Measured again once its fonts have come, and whenever more come (text a script adds later can
+    // ask for a font the page hadn't used yet).
+    void doc.fonts?.ready.then(measure)
+    doc.fonts?.addEventListener('loadingdone', measure)
+    // A page goes on building itself after it loads (components, scripts): measured again when its
+    // content changes, not when only its attributes or text do.
+    const observer = new view.MutationObserver((records) => {
+      if (!records.some((record) => record.type === 'childList')) return
+      clearTimeout(timer)
+      timer = setTimeout(measure, MEASURE_MS)
+    })
+    observer.observe(doc.documentElement, { childList: true, subtree: true })
+    frame.stop = () => {
+      stopped = true
+      clearTimeout(timer)
+      observer.disconnect()
+      doc.fonts?.removeEventListener('loadingdone', measure)
+    }
+  }
+
+  #measure(id: string, doc: Document): void {
+    const root = doc.documentElement
+    if (root === null) return
+    this.#onMeasured(id, {
+      // Its window's width, from the page: the frame's would lay out the canvas too (Chrome)
+      width: root.clientWidth,
+      height: Math.max(root.scrollHeight, doc.body?.scrollHeight ?? 0),
+      fonts: doc.fonts === undefined || doc.fonts.status === 'loaded',
+    })
+  }
+}
+
+function element<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag)
+  if (className !== undefined) node.className = className
+  if (text !== undefined) node.textContent = text
+  return node
+}

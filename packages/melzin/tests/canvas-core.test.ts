@@ -1,0 +1,323 @@
+// The canvas's core: where it looks, where designs go, what it draws over them, and how events change
+// its state. All of it pure, so tested without a browser.
+
+import { describe, expect, test } from 'bun:test'
+import {
+  boundsOf,
+  fitView,
+  glideAt,
+  MARGIN,
+  MAX_FIT_ZOOM,
+  MAX_ZOOM,
+  MIN_ZOOM,
+  pinchView,
+  startPinch,
+  toCanvas,
+  TOOLBAR_SPACE,
+  wheelView,
+  zoomAt,
+} from '../src/canvas/core/camera.ts'
+import { gridOf, labels, NAME_SPACE, TITLE_FONT, TITLE_MIN, TITLE_SPACE } from '../src/canvas/core/labels.ts'
+import { FRAME_GAP, layout, ROW_GAP, SECTION_GAP, START_HEIGHT } from '../src/canvas/core/layout.ts'
+import { DOUBLE_MS, hit, initialState, nextTick, overlay, SETTLE_MS, update, type CanvasEvent, type CanvasState } from '../src/canvas/core/state.ts'
+import type { Board, Design } from '../src/canvas/core/types.ts'
+
+const design = (id: string, section: string, width: number, more: Partial<Design> = {}): Design => ({ id, url: `/${id}.html`, name: id, section, width, ...more })
+
+/** Two sections like htmlboard's: three screens of fixed sizes, then a page that grows. */
+const BOARD: Board = {
+  title: 'Project',
+  sections: [
+    { id: 'screens', name: 'Screens' },
+    { id: 'kit', name: 'Kit' },
+  ],
+  designs: [
+    design('home', 'screens', 1280, { height: 820 }),
+    design('about', 'screens', 1280, { height: 820 }),
+    design('phone', 'screens', 390, { height: 844 }),
+    design('overview', 'kit', 780),
+  ],
+}
+
+const SCREEN = { width: 1400, height: 900 }
+
+/** Runs events through `update` from a state, each at its time. */
+function run(state: CanvasState, ...events: CanvasEvent[]): CanvasState {
+  return events.reduce(update, state)
+}
+
+const opened = (board: Board = BOARD, screen = SCREEN) =>
+  run(initialState(screen), { type: 'board', board, now: 0 }, { type: 'open', view: null, now: 0 }, { type: 'tick', now: SETTLE_MS })
+
+describe('camera', () => {
+  test('zooming at a point keeps the canvas point under it, within the zoom limits', () => {
+    const view = { x: 100, y: 50, z: 1 }
+    const at = { x: 400, y: 300 }
+    const zoomed = zoomAt(view, at, 2.5)
+    expect(toCanvas(zoomed, at)).toEqual(toCanvas(view, at))
+    expect(zoomAt(view, at, 100).z).toBe(MAX_ZOOM)
+    expect(zoomAt(view, at, 0).z).toBe(MIN_ZOOM)
+  })
+
+  test('a fit centres the box below room for its names, and stops at 200% for small ones', () => {
+    const view = fitView({ x: 0, y: 0, width: 2000, height: 1000 }, SCREEN, TITLE_SPACE)
+    const width = SCREEN.width - 2 * MARGIN
+    const height = SCREEN.height - 2 * MARGIN - TITLE_SPACE - TOOLBAR_SPACE
+    expect(view.z).toBeCloseTo(Math.min(width / 2000, height / 1000))
+    expect(view.x + 1000 * view.z).toBeCloseTo(SCREEN.width / 2)
+    expect(view.y).toBeCloseTo(MARGIN + TITLE_SPACE + (height - 1000 * view.z) / 2)
+    expect(fitView({ x: 0, y: 0, width: 100, height: 50 }, SCREEN, 0).z).toBe(MAX_FIT_ZOOM)
+  })
+
+  test('a glide starts where it was and ends where it goes', () => {
+    const from = { x: 0, y: 0, z: 1 }
+    const to = { x: -500, y: 200, z: 4 }
+    expect(glideAt(from, to, SCREEN, 0)).toEqual(from)
+    const end = glideAt(from, to, SCREEN, 1)
+    expect(end.x).toBeCloseTo(to.x)
+    expect(end.y).toBeCloseTo(to.y)
+    expect(end.z).toBeCloseTo(to.z)
+    // Halfway in time, more than halfway in zoom: it eases out
+    expect(glideAt(from, to, SCREEN, 0.5).z).toBeGreaterThan(2)
+  })
+
+  test('the wheel moves the canvas, sideways with Shift, and zooms with Ctrl, a notch at a time', () => {
+    const view = { x: 0, y: 0, z: 1 }
+    const wheel = { x: 700, y: 450, dx: 0, dy: 3, mode: 1 as const, zoom: false, shift: false }
+    expect(wheelView(view, wheel, SCREEN)).toEqual({ x: 0, y: -48, z: 1 }) // lines of 16 px
+    expect(wheelView(view, { ...wheel, mode: 0, dy: 40, shift: true }, SCREEN)).toEqual({ x: -40, y: 0, z: 1 })
+    expect(wheelView(view, { ...wheel, mode: 2, dy: 1 }, SCREEN).y).toBe(-SCREEN.height)
+    const pinch = wheelView(view, { ...wheel, mode: 0, dy: -10, zoom: true }, SCREEN)
+    expect(pinch.z).toBeCloseTo(Math.exp(0.1))
+    expect(toCanvas(pinch, wheel)).toEqual(toCanvas(view, wheel))
+    // A mouse's notch (100 px) zooms as much as a pinch of 50
+    expect(wheelView(view, { ...wheel, mode: 0, dy: 100, zoom: true }, SCREEN).z).toBeCloseTo(Math.exp(-0.5))
+  })
+
+  test('two fingers zoom about the point between them, which follows them', () => {
+    const view = { x: 0, y: 0, z: 1 }
+    const pinch = startPinch(view, { x: 100, y: 100 }, { x: 300, y: 100 })
+    const after = pinchView(pinch, { x: 50, y: 100 }, { x: 450, y: 100 })
+    expect(after.z).toBe(2)
+    expect(toCanvas(after, { x: 250, y: 100 })).toEqual(toCanvas(view, { x: 200, y: 100 }))
+  })
+
+  test('bounds of boxes, and of none', () => {
+    expect(boundsOf([{ x: 10, y: 20, width: 5, height: 5 }, { x: -5, y: 0, width: 10, height: 100 }])).toEqual({ x: -5, y: 0, width: 20, height: 100 })
+    expect(boundsOf([])).toBeNull()
+  })
+})
+
+describe('layout', () => {
+  test("sections go down, their designs left to right: htmlboard's layout", () => {
+    const placed = layout(BOARD, new Map())
+    expect(placed.designs.get('home')).toEqual({ x: 0, y: 0, width: 1280, height: 820 })
+    expect(placed.designs.get('about')).toEqual({ x: 1280 + FRAME_GAP, y: 0, width: 1280, height: 820 })
+    expect(placed.designs.get('phone')).toEqual({ x: 2 * (1280 + FRAME_GAP), y: 0, width: 390, height: 844 })
+    // The tallest design of a section sets where the next one starts
+    expect(placed.designs.get('overview')).toEqual({ x: 0, y: 844 + SECTION_GAP, width: 780, height: START_HEIGHT })
+    expect(placed.sections.get('screens')).toEqual({ x: 0, y: 0, width: 2 * (1280 + FRAME_GAP) + 390, height: 844 })
+  })
+
+  test("a design's height: its own, else its page's, else how tall it starts", () => {
+    const board: Board = { ...BOARD, designs: [...BOARD.designs, design('piece', 'kit', 480, { startHeight: 100 })] }
+    const placed = layout(board, new Map([['overview', 947]]))
+    expect(placed.designs.get('overview')!.height).toBe(947)
+    expect(placed.designs.get('piece')!.height).toBe(100)
+  })
+
+  test('designs left out close up, and a section left empty takes no room', () => {
+    const placed = layout(BOARD, new Map(), (shown) => shown.id !== 'about' && shown.section !== 'screens')
+    expect([...placed.designs.keys()]).toEqual(['overview'])
+    expect(placed.sections.has('screens')).toBe(false)
+    expect(placed.designs.get('overview')).toEqual({ x: 0, y: 0, width: 780, height: START_HEIGHT })
+    const closed = layout(BOARD, new Map(), (shown) => shown.id !== 'about')
+    expect(closed.designs.get('phone')!.x).toBe(1280 + FRAME_GAP)
+  })
+
+  test("rows line their columns up, and a design a row doesn't have leaves its place empty", () => {
+    const board: Board = {
+      title: '',
+      sections: [{ id: 'poll', name: 'Poll', rows: [{ id: 'mobile' }, { id: 'desktop' }] }],
+      designs: [
+        design('a-desktop', 'poll', 1280, { row: 'desktop', column: 'a', height: 800 }),
+        design('b-desktop', 'poll', 1280, { row: 'desktop', column: 'b', height: 700 }),
+        design('a-mobile', 'poll', 390, { row: 'mobile', column: 'a', height: 844 }),
+        // b skips mobile; c has it
+        design('c-mobile', 'poll', 390, { row: 'mobile', column: 'c', height: 844 }),
+        design('c-desktop', 'poll', 1280, { row: 'desktop', column: 'c', height: 800 }),
+      ],
+    }
+    const placed = layout(board, new Map())
+    // Rows in the section's order, whatever order the designs come in
+    expect(placed.rows.get('poll')!.map((row) => [row.id, row.y])).toEqual([
+      ['mobile', 0],
+      ['desktop', 844 + ROW_GAP],
+    ])
+    expect(placed.designs.get('a-mobile')).toMatchObject({ x: 0, y: 0 })
+    // b's place in the mobile row is empty, as wide as the row's designs
+    expect(placed.designs.get('c-mobile')).toMatchObject({ x: 2 * (390 + FRAME_GAP), y: 0 })
+    expect(placed.designs.get('c-desktop')).toMatchObject({ x: 2 * (1280 + FRAME_GAP), y: 844 + ROW_GAP })
+    expect(placed.sections.get('poll')!.height).toBe(844 + ROW_GAP + 800)
+  })
+})
+
+describe('labels', () => {
+  test('zoomed in, titles and names sit above their designs, at full size', () => {
+    const placed = layout(BOARD, new Map())
+    const { titles, names } = labels(BOARD, placed, { x: 40, y: 100, z: 0.5 }, SCREEN)
+    expect(titles[0]).toEqual({ id: 'screens', x: 40, y: 100 - 54, font: TITLE_FONT, line: 24, over: false })
+    expect(names.find((name) => name.id === 'home')).toEqual({ id: 'home', x: 40, y: 100 - 22, width: 640 })
+  })
+
+  test('zoomed far out, names give way and a title shrinks to its gap, then goes over its designs', () => {
+    const placed = layout(BOARD, new Map())
+    // The gap above the second section is SECTION_GAP × z screen px
+    const shrunk = labels(BOARD, placed, { x: 0, y: 0, z: 25 / SECTION_GAP }, SCREEN)
+    const kit = shrunk.titles.find((title) => title.id === 'kit')!
+    expect(kit.font).toBeLessThan(TITLE_FONT)
+    expect(kit.font).toBeGreaterThanOrEqual(TITLE_MIN)
+    expect(shrunk.names.some((name) => name.id === 'overview')).toBe(false)
+    const far = labels(BOARD, placed, { x: 0, y: 0, z: 0.02 }, SCREEN).titles.find((title) => title.id === 'kit')!
+    expect(far.font).toBe(TITLE_MIN)
+    expect(far.over).toBe(true)
+  })
+
+  test('names need room: a wide enough design, and a gap above their row', () => {
+    const placed = layout(BOARD, new Map())
+    const names = (z: number) => labels(BOARD, placed, { x: 0, y: 300, z }, { width: 100_000, height: 100_000 }).names.map((name) => name.id)
+    expect(names(0.1)).toEqual(['home', 'about'].concat(390 * 0.1 >= 56 ? ['phone'] : []))
+    // Off screen, they aren't drawn
+    expect(labels(BOARD, placed, { x: -10_000, y: 300, z: 1 }, SCREEN).names).toEqual([])
+  })
+
+  test('the dot grid stays 16 to 64 px apart at any zoom', () => {
+    for (const z of [0.02, 0.1, 0.5, 1, 1.7, 8]) {
+      const { size } = gridOf({ x: 0, y: 0, z })
+      expect(size).toBeGreaterThanOrEqual(16)
+      expect(size).toBeLessThan(64)
+    }
+  })
+})
+
+describe('state', () => {
+  test('opening fits everything, and keeps fitting as pages are measured until the canvas is moved', () => {
+    const state = opened()
+    expect(state.autoFit).toBe('all')
+    const before = state.view
+    const measured = update(state, { type: 'measured', id: 'overview', width: 780, height: 2400, fonts: true, now: 300 })
+    expect(measured.layout.designs.get('overview')!.height).toBe(2400)
+    expect(measured.view.z).toBeLessThan(before.z)
+    const moved = update(measured, { type: 'wheel', x: 10, y: 10, dx: 0, dy: 50, mode: 0, zoom: false, shift: false, now: 400 })
+    expect(moved.autoFit).toBeNull()
+    const again = update(moved, { type: 'measured', id: 'overview', width: 780, height: 3000, fonts: true, now: 500 })
+    expect(again.view).toBe(moved.view)
+  })
+
+  test('a saved view opens where it was', () => {
+    const state = run(initialState(SCREEN), { type: 'board', board: BOARD, now: 0 }, { type: 'open', view: { x: 5, y: 6, z: 0.7 }, now: 0 })
+    expect(state.view).toEqual({ x: 5, y: 6, z: 0.7 })
+    expect(state.autoFit).toBeNull()
+  })
+
+  test('moving makes the canvas one layer, until it has been still for SETTLE_MS', () => {
+    const state = opened()
+    expect(state.moving).toBe(false)
+    expect(nextTick(state)).toBeNull()
+    const moving = update(state, { type: 'wheel', x: 10, y: 10, dx: 30, dy: 0, mode: 0, zoom: false, shift: false, now: 1000 })
+    expect(overlay(moving).moving).toBe(true)
+    expect(nextTick(moving)).toBe(1000 + SETTLE_MS)
+    expect(update(moving, { type: 'tick', now: 1000 + SETTLE_MS - 1 }).moving).toBe(true)
+    expect(update(moving, { type: 'tick', now: 1000 + SETTLE_MS }).moving).toBe(false)
+  })
+
+  test('zooming from the toolbar glides there, frame by frame; with less motion it jumps', () => {
+    const state = opened()
+    const gliding = update(state, { type: 'zoom', factor: 1.5, now: 1000 })
+    expect(nextTick(gliding)).toBe('frame')
+    const middle = update(gliding, { type: 'tick', now: 1100 })
+    expect(middle.view.z).toBeGreaterThan(state.view.z)
+    expect(middle.view.z).toBeLessThan(state.view.z * 1.5)
+    const done = update(middle, { type: 'tick', now: 1300 })
+    expect(done.glide).toBeNull()
+    expect(done.view.z).toBeCloseTo(state.view.z * 1.5)
+    const jumped = update({ ...state, reducedMotion: true }, { type: 'zoom', factor: 1.5, now: 1000 })
+    expect(jumped.glide).toBeNull()
+    expect(jumped.view.z).toBeCloseTo(state.view.z * 1.5)
+  })
+
+  test('a click selects; a drag pans and selects nothing; a double tap fits', () => {
+    const state = opened()
+    const home = overlay(state)
+    const point = { x: state.view.x + 600 * state.view.z, y: state.view.y + 400 * state.view.z }
+    expect(hit(state, point)).toBe('home')
+    expect(home.selection).toBeNull()
+    const clicked = run(
+      state,
+      { type: 'pointerdown', pointer: 1, point, pan: false, touch: false, now: 1000 },
+      { type: 'pointerup', pointer: 1, point, cancel: false, now: 1050 },
+    )
+    expect(clicked.selected).toBe('home')
+    expect(overlay(clicked).size).toMatchObject({ text: '1280 × 820' })
+
+    const dragged = run(
+      state,
+      { type: 'pointerdown', pointer: 1, point, pan: false, touch: false, now: 1000 },
+      { type: 'pointermove', pointer: 1, point: { x: point.x + 2, y: point.y }, hover: true, now: 1010 },
+      { type: 'pointermove', pointer: 1, point: { x: point.x + 50, y: point.y + 10 }, hover: true, now: 1020 },
+      { type: 'pointermove', pointer: 1, point: { x: point.x + 80, y: point.y + 20 }, hover: true, now: 1030 },
+    )
+    expect(overlay(dragged).panning).toBe(true)
+    expect(dragged.view.x - state.view.x).toBe(30)
+    expect(dragged.view.y - state.view.y).toBe(10)
+    expect(update(dragged, { type: 'pointerup', pointer: 1, point, cancel: false, now: 1040 }).selected).toBeNull()
+
+    const tap = (now: number): CanvasEvent[] => [
+      { type: 'pointerdown', pointer: 2, point, pan: false, touch: true, now },
+      { type: 'pointerup', pointer: 2, point, cancel: false, now: now + 30 },
+    ]
+    const tapped = run(state, ...tap(1000), ...tap(1000 + DOUBLE_MS - 100))
+    expect(tapped.selected).toBe('home')
+    expect(tapped.glide?.to).toEqual(expect.objectContaining({ z: expect.any(Number) }))
+  })
+
+  test("a design's name is part of it for the pointer, and the selected one has no hover outline", () => {
+    const state = run(opened(), { type: 'select', id: 'home', fit: false, now: 0 })
+    const name = overlay(state).names.find((label) => label.id === 'home')!
+    expect(name.mark).toBe('selected')
+    expect(hit(state, { x: name.x + 5, y: name.y + 5 })).toBe('home')
+    const hovered = update(state, { type: 'pointermove', pointer: 1, point: { x: name.x + 5, y: name.y + 5 }, hover: true, now: 10 })
+    expect(hovered.hover).toBe('home')
+    expect(overlay(hovered).hover).toBeNull()
+  })
+
+  test('a page measured counts only at its width, with its fonts, for a design without a height', () => {
+    const state = opened()
+    const measure = (id: string, width: number, fonts = true) => update(state, { type: 'measured', id, width, height: 1500, fonts, now: 10 }).layout
+    expect(measure('overview', 780).designs.get('overview')!.height).toBe(1500)
+    expect(measure('overview', 10)).toBe(state.layout)
+    expect(measure('overview', 780, false)).toBe(state.layout)
+    expect(measure('home', 1280)).toBe(state.layout)
+  })
+
+  test('a new board keeps what still applies: heights at the same width, the selection', () => {
+    const state = run(opened(), { type: 'measured', id: 'overview', width: 780, height: 1500, fonts: true, now: 10 }, { type: 'select', id: 'home', fit: false, now: 20 })
+    const same = update(state, { type: 'board', board: { ...BOARD }, now: 30 })
+    expect(same.layout.designs.get('overview')!.height).toBe(1500)
+    expect(same.selected).toBe('home')
+    const changed = update(state, {
+      type: 'board',
+      board: { ...BOARD, designs: [design('overview', 'kit', 900), ...BOARD.designs.filter((one) => one.id !== 'home' && one.id !== 'overview')] },
+      now: 30,
+    })
+    expect(changed.layout.designs.get('overview')!.height).toBe(START_HEIGHT)
+    expect(changed.selected).toBeNull()
+  })
+
+  test('the overlay places the layer of designs with one transform', () => {
+    const state = run(opened(), { type: 'open', view: { x: 12.5, y: -40, z: 0.25 }, now: 0 })
+    expect(overlay(state).transform).toBe('translate(12.5px, -40px) scale(0.25)')
+    expect(overlay(state).zoom).toBe(25)
+    expect(NAME_SPACE).toBeLessThan(TITLE_SPACE)
+  })
+})

@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Mobile Feed Screen</title>
+  <meta name="description" content="Smartphone screen with balance card, quick actions, and transaction feed">
+  <meta name="htmlboard" content="width=390, height=844">
+  <link rel="stylesheet" href="../styles.css">
+  <script type="module" src="../components.js"></script>
+  <style>
+    body {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow-x: hidden;
+      padding-bottom: 80px;
+      background: #090a0f;
+    }
+    .status-bar {
+      display: flex;
+      justify-content: space-between;
+      padding: 14px 24px 8px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+    /* Header */
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 16px 20px;
+    }
+    .header .avatar {
+      width: 44px;
+      height: 44px;
+      font-size: 16px;
+      box-shadow: 0 0 16px var(--accent-glow);
+    }
+    .greeting { font-size: 13px; }
+    .username { font-size: 17px; font-weight: 700; }
+    .icon-btn {
+      width: 40px;
+      height: 40px;
+      border-radius: 12px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+    }
+    .icon-btn .badge-dot {
+      width: 8px;
+      height: 8px;
+      background: var(--rose);
+      position: absolute;
+      top: 10px;
+      right: 10px;
+    }
+    /* Hero Card */
+    .hero-card {
+      margin: 12px 20px;
+      padding: 24px;
+      background: linear-gradient(135deg, #1e1b4b 0%, #1e293b 100%);
+      border: 1px solid rgba(99, 102, 241, 0.3);
+      border-radius: 24px;
+      box-shadow: 0 12px 30px -10px var(--accent-glow);
+      position: relative;
+      overflow: hidden;
+    }
+    .hero-card::after {
+      content: "";
+      position: absolute;
+      right: -40px;
+      top: -40px;
+      width: 140px;
+      height: 140px;
+      background: radial-gradient(circle, rgba(99, 102, 241, 0.4) 0%, transparent 70%);
+      pointer-events: none;
+    }
+    .hero-card .label { color: #cbd5e1; font-size: 13px; margin-bottom: 6px; }
+    .balance-value {
+      font-size: 34px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      margin-bottom: 12px;
+    }
+    /* Quick Actions */
+    .actions-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
+      margin: 18px 20px;
+    }
+    .action-item {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 500;
+    }
+    .action-circle {
+      width: 52px;
+      height: 52px;
+      padding: 0;
+      border-radius: 18px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 20px;
+      transition: all 0.2s ease;
+    }
+    .action-circle:hover {
+      background: var(--accent);
+      border-color: var(--accent);
+      transform: translateY(-2px);
+    }
+    /* Transactions */
+    .section-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 16px 20px 8px;
+    }
+    .section-title { font-size: 17px; font-weight: 700; }
+    .see-all { font-size: 13px; color: var(--accent); font-weight: 600; }
+    .tx-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 8px 20px;
+    }
+    /* Bottom Navigation */
+    .bottom-nav {
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      height: 72px;
+      background: rgba(9, 10, 15, 0.85);
+      backdrop-filter: blur(16px);
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: space-around;
+      align-items: center;
+      padding-bottom: 8px;
+    }
+    .nav-btn {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      color: var(--text-muted);
+      font-size: 11px;
+    }
+    .nav-btn.active { color: var(--accent); }
+    .nav-icon { font-size: 20px; }
+  </style>
+</head>
+<body>
+  <div class="status-bar">
+    <span>9:41</span>
+    <span>5G 􀋦 100%</span>
+  </div>
+
+  <header class="header">
+    <div class="row">
+      <div class="avatar">LC</div>
+      <div>
+        <div class="greeting muted">Welcome back,</div>
+        <div class="username">Luiz Carlos</div>
+      </div>
+    </div>
+    <div class="icon-btn">
+      🔔
+      <span class="badge-dot"></span>
+    </div>
+  </header>
+
+  <section class="hero-card">
+    <div class="label">Total Portfolio Value</div>
+    <div class="balance-value">$42,850.75</div>
+    <div class="badge badge-emerald">▲ +14.2% this month</div>
+  </section>
+
+  <nav class="actions-grid">
+    <div class="action-item">
+      <div class="action-circle card">↗</div>
+      <div class="muted">Send</div>
+    </div>
+    <div class="action-item">
+      <div class="action-circle card">↙</div>
+      <div class="muted">Receive</div>
+    </div>
+    <div class="action-item">
+      <div class="action-circle card">⚡</div>
+      <div class="muted">Swap</div>
+    </div>
+    <div class="action-item">
+      <div class="action-circle card">⋯</div>
+      <div class="muted">More</div>
+    </div>
+  </nav>
+
+  <div class="section-header">
+    <h2 class="section-title">Recent Activity</h2>
+    <a href="#" class="see-all">View All</a>
+  </div>
+
+  <div class="tx-list">
+    <tx-item icon="🛍️" name="Apple Store" meta="Today, 2:15 PM • Electronics" amount="-$199.00"></tx-item>
+    <tx-item icon="💼" name="Client Invoice #1042" meta="Yesterday • Wire Transfer" amount="+$3,450.00" positive></tx-item>
+    <tx-item icon="☕" name="Blue Bottle Coffee" meta="Oct 26 • Food & Beverage" amount="-$6.75"></tx-item>
+  </div>
+
+  <div class="bottom-nav">
+    <div class="nav-btn active">
+      <span class="nav-icon">✦</span>
+      <span>Home</span>
+    </div>
+    <div class="nav-btn">
+      <span class="nav-icon">📊</span>
+      <span>Analytics</span>
+    </div>
+    <div class="nav-btn">
+      <span class="nav-icon">💳</span>
+      <span>Cards</span>
+    </div>
+    <div class="nav-btn">
+      <span class="nav-icon">⚙️</span>
+      <span>Settings</span>
+    </div>
+  </div>
+</body>
+</html>

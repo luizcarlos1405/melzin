@@ -1,0 +1,78 @@
+// What the canvas shows. A design is a page at an address, with a size and a name, in a section.
+// Sources make designs (Melzin's stories, htmlboard's HTML files); the canvas knows nothing else
+// about them, and to it a frame is just an address.
+
+/** A page on the canvas. */
+export interface Design {
+  /** Unique on the board, and the same across reloads: deep links use it. */
+  id: string
+  /** The page's address, on the canvas's own origin, so the canvas can measure and draw it. */
+  url: string
+  /** What the canvas calls it, above its frame. */
+  name: string
+  /** The id of the section it's in. */
+  section: string
+  /** The width of its frame: its page's viewport, in CSS px. */
+  width: number
+  /** The height of its frame. Without one, the frame is as tall as its page. */
+  height?: number
+  /** How tall a frame without a height starts, until its page is measured. Default: 800. */
+  startHeight?: number
+  /**
+   * Its row in its section, an id from the section's `rows`. Rows go top to bottom; a section
+   * without rows has one, and its designs go left to right in the order they come.
+   */
+  row?: string
+  /**
+   * Its column: designs of a section with the same column sit at the same place along their rows,
+   * so the columns line up, and a column with no design in a row leaves its place empty there.
+   * Default: its id, a column of its own.
+   */
+  column?: string
+  description?: string
+}
+
+/** A row of a section's designs, which can have a name of its own. */
+export interface Row {
+  id: string
+  name?: string
+}
+
+export interface Section {
+  id: string
+  /** Its title on the canvas, or '' for none. */
+  name: string
+  description?: string
+  /** Its rows, top to bottom. Without them, its designs make one row. */
+  rows?: Row[]
+}
+
+/** Everything the canvas shows: the sections in order, and their designs in order. */
+export interface Board {
+  /** The project's name. */
+  title: string
+  sections: Section[]
+  designs: Design[]
+}
+
+export interface Point {
+  x: number
+  y: number
+}
+
+export interface Size {
+  width: number
+  height: number
+}
+
+export interface Rect extends Point, Size {}
+
+/**
+ * Where the canvas is: a point of the canvas at (cx, cy) shows on the screen at
+ * (x + cx * z, y + cy * z).
+ */
+export interface View {
+  x: number
+  y: number
+  z: number
+}

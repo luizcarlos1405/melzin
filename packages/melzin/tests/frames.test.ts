@@ -154,12 +154,14 @@ describe.skipIf(BROWSER_PATH === undefined)('frames', () => {
       expect(frame.error).toStartWith('src/Poll.svelte isn\'t a story file. Story files match **/*.stories.{ts,js}. The story files are: src/Broken.stories.ts,')
     })
 
-    test('the index page links every story to its frame', async () => {
+    test('the canvas shows every story in its frame', async () => {
       await page.goto(server.url)
+      await page.waitForFunction(() => document.title !== 'Melzin')
       expect(await page.title()).toBe('fixture-app · Melzin')
-      const link = page.getByRole('link', { name: 'Very long question' })
-      expect(await link.getAttribute('href')).toBe('/__melzin/frame?file=src/Poll.stories.ts&story=LongQuestion')
-      expect(await page.getByText('it has no default export').count()).toBe(1)
+      const frame = page.locator('iframe[title="Very long question"]')
+      expect(await frame.getAttribute('src')).toBe('/__melzin/frame?file=src/Poll.stories.ts&story=LongQuestion')
+      const stories = (await (await fetch(new URL('/__melzin/index.json', server.url))).json()).stories.length
+      expect(await page.locator('.frame iframe').count()).toBe(stories)
     })
   })
 

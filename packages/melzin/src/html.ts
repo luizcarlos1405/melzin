@@ -1,8 +1,7 @@
-// The pages Melzin's server writes: a story's frame, the frame for a file that isn't a story file,
-// and the index of every story (until the canvas replaces it).
+// The pages Melzin's server writes for stories: a story's frame, and the frame for a file that isn't
+// a story file. The canvas's own page is in canvas/server/page.ts.
 
 import type { FrameState } from './frame-state.ts'
-import type { StoryFile } from './stories.ts'
 
 export const FRAME_PATH = '/__melzin/frame'
 export const INDEX_JSON_PATH = '/__melzin/index.json'
@@ -73,78 +72,12 @@ export function frameErrorHtml(message: string): string {
 `
 }
 
-export interface IndexPage {
-  project: string
-  version: string
-  files: StoryFile[]
-  /** The preview file, from the root, if there is one. */
-  preview?: string
-  meteor: boolean
-}
-
-/** Every story file and its stories, each a link to its frame. */
-export function indexHtml({ project, version, files, preview, meteor }: IndexPage): string {
-  const count = files.reduce((total, file) => total + file.stories.length, 0)
-  const notes = [
-    preview === undefined
-      ? 'There’s no preview file, so frames get no global styles: create <code>melzin.preview.ts</code> and import them there.'
-      : `Frames load <code>${escapeHtml(preview)}</code> first.`,
-    ...(meteor ? ['A Meteor app: <code>/imports/…</code> and <code>public/</code> work as in the app.'] : []),
-  ]
-  const sections = files.map((file) => {
-    const stories = file.stories.map((story) => `<li><a href="${escapeHtml(frameUrl(story.file, story.story))}">${escapeHtml(story.name)}</a></li>`).join('')
-    const problems = file.problems.map((problem) => `<li>${escapeHtml(problem)}</li>`).join('')
-    return `<section>
-<h2>${escapeHtml(file.title)}</h2>
-<p class="file">${escapeHtml(file.file)}</p>
-${stories ? `<ul class="stories">${stories}</ul>` : ''}
-${problems ? `<ul class="problems">${problems}</ul>` : ''}
-</section>`
-  })
-  const empty = files.length === 0 ? '<p class="empty">No story files yet. Melzin looks for <code>*.stories.ts</code> and <code>*.stories.js</code> files.</p>' : ''
-  return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escapeHtml(project)} · Melzin</title>
-<style>${PAGE_STYLE}</style>
-</head>
-<body>
-<main>
-<header>
-<h1>${escapeHtml(project)}</h1>
-<p>${count} ${count === 1 ? 'story' : 'stories'} in ${files.length} ${files.length === 1 ? 'file' : 'files'}, each in a frame of its own. Melzin ${escapeHtml(version)}.</p>
-${notes.map((note) => `<p class="note">${note}</p>`).join('\n')}
-</header>
-${empty}
-${sections.join('\n')}
-</main>
-</body>
-</html>
-`
-}
-
 const PAGE_STYLE = `
-:root { color-scheme: light dark; --paper: #fff8eb; --ink: #1c1007; --bark: #6b3410; --amber: #d97706; --line: #f1dcb4; --muted: #7a5a3c; }
-@media (prefers-color-scheme: dark) { :root { --paper: #1c1007; --ink: #fff3d6; --bark: #f59e0b; --amber: #f59e0b; --line: #3d2a17; --muted: #c9a97f; } }
+:root { color-scheme: light dark; --paper: #fff8eb; --ink: #1c1007; --bark: #6b3410; --amber: #d97706; }
+@media (prefers-color-scheme: dark) { :root { --paper: #1c1007; --ink: #fff3d6; --bark: #f59e0b; --amber: #f59e0b; } }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--paper); color: var(--ink); font: 15px/1.5 system-ui, -apple-system, 'Segoe UI', sans-serif; }
 main { max-width: 760px; margin: 0 auto; padding: 32px 20px 64px; }
-h1 { margin: 0 0 4px; font-size: 26px; color: var(--bark); }
-h2 { margin: 0; font-size: 17px; }
-header { margin-bottom: 28px; }
-header p { margin: 4px 0; }
-.note, .file, .empty { color: var(--muted); }
-.file { margin: 0 0 8px; font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; }
-section { padding: 16px 0; border-top: 1px solid var(--line); }
-ul { margin: 0; padding: 0; list-style: none; }
-.stories { display: flex; flex-wrap: wrap; gap: 6px; }
-.stories a { display: inline-block; padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; color: inherit; text-decoration: none; }
-.stories a:hover, .stories a:focus-visible { border-color: var(--amber); color: var(--bark); }
-.problems { margin-top: 8px; color: var(--amber); }
-.problems li::before { content: '⚠ '; }
-code { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; }
 .problem { padding: 14px 16px; border: 1px solid var(--amber); border-radius: 10px; }
 .problem strong { display: block; margin-bottom: 8px; color: var(--bark); }
 .problem pre { margin: 0; white-space: pre-wrap; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }

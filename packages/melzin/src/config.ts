@@ -18,6 +18,11 @@ export interface MelzinConfig {
    * and its default export sets what every story gets. Default: melzin.preview.ts or .js at the root.
    */
   preview?: string
+  /**
+   * Folders of HTML designs, from the project's root, shown on the canvas beside the stories the way
+   * htmlboard shows them: every HTML file is a design, and each folder a section.
+   */
+  html?: string | string[]
   /** Import aliases, like `{ '$lib': 'src/lib' }`, with paths from the project's root. */
   alias?: Record<string, string>
   /** The folder served at `/`, for files like `/logo.svg`. Default: public. `false` serves none. */
@@ -47,6 +52,8 @@ export interface ResolvedConfig {
   preview?: string
   /** True when the preview file is the default one, so one created later is picked up. */
   previewIsDefault: boolean
+  /** The folders of HTML designs, absolute. */
+  html: string[]
   alias: Alias[]
   publicDir: string | false
   /** The app's Vite config to load: a path, `true` to find it, or `false`. */
@@ -58,7 +65,7 @@ export interface ResolvedConfig {
 
 export const CONFIG_FILES = ['melzin.config.ts', 'melzin.config.mts', 'melzin.config.js', 'melzin.config.mjs']
 export const PREVIEW_FILES = ['melzin.preview.ts', 'melzin.preview.js']
-const OPTIONS = ['stories', 'preview', 'alias', 'publicDir', 'viteConfig', 'vite'] as const
+const OPTIONS = ['stories', 'preview', 'html', 'alias', 'publicDir', 'viteConfig', 'vite'] as const
 
 /** Loads melzin.config.* from the root, or `configFile`. No file means no config; `false` reads none. */
 export async function loadConfig(root: string, configFile?: string | false): Promise<{ config: MelzinConfig; file?: string }> {
@@ -106,6 +113,19 @@ export function resolveConfig(root: string, config: MelzinConfig, configFile?: s
     preview = PREVIEW_FILES.map((name) => join(root, name)).find(isFile)
   }
 
+  const html: string[] = []
+  if (config.html !== undefined) {
+    const folders = typeof config.html === 'string' ? [config.html] : config.html
+    if (!Array.isArray(folders) || folders.some((folder) => typeof folder !== 'string' || folder.trim() === '')) fail('"html" must be a folder of HTML designs, or a list of them, like "design"')
+    for (const folder of folders) {
+      const path = resolve(root, folder)
+      const from = relative(root, path)
+      if (from === '..' || from.startsWith(`..${sep}`) || isAbsolute(from)) fail(`the folder ${folder} in "html" is outside the project, where Melzin's server can't serve it`)
+      if (!isDirectory(path)) fail(`the folder ${folder} in "html" doesn't exist`)
+      if (!html.includes(path)) html.push(path)
+    }
+  }
+
   const alias: Alias[] = []
   if (config.alias !== undefined) {
     if (config.alias === null || typeof config.alias !== 'object' || Array.isArray(config.alias)) fail('"alias" must be an object, like { "$lib": "src/lib" }')
@@ -146,6 +166,7 @@ export function resolveConfig(root: string, config: MelzinConfig, configFile?: s
     stories,
     ignore: [...IGNORED, ...excluded],
     previewIsDefault,
+    html,
     alias,
     publicDir,
     viteConfig,

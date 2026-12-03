@@ -35,7 +35,7 @@ const tarball = join(work, 'pack', (await readdir(join(work, 'pack'))).find((nam
 const packed = run(['tar', 'xzOf', tarball, 'package/package.json'])
 if (packed.includes('workspace:')) throw new Error(`the packed package.json still has a workspace: range:\n${packed}`)
 const files = run(['tar', 'tzf', tarball]).split('\n')
-for (const needed of ['package/dist/bin.js', 'package/dist/index.d.ts', 'package/dist/define-config.js', 'package/dist/client/frame.js', 'package/dist/client/Frame.svelte', 'package/dist/client/Layer.svelte', 'package/README.md']) {
+for (const needed of ['package/dist/bin.js', 'package/dist/index.d.ts', 'package/dist/define-config.js', 'package/dist/client/frame.js', 'package/dist/client/Frame.svelte', 'package/dist/client/Layer.svelte', 'package/dist/canvas/client/canvas.js', 'package/dist/canvas/client/canvas.css', 'package/README.md']) {
   if (!files.includes(needed)) throw new Error(`the tarball has no ${needed}`)
 }
 console.log(`packed ${tarball}`)

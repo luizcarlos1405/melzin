@@ -60,8 +60,13 @@ describe('resolveConfig', () => {
     expect(resolveConfig(configured, { stories: 'x/*.stories.ts', publicDir: false }).publicDir).toBe(false)
   })
 
+  test('takes folders of HTML designs inside the root, once each', () => {
+    expect(resolveConfig(configured, {}).html).toEqual([])
+    expect(resolveConfig(configured, { html: ['static', './static/'] }).html).toEqual([join(configured, 'static')])
+  })
+
   test('names the option that is wrong, and how to write it', () => {
-    expect(configError({ storys: [] })).toBe('melzin.config.ts: there\'s no option "storys". Melzin\'s options are stories, preview, alias, publicDir, viteConfig, vite.')
+    expect(configError({ storys: [] })).toBe('melzin.config.ts: there\'s no option "storys". Melzin\'s options are stories, preview, html, alias, publicDir, viteConfig, vite.')
     expect(configError({ stories: [] })).toContain('has only ! globs')
     expect(configError({ stories: ['!a/**'] })).toContain('has only ! globs')
     expect(configError({ stories: [42] })).toContain('"stories" must be a glob or a list of globs')
@@ -72,6 +77,9 @@ describe('resolveConfig', () => {
     expect(configError({ viteConfig: 'nope.config.ts' })).toContain("the Vite config nope.config.ts doesn't exist")
     expect(configError({ viteConfig: 1 })).toContain('"viteConfig" must be true, false')
     expect(configError({ vite: 'x' })).toContain('"vite" must be Vite config')
+    expect(configError({ html: 'nope' })).toBe('melzin.config.ts: the folder nope in "html" doesn\'t exist')
+    expect(configError({ html: '../meteor' })).toContain('is outside the project')
+    expect(configError({ html: [1] })).toContain('"html" must be a folder of HTML designs')
     expect(configError([])).toContain('its default export must be an object')
   })
 })

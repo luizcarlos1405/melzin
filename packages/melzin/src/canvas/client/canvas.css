@@ -1,0 +1,184 @@
+/* The canvas: dark chrome in Melzin's colours, so the designs stand out on it. Text colours pass
+   WCAG AA on every surface. */
+
+:root {
+  --m-canvas: #1C1007;      /* Night */
+  --m-raised: #2B1B0E;
+  --m-line: #48321D;
+  --m-text: #FFF3D6;        /* Cream: 17:1 on the canvas */
+  --m-text-soft: #CDB592;   /* 9.5:1 */
+  --m-accent: #F59E0B;      /* Amber: 8.7:1 */
+  --m-on-accent: #1C1007;   /* text on the accent: 8.7:1 */
+  --m-wash: rgb(255 243 214 / 0.08);
+  --m-dot: rgb(255 243 214 / 0.1);
+  --m-glass: color-mix(in srgb, var(--m-raised) 86%, transparent);
+  --m-float: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 10px 32px rgb(0 0 0 / 0.5);
+  --m-font: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  color-scheme: dark;
+}
+
+*, ::before, ::after { box-sizing: border-box; }
+
+html, body { height: 100%; margin: 0; overflow: hidden; }
+
+body {
+  font-family: var(--m-font);
+  font-weight: 500;
+  color: var(--m-text);
+  background: var(--m-canvas);
+}
+
+:focus-visible { outline: 2px solid var(--m-accent); outline-offset: 2px; }
+
+[hidden] { display: none !important; }
+
+/* clip, not just hidden: a hidden box can still be scrolled, and a design calling scrollIntoView()
+   or focus() scrolls every box around its frame, which would shift the canvas, its toolbar and
+   where the pointer lands. A clipped box can't scroll. */
+.viewport {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  overflow: clip;
+  touch-action: none;
+  background-color: var(--m-canvas);
+  background-image: radial-gradient(circle at 1px 1px, var(--m-dot) 1px, transparent 0);
+  background-size: var(--grid, 32px) var(--grid, 32px);
+  outline: none;
+}
+
+.viewport.is-panning, .viewport.is-panning * { cursor: grabbing; }
+.viewport.is-space { cursor: grab; }
+
+/* While the canvas moves, its designs are one layer the browser slides and scales without drawing
+   them again on each frame; once it stops, they're drawn again, sharp, at the new zoom. (Kept as a
+   layer for good, it would hold more memory, and some browsers would leave it blurry after a zoom.) */
+.world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.world.is-moving { will-change: transform; }
+
+.frame {
+  position: absolute;
+  background: #FFFFFF;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.5), 0 12px 40px rgb(0 0 0 / 0.4);
+}
+
+/* Left out of the layout: not drawn. Not display: none, which would take its page's window away: a
+   page building itself then would build for a window of nothing. */
+.frame.is-out { visibility: hidden; content-visibility: hidden; }
+
+.page { position: absolute; inset: 0; }
+
+/* The canvas takes every pointer event (the wheel too, so Ctrl + scroll never zooms a page).
+   color-scheme is inherited: without normal, the frames would take the canvas's dark, and pages that
+   follow the system's mode (prefers-color-scheme) would show dark whatever it is. */
+.page iframe { display: block; width: 100%; height: 100%; border: 0; pointer-events: none; color-scheme: normal; }
+
+.overlay, .labels { position: absolute; inset: 0; overflow: hidden; overflow: clip; pointer-events: none; }
+
+.label, .section-title, .outline, .size { position: absolute; left: 0; top: 0; }
+
+.label {
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--m-text-soft);
+}
+
+.label.is-hover { color: var(--m-text); }
+.label.is-selected { color: var(--m-accent); }
+
+.section-title { font-weight: 700; font-size: 20px; line-height: 24px; letter-spacing: 0.01em; white-space: nowrap; color: var(--m-text); }
+
+/* Zoomed far out, a title goes over the top of its designs: on a backing, so it reads over them */
+.section-title.is-over {
+  margin-left: -5px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--m-canvas) 85%, transparent);
+}
+
+.outline--hover { box-shadow: 0 0 0 1px var(--m-accent); }
+.outline--selected { box-shadow: 0 0 0 2px var(--m-accent); }
+
+.size {
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--m-accent);
+  color: var(--m-on-accent);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 14px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.toolbar {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--m-line);
+  border-radius: 10px;
+  background: var(--m-glass);
+  backdrop-filter: blur(16px) saturate(1.4);
+  box-shadow: var(--m-float);
+  transform: translateX(-50%);
+}
+
+.tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 34px;
+  height: 34px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--m-text);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.tool:hover { background: var(--m-wash); }
+
+.tool svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.zoom { min-width: 58px; font-variant-numeric: tabular-nums; }
+
+.sep { width: 1px; height: 20px; margin: 0 4px; background: var(--m-line); }
+
+.notice {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: min(440px, calc(100% - 32px));
+  padding: 16px 18px;
+  border: 1px solid var(--m-line);
+  border-radius: 10px;
+  background: var(--m-glass);
+  box-shadow: var(--m-float);
+  font-size: 14px;
+  line-height: 1.5;
+  transform: translate(-50%, -50%);
+}
+
+@media (max-width: 600px) {
+  .toolbar { bottom: 10px; }
+}

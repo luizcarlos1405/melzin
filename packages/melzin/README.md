@@ -2,12 +2,14 @@
 
 [Melzin](https://github.com/luizcarlos1405/melzin) is a design tool for AI authors, where the design is the Svelte
 component you ship. This package is its command, `melzin`, and the types for its stories. The command starts
-Melzin's own Vite server, which renders every story of the project in a frame of its own. It uses the project's own
-component files, its own Svelte and its global styles, whatever builds the app: Vite, Rspack in Meteor 3.4 and
+Melzin's own Vite server, whose canvas shows every story of the project in a frame of its own. It uses the project's
+own component files, its own Svelte and its global styles, whatever builds the app: Vite, Rspack in Meteor 3.4 and
 later, Bun or SvelteKit.
 
-> Melzin is being rebuilt on Svelte 5, and this is its first piece. The canvas that shows every story at each size
-> and theme comes next. The plan is in [#2](https://github.com/luizcarlos1405/melzin/issues/2).
+> Melzin is being rebuilt on Svelte 5. The canvas is being built now
+> ([#6](https://github.com/luizcarlos1405/melzin/issues/6)): for now it shows each story once, as tall as it renders,
+> and sizes, themes, pictures and live updates come next. The plan is in
+> [#2](https://github.com/luizcarlos1405/melzin/issues/2).
 
 ## Install and run
 
@@ -27,8 +29,9 @@ Melzin 0.2.0, with Svelte 5.59.2
   http://localhost:4321/
 ```
 
-`http://localhost:4321/` lists every story, each a link to its frame. `--port`, `--host` and `--config` change
-where it listens and which config it reads.
+`http://localhost:4321/` opens the canvas: every story in its frame, side by side, with a section per story file.
+Drag or scroll to move it, Ctrl + scroll or pinch to zoom, and double-click a design to fit it. `--port`, `--host`
+and `--config` change where it listens and which config it reads.
 
 ## Stories
 
@@ -128,6 +131,7 @@ export default defineConfig({
 |---|---|---|
 | `stories` | globs for story files, and `!` globs to leave some out | `**/*.stories.{ts,js}` |
 | `preview` | the preview file | `melzin.preview.ts` or `.js` |
+| `html` | folders of HTML designs, shown as htmlboard shows them | none |
 | `alias` | import aliases, with paths from the root | none |
 | `publicDir` | the folder served at `/`, or `false` | `public` |
 | `viteConfig` | load the app's own Vite config: `true`, or its path | `false` |
@@ -135,6 +139,12 @@ export default defineConfig({
 
 **A Meteor app** (one with a `.meteor/` folder) needs no config: its `/imports/…` imports and its `public/` folder
 work as in the app. Melzin doesn't need Meteor running or installed, so a view can't import `meteor/*`.
+
+**HTML designs** from [htmlboard](https://github.com/luizcarlos1405/htmlboard) show on the canvas beside the
+stories, so a project can move over a design at a time. `html: 'design'` names a folder inside the project, or a list
+of them, and every HTML file in it is a design, read as htmlboard reads it: its `<title>`, the size in its
+`<meta name="htmlboard">`, its folder as its section, and the folder's `designs.json`. Melzin serves their pages,
+scripts and stylesheets as they are, as htmlboard does.
 
 **The app's own Vite config** isn't loaded by default, since a SvelteKit or Meteor config brings plugins that need
 their framework. `viteConfig: true` loads it under Melzin's, with its Svelte plugin instead of Melzin's. `vite`

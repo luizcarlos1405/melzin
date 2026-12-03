@@ -2,8 +2,9 @@
 // Bun, SvelteKit), with the project's own `svelte`, a preview file and the project's import aliases.
 // The app's Vite config isn't loaded unless the config asks for it.
 //
-//   /                      every story, each a link to its frame
-//   /__melzin/index.json   the same, as data
+//   /                      the canvas: every story, and every HTML design of the `html` folders
+//   /__melzin/board.json   what the canvas shows, as data
+//   /__melzin/index.json   every story, with its frame's URL
 //   /__melzin/frame?file=src/Poll.stories.ts&story=AsDesigned   one story, in a page of its own
 
 import { existsSync, readFileSync, statSync } from 'node:fs'
@@ -23,10 +24,14 @@ import {
   type PluginOption,
   type ViteDevServer,
 } from 'vite'
+import type { Board } from './canvas/core/types.ts'
+import { canvasRoutes } from './canvas/server/routes.ts'
 import { display, loadConfig, PREVIEW_FILES, resolveConfig, type MelzinConfig, type ResolvedConfig } from './config.ts'
 import { installDeterminism } from './determinism.ts'
 import { MelzinError } from './errors.ts'
-import { FRAME_PATH, INDEX_JSON_PATH, frameErrorHtml, frameHtml, frameUrl, indexHtml, scriptJson } from './html.ts'
+import { FRAME_PATH, INDEX_JSON_PATH, frameErrorHtml, frameHtml, frameUrl, scriptJson } from './html.ts'
+import { htmlDesigns, serveHtmlFolders } from './sources/html.ts'
+import { storyDesigns } from './sources/stories.ts'
 import { StoryIndex, type StoryEntry } from './stories.ts'
 
 export { FRAME_PATH, INDEX_JSON_PATH, frameUrl }
@@ -38,6 +43,8 @@ export const DEFAULT_NOW = Date.UTC(2026, 0, 15, 12, 0, 0)
 const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 /** The frame runtime and its components, built into dist/ whether the server runs from src/ or dist/. */
 const CLIENT_DIR = join(PACKAGE_ROOT, 'dist', 'client')
+/** The canvas's script and stylesheet, built the same way. */
+const CANVAS_DIR = join(PACKAGE_ROOT, 'dist', 'canvas', 'client')
 export const VERSION: string = JSON.parse(readFileSync(join(PACKAGE_ROOT, 'package.json'), 'utf8')).version
 
 /** The URL of the module a frame loads; the plugin below writes it. */
@@ -83,8 +90,8 @@ export async function startServer(options: ServerOptions = {}): Promise<MelzinSe
   const loaded = options.config === undefined ? await loadConfig(root, options.configFile) : { config: options.config, file: undefined }
   const config = resolveConfig(root, loaded.config, loaded.file)
   const svelteVersion = findSvelte(root)
-  if (!existsInDist('frame.js')) {
-    throw new MelzinError(`the frame runtime isn't built: run "bun run build" in ${PACKAGE_ROOT}`)
+  if (!existsFile(join(CLIENT_DIR, 'frame.js')) || !existsFile(join(CANVAS_DIR, 'canvas.js'))) {
+    throw new MelzinError(`the frame runtime and the canvas aren't built: run "bun run build" in ${PACKAGE_ROOT}`)
   }
   const index = new StoryIndex(root, config.stories, config.ignore)
   await index.build()
@@ -178,6 +185,7 @@ async function flatPlugins(option: PluginOption): Promise<Plugin[]> {
 
 function melzinPlugin(state: State): Plugin {
   let vite: ViteDevServer
+  const canvas = canvasRoutes({ board: () => boardOf(state), clientDir: CANVAS_DIR })
   return {
     name: 'melzin',
     enforce: 'pre',
@@ -192,6 +200,7 @@ function melzinPlugin(state: State): Plugin {
     configureServer(server) {
       vite = server
       server.middlewares.use((request, response, next) => {
+        if (canvas(request, response) || serveHtmlFolders(state.config.root, state.config.html, request, response)) return
         route(state, vite, request, response).then((handled) => handled || next(), next)
       })
       const changed = (removed: boolean) => (path: string) => {
@@ -208,10 +217,6 @@ function melzinPlugin(state: State): Plugin {
 async function route(state: State, vite: ViteDevServer, request: IncomingMessage, response: ServerResponse): Promise<boolean> {
   if (request.method !== 'GET' && request.method !== 'HEAD') return false
   const url = new URL(request.url ?? '/', 'http://melzin.invalid')
-  if (url.pathname === '/' || url.pathname === '/index.html') {
-    send(response, 200, 'text/html; charset=utf-8', indexHtml(indexPage(state)))
-    return true
-  }
   if (url.pathname === INDEX_JSON_PATH) {
     send(response, 200, 'application/json; charset=utf-8', `${JSON.stringify(indexJson(state), null, 2)}\n`)
     return true
@@ -295,9 +300,12 @@ async function fileChanged(state: State, vite: ViteDevServer, path: string, remo
   if (after.join('\n') !== (before ?? '')) for (const problem of after) vite.config.logger.warn(`melzin: ${file}: ${problem}`, { timestamp: true })
 }
 
-function indexPage(state: State) {
-  const page = { project: state.project, version: VERSION, files: state.index.files(), meteor: state.config.meteor }
-  return state.preview === undefined ? page : { ...page, preview: display(state.config.root, state.preview) }
+/** What the canvas shows: the stories, then the HTML designs, each section in order. */
+export function boardOf(state: Pick<State, 'index' | 'config' | 'project'>): Board {
+  const taken = new Set<string>()
+  const stories = storyDesigns(state.index.files(), taken)
+  const html = htmlDesigns(state.config.root, state.config.html, taken)
+  return { title: state.project, sections: [...stories.sections, ...html.sections], designs: [...stories.designs, ...html.designs] }
 }
 
 /** `/__melzin/index.json`: every story with its frame's URL, and what's wrong in the story files. */
@@ -325,10 +333,6 @@ function projectName(root: string): string {
     // no package.json, or not JSON: the folder's name will do
   }
   return basename(root)
-}
-
-function existsInDist(name: string): boolean {
-  return existsFile(join(CLIENT_DIR, name))
 }
 
 function existsFile(path: string): boolean {

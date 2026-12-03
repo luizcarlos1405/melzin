@@ -1,15 +1,16 @@
-// `melzin`: starts Melzin's own Vite server, with a frame for every story, and keeps it running
-// until it's stopped. Its output is short and plain, for a person or an agent to read.
+// `melzin`: starts Melzin's own Vite server, with the canvas and a frame for every story, and keeps
+// it running until it's stopped. Its output is short and plain, for a person or an agent to read.
 
 import { parseArgs } from 'node:util'
 import { display } from './config.ts'
 import { MelzinError } from './errors.ts'
 import { DEFAULT_PORT, startServer, VERSION, type MelzinServer } from './server.ts'
+import { htmlDesigns } from './sources/html.ts'
 
 export const HELP = `Usage: melzin [options]
 
-Starts Melzin's own Vite server, which renders every story of the project in a frame of its own,
-with the project's Svelte and its preview file. Run it from the project's root.
+Starts Melzin's own Vite server, whose canvas shows every story of the project in a frame of its
+own, rendered with the project's Svelte and its preview file. Run it from the project's root.
 
 Options:
   --port <n>       the port to listen on (default ${DEFAULT_PORT}, or the next free one)
@@ -101,17 +102,24 @@ export function banner(server: MelzinServer): string {
   const lines = [
     `Melzin ${VERSION}, with Svelte ${server.svelteVersion}`,
     `  ${stories} ${stories === 1 ? 'story' : 'stories'} in ${files.length} ${files.length === 1 ? 'file' : 'files'}`,
+  ]
+  const html = config.html.length === 0 ? undefined : htmlDesigns(config.root, config.html)
+  if (html !== undefined) {
+    const folders = config.html.map((folder) => `${display(config.root, folder)}/`).join(', ')
+    lines.push(`  ${html.designs.length} HTML ${html.designs.length === 1 ? 'design' : 'designs'} in ${folders}`)
+  }
+  lines.push(
     config.preview === undefined
       ? '  no preview file, so frames get no global styles: import them in melzin.preview.ts'
       : `  preview file: ${display(config.root, config.preview)}`,
-  ]
+  )
   if (config.configFile !== undefined) lines.push(`  config: ${display(config.root, config.configFile)}`)
   if (config.meteor) lines.push('  a Meteor app: /imports/… and public/ work as in the app')
   if (config.viteConfig !== false) lines.push(`  with the app's Vite config${typeof config.viteConfig === 'string' ? `: ${display(config.root, config.viteConfig)}` : ''}`)
-  const problems = index.problems()
+  const problems = [...index.problems().map((problem) => `${problem.file}: ${problem.message}`), ...(html?.problems ?? [])]
   if (problems.length > 0) {
     lines.push('', 'Problems:')
-    for (const problem of problems) lines.push(`  ${problem.file}: ${problem.message}`)
+    for (const problem of problems) lines.push(`  ${problem}`)
   }
   lines.push('', `  ${server.url}`)
   return lines.join('\n')

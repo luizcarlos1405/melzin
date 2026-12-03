@@ -1,0 +1,6 @@
+{
+  "name": "fixture-html",
+  "private": true,
+  "type": "module",
+  "description": "HTML designs as htmlboard shows them, for Melzin's canvas tests: htmlboard's own starter designs"
+}

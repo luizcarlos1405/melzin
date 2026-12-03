@@ -1,10 +1,19 @@
 // Builds what tsc doesn't (see tsconfig.build.json): the frame runtime, bundled for the browser with
 // Testing Library, which loads only for stories with `play`, and the runtime's Svelte components,
-// which the project's own Svelte compiles when a frame loads.
+// which the project's own Svelte compiles when a frame loads; and the canvas's client, bundled with
+// its core, and its stylesheet.
 
 import { cp } from 'node:fs/promises'
 
-const result = await Bun.build({
+async function bundle(options: Parameters<typeof Bun.build>[0]): Promise<void> {
+  const result = await Bun.build(options)
+  if (!result.success) {
+    for (const log of result.logs) console.error(log)
+    process.exit(1)
+  }
+}
+
+await bundle({
   entrypoints: ['src/client/frame.ts'],
   outdir: 'dist/client',
   target: 'browser',
@@ -12,8 +21,13 @@ const result = await Bun.build({
   splitting: true,
   naming: { entry: '[name].js', chunk: '[name]-[hash].js' },
 })
-if (!result.success) {
-  for (const log of result.logs) console.error(log)
-  process.exit(1)
-}
 for (const name of ['Frame.svelte', 'Layer.svelte']) await cp(`src/client/${name}`, `dist/client/${name}`)
+
+await bundle({
+  entrypoints: ['src/canvas/client/canvas.ts'],
+  outdir: 'dist/canvas/client',
+  target: 'browser',
+  format: 'esm',
+  naming: { entry: '[name].js' },
+})
+await cp('src/canvas/client/canvas.css', 'dist/canvas/client/canvas.css')

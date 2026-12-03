@@ -5,9 +5,9 @@ import { spawn, spawnSync } from 'node:child_process'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { HELP, main, type Output } from '../src/cli.ts'
+import { banner, HELP, main, type Output } from '../src/cli.ts'
 import { VERSION } from '../src/server.ts'
-import { FIXTURES } from './helpers.ts'
+import { FIXTURES, serve } from './helpers.ts'
 
 const BIN = join(import.meta.dir, '..', 'dist', 'bin.js')
 
@@ -104,6 +104,17 @@ async function checkServer(server: ReturnType<typeof start>): Promise<void> {
   expect(component).toContain('function MemberCard($$anchor, $$props)') // compiled by the project's Svelte 5
 }
 
+describe('what it says when it starts', () => {
+  test('counts the HTML designs of the html folders', async () => {
+    const server = await serve('html')
+    try {
+      expect(banner(server)).toContain('  0 stories in 0 files\n  8 HTML designs in design/\n')
+    } finally {
+      await server.close()
+    }
+  }, 60_000)
+})
+
 describe('when it cannot start', () => {
   const roots: string[] = []
   afterAll(async () => {
@@ -127,7 +138,7 @@ describe('when it cannot start', () => {
     await writeFile(join(root, 'bad.config.js'), 'export default { storys: ["**/*.stories.ts"] }\n')
     const result = await failure(root, ['--config', 'bad.config.js'])
     expect(result.code).toBe(1)
-    expect(result.stderr).toBe(`melzin: bad.config.js: there's no option "storys". Melzin's options are stories, preview, alias, publicDir, viteConfig, vite.`)
+    expect(result.stderr).toBe(`melzin: bad.config.js: there's no option "storys". Melzin's options are stories, preview, html, alias, publicDir, viteConfig, vite.`)
     expect(await failure(root, ['--config', 'missing.config.js'])).toEqual({ code: 1, stderr: "melzin: the config file missing.config.js doesn't exist" })
   }, 60_000)
 })

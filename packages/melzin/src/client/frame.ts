@@ -156,14 +156,18 @@ function contextMap(entries: ContextEntries): Map<unknown, unknown> {
   throw new StoryError("context in the preview file isn't a Map or an object of contexts, nor a function that returns one.")
 }
 
-/** Shows the error over the frame, in a shadow root, so the project's styles can't hide it. */
+/**
+ * Shows the error over the frame, in a shadow root, so the project's styles can't hide it. It covers
+ * the window and grows the page with it, so the canvas, which makes a frame as tall as its page,
+ * shows all of it.
+ */
 function showError(message: string): void {
   const host = document.createElement('melzin-error')
   host.setAttribute('role', 'alert')
   const shadow = host.attachShadow({ mode: 'open' })
   const style = document.createElement('style')
   style.textContent = `
-    :host { all: initial; position: fixed; inset: 0; z-index: 2147483647; overflow: auto; background: #fff8eb; color: #1c1007; }
+    :host { all: initial; position: absolute; top: 0; left: 0; right: 0; min-height: 100vh; z-index: 2147483647; display: flow-root; background: #fff8eb; color: #1c1007; }
     div { box-sizing: border-box; margin: 16px; padding: 14px 16px; border: 1px solid #d97706; border-radius: 10px; background: #fff3d6; }
     strong { display: block; margin-bottom: 8px; font: 600 14px/1.4 system-ui, sans-serif; color: #6b3410; }
     pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
