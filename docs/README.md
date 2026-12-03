@@ -73,6 +73,7 @@ the approved pictures.
 | [9](decisions/009-alternatives-live-in-explore.md) | Alternatives live in `explore/` | accepted |
 | [10](decisions/010-baselines-and-a-ci-gate.md) | Approved designs are baselines, and CI renders every story | accepted |
 | [11](decisions/011-svelte-only-for-now.md) | Svelte only for now, with other frameworks kept possible | accepted |
+| [12](decisions/012-functional-core-imperative-shell.md) | A functional core with an imperative shell | accepted |
 
 A decision gets a record when it's hard to reverse, or when someone would otherwise argue it again. Smaller choices
 live in the code and the issues. An accepted record isn't rewritten: a change gets a new record, and the old one
