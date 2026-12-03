@@ -21,6 +21,8 @@ import {
 } from './camera.ts'
 import { gridOf, labels, NAME_SPACE, TITLE_SPACE, type Name, type Title } from './labels.ts'
 import { heightOf, layout, type Layout } from './layout.ts'
+import { keepPages, pageLoaded, type Page } from './pages.ts'
+import { awayOf, distanceOf } from './sight.ts'
 import type { Board, Design, Point, Rect, Size, View } from './types.ts'
 
 /** The canvas has stopped moving once it's been still this long. */
@@ -55,6 +57,8 @@ export interface CanvasState {
   /** What the pages of the designs without a height measured, by id. */
   heights: ReadonlyMap<string, number>
   layout: Layout
+  /** The designs whose pages are loaded or loading, by id (see pages.ts). */
+  pages: ReadonlyMap<string, Page>
   view: View
   /** The canvas's size on the screen. */
   screen: Size
@@ -106,6 +110,8 @@ export type CanvasEvent =
    * Pages are measured once they load, once their fonts come and when their content changes.
    */
   | { type: 'measured'; id: string; width: number; height: number; fonts: boolean; now: number }
+  /** A design's page has loaded in its frame. */
+  | { type: 'page-loaded'; id: string; now: number }
   /** Time has passed: a glide goes on, and a canvas that has been still long enough settles. */
   | { type: 'tick'; now: number }
 
@@ -117,6 +123,7 @@ export function initialState(screen: Size, { reducedMotion = false }: { reducedM
     designs: new Map(),
     heights: new Map(),
     layout: layout(EMPTY, new Map()),
+    pages: new Map(),
     view: { x: 0, y: 0, z: 1 },
     screen,
     moving: false,
@@ -138,9 +145,9 @@ export function update(state: CanvasState, event: CanvasEvent): CanvasState {
   const { now } = event
   switch (event.type) {
     case 'board':
-      return withBoard(state, event.board, now)
+      return withPages(withBoard(state, event.board, now), now)
     case 'resize':
-      return refit({ ...state, screen: event.screen }, now)
+      return withPages(refit({ ...state, screen: event.screen }, now), now)
     case 'open':
       if (event.view !== null) return moved(state, event.view, now)
       return refit({ ...state, autoFit: 'all' }, now)
@@ -187,7 +194,11 @@ export function update(state: CanvasState, event: CanvasEvent): CanvasState {
     case 'select':
       return select({ ...state, autoFit: event.fit ? null : state.autoFit }, event.id, event.fit, now)
     case 'measured':
-      return measured(state, event.id, event.width, event.height, event.fonts, now)
+      return withPages(measured(state, event.id, event.width, event.height, event.fonts, now), now)
+    case 'page-loaded': {
+      const pages = pageLoaded(state.pages, event.id)
+      return pages === state.pages ? state : withPages({ ...state, pages }, now)
+    }
     case 'tick':
       return tick(state, now)
   }
@@ -236,6 +247,8 @@ export interface Overlay {
   selection: Rect | null
   /** The selected design's size, under it. */
   size: (Point & { text: string }) | null
+  /** The designs well off screen, which aren't drawn. */
+  away: ReadonlySet<string>
 }
 
 export function overlay(state: CanvasState): Overlay {
@@ -262,6 +275,7 @@ export function overlay(state: CanvasState): Overlay {
       selection === null || state.selected === null
         ? null
         : { x: selection.x + selection.width / 2, y: selection.y + selection.height + 8, text: sizeText(state, state.selected) },
+    away: awayOf(state.layout, view, state.screen),
   }
 }
 
@@ -288,8 +302,25 @@ function tick(state: CanvasState, now: number): CanvasState {
     next = moved(next, glideAt(next.glide.from, next.glide.to, next.screen, t), now)
     if (t >= 1) next = { ...next, glide: null }
   }
-  if (next.moving && now >= next.settleAt) next = { ...next, moving: false }
+  if (next.moving && now >= next.settleAt) next = withPages({ ...next, moving: false }, now)
   return next
+}
+
+/**
+ * Once the canvas has stopped: the pages of the designs on or near the screen load, nearest the
+ * middle first, and the ones not needed unload, but for the KEEP_PAGES seen last.
+ */
+function withPages(state: CanvasState, now: number): CanvasState {
+  if (state.moving) return state
+  const { layout: placed, view, screen } = state
+  const away = awayOf(placed, view, screen)
+  const needed = [...placed.designs]
+    .filter(([id]) => !away.has(id))
+    .map(([id, rect]) => ({ id, distance: distanceOf(rect, view, screen) }))
+    .sort((a, b) => a.distance - b.distance)
+    .map((design) => design.id)
+  const pages = keepPages(state.pages, needed, (id) => state.designs.has(id), now)
+  return pages === state.pages ? state : { ...state, pages }
 }
 
 /** The view that fits 'all' (every design on the canvas) or a design, or null when there's nothing to fit. */
@@ -306,7 +337,8 @@ function fitOf(state: CanvasState, target: string): View | null {
 function refit(state: CanvasState, now: number): CanvasState {
   if (state.autoFit === null) return state
   const view = fitOf(state, state.autoFit)
-  return view === null ? state : moved({ ...state, glide: null }, view, now)
+  if (view === null || (view.x === state.view.x && view.y === state.view.y && view.z === state.view.z)) return state
+  return moved({ ...state, glide: null }, view, now)
 }
 
 function select(state: CanvasState, id: string | null, fit: boolean, now: number): CanvasState {
@@ -377,8 +409,15 @@ function withBoard(state: CanvasState, board: Board, now: number): CanvasState {
     }),
   )
   const keep = (id: string | null) => (id !== null && designs.has(id) ? id : null)
+  // A design whose address changed loads its page again.
+  const pages = new Map(state.pages)
+  for (const [id, page] of pages) {
+    const design = designs.get(id)
+    if (design === undefined) pages.delete(id)
+    else if (page.loaded && design.url !== state.designs.get(id)?.url) pages.set(id, { ...page, loaded: false })
+  }
   return refit(
-    { ...state, board, designs, heights, layout: layout(board, heights), selected: keep(state.selected), hover: keep(state.hover) },
+    { ...state, board, designs, heights, layout: layout(board, heights), pages, selected: keep(state.selected), hover: keep(state.hover) },
     now,
   )
 }

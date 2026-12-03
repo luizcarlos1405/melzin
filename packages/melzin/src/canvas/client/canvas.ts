@@ -48,7 +48,10 @@ async function start(): Promise<void> {
       size: byId('size'),
       zoom: byId('zoom'),
     },
-    (id, measure) => dispatch({ type: 'measured', id, ...measure, now: performance.now() }),
+    {
+      measured: (id, measure) => dispatch({ type: 'measured', id, ...measure, now: performance.now() }),
+      loaded: (id) => dispatch({ type: 'page-loaded', id, now: performance.now() }),
+    },
   )
   const storeKey = `melzin:${board.title}:view`
 
@@ -67,6 +70,7 @@ async function start(): Promise<void> {
   function render(before: CanvasState, after: CanvasState): void {
     if (after.board !== before.board) stage.sync(after.board)
     if (after.layout !== before.layout || after.board !== before.board) stage.place(after.layout)
+    if (after.pages !== before.pages || after.board !== before.board) stage.pages(after.pages)
     if (
       after.view !== before.view ||
       after.layout !== before.layout ||
@@ -95,9 +99,10 @@ async function start(): Promise<void> {
   }
 
   // Before the first paint, so the stage starts from what the core says rather than from nothing.
+  // The canvas opens on its view before the designs come, so no page loads for a view it won't show.
   stage.paint(overlay(state))
-  dispatch({ type: 'board', board, now: performance.now() })
   dispatch({ type: 'open', view: savedView(readStore(storeKey)), now: performance.now() })
+  dispatch({ type: 'board', board, now: performance.now() })
   wire(
     { viewport, zoomIn: byId('zoom-in'), zoomOut: byId('zoom-out'), zoom: byId('zoom'), fitAll: byId('fit-all') },
     dispatch,

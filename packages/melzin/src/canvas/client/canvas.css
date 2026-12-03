@@ -66,6 +66,13 @@ body {
    page building itself then would build for a window of nothing. */
 .frame.is-out { visibility: hidden; content-visibility: hidden; }
 
+/* Well off screen: not drawn (the core says which, see sight.ts) */
+.frame.is-away { content-visibility: hidden; }
+
+/* A browser that gives a page it doesn't draw that way a window of almost nothing (Firefox: 10 × 10)
+   only hides it instead, so the page keeps its size (see shrinksPagesUndrawn in stage.ts) */
+.world.is-hiding :is(.frame.is-away, .frame.is-out) { content-visibility: visible; visibility: hidden; }
+
 .page { position: absolute; inset: 0; }
 
 /* The canvas takes every pointer event (the wheel too, so Ctrl + scroll never zooms a page).

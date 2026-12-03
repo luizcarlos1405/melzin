@@ -1,12 +1,15 @@
-// The canvas's DOM: a frame for each design, with its page loaded in it, and over them, in screen px,
-// the names, the titles, the outlines and the size of the design selected. It writes what the core
-// says (the board, the layout, the overlay), and only what changed since it last wrote it.
+// The canvas's DOM: a frame for each design, with its page loaded in it when the core says, and over
+// them, in screen px, the names, the titles, the outlines and the size of the design selected. It
+// writes what the core says (the board, the layout, the pages, the overlay), and only what changed
+// since it last wrote it.
 //
 // It also measures the pages of the designs without a height of their own, and says what it found
-// (onMeasured): once a page loads, once its fonts have come, and when its content changes. Not when
-// its frame grows, or a page always a bit taller than its frame would grow forever.
+// (onMeasured): once a page loads, once its fonts have come, when its content changes, and when it's
+// drawn again after being away. Not when its frame grows, or a page always a bit taller than its
+// frame would grow forever.
 
 import type { Layout } from '../core/layout.ts'
+import type { Page } from '../core/pages.ts'
 import type { Overlay } from '../core/state.ts'
 import type { Board, Design, Rect } from '../core/types.ts'
 
@@ -37,8 +40,17 @@ interface Frame {
   page: HTMLDivElement
   iframe: HTMLIFrameElement | null
   label: HTMLDivElement
+  /** Measures its page again, once it has loaded. */
+  measure: () => void
   /** Stops listening to the page: its content's changes, its fonts. */
   stop: () => void
+}
+
+export interface StageEvents {
+  /** A page without a height of its own was measured. */
+  measured(id: string, measure: Measure): void
+  /** A design's page has loaded. */
+  loaded(id: string): void
 }
 
 /** Writes a value only when it differs from the one written last. */
@@ -73,7 +85,7 @@ class Writer {
 
 export class Stage {
   readonly #elements: StageElements
-  readonly #onMeasured: (id: string, measure: Measure) => void
+  readonly #events: StageEvents
   readonly #write = new Writer()
   readonly #frames = new Map<string, Frame>()
   readonly #titles = new Map<string, HTMLDivElement>()
@@ -81,9 +93,12 @@ export class Stage {
   #named = new Set<string>()
   #titled = new Set<string>()
 
-  constructor(elements: StageElements, onMeasured: (id: string, measure: Measure) => void) {
+  constructor(elements: StageElements, events: StageEvents) {
     this.#elements = elements
-    this.#onMeasured = onMeasured
+    this.#events = events
+    // A browser that gives a page it doesn't draw a window of almost nothing (Firefox: 10 × 10)
+    // only hides the designs it doesn't draw, so their pages keep their size.
+    elements.world.classList.toggle('is-hiding', shrinksPagesUndrawn())
   }
 
   /** Makes a frame for each of the board's designs and a title for each of its sections, and drops the others. */
@@ -122,6 +137,15 @@ export class Stage {
         this.#titles.set(section.id, title)
       }
       this.#write.text(title, section.name)
+    }
+  }
+
+  /** Loads the pages the core wants loaded, and unloads the others. */
+  pages(pages: ReadonlyMap<string, Page>): void {
+    for (const frame of this.#frames.values()) {
+      const wanted = pages.has(frame.design.id)
+      if (wanted && frame.iframe === null) this.#load(frame)
+      else if (!wanted && frame.iframe !== null) this.#unload(frame)
     }
   }
 
@@ -176,6 +200,15 @@ export class Stage {
     for (const id of this.#named) if (!named.has(id)) this.#hide(this.#frames.get(id)?.label)
     this.#named = named
 
+    // Well off screen, a design isn't drawn. Drawn again, its page is measured again: while it wasn't
+    // drawn, it may have been laid out in a window of another size.
+    for (const [id, frame] of this.#frames) {
+      const away = overlay.away.has(id)
+      if (frame.frame.classList.contains('is-away') === away) continue
+      frame.frame.classList.toggle('is-away', away)
+      if (!away) requestAnimationFrame(() => frame.measure())
+    }
+
     this.#outline(hover, overlay.hover)
     this.#outline(selection, overlay.selection)
     this.#write.hidden(size, overlay.size === null)
@@ -204,9 +237,8 @@ export class Stage {
     const label = element('div', 'label', design.name)
     label.hidden = true
     this.#elements.labels.append(label)
-    const made: Frame = { design, frame, page, iframe: null, label, stop: () => {} }
+    const made: Frame = { design, frame, page, iframe: null, label, measure: () => {}, stop: () => {} }
     this.#elements.world.append(frame)
-    this.#load(made)
     return made
   }
 
@@ -225,11 +257,22 @@ export class Stage {
     iframe.tabIndex = -1
     iframe.setAttribute('scrolling', 'no')
     iframe.addEventListener('load', () => {
-      if (frame.iframe === iframe) this.#loaded(frame, iframe)
+      if (frame.iframe !== iframe) return
+      this.#loaded(frame, iframe)
+      this.#events.loaded(frame.design.id)
     })
     iframe.src = frame.design.url
     frame.iframe = iframe
     frame.page.append(iframe)
+  }
+
+  /** Its page gone from memory. */
+  #unload(frame: Frame): void {
+    frame.stop()
+    frame.stop = () => {}
+    frame.measure = () => {}
+    frame.iframe?.remove()
+    frame.iframe = null
   }
 
   #loaded(frame: Frame, iframe: HTMLIFrameElement): void {
@@ -243,6 +286,7 @@ export class Stage {
     const measure = () => {
       if (!stopped && frame.iframe === iframe && iframe.contentDocument === doc) this.#measure(frame.design.id, doc)
     }
+    frame.measure = measure
     measure()
     // Measured again once its fonts have come, and whenever more come (text a script adds later can
     // ask for a font the page hadn't used yet).
@@ -267,13 +311,32 @@ export class Stage {
   #measure(id: string, doc: Document): void {
     const root = doc.documentElement
     if (root === null) return
-    this.#onMeasured(id, {
+    this.#events.measured(id, {
       // Its window's width, from the page: the frame's would lay out the canvas too (Chrome)
       width: root.clientWidth,
       height: Math.max(root.scrollHeight, doc.body?.scrollHeight ?? 0),
       fonts: doc.fonts === undefined || doc.fonts.status === 'loaded',
     })
   }
+}
+
+/**
+ * Whether the browser gives a page it doesn't draw (content-visibility: hidden) a window of almost
+ * nothing, as Firefox does: the page would lay itself out again at that size, its scripts would see
+ * it, and it would be measured far too tall.
+ */
+function shrinksPagesUndrawn(): boolean {
+  const box = element('div')
+  box.style.cssText = 'position: absolute; left: -9999px; top: 0; width: 100px; height: 80px'
+  const frame = element('iframe')
+  frame.style.cssText = 'display: block; width: 100%; height: 100%; border: 0'
+  box.append(frame)
+  document.body.append(box)
+  const shown = frame.contentWindow?.innerWidth
+  box.style.setProperty('content-visibility', 'hidden')
+  const shrinks = frame.contentWindow?.innerWidth !== shown
+  box.remove()
+  return shrinks
 }
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {

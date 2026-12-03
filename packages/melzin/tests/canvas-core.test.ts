@@ -19,6 +19,8 @@ import {
 } from '../src/canvas/core/camera.ts'
 import { gridOf, labels, NAME_SPACE, TITLE_FONT, TITLE_MIN, TITLE_SPACE } from '../src/canvas/core/labels.ts'
 import { FRAME_GAP, layout, ROW_GAP, SECTION_GAP, START_HEIGHT } from '../src/canvas/core/layout.ts'
+import { KEEP_PAGES, keepPages, LOADING_AT_ONCE, pageLoaded, type Page } from '../src/canvas/core/pages.ts'
+import { AWAY_MARGIN, distanceOf, isAway } from '../src/canvas/core/sight.ts'
 import { DOUBLE_MS, hit, initialState, nextTick, overlay, SETTLE_MS, update, type CanvasEvent, type CanvasState } from '../src/canvas/core/state.ts'
 import type { Board, Design } from '../src/canvas/core/types.ts'
 
@@ -319,5 +321,79 @@ describe('state', () => {
     expect(overlay(state).transform).toBe('translate(12.5px, -40px) scale(0.25)')
     expect(overlay(state).zoom).toBe(25)
     expect(NAME_SPACE).toBeLessThan(TITLE_SPACE)
+  })
+})
+
+describe('sight', () => {
+  const view = { x: 0, y: 0, z: 1 }
+  test('a design more than a quarter screen past an edge is away', () => {
+    const margin = SCREEN.width * AWAY_MARGIN
+    expect(isAway({ x: SCREEN.width + margin - 1, y: 0, width: 100, height: 100 }, view, SCREEN)).toBe(false)
+    expect(isAway({ x: SCREEN.width + margin + 1, y: 0, width: 100, height: 100 }, view, SCREEN)).toBe(true)
+    expect(isAway({ x: -margin - 101, y: 0, width: 100, height: 100 }, view, SCREEN)).toBe(true)
+    expect(isAway({ x: 0, y: SCREEN.height * (1 + AWAY_MARGIN) + 1, width: 100, height: 100 }, view, SCREEN)).toBe(true)
+    // Zoomed out, the same design comes near
+    expect(isAway({ x: SCREEN.width + margin + 1, y: 0, width: 100, height: 100 }, { x: 0, y: 0, z: 0.5 }, SCREEN)).toBe(false)
+  })
+
+  test("a design's distance from the middle of the screen", () => {
+    expect(distanceOf({ x: 600, y: 350, width: 200, height: 200 }, view, SCREEN)).toBe(0)
+    expect(distanceOf({ x: 900, y: 350, width: 200, height: 200 }, view, SCREEN)).toBe(300)
+  })
+})
+
+describe('pages', () => {
+  const ids = (pages: ReadonlyMap<string, Page>) => [...pages.keys()].sort()
+  const exists = () => true
+
+  test('the needed pages load a few at once, nearest first, and the next ones once they have', () => {
+    let pages = keepPages(new Map(), ['a', 'b', 'c', 'd'], exists, 1)
+    expect(LOADING_AT_ONCE).toBe(2)
+    expect(ids(pages)).toEqual(['a', 'b'])
+    // Still loading: no more load, and at the same moment nothing changes at all
+    expect(ids(keepPages(pages, ['a', 'b', 'c', 'd'], exists, 2))).toEqual(['a', 'b'])
+    expect(keepPages(pages, ['a', 'b', 'c', 'd'], exists, 1)).toBe(pages)
+    pages = pageLoaded(pages, 'b')
+    pages = keepPages(pages, ['a', 'b', 'c', 'd'], exists, 3)
+    expect(ids(pages)).toEqual(['a', 'b', 'c'])
+    expect(pages.get('b')).toEqual({ loaded: true, seenAt: 3 })
+  })
+
+  test(`of the pages not needed, the ${KEEP_PAGES} seen last stay, and those of designs gone go`, () => {
+    const many = new Map<string, Page>()
+    for (let index = 0; index < KEEP_PAGES + 5; index++) many.set(`p${index}`, { loaded: true, seenAt: index })
+    const kept = keepPages(many, [], exists, 100)
+    expect(kept.size).toBe(KEEP_PAGES)
+    expect(kept.has('p0')).toBe(false)
+    expect(kept.has(`p${KEEP_PAGES + 4}`)).toBe(true)
+    expect(ids(keepPages(new Map([['gone', { loaded: true, seenAt: 1 }]]), [], (id) => id !== 'gone', 2))).toEqual([])
+  })
+
+  test('the canvas loads pages once it has stopped, those on or near the screen, nearest the middle first', () => {
+    // At 100% on the first design: the second is near; the phone and the kit are away
+    const state = run(initialState(SCREEN), { type: 'open', view: { x: 0, y: 0, z: 1 }, now: 0 }, { type: 'board', board: BOARD, now: 0 })
+    expect(state.pages.size).toBe(0) // moving
+    const settled = update(state, { type: 'tick', now: SETTLE_MS })
+    expect(ids(settled.pages)).toEqual(['about', 'home'])
+    expect([...overlay(settled).away].sort()).toEqual(['overview', 'phone'])
+    const loaded = run(settled, { type: 'page-loaded', id: 'home', now: 300 }, { type: 'page-loaded', id: 'about', now: 310 })
+    expect(ids(loaded.pages)).toEqual(['about', 'home'])
+    // Moved on to the kit: the kit's page loads, and the others stay, as they were seen last
+    const moved = run(loaded, { type: 'open', view: { x: 0, y: -(844 + SECTION_GAP), z: 1 }, now: 400 }, { type: 'tick', now: 400 + SETTLE_MS })
+    expect(ids(moved.pages)).toEqual(['about', 'home', 'overview'])
+    expect(moved.pages.get('overview')).toEqual({ loaded: false, seenAt: 400 + SETTLE_MS })
+  })
+
+  test('a design whose address changes loads its page again', () => {
+    const state = run(
+      initialState(SCREEN),
+      { type: 'open', view: { x: 0, y: 0, z: 1 }, now: 0 },
+      { type: 'board', board: BOARD, now: 0 },
+      { type: 'tick', now: SETTLE_MS },
+      { type: 'page-loaded', id: 'home', now: 300 },
+    )
+    const moved = BOARD.designs.map((one) => (one.id === 'home' ? { ...one, url: '/home.html?v=2' } : one))
+    const next = update(state, { type: 'board', board: { ...BOARD, designs: moved }, now: 400 })
+    expect(next.pages.get('home')?.loaded).toBe(false)
   })
 })

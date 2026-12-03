@@ -22,12 +22,12 @@ function frames(page: Page): Promise<{ name: string; left: number; top: number; 
   )
 }
 
-/** Opens the canvas and waits until every page in it has loaded. */
+/** Opens the canvas, which fits every design, and waits until every page in it has loaded. */
 async function openCanvas(page: Page, server: MelzinServer): Promise<void> {
   await page.goto(server.url)
   await page.waitForFunction(() => {
-    const iframes = [...document.querySelectorAll('iframe')]
-    return iframes.length > 0 && iframes.every((iframe) => iframe.contentDocument?.readyState === 'complete')
+    const frames = [...document.querySelectorAll('.frame')]
+    return frames.length > 0 && frames.every((frame) => frame.querySelector('iframe')?.contentDocument?.readyState === 'complete')
   })
 }
 
@@ -76,9 +76,13 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas', () => {
     test('a page without a height grows to fit it, once, and a component fits however short', async () => {
       await openCanvas(page, server)
       const height = async (name: string) => (await frames(page)).find((frame) => frame.name === name)!.height
+      // Both measured: off the heights they start at
       await page.waitForFunction(() => {
-        const frame = document.querySelector('iframe[title="Component Library Preview"]')?.parentElement?.parentElement
-        return frame !== undefined && frame !== null && Number.parseFloat(frame.style.height) !== 800
+        const height = (title: string) => {
+          const frame = document.querySelector(`iframe[title="${title}"]`)?.closest<HTMLElement>('.frame')
+          return frame === null || frame === undefined ? NaN : Number.parseFloat(frame.style.height)
+        }
+        return height('Component Library Preview') !== 800 && height('<app-topbar>') !== 100
       })
       const overview = await height('Component Library Preview')
       const topbar = await height('<app-topbar>')
@@ -129,6 +133,19 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas', () => {
       await page.keyboard.up('Control')
       await page.waitForFunction((was) => document.getElementById('zoom')!.textContent !== was, before)
       expect(Number.parseInt((await zoom.textContent())!, 10)).toBeGreaterThan(Number.parseInt(before!, 10))
+    })
+
+    test("zoomed in, only the pages on or near the screen load, and designs away aren't drawn", async () => {
+      await page.goto(server.url)
+      await page.evaluate(() => localStorage.setItem('melzin:fixture-html:view', JSON.stringify({ x: 0, y: 0, z: 1 })))
+      await page.reload()
+      await page.locator('iframe[title="Customers"]').waitFor({ state: 'attached' })
+      await page.waitForTimeout(600)
+      expect(await page.locator('iframe').evaluateAll((iframes) => iframes.map((iframe) => (iframe as HTMLIFrameElement).title))).toEqual(['Dashboard', 'Customers'])
+      const away = await page.locator('.frame.is-away').count()
+      expect(away).toBe(6)
+      expect(await page.locator('.frame.is-away').first().evaluate((frame) => getComputedStyle(frame).contentVisibility)).toBe('hidden')
+      await page.evaluate(() => localStorage.clear())
     })
 
     test('a click selects a design and shows its size; a double-click fits it', async () => {

@@ -159,9 +159,10 @@ describe.skipIf(BROWSER_PATH === undefined)('frames', () => {
       await page.waitForFunction(() => document.title !== 'Melzin')
       expect(await page.title()).toBe('fixture-app · Melzin')
       const frame = page.locator('iframe[title="Very long question"]')
+      await frame.waitFor({ state: 'attached' })
       expect(await frame.getAttribute('src')).toBe('/__melzin/frame?file=src/Poll.stories.ts&story=LongQuestion')
       const stories = (await (await fetch(new URL('/__melzin/index.json', server.url))).json()).stories.length
-      expect(await page.locator('.frame iframe').count()).toBe(stories)
+      expect(await page.locator('.frame').count()).toBe(stories)
     })
   })
 
