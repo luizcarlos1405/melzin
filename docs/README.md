@@ -38,6 +38,9 @@ the approved pictures.
   ([9](decisions/009-alternatives-live-in-explore.md)).
 - **Baseline:** the pictures of an approved design, which its component has to keep matching
   ([10](decisions/010-baselines-and-a-ci-gate.md)).
+- **Renderer and analyzer:** the only parts of Melzin that know Svelte. The renderer shows a story, and the analyzer
+  reads a view's file for its props, callbacks, stage and markup. Another framework would get a renderer and an
+  analyzer of its own ([11](decisions/011-svelte-only-for-now.md)).
 - **Sample, default and placeholder:** a sample is what a story shows ("Ana Souza"), and it never reaches
   production. A default is what production shows when a value is missing. A placeholder is what shows while data
   loads.
@@ -69,6 +72,7 @@ the approved pictures.
 | [8](decisions/008-styling-is-the-projects-choice.md) | Styling is the project's choice | accepted |
 | [9](decisions/009-alternatives-live-in-explore.md) | Alternatives live in `explore/` | accepted |
 | [10](decisions/010-baselines-and-a-ci-gate.md) | Approved designs are baselines, and CI renders every story | accepted |
+| [11](decisions/011-svelte-only-for-now.md) | Svelte only for now, with other frameworks kept possible | accepted |
 
 A decision gets a record when it's hard to reverse, or when someone would otherwise argue it again. Smaller choices
 live in the code and the issues. An accepted record isn't rewritten: a change gets a new record, and the old one
