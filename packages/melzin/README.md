@@ -61,8 +61,9 @@ export const AfterVoting: Story = {
   which named exports are stories.
 - `Meta` and `StoryObj` are shaped like Storybook's, so the type checker checks a story's args against its
   component's props. A story has to give every required prop the default export doesn't, except callbacks.
-- The same files work in Storybook. Melzin doesn't need it, and doesn't run `render`, `loaders` or `beforeEach`
-  yet: a story that uses them says so in its frame. `.stories.svelte` files come later.
+- Melzin doesn't run `render`, `loaders` or `beforeEach` yet: a story that uses them says so in its frame.
+  `.stories.svelte` files come later. Melzin replaces Storybook, so story files don't have to work in it
+  ([decision 13](../../docs/decisions/013-melzin-replaces-storybook.md)).
 
 ## Frames
 

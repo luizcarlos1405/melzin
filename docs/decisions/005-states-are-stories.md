@@ -1,6 +1,7 @@
 # 5. States are stories in Storybook's format
 
-- **Status:** accepted
+- **Status:** accepted. Keeping the files working in Storybook is superseded by
+  [13](013-melzin-replaces-storybook.md).
 - **Date:** 2026-11-29
 - **Replaces:** D8, D30 and D36 in the directive version's [SPEC.md][spec], which kept snapshots inside the view file
   and extended them with JSON Merge Patch. Keeps P8.
