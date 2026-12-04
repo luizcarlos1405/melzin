@@ -1,17 +1,20 @@
-// The canvas's DOM: a frame for each design, with its page loaded in it when the core says, and over
-// them, in screen px, the names, the titles, the outlines and the size of the design selected. It
-// writes what the core says (the board, the layout, the pages, the overlay), and only what changed
-// since it last wrote it.
+// The canvas's DOM: a frame for each design, with its page loaded in it when the core says and its
+// picture over it or instead of it, and over them, in screen px, the names, the titles, the outlines
+// and the size of the design selected. It writes what the core says (the board, the layout, the
+// pages, what each frame shows, the overlay), and only what changed since it last wrote it.
 //
 // It also measures the pages of the designs without a height of their own, and says what it found
-// (onMeasured): once a page loads, once its fonts have come, when its content changes, and when it's
-// drawn again after being away. Not when its frame grows, or a page always a bit taller than its
-// frame would grow forever.
+// (measured): once a page loads, once its fonts have come, when its content changes, and when it's
+// drawn again after being away or out of sight. Not when its frame grows, or a page always a bit
+// taller than its frame would grow forever. And it says when a page's content changes, for the
+// pictures the canvas makes of pages that have built themselves.
 
 import type { Layout } from '../core/layout.ts'
 import type { Page } from '../core/pages.ts'
-import type { Overlay } from '../core/state.ts'
+import type { Progress } from '../core/pictures.ts'
+import type { FrameLook, Overlay } from '../core/state.ts'
 import type { Board, Design, Rect } from '../core/types.ts'
+import { isBuilding } from './open.ts'
 
 /** A page's content changes this close together are measured once. */
 const MEASURE_MS = 50
@@ -32,6 +35,8 @@ export interface StageElements {
   selection: HTMLElement
   size: HTMLElement
   zoom: HTMLElement
+  /** Says how far the pictures made out of sight have got. */
+  picturesNote: HTMLElement
 }
 
 interface Frame {
@@ -39,7 +44,11 @@ interface Frame {
   frame: HTMLDivElement
   page: HTMLDivElement
   iframe: HTMLIFrameElement | null
+  picture: HTMLImageElement
   label: HTMLDivElement
+  /** Away (well off screen), or its page not drawn: either way, not drawn. */
+  away: boolean
+  still: boolean
   /** Measures its page again, once it has loaded. */
   measure: () => void
   /** Stops listening to the page: its content's changes, its fonts. */
@@ -49,8 +58,12 @@ interface Frame {
 export interface StageEvents {
   /** A page without a height of its own was measured. */
   measured(id: string, measure: Measure): void
-  /** A design's page has loaded. */
-  loaded(id: string): void
+  /** A design's page has loaded; `building`: it says it's still building itself. */
+  loaded(id: string, building: boolean): void
+  /** A loaded page's content changed, or what it says about building itself did (at most once a frame). */
+  changed(id: string, building: boolean): void
+  /** Whether to say when a design's page's content changes, not only when it says it's done building. */
+  following(id: string): boolean
 }
 
 /** Writes a value only when it differs from the one written last. */
@@ -149,6 +162,31 @@ export class Stage {
     }
   }
 
+  /** What each frame shows: its picture, over its page or instead of it, and whether its page is drawn. */
+  frames(looks: ReadonlyMap<string, FrameLook>): void {
+    for (const [id, frame] of this.#frames) {
+      const look = looks.get(id)
+      if (look === undefined) continue
+      // An image decoded already (the canvas waits for that), so it shows at once
+      if (look.picture !== null && frame.picture.getAttribute('src') !== look.picture) frame.picture.src = look.picture
+      this.#write.toggle(frame.frame, 'is-picture', look.pictureShown && look.picture !== null)
+      this.#write.toggle(frame.frame, 'is-still', !look.pageDrawn)
+      this.#drawn(frame, frame.away, !look.pageDrawn)
+    }
+  }
+
+  /** A design's page, loaded in its frame, or null. */
+  page(id: string): HTMLIFrameElement | null {
+    return this.#frames.get(id)?.iframe ?? null
+  }
+
+  /** Says how far the pictures made out of sight have got, until they're all made. */
+  progress({ done, total }: Progress): void {
+    const making = total > 0 && done < total
+    this.#write.hidden(this.#elements.picturesNote, !making)
+    if (making) this.#write.text(this.#elements.picturesNote, `Pictures ${done} of ${total}`)
+  }
+
   /** Puts each frame where the layout says; one it leaves out is hidden, keeping its page's window. */
   place(layout: Layout): void {
     for (const [id, frame] of this.#frames) {
@@ -200,13 +238,12 @@ export class Stage {
     for (const id of this.#named) if (!named.has(id)) this.#hide(this.#frames.get(id)?.label)
     this.#named = named
 
-    // Well off screen, a design isn't drawn. Drawn again, its page is measured again: while it wasn't
-    // drawn, it may have been laid out in a window of another size.
+    // Well off screen, a design isn't drawn
     for (const [id, frame] of this.#frames) {
       const away = overlay.away.has(id)
-      if (frame.frame.classList.contains('is-away') === away) continue
+      if (frame.away === away) continue
       frame.frame.classList.toggle('is-away', away)
-      if (!away) requestAnimationFrame(() => frame.measure())
+      this.#drawn(frame, away, frame.still)
     }
 
     this.#outline(hover, overlay.hover)
@@ -216,6 +253,17 @@ export class Stage {
       this.#write.text(size, overlay.size.text)
       this.#write.style(size, 'transform', `translate(${overlay.size.x}px, ${overlay.size.y}px) translateX(-50%)`)
     }
+  }
+
+  /**
+   * A frame away or not, its page drawn or not. Drawn again, its page is measured again: while it
+   * wasn't drawn, it may have been laid out in a window of another size.
+   */
+  #drawn(frame: Frame, away: boolean, still: boolean): void {
+    const was = !frame.away && !frame.still
+    frame.away = away
+    frame.still = still
+    if (!was && !away && !still) requestAnimationFrame(() => frame.measure())
   }
 
   #hide(node: HTMLElement | undefined): void {
@@ -232,12 +280,16 @@ export class Stage {
 
   #make(design: Design): Frame {
     const frame = element('div', 'frame')
+    frame.dataset.id = design.id
     const page = element('div', 'page')
-    frame.append(page)
+    const picture = element('img', 'picture')
+    picture.alt = ''
+    picture.draggable = false
+    frame.append(page, picture)
     const label = element('div', 'label', design.name)
     label.hidden = true
     this.#elements.labels.append(label)
-    const made: Frame = { design, frame, page, iframe: null, label, measure: () => {}, stop: () => {} }
+    const made: Frame = { design, frame, page, iframe: null, picture, label, away: false, still: false, measure: () => {}, stop: () => {} }
     this.#elements.world.append(frame)
     return made
   }
@@ -259,7 +311,8 @@ export class Stage {
     iframe.addEventListener('load', () => {
       if (frame.iframe !== iframe) return
       this.#loaded(frame, iframe)
-      this.#events.loaded(frame.design.id)
+      const doc = iframe.contentDocument
+      this.#events.loaded(frame.design.id, doc !== null && isBuilding(doc))
     })
     iframe.src = frame.design.url
     frame.iframe = iframe
@@ -279,12 +332,16 @@ export class Stage {
     frame.stop()
     const doc = iframe.contentDocument
     const view = iframe.contentWindow as (Window & typeof globalThis) | null
-    // A page of another origin can't be measured; one with a height of its own needn't be.
-    if (doc === null || view === null || frame.design.height !== undefined) return
+    // A page of another origin can't be measured, nor followed.
+    if (doc === null || view === null || doc.documentElement === null) return
+    const id = frame.design.id
+    const grows = frame.design.height === undefined
     let stopped = false
     let timer: ReturnType<typeof setTimeout> | undefined
+    let building = isBuilding(doc)
+    let told = 0
     const measure = () => {
-      if (!stopped && frame.iframe === iframe && iframe.contentDocument === doc) this.#measure(frame.design.id, doc)
+      if (grows && !stopped && frame.iframe === iframe && iframe.contentDocument === doc) this.#measure(id, doc)
     }
     frame.measure = measure
     measure()
@@ -293,16 +350,29 @@ export class Stage {
     void doc.fonts?.ready.then(measure)
     doc.fonts?.addEventListener('loadingdone', measure)
     // A page goes on building itself after it loads (components, scripts): measured again when its
-    // content changes, not when only its attributes or text do.
+    // content changes, not when only its attributes or text do. Its changes are told once a frame at
+    // most, while the canvas follows them, and whenever it says it's done building.
     const observer = new view.MutationObserver((records) => {
-      if (!records.some((record) => record.type === 'childList')) return
+      const now = isBuilding(doc)
+      if (now !== building || (told === 0 && this.#events.following(id))) {
+        const said = now !== building
+        building = now
+        if (said) this.#events.changed(id, building)
+        else
+          told = requestAnimationFrame(() => {
+            told = 0
+            if (!stopped) this.#events.changed(id, building)
+          })
+      }
+      if (!grows || !records.some((record) => record.type === 'childList')) return
       clearTimeout(timer)
       timer = setTimeout(measure, MEASURE_MS)
     })
-    observer.observe(doc.documentElement, { childList: true, subtree: true })
+    observer.observe(doc.documentElement, { childList: true, subtree: true, characterData: true, attributes: true })
     frame.stop = () => {
       stopped = true
       clearTimeout(timer)
+      cancelAnimationFrame(told)
       observer.disconnect()
       doc.fonts?.removeEventListener('loadingdone', measure)
     }

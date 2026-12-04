@@ -19,9 +19,37 @@ import {
 } from '../src/canvas/core/camera.ts'
 import { gridOf, labels, NAME_SPACE, TITLE_FONT, TITLE_MIN, TITLE_SPACE } from '../src/canvas/core/labels.ts'
 import { FRAME_GAP, layout, ROW_GAP, SECTION_GAP, START_HEIGHT } from '../src/canvas/core/layout.ts'
-import { KEEP_PAGES, keepPages, LOADING_AT_ONCE, pageLoaded, type Page } from '../src/canvas/core/pages.ts'
+import { KEEP_PAGES, keepPages, LOADING_AT_ONCE, loadingPage, pageLoaded, type Page } from '../src/canvas/core/pages.ts'
+import {
+  designKey,
+  designKeyOf,
+  DRAWN_MS,
+  fileChanged,
+  isFresh,
+  LOAD_MS,
+  PICTURE_ZOOM,
+  pictureAsk,
+  pictureKey,
+  pictureParams,
+  PICTURES_AT_ONCE,
+  QUIET_MS,
+  type Picture,
+} from '../src/canvas/core/pictures.ts'
 import { AWAY_MARGIN, distanceOf, isAway } from '../src/canvas/core/sight.ts'
-import { DOUBLE_MS, hit, initialState, nextTick, overlay, SETTLE_MS, update, type CanvasEvent, type CanvasState } from '../src/canvas/core/state.ts'
+import {
+  DOUBLE_MS,
+  followsPage,
+  framesOf,
+  hit,
+  initialState,
+  nextTick,
+  overlay,
+  SETTLE_MS,
+  update,
+  wantedPictures,
+  type CanvasEvent,
+  type CanvasState,
+} from '../src/canvas/core/state.ts'
 import type { Board, Design } from '../src/canvas/core/types.ts'
 
 const design = (id: string, section: string, width: number, more: Partial<Design> = {}): Design => ({ id, url: `/${id}.html`, name: id, section, width, ...more })
@@ -353,20 +381,20 @@ describe('pages', () => {
     // Still loading: no more load, and at the same moment nothing changes at all
     expect(ids(keepPages(pages, ['a', 'b', 'c', 'd'], exists, 2))).toEqual(['a', 'b'])
     expect(keepPages(pages, ['a', 'b', 'c', 'd'], exists, 1)).toBe(pages)
-    pages = pageLoaded(pages, 'b')
+    pages = pageLoaded(pages, 'b', 1, false, 2)
     pages = keepPages(pages, ['a', 'b', 'c', 'd'], exists, 3)
     expect(ids(pages)).toEqual(['a', 'b', 'c'])
-    expect(pages.get('b')).toEqual({ loaded: true, seenAt: 3 })
+    expect(pages.get('b')).toMatchObject({ loaded: true, seenAt: 3, load: 1, loadedAt: 2 })
   })
 
   test(`of the pages not needed, the ${KEEP_PAGES} seen last stay, and those of designs gone go`, () => {
     const many = new Map<string, Page>()
-    for (let index = 0; index < KEEP_PAGES + 5; index++) many.set(`p${index}`, { loaded: true, seenAt: index })
+    for (let index = 0; index < KEEP_PAGES + 5; index++) many.set(`p${index}`, { ...loadingPage(index), loaded: true })
     const kept = keepPages(many, [], exists, 100)
     expect(kept.size).toBe(KEEP_PAGES)
     expect(kept.has('p0')).toBe(false)
     expect(kept.has(`p${KEEP_PAGES + 4}`)).toBe(true)
-    expect(ids(keepPages(new Map([['gone', { loaded: true, seenAt: 1 }]]), [], (id) => id !== 'gone', 2))).toEqual([])
+    expect(ids(keepPages(new Map([['gone', { ...loadingPage(1), loaded: true }]]), [], (id) => id !== 'gone', 2))).toEqual([])
   })
 
   test('the canvas loads pages once it has stopped, those on or near the screen, nearest the middle first', () => {
@@ -376,12 +404,12 @@ describe('pages', () => {
     const settled = update(state, { type: 'tick', now: SETTLE_MS })
     expect(ids(settled.pages)).toEqual(['about', 'home'])
     expect([...overlay(settled).away].sort()).toEqual(['overview', 'phone'])
-    const loaded = run(settled, { type: 'page-loaded', id: 'home', now: 300 }, { type: 'page-loaded', id: 'about', now: 310 })
+    const loaded = run(settled, { type: 'page-loaded', id: 'home', building: false, now: 300 }, { type: 'page-loaded', id: 'about', building: false, now: 310 })
     expect(ids(loaded.pages)).toEqual(['about', 'home'])
     // Moved on to the kit: the kit's page loads, and the others stay, as they were seen last
     const moved = run(loaded, { type: 'open', view: { x: 0, y: -(844 + SECTION_GAP), z: 1 }, now: 400 }, { type: 'tick', now: 400 + SETTLE_MS })
     expect(ids(moved.pages)).toEqual(['about', 'home', 'overview'])
-    expect(moved.pages.get('overview')).toEqual({ loaded: false, seenAt: 400 + SETTLE_MS })
+    expect(moved.pages.get('overview')).toMatchObject({ loaded: false, seenAt: 400 + SETTLE_MS })
   })
 
   test('a design whose address changes loads its page again', () => {
@@ -390,10 +418,219 @@ describe('pages', () => {
       { type: 'open', view: { x: 0, y: 0, z: 1 }, now: 0 },
       { type: 'board', board: BOARD, now: 0 },
       { type: 'tick', now: SETTLE_MS },
-      { type: 'page-loaded', id: 'home', now: 300 },
+      { type: 'page-loaded', id: 'home', building: false, now: 300 },
     )
     const moved = BOARD.designs.map((one) => (one.id === 'home' ? { ...one, url: '/home.html?v=2' } : one))
     const next = update(state, { type: 'board', board: { ...BOARD, designs: moved }, now: 400 })
     expect(next.pages.get('home')?.loaded).toBe(false)
+  })
+})
+
+describe('pictures', () => {
+  const ASK = pictureAsk(false, 1)
+  const [home, about, phone, overview] = BOARD.designs as [Design, Design, Design, Design]
+  const kept = (url: string, height: number, fresh = true) => ({ url, height, fresh })
+
+  /** The board at 10%, where only pictures show, once the server has said who makes them. */
+  const zoomedOut = (maker: 'server' | 'canvas' = 'server') =>
+    run(
+      initialState(SCREEN),
+      { type: 'open', view: { x: 0, y: 0, z: 0.1 }, now: 0 },
+      { type: 'board', board: BOARD, now: 0 },
+      { type: 'tick', now: SETTLE_MS },
+      { type: 'pictures', ask: ASK, maker, kept: {}, progress: { done: 0, total: 0 }, now: SETTLE_MS },
+    )
+
+  test('a picture is kept per design, system mode and scale, sharp at the screen’s density', () => {
+    expect(pictureAsk(false, 1)).toEqual({ scheme: 'light', scale: PICTURE_ZOOM })
+    expect(pictureAsk(true, 2)).toEqual({ scheme: 'dark', scale: 0.5 })
+    expect(pictureAsk(false, 3).scale).toBe(0.5)
+    expect(pictureAsk(false, 1.5).scale).toBe(0.375)
+    expect(pictureParams({ scheme: 'dark', scale: '0.5' })).toEqual({ scheme: 'dark', scale: 0.5 })
+    expect(pictureParams({ scheme: 'sepia', scale: 9 })).toEqual({ scheme: 'light', scale: PICTURE_ZOOM })
+    expect(designKey(home)).toBe('/home.html|1280|820')
+    expect(designKey(overview)).toBe('/overview.html|780|')
+    expect(pictureKey(home, { scheme: 'dark', scale: 0.5 })).toBe('/home.html|1280|820|dark|0.5')
+    expect(designKeyOf(pictureKey(overview, ASK))).toBe(designKey(overview))
+  })
+
+  test('a picture shows its page as it is: at its frame’s size, in the mode and scale shown, of files unchanged since', () => {
+    const picture: Picture = { url: '/a.webp', width: 1280, height: 820, ...ASK, fresh: true }
+    const size = { width: 1280, height: 820 }
+    expect(isFresh(picture, size, ASK, undefined)).toBe(true)
+    expect(isFresh({ ...picture, fresh: false }, size, ASK, undefined)).toBe(false)
+    expect(isFresh(picture, { width: 1280, height: 900 }, ASK, undefined)).toBe(false)
+    expect(isFresh(picture, size, pictureAsk(true, 1), undefined)).toBe(false)
+    expect(isFresh(undefined, size, ASK, undefined)).toBe(false)
+    // One the canvas made is of a load of its page: loaded again, the page may show something else
+    const made = { ...picture, load: 3 }
+    const page = (load: number): Page => ({ ...loadingPage(0), loaded: true, load })
+    expect(isFresh(made, size, ASK, page(3))).toBe(true)
+    expect(isFresh(made, size, ASK, page(4))).toBe(false)
+    expect(isFresh(made, size, ASK, undefined)).toBe(true)
+    // A file it used: changed, gone, or there now when it wasn't
+    expect(fileChanged([10, 2], [10, 2])).toBe(false)
+    expect(fileChanged([10, 2], [11, 2])).toBe(true)
+    expect(fileChanged([10, 2], null)).toBe(true)
+    expect(fileChanged(null, null)).toBe(false)
+    expect(fileChanged(null, [10, 2])).toBe(true)
+  })
+
+  test(`below ${PICTURE_ZOOM * 100}%, only pictures show: no page loads while a browser out of sight makes them`, () => {
+    const state = zoomedOut()
+    expect(state.zoomedOut).toBe(true)
+    expect(state.pages.size).toBe(0)
+    // Asked for, nearest the middle of the screen first
+    const nearest = BOARD.designs
+      .map((one) => ({ key: designKey(one), distance: distanceOf(state.layout.designs.get(one.id)!, state.view, SCREEN) }))
+      .sort((a, b) => a.distance - b.distance)
+      .map((one) => one.key)
+    expect(wantedPictures(state)).toEqual(nearest)
+    const shown = update(state, { type: 'picture', ask: ASK, key: designKey(home), picture: kept('/a.webp', 820), now: 300 })
+    expect(framesOf(shown).get('home')).toEqual({ picture: '/a.webp', pictureShown: true, pageDrawn: false })
+    expect(framesOf(shown).get('about')).toEqual({ picture: null, pictureShown: false, pageDrawn: false })
+    expect(wantedPictures(shown)).toEqual(nearest.filter((key) => key !== designKey(home)))
+    // Of another mode, the pictures shown are out of date until the new ones come
+    const dark = update(shown, { type: 'ask', ask: pictureAsk(true, 1), now: 400 })
+    expect(wantedPictures(dark)).toEqual(nearest)
+    expect(framesOf(dark).get('home')!.picture).toBe('/a.webp')
+    expect(update(dark, { type: 'picture', ask: ASK, key: designKey(about), picture: kept('/b.webp', 820), now: 500 })).toBe(dark)
+  })
+
+  test('while the image of a picture the server keeps up to date decodes, its design needs no page, and no picture made', () => {
+    const state = run(
+      initialState(SCREEN),
+      { type: 'open', view: { x: 0, y: 0, z: 0.1 }, now: 0 },
+      { type: 'board', board: BOARD, now: 0 },
+      { type: 'tick', now: SETTLE_MS },
+      {
+        type: 'pictures',
+        ask: ASK,
+        maker: 'canvas',
+        kept: { [designKey(phone)]: kept('/p.webp', 844), [designKey(about)]: kept('/b.webp', 820, false) },
+        progress: { done: 0, total: 0 },
+        now: SETTLE_MS,
+      },
+    )
+    expect([...state.coming.keys()]).toEqual([designKey(phone)])
+    // Of the others, the nearest load to be pictured: about's picture is out of date
+    expect(state.pages.has('phone')).toBe(false)
+    expect(state.pages.has('about')).toBe(true)
+    expect(wantedPictures(state)).not.toContain(designKey(phone))
+    expect(wantedPictures(state)).toContain(designKey(about))
+    const shown = update(state, { type: 'picture', ask: ASK, key: designKey(phone), picture: kept('/p.webp', 844), now: 300 })
+    expect(shown.coming.size).toBe(0)
+    expect(framesOf(shown).get('phone')).toEqual({ picture: '/p.webp', pictureShown: true, pageDrawn: false })
+    expect(shown.pages.has('phone')).toBe(false)
+    // In another mode, the ones on their way are of the mode before
+    expect(update(state, { type: 'ask', ask: pictureAsk(true, 1), now: 300 }).coming.size).toBe(0)
+  })
+
+  test('a picture sizes a design that grows with its page, until its page loads', () => {
+    const state = update(zoomedOut(), { type: 'picture', ask: ASK, key: designKey(overview), picture: kept('/o.webp', 1900), now: 300 })
+    expect(state.layout.designs.get('overview')!.height).toBe(1900)
+    expect(wantedPictures(state)).not.toContain(designKey(overview))
+  })
+
+  test("the server's list says which pictures shown are still up to date", () => {
+    const shown = update(zoomedOut(), { type: 'picture', ask: ASK, key: designKey(home), picture: kept('/a.webp', 820), now: 300 })
+    const list = (kept: Record<string, { url: string; height: number; fresh: boolean }>, now: number): CanvasEvent => ({
+      type: 'pictures',
+      ask: ASK,
+      maker: 'server',
+      kept,
+      progress: { done: 0, total: 0 },
+      now,
+    })
+    const stale = update(shown, list({ [designKey(home)]: kept('/a.webp', 820, false) }, 400))
+    expect(stale.pictured.get('home')!.fresh).toBe(false)
+    expect(framesOf(stale).get('home')!.picture).toBe('/a.webp') // shown until the new one comes
+    expect(wantedPictures(stale)).toContain(designKey(home))
+    expect(update(shown, list({}, 400)).pictured.get('home')!.fresh).toBe(false) // not kept any more
+    expect(update(shown, { type: 'progress', progress: { done: 1, total: 4 }, now: 400 }).progress).toEqual({ done: 1, total: 4 })
+  })
+
+  test("zoomed in, pages load once the canvas stops, and each shows once it's been drawn a moment; until then, its picture", () => {
+    const pictured = update(zoomedOut(), { type: 'picture', ask: ASK, key: designKey(home), picture: kept('/a.webp', 820), now: 300 })
+    // Past PICTURE_ZOOM on the way in: still pictures, until the canvas stops
+    const zooming = update(pictured, { type: 'open', view: { x: 0, y: 0, z: 1 }, now: 1000 })
+    expect(zooming.zoomedOut).toBe(true)
+    expect(zooming.pages.size).toBe(0)
+    const stopped = update(zooming, { type: 'tick', now: 1000 + SETTLE_MS })
+    expect(stopped.zoomedOut).toBe(false)
+    expect([...stopped.pages.keys()].sort()).toEqual(['about', 'home'])
+    expect(framesOf(stopped).get('home')).toEqual({ picture: '/a.webp', pictureShown: true, pageDrawn: true })
+    const loaded = update(stopped, { type: 'page-loaded', id: 'home', building: false, now: 1300 })
+    expect(nextTick(loaded)).toBe(1300 + DRAWN_MS)
+    const shown = update(loaded, { type: 'tick', now: 1300 + DRAWN_MS })
+    expect(framesOf(shown).get('home')).toEqual({ picture: '/a.webp', pictureShown: false, pageDrawn: true })
+    // Zoomed out again: its picture at once, and its page, still loaded, not drawn
+    const out = update(shown, { type: 'open', view: { x: 0, y: 0, z: 0.1 }, now: 2000 })
+    expect(framesOf(out).get('home')).toEqual({ picture: '/a.webp', pictureShown: true, pageDrawn: false })
+    expect(out.pages.has('home')).toBe(true)
+  })
+
+  test('a design no picture could be made of out of sight shows its page, zoomed out too', () => {
+    const state = update(zoomedOut(), { type: 'picture-failed', ask: ASK, key: designKey(phone), now: 300 })
+    expect([...state.pages.keys()]).toEqual(['phone'])
+    expect(framesOf(state).get('phone')!.pageDrawn).toBe(true)
+    expect(wantedPictures(state)).not.toContain(designKey(phone))
+  })
+
+  test(`without a browser out of sight, the canvas pictures pages once drawn and built, ${PICTURES_AT_ONCE} at once, nearest first`, () => {
+    // Zoomed out, the pages of the designs without pictures load, to be pictured: the nearest two first
+    let state = zoomedOut('canvas')
+    expect([...state.pages.keys()].sort()).toEqual(['about', 'phone'])
+    state = run(state, { type: 'page-loaded', id: 'phone', building: false, now: 300 }, { type: 'page-loaded', id: 'about', building: false, now: 300 })
+    state = run(state, { type: 'page-loaded', id: 'overview', building: false, now: 300 }, { type: 'page-loaded', id: 'home', building: true, now: 300 })
+    expect(state.pages.size).toBe(4)
+    expect(followsPage(state, 'phone')).toBe(true) // its changes tell when it has built itself
+    expect(followsPage(zoomedOut('server'), 'phone')).toBe(false)
+    // Built: quiet for QUIET_MS (about changed meanwhile), or once it says it's done (home)
+    state = update(state, { type: 'page-changed', id: 'about', building: false, now: 500 })
+    state = update(state, { type: 'tick', now: 300 + QUIET_MS - 1 })
+    expect(state.picturing.size).toBe(0)
+    expect(nextTick(state)).toBe(300 + QUIET_MS)
+    state = update(state, { type: 'tick', now: 300 + QUIET_MS })
+    expect([...state.picturing.keys()].sort()).toEqual(['overview', 'phone'])
+    expect(nextTick(state)).toBe(500 + QUIET_MS)
+    state = update(state, { type: 'tick', now: 500 + QUIET_MS })
+    expect([...state.picturing.keys()].sort()).toEqual(['about', 'overview', 'phone'])
+    // Home says it's done: ready, but three are being made
+    state = run(state, { type: 'page-changed', id: 'home', building: false, now: 900 }, { type: 'tick', now: 900 + QUIET_MS })
+    expect(state.picturing.has('home')).toBe(false)
+    const taking = state.picturing.get('phone')!
+    state = update(state, { type: 'picture-made', id: 'phone', ask: ASK, url: 'blob:phone', ...taking, now: 1300 })
+    expect(state.pictured.get('phone')).toMatchObject({ url: 'blob:phone', fresh: true, load: taking.load })
+    expect(framesOf(state).get('phone')).toEqual({ picture: 'blob:phone', pictureShown: true, pageDrawn: false })
+    expect(followsPage(state, 'phone')).toBe(false) // pictured: its changes don't matter any more
+    expect(state.picturing.has('home')).toBe(true)
+    // A picture of a page that loaded again meanwhile isn't shown: its page is pictured again once built
+    const overviewTaking = state.picturing.get('overview')!
+    state = run(
+      state,
+      { type: 'page-loaded', id: 'overview', building: false, now: 1350 },
+      { type: 'picture-made', id: 'overview', ask: ASK, url: 'blob:old', ...overviewTaking, now: 1400 },
+    )
+    expect(state.pictured.has('overview')).toBe(false)
+    expect(state.picturing.has('overview')).toBe(false)
+    expect(update(state, { type: 'tick', now: 1350 + QUIET_MS }).picturing.has('overview')).toBe(true)
+    // One that couldn't be made isn't tried again until its page loads again
+    const about = state.picturing.get('about')!
+    state = update(state, { type: 'picture-not-made', id: 'about', load: about.load, now: 1400 })
+    expect(state.picturing.has('about')).toBe(false)
+    state = update(state, { type: 'tick', now: 5000 })
+    expect(state.picturing.has('about')).toBe(false)
+    state = run(state, { type: 'page-loaded', id: 'about', building: false, now: 5000 }, { type: 'tick', now: 5000 + QUIET_MS })
+    expect(state.picturing.has('about')).toBe(true)
+  })
+
+  test(`a page that says it's building is pictured once it says it's done, or ${LOAD_MS / 1000} s after it loaded`, () => {
+    let state = zoomedOut('canvas')
+    state = run(state, { type: 'page-loaded', id: 'phone', building: true, now: 300 }, { type: 'page-loaded', id: 'about', building: false, now: 300 })
+    state = update(state, { type: 'tick', now: 300 + QUIET_MS })
+    expect([...state.picturing.keys()]).toEqual(['about'])
+    expect(nextTick(state)).toBe(300 + LOAD_MS)
+    expect(update(state, { type: 'tick', now: 300 + LOAD_MS }).picturing.has('phone')).toBe(true)
   })
 })

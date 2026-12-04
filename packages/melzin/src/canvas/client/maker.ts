@@ -1,0 +1,83 @@
+// Pictures made out of sight. The browser the server opens (server/makers.ts) runs this page at
+// /__melzin/maker?maker=<n>&engine=<chromium|firefox>, which asks the server for a design to picture,
+// then the next, for as long as it runs. Each design loads afresh in a frame of its size (open.ts),
+// in the system mode the canvas shows; once it has settled, Chromium's tab is shot by the server (the
+// frame is at its top left, the only thing in it), and Firefox draws it as the canvas would
+// (picture.ts) and sends it.
+
+import { START_HEIGHT } from '../core/layout.ts'
+import type { Design } from '../core/types.ts'
+import { PICTURES_PATH } from '../paths.ts'
+import { base64, filesOf, hiddenBox, openDesign, shownBox } from './open.ts'
+import { drawDesign } from './picture.ts'
+
+/** Firefox: pictures drawn at once in its one page. */
+const AT_ONCE = 3
+const RETRY_MS = 2000
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+interface Job {
+  id: string
+  design: Design
+  scheme: 'light' | 'dark'
+  scale: number
+}
+
+type Engine = 'chromium' | 'firefox'
+
+/** Makes pictures for as long as the page runs: `maker`, which one it is; `engine`, its browser's. */
+function makePictures(maker: number, engine: Engine): void {
+  const loops = engine === 'firefox' ? AT_ONCE : 1 // a Chromium tab is shot whole: one design at a time
+  for (let index = 0; index < loops; index++) void makeNext(maker, engine)
+}
+
+async function makeNext(maker: number, engine: Engine): Promise<void> {
+  for (;;) {
+    let job: Job | null = null
+    try {
+      const response = await fetch(`${PICTURES_PATH}/next?maker=${maker}`, { method: 'POST' })
+      if (response.status === 200) job = (await response.json()) as Job
+      else if (response.status !== 204) await wait(RETRY_MS)
+    } catch {
+      await wait(RETRY_MS) // the server is gone, or busy
+    }
+    if (job !== null) await make(job, maker, engine)
+  }
+}
+
+async function post(url: string, body: unknown): Promise<void> {
+  const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+  if (!response.ok) throw new Error(((await response.json().catch(() => null)) as { error?: string } | null)?.error ?? `HTTP ${response.status}`)
+}
+
+async function make(job: Job, maker: number, engine: Engine): Promise<void> {
+  const { design } = job
+  const box = engine === 'firefox' ? hiddenBox() : shownBox()
+  try {
+    const page = await openDesign(
+      { url: design.url, width: design.width, height: design.height, frameHeight: design.height ?? design.startHeight ?? START_HEIGHT },
+      box,
+      { grow: true, scheme: job.scheme },
+    )
+    if (page.doc === null || page.win === null) throw new Error('the page shows nothing')
+    const height = Number.parseFloat(page.frame.style.height)
+    const report = { job: job.id, width: design.width, height, files: filesOf(page.win) }
+    if (engine === 'firefox') {
+      const canvas = await drawDesign(page.frame, { width: design.width, height, scale: job.scale })
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/webp', 0.9))
+      canvas.width = 0 // its pixels can go
+      if (blob === null) throw new Error('no picture')
+      await post(PICTURES_PATH, { ...report, type: blob.type, image: await base64(blob) })
+    } else {
+      await post(`${PICTURES_PATH}?shoot&maker=${maker}`, report) // answered once the server has shot it
+    }
+  } catch (error) {
+    await post(PICTURES_PATH, { job: job.id, failed: error instanceof Error ? error.message : String(error) }).catch(() => {})
+  } finally {
+    box.remove()
+  }
+}
+
+const params = new URLSearchParams(location.search)
+makePictures(Number(params.get('maker')) || 0, params.get('engine') === 'firefox' ? 'firefox' : 'chromium')

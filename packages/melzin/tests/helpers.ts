@@ -35,10 +35,14 @@ export function launchBrowser(): Promise<Browser> {
   return chromium.launch({ executablePath: BROWSER_PATH, timeout: 30_000 })
 }
 
-/** A Melzin server on a fixture, quiet, on a free port, with its Vite cache out of the fixture. */
+/**
+ * A Melzin server on a fixture, quiet, on a free port, with its cache (Vite's, the pictures) out of
+ * the fixture. Unless a test asks for one, it opens no browser out of sight: a canvas zoomed out
+ * makes its pictures itself.
+ */
 export async function serve(fixture: string, options: ServerOptions = {}): Promise<MelzinServer> {
   const cacheDir = await mkdtemp(join(tmpdir(), 'melzin-vite-'))
-  return startServer({ root: join(FIXTURES, fixture), port: 0, logLevel: 'silent', cacheDir, ...options })
+  return startServer({ root: join(FIXTURES, fixture), port: 0, logLevel: 'silent', cacheDir, browser: null, ...options })
 }
 
 export interface Frame {

@@ -1,0 +1,648 @@
+// Pictures on the server: kept between visits, made out of sight by a browser the server opens (here
+// stand-ins for Chromium and Firefox, which answer as the real ones do), or sent by the canvas when
+// there's none. And the one part of drawing a picture that needs no browser: the files inline styles use.
+
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
+import { spawnSync } from 'node:child_process'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { styleUrls, type StyleVars } from '../src/canvas/client/picture.ts'
+import { designKey, pictureAsk, pictureKey } from '../src/canvas/core/pictures.ts'
+import type { Board, Design } from '../src/canvas/core/types.ts'
+import { EVENTS_PATH, MAKER_PATH, PICTURES_PATH } from '../src/canvas/paths.ts'
+import { findBrowser, launchBrowser, removeLeftProfiles, type FoundBrowser } from '../src/canvas/server/browser.ts'
+import { PICTURE_MAKERS } from '../src/canvas/server/makers.ts'
+import { openPictures, pictureQueue, type Job } from '../src/canvas/server/pictures.ts'
+import { canvasRoutes } from '../src/canvas/server/routes.ts'
+import { TEST_TIMEOUT } from './helpers.ts'
+
+setDefaultTimeout(TEST_TIMEOUT)
+
+// A PNG of 1 × 1 px, as a browser would make one
+const PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+const PNG = Buffer.from(PNG_BASE64, 'base64')
+
+const HOME: Design = { id: 'home', url: '/home.html', name: 'Home', section: 'screens', width: 390, height: 844 }
+const ABOUT: Design = { id: 'about', url: '/about.html', name: 'About', section: 'screens', width: 390, height: 844 }
+const BOARD: Board = { title: 'Pictures', sections: [{ id: 'screens', name: 'Screens' }], designs: [HOME, ABOUT] }
+const KEYS = BOARD.designs.map(designKey)
+const LIGHT = pictureAsk(false, 1)
+
+const page = (title: string) => `<!DOCTYPE html>\n<html>\n<head>\n<title>${title}</title>\n<link rel="stylesheet" href="styles.css">\n</head>\n<body><p>${title}</p></body>\n</html>\n`
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+async function until(check: () => boolean, ms = 10_000): Promise<boolean> {
+  for (const end = Date.now() + ms; Date.now() < end; await wait(25)) if (check()) return true
+  return check()
+}
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** An executable file in `dir`: a stand-in for a browser, or a command on a fake PATH. */
+function executable(dir: string, name: string, content = '#!/bin/sh\n'): string {
+  const file = join(dir, name)
+  writeFileSync(file, content)
+  chmodSync(file, 0o755)
+  return file
+}
+
+/** The lines a stand-in browser wrote in its log: `{ pid, args }` as it started, `{ method, params }` for each DevTools call. */
+type Logged = { pid?: number; args?: string[]; method?: string; params?: Record<string, unknown>; sessionId?: string }
+const logged = (log: string): Logged[] =>
+  existsSync(log)
+    ? readFileSync(log, 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as Logged)
+    : []
+
+/**
+ * A stand-in for a browser out of sight. It notes how it was started in `log`, then does what the
+ * maker page (client/maker.ts) does at the URL it's given (its last argument): asks for a design to
+ * picture, then the next. Chromium's tabs ask the server to shoot theirs, and its DevTools pipe (fd 3
+ * in, fd 4 out, messages ending in NUL) answers the server, each call noted in `log`; Firefox's page
+ * sends the picture it drew. `exit`: it quits at once with that code, as a browser that can't start.
+ */
+function fakeBrowser(dir: string, engine: FoundBrowser['engine'], log: string, exit?: number): FoundBrowser {
+  const script = `#!/usr/bin/env node
+const fs = require('node:fs');
+const note = (entry) => fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(entry) + '\\n');
+note({ pid: process.pid, args: process.argv.slice(2) });
+${exit === undefined ? '' : `process.exit(${exit});`}
+const PNG = '${PNG_BASE64}';
+const page = new URL(process.argv.at(-1));
+const at = (path) => new URL(path, page);
+setInterval(() => {}, 60000); // until it's quit
+async function make(url, picture) {
+  const maker = url.searchParams.get('maker');
+  for (;;) {
+    let response;
+    try {
+      response = await fetch(at('${PICTURES_PATH}/next?maker=' + maker), { method: 'POST' });
+    } catch {
+      return; // the server is gone
+    }
+    if (response.status !== 200) continue;
+    const job = await response.json();
+    const report = { job: job.id, width: job.design.width, height: job.design.height || 700, files: [at(job.design.url).href, at('/styles.css').href] };
+    await picture(maker, report).catch(() => {});
+  }
+}
+const post = (path, body) => fetch(at(path), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+if (${JSON.stringify(engine)} === 'firefox') {
+  make(page, (maker, report) => post('${PICTURES_PATH}', { ...report, type: 'image/png', image: PNG }));
+} else {
+  const shoot = (maker, report) => post('${PICTURES_PATH}?shoot&maker=' + maker, report);
+  const out = fs.createWriteStream(null, { fd: 4 });
+  const targets = [{ targetId: 't0', type: 'page', url: page.href }];
+  let buffer = '';
+  fs.createReadStream(null, { fd: 3 })
+    .on('data', (chunk) => {
+      buffer += chunk;
+      for (let end = buffer.indexOf('\\0'); end >= 0; end = buffer.indexOf('\\0')) {
+        const { id, method, params, sessionId } = JSON.parse(buffer.slice(0, end));
+        buffer = buffer.slice(end + 1);
+        note({ method, params, sessionId });
+        let result = {};
+        if (method === 'Target.getTargets') result = { targetInfos: targets };
+        else if (method === 'Target.createTarget') {
+          targets.push({ targetId: 't' + targets.length, type: 'page', url: params.url });
+          result = { targetId: targets.at(-1).targetId };
+          make(new URL(params.url), shoot);
+        } else if (method === 'Target.attachToTarget') result = { sessionId: 'session-' + params.targetId };
+        else if (method === 'Page.captureScreenshot') result = { data: PNG };
+        out.write(JSON.stringify({ id, result }) + '\\0');
+      }
+    })
+    .on('end', () => process.exit(0))
+    .on('error', () => {});
+  make(page, shoot);
+}
+`
+  return { path: executable(dir, `fake-${engine}${exit === undefined ? '' : `-${exit}`}`, script), name: `Fake ${engine}`, engine }
+}
+
+/** The canvas's routes on a server of their own, for a project in `root`, as Melzin's server has them. */
+async function serveCanvas(root: string, browser: FoundBrowser | null, idleMs = 300) {
+  let origin = ''
+  const routes = canvasRoutes({
+    board: () => BOARD,
+    clientDir: join(root, 'client'),
+    root,
+    picturesDir: join(root, 'node_modules', '.cache', 'melzin', 'pictures'),
+    browser,
+    origin: () => origin,
+    idleMs,
+  })
+  const server: Server = createServer((request, response) => {
+    if (!routes.handle(request, response)) response.writeHead(404).end()
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
+  return {
+    url: origin.slice(0, -1),
+    async close() {
+      await routes.close()
+      server.closeAllConnections()
+      await new Promise((resolve) => server.close(resolve))
+    },
+  }
+}
+
+type Heard = Record<string, unknown>
+
+/** The server's events as a canvas hears them, each as it came; `connected` once it hears them. */
+function listen(url: string) {
+  const heard = { picture: [] as Heard[], pictures: [] as Heard[] }
+  const stop = new AbortController()
+  let connected = () => {}
+  const ready = new Promise<void>((resolve) => (connected = resolve))
+  void (async () => {
+    const response = await fetch(url + EVENTS_PATH, { signal: stop.signal })
+    const decoder = new TextDecoder()
+    let buffer = ''
+    for await (const chunk of response.body!) {
+      buffer += decoder.decode(chunk, { stream: true })
+      for (let end = buffer.indexOf('\n\n'); end >= 0; end = buffer.indexOf('\n\n')) {
+        const block = buffer.slice(0, end)
+        buffer = buffer.slice(end + 2)
+        const event = /^event: (.*)$/m.exec(block)?.[1]
+        const data = /^data: (.*)$/m.exec(block)?.[1]
+        if (event === 'connected') connected()
+        if (event === 'picture' || event === 'pictures') heard[event].push(JSON.parse(data!) as Heard)
+      }
+    }
+  })().catch(() => {})
+  return Object.assign(heard, { ready, stop: () => stop.abort() })
+}
+
+const getJson = async <T = Heard>(url: string): Promise<T> => (await fetch(url)).json() as Promise<T>
+const postJson = async <T = Heard>(url: string, body: unknown): Promise<T> =>
+  (await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json() as Promise<T>
+
+interface Listed {
+  maker: { name: string; engine: string } | null
+  pictures: Record<string, { url: string; height: number; fresh: boolean }>
+  progress: { done: number; total: number }
+}
+
+const list = (url: string, ask: Record<string, string> = {}) => getJson<Listed>(`${url}${PICTURES_PATH}?${new URLSearchParams(ask)}`)
+
+describe('pictures kept', () => {
+  let dir: string
+  let folder: string
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'melzin-pictures-'))
+    folder = join(dir, 'node_modules', '.cache', 'melzin', 'pictures')
+  })
+  afterAll(() => rmSync(dir, { recursive: true, force: true }))
+
+  const key = pictureKey(HOME, LIGHT)
+
+  test('nothing is written until a picture is; then a folder git ignores by itself, kept between servers', () => {
+    const store = openPictures(folder, dir)
+    expect(store.find([key]).size).toBe(0)
+    expect(existsSync(folder)).toBe(false)
+    writeFileSync(join(dir, 'home.html'), page('Home'))
+    writeFileSync(join(dir, 'styles.css'), 'p { color: red; }')
+    const kept = store.put(key, { height: 844, files: ['home.html', 'styles.css'], since: Date.now() + 1000 }, PNG, 'image/png')
+    expect(kept).toEqual({ image: expect.stringMatching(/^[0-9a-f]{16}-[0-9a-z]+\.png$/), height: 844, fresh: true })
+    expect(existsSync(store.imageFile(kept.image)!)).toBe(true)
+    const ignore = readFileSync(join(folder, '.gitignore'), 'utf8')
+    expect(ignore.split('\n').filter((line) => line !== '' && !line.startsWith('#'))).toEqual(['*'])
+    store.flush()
+    expect(openPictures(folder, dir).find([key]).get(key)?.fresh).toBe(true) // a server started again has it
+    expect(store.imageFile('../../etc/passwd')).toBeNull()
+  })
+
+  test('out of date once a file its page used changes, comes or goes; made again, the old image goes', () => {
+    const store = openPictures(folder, dir)
+    writeFileSync(join(dir, 'styles.css'), 'p { color: blue; }')
+    expect(store.find([key]).get(key)?.fresh).toBe(false) // a file it used changed
+    const first = store.put(key, { height: 844, files: ['home.html', 'styles.css', 'gone.css'], since: Date.now() + 1000 }, PNG, 'image/png')
+    expect(first.fresh).toBe(true) // a file it asked for that isn't there is part of it
+    writeFileSync(join(dir, 'gone.css'), 'p { margin: 0; }')
+    expect(store.find([key]).get(key)?.fresh).toBe(false) // the file it asked for came
+    const second = store.put(key, { height: 844, files: ['home.html', 'styles.css', 'gone.css'], since: Date.now() + 1000 }, PNG, 'image/png')
+    expect(existsSync(store.imageFile(first.image)!)).toBe(false) // one image per picture
+    rmSync(join(dir, 'gone.css'))
+    expect(store.find([key]).get(key)?.fresh).toBe(false) // a file it used is gone
+    expect(existsSync(store.imageFile(second.image)!)).toBe(true) // shown until made again
+  })
+
+  test('a file saved while its page was loading makes it out of date at once', () => {
+    const store = openPictures(folder, dir)
+    const since = Date.now() - 60_000 // its page started loading before styles.css was last saved
+    writeFileSync(join(dir, 'styles.css'), 'p { color: green; }')
+    expect(store.put(key, { height: 844, files: ['home.html', 'styles.css'], since }, PNG, 'image/png').fresh).toBe(false)
+  })
+
+  test('kept per design, system mode and scale', () => {
+    const store = openPictures(folder, dir)
+    const dark = pictureKey(HOME, pictureAsk(true, 1))
+    const sharp = pictureKey(HOME, pictureAsk(false, 2))
+    store.put(key, { height: 844, files: [], since: Date.now() + 1000 }, PNG, 'image/png')
+    expect([...store.find([key, dark, sharp]).keys()]).toEqual([key])
+  })
+
+  test('the pictures of designs no longer on the canvas go once they are a week old', () => {
+    const store = openPictures(folder, dir)
+    const other = pictureKey(ABOUT, LIGHT)
+    const { image } = store.put(other, { height: 844, files: [], since: Date.now() + 1000 }, PNG, 'image/png')
+    store.put(key, { height: 844, files: [], since: Date.now() + 1000 }, PNG, 'image/png')
+    const home = (design: string) => design === designKey(HOME)
+    store.prune(home)
+    expect([...store.find([key, other]).keys()]).toEqual([key, other]) // back on the canvas within a week: still there
+    store.prune(home, Date.now() + 8 * 24 * 60 * 60 * 1000)
+    expect([...store.find([key, other]).keys()]).toEqual([key])
+    expect(existsSync(store.imageFile(image)!)).toBe(false)
+  })
+
+  test('images left by a server that stopped before it wrote its list are removed', () => {
+    const store = openPictures(folder, dir)
+    store.put(key, { height: 844, files: [], since: Date.now() + 1000 }, PNG, 'image/png')
+    store.flush()
+    const left = join(folder, '0123456789abcdef-zz.webp')
+    const theirs = join(folder, 'notes.txt')
+    writeFileSync(left, PNG)
+    writeFileSync(theirs, 'not an image of ours')
+    expect(openPictures(folder, dir).find([key]).size).toBe(1)
+    expect(existsSync(left)).toBe(false)
+    expect(existsSync(theirs)).toBe(true)
+  })
+})
+
+describe('the pictures to make', () => {
+  const job = (n: number): Omit<Job, 'id'> => ({ key: `k${n}`, design: { ...HOME, id: `d${n}`, url: `/${n}.html` }, ...LIGHT })
+
+  test('first first, a newer ask before the ones waiting, each picture once', async () => {
+    const queue = pictureQueue()
+    expect(queue.want([job(1), job(2)])).toBe(2)
+    expect(queue.want([job(3), job(2)])).toBe(1) // 2 again: moved up, not counted again
+    const order = []
+    for (let i = 0; i < 3; i++) order.push((await queue.next(10))?.key)
+    expect(order).toEqual(['k3', 'k2', 'k1'])
+    expect(queue.want([job(1)])).toBe(0) // being made
+    expect(await queue.next(10)).toBeNull()
+  })
+
+  test('a maker waiting gets the next one as soon as it comes; one that gives up waits no more', async () => {
+    const queue = pictureQueue()
+    const waiting = queue.next(5000)
+    queue.want([job(1)])
+    expect((await waiting)?.key).toBe('k1')
+    const stop = new AbortController()
+    const gone = queue.next(5000, stop.signal)
+    stop.abort()
+    expect(await gone).toBeNull()
+    queue.want([job(2)])
+    expect((await queue.next(10))?.key).toBe('k2') // not handed to the maker that went
+  })
+
+  test('one that fails is tried once more, then given up on until files change', async () => {
+    const queue = pictureQueue()
+    queue.want([job(1)])
+    expect(queue.done((await queue.next(10))!.id, false)?.gaveUp).toBeUndefined()
+    const again = (await queue.next(10))!
+    expect(again.key).toBe('k1')
+    expect(queue.done(again.id, false)?.gaveUp).toBe(true)
+    expect(queue.want([job(1)])).toBe(0) // given up on
+    queue.forgetFailures()
+    expect(queue.want([job(1)])).toBe(1)
+  })
+
+  test('a browser that quits with pictures in hand: each counts as a try that failed', async () => {
+    const queue = pictureQueue()
+    queue.want([job(1)])
+    await queue.next(10)
+    queue.stopAll()
+    expect((await queue.next(10))?.key).toBe('k1')
+    queue.stopAll()
+    expect(await queue.next(10)).toBeNull() // twice: given up on
+    expect(queue.idle()).toBe(true)
+  })
+
+  test('one handed to a maker that had gone waits again, first', async () => {
+    const queue = pictureQueue()
+    queue.want([job(1), job(2)])
+    const first = (await queue.next(10))!
+    queue.giveBack(first)
+    expect((await queue.next(10))?.key).toBe('k1')
+  })
+
+  test('made while one of its files changed: made again, a few times at most', async () => {
+    const queue = pictureQueue()
+    queue.want([job(1)])
+    let made = 0
+    for (let next = await queue.next(10); next !== null; next = await queue.next(10)) {
+      made++
+      queue.done(next.id, true, { fresh: false })
+    }
+    expect(made).toBe(4) // once, and again 3 times
+  })
+
+  test('how far they have got, until they are all made', async () => {
+    const seen: { done: number; total: number }[] = []
+    const queue = pictureQueue({ onChange: (progress) => seen.push(progress) })
+    queue.want([job(1), job(2)])
+    queue.done((await queue.next(10))!.id, true)
+    queue.done((await queue.next(10))!.id, true)
+    expect(seen.at(0)).toEqual({ done: 0, total: 2 })
+    expect(seen.at(-1)).toEqual({ done: 2, total: 2 })
+    expect(queue.progress()).toEqual({ done: 0, total: 0 }) // counted afresh after
+  })
+})
+
+describe('a browser to make pictures in out of sight', () => {
+  let dir: string
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'melzin-find-'))
+  })
+  afterAll(() => rmSync(dir, { recursive: true, force: true }))
+
+  test('Chrome, Chromium or Edge on the PATH first, then Firefox; none, none', () => {
+    const bin = (name: string, ...commands: string[]) => {
+      const folder = join(dir, name)
+      mkdirSync(folder)
+      for (const command of commands) executable(folder, command)
+      return folder
+    }
+    const find = (PATH: string) => findBrowser({ env: { PATH }, platform: 'linux' })
+    const firefoxOnly = bin('a', 'firefox')
+    const both = bin('b', 'firefox', 'chromium')
+    const chrome = bin('c', 'chromium-browser', 'google-chrome-stable')
+    expect(find(bin('e', 'firefox-esr'))).toEqual({ path: join(dir, 'e', 'firefox-esr'), name: 'Firefox', engine: 'firefox' })
+    expect(find(firefoxOnly)).toEqual({ path: join(firefoxOnly, 'firefox'), name: 'Firefox', engine: 'firefox' })
+    expect(find(both)).toEqual({ path: join(both, 'chromium'), name: 'Chromium', engine: 'chromium' })
+    expect(find(`${firefoxOnly}:${chrome}`)).toEqual({ path: join(chrome, 'google-chrome-stable'), name: 'Google Chrome', engine: 'chromium' })
+    expect(find(bin('d'))).toBeNull()
+    writeFileSync(join(dir, 'd', 'chromium'), '') // not executable
+    expect(find(join(dir, 'd'))).toBeNull()
+  })
+
+  test('MELZIN_BROWSER names one (a path or a command), or none', () => {
+    const own = executable(dir, 'my-browser')
+    const fox = executable(dir, 'firefox-esr')
+    const find = (MELZIN_BROWSER: string) => findBrowser({ env: { PATH: dir, MELZIN_BROWSER }, platform: 'linux' })
+    expect(find(own)).toEqual({ path: own, name: 'my-browser', engine: 'chromium' })
+    expect(find('firefox-esr')).toEqual({ path: fox, name: 'Firefox', engine: 'firefox' })
+    expect(find('none')).toBeNull()
+    expect(find('off')).toBeNull()
+    expect(find(join(dir, 'not-there'))).toBeNull()
+    expect(find('not-there')).toBeNull()
+  })
+
+  test('opens the URL with a profile of its own, and quits with it removed', async () => {
+    for (const engine of ['chromium', 'firefox'] as const) {
+      const log = join(dir, `${engine}.log`)
+      const running = launchBrowser(fakeBrowser(dir, engine, log), 'http://127.0.0.1:9/__melzin/maker?maker=0')
+      expect(await until(() => logged(log).length > 0)).toBe(true)
+      const [{ pid, args }] = logged(log) as [{ pid: number; args: string[] }]
+      expect(args.at(-1)).toBe('http://127.0.0.1:9/__melzin/maker?maker=0')
+      const profile = engine === 'firefox' ? args[args.indexOf('--profile') + 1]! : args.find((arg) => arg.startsWith('--user-data-dir='))!.split('=')[1]!
+      expect(args).toContain(engine === 'firefox' ? '--headless' : '--headless=new')
+      // Chromium quits once its pipe from this process closes, even if this one is killed outright
+      expect(args.includes('--remote-debugging-pipe')).toBe(engine === 'chromium')
+      expect(running.cdp === null).toBe(engine === 'firefox')
+      expect(readFileSync(join(profile, 'melzin-owner'), 'utf8')).toBe(String(process.pid))
+      if (engine === 'firefox') expect(readFileSync(join(profile, 'user.js'), 'utf8')).toContain('checkDefaultBrowser", false')
+      await running.close()
+      expect(alive(pid)).toBe(false)
+      expect(existsSync(profile)).toBe(false)
+    }
+  })
+
+  test('profiles left by a Melzin that is gone are removed when the next browser opens', () => {
+    const gone = spawnSync(process.execPath, ['-e', '']).pid
+    const profile = (owner: number | null) => {
+      const folder = mkdtempSync(join(tmpdir(), 'melzin-browser-'))
+      if (owner !== null) writeFileSync(join(folder, 'melzin-owner'), String(owner))
+      return folder
+    }
+    const left = profile(gone)
+    const mine = profile(process.pid)
+    const ownerless = profile(null)
+    const old = profile(null)
+    const hourAgo = new Date(Date.now() - 3600 * 1000)
+    utimesSync(old, hourAgo, hourAgo)
+    try {
+      removeLeftProfiles()
+      expect(existsSync(left)).toBe(false) // its owner is gone
+      expect(existsSync(mine)).toBe(true) // in use
+      expect(existsSync(ownerless)).toBe(true) // maybe being made
+      expect(existsSync(old)).toBe(false) // written in again as its browser quit, long ago
+    } finally {
+      for (const folder of [left, mine, ownerless, old]) rmSync(folder, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('pictures made out of sight', () => {
+  let dir: string
+  let fakes: string
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'melzin-project-'))
+    fakes = mkdtempSync(join(tmpdir(), 'melzin-fakes-'))
+  })
+  afterAll(() => {
+    rmSync(dir, { recursive: true, force: true })
+    rmSync(fakes, { recursive: true, force: true })
+  })
+
+  const project = () => {
+    rmSync(join(dir, 'node_modules'), { recursive: true, force: true })
+    writeFileSync(join(dir, 'home.html'), page('Home'))
+    writeFileSync(join(dir, 'about.html'), page('About'))
+    writeFileSync(join(dir, 'styles.css'), 'p { color: red; }')
+  }
+
+  test('Chromium: its tabs shoot each design at the scale asked, kept and told to the canvases; it quits once idle', async () => {
+    project()
+    const log = join(fakes, 'chromium.log')
+    rmSync(log, { force: true })
+    const server = await serveCanvas(dir, fakeBrowser(fakes, 'chromium', log))
+    const events = listen(server.url)
+    await events.ready
+    const dark = { scheme: 'dark', scale: '0.5' }
+    try {
+      expect(await list(server.url, dark)).toEqual({ maker: { name: 'Fake chromium', engine: 'chromium' }, pictures: {}, progress: { done: 0, total: 0 } })
+      expect(await postJson(`${server.url}${PICTURES_PATH}/wanted`, { ...dark, designs: KEYS })).toEqual({ maker: true, queued: 2 })
+      expect(await until(() => events.picture.length === 2)).toBe(true)
+      // The canvases told how far they've got: the toolbar counts them
+      expect(await until(() => events.pictures.at(-1)?.done === 2 && events.pictures.at(-1)?.total === 2)).toBe(true)
+      expect(events.picture.map((picture) => [picture.design, picture.scheme, picture.scale, picture.fresh]).sort()).toEqual(
+        KEYS.map((key) => [key, 'dark', 0.5, true]).sort(),
+      )
+      const kept = await list(server.url, dark)
+      expect(Object.keys(kept.pictures).sort()).toEqual([...KEYS].sort())
+      const image = await fetch(server.url + kept.pictures[KEYS[0]!]!.url)
+      expect(image.headers.get('content-type')).toBe('image/webp')
+      expect(image.headers.get('cache-control')).toContain('immutable')
+      expect(Buffer.from(await image.arrayBuffer())).toEqual(PNG)
+
+      const calls = logged(log).filter((entry) => entry.method !== undefined)
+      const shots = calls.filter((call) => call.method === 'Page.captureScreenshot')
+      expect(shots).toHaveLength(2)
+      expect(shots[0]!.params).toMatchObject({ format: 'webp', clip: { x: 0, y: 0, width: 390, height: 844, scale: 0.5 } })
+      expect(calls.find((call) => call.method === 'Emulation.setDeviceMetricsOverride')!.params).toEqual({ width: 390, height: 844, deviceScaleFactor: 1, mobile: false })
+      const tabs = calls.filter((call) => call.method === 'Target.createTarget')
+      expect(tabs).toHaveLength(PICTURE_MAKERS - 1)
+      for (const tab of tabs) {
+        expect(String(tab.params!.url)).toMatch(new RegExp(`${MAKER_PATH}\\?maker=\\d+&engine=chromium$`))
+        expect(tab.params!.newWindow).toBe(true) // a tab behind another isn't drawn
+      }
+
+      // Made already: not made again. A save makes the pictures of the designs that used the file out of date
+      expect(await postJson(`${server.url}${PICTURES_PATH}/wanted`, { ...dark, designs: KEYS })).toEqual({ maker: true, queued: 0 })
+      writeFileSync(join(dir, 'home.html'), page('Home, again'))
+      const saved = await list(server.url, dark)
+      expect(KEYS.map((key) => saved.pictures[key]!.fresh)).toEqual([false, true])
+      expect((await postJson(`${server.url}${PICTURES_PATH}/wanted`, { ...dark, designs: KEYS })).queued).toBe(1)
+      expect(await until(() => events.picture.length === 3)).toBe(true)
+      expect(existsSync(join(dir, 'node_modules', '.cache', 'melzin', 'pictures', '.gitignore'))).toBe(true)
+
+      // A while without pictures to make, it quits; the next ones open it again
+      const [first] = logged(log).filter((entry) => entry.pid !== undefined) as [{ pid: number; args: string[] }]
+      expect(first.args.at(-1)).toBe(`${server.url}${MAKER_PATH}?maker=0&engine=chromium`)
+      expect(await until(() => !alive(first.pid))).toBe(true)
+      writeFileSync(join(dir, 'about.html'), page('About, again'))
+      expect((await postJson(`${server.url}${PICTURES_PATH}/wanted`, { ...dark, designs: KEYS })).queued).toBe(1)
+      expect(await until(() => events.picture.length === 4)).toBe(true)
+      expect(logged(log).filter((entry) => entry.pid !== undefined)).toHaveLength(2)
+    } finally {
+      events.stop()
+      await server.close()
+    }
+    expect(logged(log).every(({ pid }) => pid === undefined || !alive(pid))).toBe(true) // the server quits it when it stops
+  })
+
+  test('Firefox: its page draws each design and sends it, with the files it used', async () => {
+    project()
+    const log = join(fakes, 'firefox.log')
+    const server = await serveCanvas(dir, fakeBrowser(fakes, 'firefox', log))
+    const events = listen(server.url)
+    await events.ready
+    const dark = { scheme: 'dark', scale: '0.25' }
+    try {
+      expect(await postJson(`${server.url}${PICTURES_PATH}/wanted`, { ...dark, designs: KEYS })).toEqual({ maker: true, queued: 2 })
+      expect(await until(() => events.picture.length === 2)).toBe(true)
+      const kept = await list(server.url, dark)
+      expect(Object.values(kept.pictures).map(({ height, fresh }) => ({ height, fresh }))).toEqual([
+        { height: 844, fresh: true },
+        { height: 844, fresh: true },
+      ])
+      expect(kept.pictures[KEYS[0]!]!.url).toEndWith('.png')
+      expect((await list(server.url, { scale: '0.25' })).pictures).toEqual({}) // the light mode's are its own
+      writeFileSync(join(dir, 'styles.css'), 'p { color: blue; }')
+      const saved = await list(server.url, dark)
+      expect(Object.values(saved.pictures).every((picture) => !picture.fresh)).toBe(true) // both used the stylesheet
+    } finally {
+      events.stop()
+      await server.close()
+    }
+  })
+
+  test("a browser that can't start: the canvases are told to make the pictures themselves", async () => {
+    project()
+    const log = join(fakes, 'broken.log')
+    const server = await serveCanvas(dir, fakeBrowser(fakes, 'chromium', log, 3))
+    const events = listen(server.url)
+    await events.ready
+    try {
+      expect(await postJson(`${server.url}${PICTURES_PATH}/wanted`, { designs: KEYS })).toEqual({ maker: true, queued: 2 })
+      expect(await until(() => events.pictures.some((event) => event.maker === false))).toBe(true)
+      expect(String(events.pictures.find((event) => event.maker === false)!.error)).toBe("Fake chromium couldn't open Melzin's maker page (exit code 3)")
+      expect((await list(server.url)).maker).toBeNull()
+      expect(await postJson(`${server.url}${PICTURES_PATH}/wanted`, { designs: KEYS })).toEqual({ maker: false, queued: 0 })
+    } finally {
+      events.stop()
+      await server.close()
+    }
+  })
+
+  test('with no browser, the canvas is told to make them itself, and what it sends is kept', async () => {
+    project()
+    const server = await serveCanvas(dir, null)
+    const events = listen(server.url)
+    await events.ready
+    try {
+      expect((await list(server.url)).maker).toBeNull()
+      expect(await postJson(`${server.url}${PICTURES_PATH}/wanted`, { designs: KEYS })).toEqual({ maker: false, queued: 0 })
+      const send = (body: Record<string, unknown>) => fetch(server.url + PICTURES_PATH, { method: 'POST', body: JSON.stringify(body) })
+      const files = ['/home.html', '/styles.css', '/@vite/client', '/__melzin/frame?file=x', '/node_modules/.vite/deps/svelte.js'].map((path) => server.url + path)
+      const made = { design: KEYS[0], ...LIGHT, height: 844, files, since: Date.now(), type: 'image/webp', image: PNG_BASE64 }
+      expect((await send(made)).status).toBe(204)
+      expect(await until(() => events.picture.length === 1)).toBe(true)
+      expect(events.picture[0]).toMatchObject({ design: KEYS[0], ...LIGHT, fresh: true })
+      const kept = await list(server.url)
+      expect(Object.keys(kept.pictures)).toEqual([KEYS[0]!])
+      expect(kept.pictures[KEYS[0]!]!.fresh).toBe(true)
+      // The files it used are the project's: Melzin's and Vite's own requests aren't
+      const indexFile = join(dir, 'node_modules', '.cache', 'melzin', 'pictures', 'index.json')
+      expect(await until(() => existsSync(indexFile))).toBe(true) // written once things are quiet
+      const index = JSON.parse(readFileSync(indexFile, 'utf8')) as { pictures: Record<string, { deps: Record<string, unknown> }> }
+      expect(Object.keys(index.pictures[pictureKey(HOME, LIGHT)]!.deps).sort()).toEqual(['home.html', 'node_modules/.vite/deps/svelte.js', 'styles.css'])
+      expect((await send({ ...made, type: 'text/html', image: 'PGgxPg==' })).status).toBe(400)
+      expect((await send({ ...made, design: '/nope.html|1|1' })).status).toBe(404)
+    } finally {
+      events.stop()
+      await server.close()
+    }
+  })
+})
+
+// What a picture's reader gives for a file: its data: URL ('' when it can't be read), each read noted
+function reader(unreadable: string[] = []) {
+  const read: string[] = []
+  return {
+    read,
+    dataUrl(url: string) {
+      read.push(url)
+      return Promise.resolve(unreadable.includes(url) ? '' : `data:image/png;base64,${Buffer.from(url).toString('base64')}`)
+    },
+  }
+}
+
+describe('a picture holds each file inline styles use once', () => {
+  const base = 'http://localhost:4321/design/a.html'
+
+  test('the elements share a custom property per file, read once', async () => {
+    const files = reader()
+    const vars: StyleVars = new Map()
+    const first = await styleUrls("background-image: url('../assets/thumb.png'); left: 0", base, files, vars)
+    const second = await styleUrls('background: url("/assets/thumb.png") center / cover, url(dots.svg)', base, files, vars)
+    expect(first).toBe('background-image: var(--melzin-file-1); left: 0')
+    expect(second).toBe('background: var(--melzin-file-1) center / cover, var(--melzin-file-2)')
+    expect([...vars.keys()]).toEqual(['http://localhost:4321/assets/thumb.png', 'http://localhost:4321/design/dots.svg'])
+    expect(files.read).toEqual([...vars.keys()])
+    expect(vars.get('http://localhost:4321/assets/thumb.png')!.data).toStartWith('data:image/png;base64,')
+  })
+
+  test('a hundred elements with one image: one copy of it', async () => {
+    const files = reader()
+    const vars: StyleVars = new Map()
+    const styles = await Promise.all(Array.from({ length: 100 }, (_, i) => styleUrls(`left: ${i}px; background-image: url(../shot.png)`, base, files, vars)))
+    expect(vars.size).toBe(1)
+    expect(files.read).toHaveLength(1)
+    expect(styles.every((style, i) => style === `left: ${i}px; background-image: var(--melzin-file-1)`)).toBe(true)
+  })
+
+  test("data: URLs and fragments stay as they are; a file that can't be read holds nothing", async () => {
+    const files = reader(['http://localhost:4321/design/gone.png'])
+    const vars: StyleVars = new Map()
+    const style = await styleUrls('mask: url(#shape); background: url(data:image/gif;base64,R0lGOD), url(gone.png)', base, files, vars)
+    expect(style).toBe('mask: url(#shape); background: url(data:image/gif;base64,R0lGOD), var(--melzin-file-1)')
+    expect(vars.get('http://localhost:4321/design/gone.png')!.data).toBe('')
+  })
+})

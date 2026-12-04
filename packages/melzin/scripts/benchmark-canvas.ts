@@ -4,7 +4,8 @@
 //   pan and zoom      frames per second while the wheel moves the canvas, fitted to every design
 //   CPU at rest       of the browser's processes, once the canvas has settled
 //   memory            the browser's processes (proportional set size), at rest
-//   pictures          how long after opening until every design shows a picture
+//   pictures          how long after opening until every design shows a picture, made out of sight;
+//                     and opened again, with the pictures kept, until they all show
 //
 // The designs are htmlboard's starter designs, copied into folders: 240 in 24 folders by default.
 //
@@ -53,6 +54,7 @@ interface Result {
   designs: number
   loadedMs: number | null
   picturesMs: number | null
+  keptMs: number | null
   panFps: number
   zoomFps: number
   cpu: number
@@ -193,7 +195,20 @@ async function measure(name: 'htmlboard' | 'melzin', url: string): Promise<Resul
     await page.keyboard.down('Control')
     const zoomFps = await fps(page, () => wheel(page, PAN_MS, (index) => ({ dx: 0, dy: index % 60 < 30 ? -6 : 6 })))
     await page.keyboard.up('Control')
-    return { canvas: name === 'htmlboard' ? `htmlboard ${HTMLBOARD_VERSION}` : 'Melzin', designs, loadedMs, picturesMs, panFps, zoomFps, cpu, memoryMb, heapMb }
+
+    // Opened again, fitted to every design as the first time: the pictures kept show
+    let keptMs: number | null = null
+    if (picturesMs !== null) {
+      await page.evaluate(() => localStorage.clear())
+      const reopened = performance.now()
+      await page.reload()
+      const shown = () => {
+        const designs = document.querySelectorAll('.frame').length
+        return designs > 0 && document.querySelectorAll('.frame.is-picture').length === designs
+      }
+      if (await page.waitForFunction(shown, null, { timeout: SETTLE_MS, polling: 16 }).then(() => true, () => false)) keptMs = performance.now() - reopened
+    }
+    return { canvas: name === 'htmlboard' ? `htmlboard ${HTMLBOARD_VERSION}` : 'Melzin', designs, loadedMs, picturesMs, keptMs, panFps, zoomFps, cpu, memoryMb, heapMb }
   } finally {
     await browser.close()
   }
@@ -209,6 +224,7 @@ function report(results: Result[]): void {
     ['JS heap', (result) => `${result.heapMb.toFixed(0)} MB`],
     ['every page loaded', (result) => (result.loadedMs === null ? '-' : `${(result.loadedMs / 1000).toFixed(1)} s`)],
     ['every picture made', (result) => (result.picturesMs === null ? '-' : `${(result.picturesMs / 1000).toFixed(1)} s`)],
+    ['every picture shown again', (result) => (result.keptMs === null ? '-' : `${(result.keptMs / 1000).toFixed(1)} s`)],
   ]
   const header = ['', ...results.map((result) => result.canvas)]
   const table = [header, ...rows.map(([label, value]) => [label, ...results.map(value)])]

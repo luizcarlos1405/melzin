@@ -8,7 +8,7 @@ later, Bun or SvelteKit.
 
 > Melzin is being rebuilt on Svelte 5. The canvas is being built now
 > ([#6](https://github.com/luizcarlos1405/melzin/issues/6)): for now it shows each story once, as tall as it renders,
-> and sizes, themes, pictures and live updates come next. The plan is in
+> and sizes, themes and live updates come next. The plan is in
 > [#2](https://github.com/luizcarlos1405/melzin/issues/2).
 
 ## Install and run
@@ -32,6 +32,14 @@ Melzin 0.2.0, with Svelte 5.59.2
 `http://localhost:4321/` opens the canvas: every story in its frame, side by side, with a section per story file.
 Drag or scroll to move it, Ctrl + scroll or pinch to zoom, and double-click a design to fit it. `--port`, `--host`
 and `--config` change where it listens and which config it reads.
+
+Zoomed in, only the pages on or near the screen load. Below 25%, each design shows a picture of its page instead, so
+a canvas of hundreds of designs moves smoothly and rests. Melzin makes the pictures out of sight, nearest the middle
+of the screen first, in a headless browser: Chrome, Chromium or Edge if it finds one, else Firefox. Nothing is
+downloaded, and the browser quits a minute after the last picture. The pictures are kept in
+`node_modules/.cache/melzin/pictures`, so they show at once on the next visit, and a picture is made again only once
+a file its page used has changed. `MELZIN_BROWSER` names another browser (a path or a command), or
+`MELZIN_BROWSER=none` turns this off: the canvas then makes the pictures itself.
 
 ## Stories
 

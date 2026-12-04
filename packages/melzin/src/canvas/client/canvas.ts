@@ -1,13 +1,33 @@
 // The canvas in the browser: the imperative shell around the core (../core). Every event goes through
 // the core's `update`, which returns the next state; the stage then writes what changed, and the core
 // is told the time again when it asks (`nextTick`): on the next frame while it glides, at a moment
-// to settle once it has stopped.
+// to settle once it has stopped, when a page has been drawn long enough to show or to be pictured.
+//
+// Pictures: the canvas asks the server which it keeps, shows each once its image has decoded, and
+// asks for the ones missing or out of date, which a browser out of sight makes, nearest the middle of
+// the screen first; the server tells of each one made. With no such browser, the canvas makes them
+// itself, of the pages the core says, and sends them to the server to keep.
 
 import { MAX_ZOOM, MIN_ZOOM } from '../core/camera.ts'
-import { initialState, nextTick, overlay, update, type CanvasEvent, type CanvasState } from '../core/state.ts'
+import { designKey, pictureAsk, pictureParams, sameAsk, type KeptPicture, type PictureAsk } from '../core/pictures.ts'
+import {
+  followsPage,
+  framesOf,
+  initialState,
+  nextTick,
+  overlay,
+  picturesToMake,
+  update,
+  wantedPictures,
+  type CanvasEvent,
+  type CanvasState,
+  type Picturing,
+} from '../core/state.ts'
 import type { Board, View } from '../core/types.ts'
-import { BOARD_PATH } from '../paths.ts'
 import { wire } from './input.ts'
+import { base64, filesOf } from './open.ts'
+import { drawDesign, forgetFiles } from './picture.ts'
+import { fetchBoard, keepPicture, listen, listPictures, wantPictures } from './server.ts'
 import { Stage } from './stage.ts'
 
 /** The view is saved once it has stopped changing this long. */
@@ -24,9 +44,7 @@ async function start(): Promise<void> {
   const notice = byId('notice')
   let board: Board
   try {
-    const response = await fetch(BOARD_PATH, { cache: 'no-store' })
-    if (!response.ok) throw new Error(`${BOARD_PATH} answered ${response.status}`)
-    board = (await response.json()) as Board
+    board = await fetchBoard()
   } catch (error) {
     notice.textContent = `The designs couldn't load: ${error instanceof Error ? error.message : String(error)}. Is Melzin still running?`
     notice.hidden = false
@@ -34,9 +52,13 @@ async function start(): Promise<void> {
   }
   document.title = board.title === '' ? 'Melzin' : `${board.title} · Melzin`
 
+  // The pictures shown are of pages in the system's mode, sharp at the screen's density
+  const dark = matchMedia('(prefers-color-scheme: dark)')
+  const currentAsk = () => pictureAsk(dark.matches, devicePixelRatio)
+
   let state: CanvasState = initialState(
     { width: viewport.clientWidth, height: viewport.clientHeight },
-    { reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches },
+    { reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches, ask: currentAsk() },
   )
   const stage = new Stage(
     {
@@ -47,10 +69,14 @@ async function start(): Promise<void> {
       selection: byId('selection'),
       size: byId('size'),
       zoom: byId('zoom'),
+      picturesNote: byId('pictures-note'),
     },
     {
       measured: (id, measure) => dispatch({ type: 'measured', id, ...measure, now: performance.now() }),
-      loaded: (id) => dispatch({ type: 'page-loaded', id, now: performance.now() }),
+      loaded: (id, building) => dispatch({ type: 'page-loaded', id, building, now: performance.now() }),
+      changed: (id, building) => dispatch({ type: 'page-changed', id, building, now: performance.now() }),
+      // A page's changes matter to a picture the canvas is to make of it: whether it has built itself
+      following: (id) => followsPage(state, id),
     },
   )
   const storeKey = `melzin:${board.title}:view`
@@ -72,6 +98,19 @@ async function start(): Promise<void> {
     if (after.layout !== before.layout || after.board !== before.board) stage.place(after.layout)
     if (after.pages !== before.pages || after.board !== before.board) stage.pages(after.pages)
     if (
+      after.pictured !== before.pictured ||
+      after.coming !== before.coming ||
+      after.pages !== before.pages ||
+      after.zoomedOut !== before.zoomedOut ||
+      after.maker !== before.maker ||
+      after.failed !== before.failed ||
+      after.ask !== before.ask ||
+      after.layout !== before.layout ||
+      after.board !== before.board
+    ) {
+      stage.frames(framesOf(after))
+    }
+    if (
       after.view !== before.view ||
       after.layout !== before.layout ||
       after.screen !== before.screen ||
@@ -82,6 +121,19 @@ async function start(): Promise<void> {
       (after.press?.moved ?? false) !== (before.press?.moved ?? false)
     ) {
       stage.paint(overlay(after))
+    }
+    if (after.progress !== before.progress) stage.progress(after.progress)
+    if (after.pictured !== before.pictured) {
+      // A picture the canvas made: its image goes with it
+      for (const [id, picture] of before.pictured) {
+        if (picture.url.startsWith('blob:') && after.pictured.get(id)?.url !== picture.url) URL.revokeObjectURL(picture.url)
+      }
+    }
+    if (after.picturing !== before.picturing) {
+      // After this render: a picture that can't be started says so through dispatch
+      for (const [id, taking] of after.picturing) if (before.picturing.get(id) !== taking) queueMicrotask(() => makePicture(id, taking))
+      // Every picture made: the files they shared can go
+      if (after.picturing.size === 0 && !picturesToMake(after)) forgetFiles()
     }
     if (after.view !== before.view) {
       clearTimeout(saveTimer)
@@ -98,6 +150,90 @@ async function start(): Promise<void> {
     else if (next !== null) timer = setTimeout(tick, Math.max(0, next - performance.now()))
   }
 
+  // ---------------------------------------------------------------- pictures from the server
+
+  /** The picture last asked to show for each design key, so one that decodes late doesn't replace a newer one. */
+  const latest = new Map<string, string>()
+
+  /** Shows a picture the server keeps, once its image has decoded: no blank between the one before and it. */
+  function showKept(key: string, kept: KeptPicture, ask: PictureAsk): void {
+    const ids = state.keys.get(key) ?? []
+    if (ids.length === 0 || ids.every((id) => state.pictured.get(id)?.url === kept.url)) return
+    latest.set(key, kept.url)
+    const image = new Image()
+    image.src = kept.url
+    void image
+      .decode()
+      .catch(() => {})
+      .then(() => {
+        if (latest.get(key) === kept.url) dispatch({ type: 'picture', ask, key, picture: kept, now: performance.now() })
+      })
+  }
+
+  /** The last ask, to tell an answer that came too late. */
+  let asked = ''
+
+  /**
+   * The pictures the server keeps for the designs as the canvas shows them now; then the ones missing
+   * or out of date are made out of sight, nearest the middle of the screen first (or by the canvas).
+   */
+  async function askPictures(): Promise<void> {
+    const ask = state.ask
+    const key = JSON.stringify(ask)
+    asked = key
+    const list = await listPictures(ask)
+    if (asked !== key) return // the mode changed meanwhile: asked again
+    const kept = list?.pictures ?? {}
+    dispatch({ type: 'pictures', ask, maker: list?.maker ? 'server' : 'canvas', kept, progress: list?.progress ?? { done: 0, total: 0 }, now: performance.now() })
+    for (const [design, picture] of Object.entries(kept)) showKept(design, picture, ask)
+    if (state.maker !== 'server') return
+    const wanted = wantedPictures(state)
+    if (wanted.length === 0) return
+    if ((await wantPictures(ask, wanted)) === false) dispatch({ type: 'maker', maker: 'canvas', now: performance.now() })
+  }
+
+  // ---------------------------------------------------------------- pictures made by the canvas
+
+  /** Makes a picture of a page the core says, sharp up to PICTURE_ZOOM at the screen's density. */
+  function makePicture(id: string, taking: Picturing): void {
+    const iframe = stage.page(id)
+    const design = state.designs.get(id)
+    const ask = state.ask
+    const failed = () => dispatch({ type: 'picture-not-made', id, load: taking.load, now: performance.now() })
+    if (iframe === null || design === undefined) {
+      failed()
+      return
+    }
+    void (async () => {
+      let url = ''
+      let blob: Blob | null = null
+      try {
+        const canvas = await drawDesign(iframe, { width: taking.width, height: taking.height, scale: ask.scale })
+        blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/webp', 0.9))
+        canvas.width = 0 // its pixels can go
+        if (blob === null) throw new Error('no picture')
+        url = URL.createObjectURL(blob)
+        const image = new Image()
+        image.src = url
+        await image.decode() // so it shows at once
+      } catch {
+        if (url !== '') URL.revokeObjectURL(url)
+        failed()
+        return
+      }
+      const win = iframe.contentWindow
+      const files = win === null ? [] : filesOf(win)
+      const since = Math.floor(win?.performance.timeOrigin ?? 0)
+      dispatch({ type: 'picture-made', id, ask, url, ...taking, now: performance.now() })
+      if (state.pictured.get(id)?.url !== url) {
+        URL.revokeObjectURL(url) // its page changed while it was made
+        return
+      }
+      // Kept for the next visit
+      void keepPicture({ design: designKey(design), ...ask, height: taking.height, files, since, type: blob.type, image: await base64(blob) }).catch(() => {})
+    })()
+  }
+
   // Before the first paint, so the stage starts from what the core says rather than from nothing.
   // The canvas opens on its view before the designs come, so no page loads for a view it won't show.
   stage.paint(overlay(state))
@@ -107,6 +243,28 @@ async function start(): Promise<void> {
     { viewport, zoomIn: byId('zoom-in'), zoomOut: byId('zoom-out'), zoom: byId('zoom'), fitAll: byId('fit-all') },
     dispatch,
   )
+
+  listen({
+    connected(again) {
+      if (again) void askPictures() // files may have changed while the server was gone
+    },
+    picture(event) {
+      const ask = pictureParams(event)
+      if (!sameAsk(ask, state.ask)) return // another canvas's
+      if (event.failed) dispatch({ type: 'picture-failed', ask, key: event.design, now: performance.now() })
+      else if (typeof event.url === 'string') showKept(event.design, { url: event.url, height: Number(event.height) || 0, fresh: event.fresh !== false }, ask)
+    },
+    pictures(event) {
+      const progress = { done: Number(event.done) || 0, total: Number(event.total) || 0 }
+      dispatch({ type: 'progress', progress, ...(event.maker === false ? { maker: 'canvas' as const } : {}), now: performance.now() })
+    },
+  })
+  void askPictures()
+  // Pages that follow the system's mode look otherwise in the other
+  dark.addEventListener('change', () => {
+    dispatch({ type: 'ask', ask: currentAsk(), now: performance.now() })
+    void askPictures()
+  })
 }
 
 /** A view saved last time, if it's one. */

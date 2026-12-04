@@ -6,6 +6,9 @@
 //   /__melzin/board.json   what the canvas shows, as data
 //   /__melzin/index.json   every story, with its frame's URL
 //   /__melzin/frame?file=src/Poll.stories.ts&story=AsDesigned   one story, in a page of its own
+//
+// The canvas's other routes, for the pictures of the designs, are in canvas/server/routes.ts. The
+// pictures are kept in Melzin's cache, by default node_modules/.cache/melzin/pictures.
 
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -25,7 +28,9 @@ import {
   type ViteDevServer,
 } from 'vite'
 import type { Board } from './canvas/core/types.ts'
-import { canvasRoutes } from './canvas/server/routes.ts'
+import { probeScript } from './canvas/probe.ts'
+import type { FoundBrowser } from './canvas/server/browser.ts'
+import { canvasRoutes, type CanvasRoutes } from './canvas/server/routes.ts'
 import { display, loadConfig, PREVIEW_FILES, resolveConfig, type MelzinConfig, type ResolvedConfig } from './config.ts'
 import { installDeterminism } from './determinism.ts'
 import { MelzinError } from './errors.ts'
@@ -63,8 +68,16 @@ export interface ServerOptions {
   host?: string | boolean
   /** Vite's log level. Default: warn, so only warnings and errors show, under Melzin's own lines. */
   logLevel?: LogLevel
-  /** Vite's cache. Default: node_modules/.cache/melzin at the root. */
+  /** Vite's cache, and the pictures of the designs. Default: node_modules/.cache/melzin at the root. */
   cacheDir?: string
+  /**
+   * The browser to make the canvas's pictures in, out of sight; null for none, and the canvas makes
+   * them itself. Default: found (MELZIN_BROWSER names one, or "none"; else Chrome, Chromium, Edge or
+   * Firefox, whichever is installed).
+   */
+  browser?: FoundBrowser | null
+  /** How long that browser stays open with no pictures to make. Default: a minute. */
+  browserIdleMs?: number
 }
 
 export interface MelzinServer {
@@ -96,20 +109,36 @@ export async function startServer(options: ServerOptions = {}): Promise<MelzinSe
   const index = new StoryIndex(root, config.stories, config.ignore)
   await index.build()
   const state: State = { config, index, preview: config.preview, project: projectName(root) }
+  const cacheDir = options.cacheDir ?? join(root, 'node_modules', '.cache', 'melzin')
 
-  const vite = await createViteServer(await viteConfigFor(state, options))
+  let vite: ViteDevServer | undefined
+  const canvas = canvasRoutes({
+    board: () => boardOf(state),
+    clientDir: CANVAS_DIR,
+    root: config.root,
+    picturesDir: join(cacheDir, 'pictures'),
+    ...(options.browser === undefined ? {} : { browser: options.browser }),
+    ...(options.browserIdleMs === undefined ? {} : { idleMs: options.browserIdleMs }),
+    origin: () => vite?.resolvedUrls?.local[0] ?? vite?.resolvedUrls?.network[0] ?? 'http://localhost/',
+  })
+  const close = async (server: ViteDevServer) => {
+    await canvas.close()
+    await server.close()
+  }
+  vite = await createViteServer(await viteConfigFor(state, options, cacheDir, canvas))
   try {
     await vite.listen()
   } catch (error) {
-    await vite.close()
+    await close(vite)
     throw error
   }
   const url = vite.resolvedUrls?.local[0] ?? vite.resolvedUrls?.network[0]
   if (url === undefined) {
-    await vite.close()
+    await close(vite)
     throw new MelzinError("the server started but didn't say where it listens")
   }
-  return { url, config, index, svelteVersion, vite, close: () => vite.close() }
+  const server = vite
+  return { url, config, index, svelteVersion, vite, close: () => close(server) }
 }
 
 /**
@@ -130,7 +159,7 @@ export function findSvelte(root: string): string {
   throw new MelzinError(`there's no Svelte in ${root}. Melzin renders stories with the project's own Svelte 5: npm install --save-dev svelte`)
 }
 
-async function viteConfigFor(state: State, options: ServerOptions): Promise<InlineConfig> {
+async function viteConfigFor(state: State, options: ServerOptions, cacheDir: string, canvas: CanvasRoutes): Promise<InlineConfig> {
   const { config, index } = state
   const root = config.root
   const entries = index.files().map((file) => file.file)
@@ -141,7 +170,7 @@ async function viteConfigFor(state: State, options: ServerOptions): Promise<Inli
     base: '/',
     mode: 'development',
     appType: 'custom',
-    cacheDir: options.cacheDir ?? join(root, 'node_modules', '.cache', 'melzin'),
+    cacheDir,
     publicDir: config.publicDir,
     clearScreen: false,
     logLevel: options.logLevel ?? 'warn',
@@ -155,7 +184,7 @@ async function viteConfigFor(state: State, options: ServerOptions): Promise<Inli
     },
     // Vite finds the dependencies to prebundle from the stories, rather than from HTML pages.
     optimizeDeps: { entries },
-    plugins: [melzinPlugin(state)],
+    plugins: [melzinPlugin(state, canvas)],
   }
 
   let merged: InlineConfig
@@ -183,9 +212,8 @@ async function flatPlugins(option: PluginOption): Promise<Plugin[]> {
   return [value as Plugin]
 }
 
-function melzinPlugin(state: State): Plugin {
+function melzinPlugin(state: State, canvas: CanvasRoutes): Plugin {
   let vite: ViteDevServer
-  const canvas = canvasRoutes({ board: () => boardOf(state), clientDir: CANVAS_DIR })
   return {
     name: 'melzin',
     enforce: 'pre',
@@ -200,10 +228,11 @@ function melzinPlugin(state: State): Plugin {
     configureServer(server) {
       vite = server
       server.middlewares.use((request, response, next) => {
-        if (canvas(request, response) || serveHtmlFolders(state.config.root, state.config.html, request, response)) return
+        if (canvas.handle(request, response) || serveHtmlFolders(state.config.root, state.config.html, request, response)) return
         route(state, vite, request, response).then((handled) => handled || next(), next)
       })
       const changed = (removed: boolean) => (path: string) => {
+        canvas.filesChanged() // pictures that couldn't be made are tried again
         void fileChanged(state, vite, path, removed).catch((error) => vite.config.logger.error(String(error)))
       }
       server.watcher.on('add', changed(false))
@@ -234,7 +263,8 @@ async function route(state: State, vite: ViteDevServer, request: IncomingMessage
   const title = found === undefined ? `${story || 'No story'} · ${entry.title}` : `${found.name} · ${found.title}`
   const html = frameHtml({
     title,
-    setup: `(${installDeterminism.toString()})(globalThis, ${scriptJson(`${file}:${story}`)}, ${DEFAULT_NOW});`,
+    // The probe first, so the canvas hears of every file the story loads; then the frozen clock and seeded randomness
+    setup: `${probeScript()}\n(${installDeterminism.toString()})(globalThis, ${scriptJson(`${file}:${story}`)}, ${DEFAULT_NOW});`,
     module: `${FRAME_MODULE}?file=${encodeURIComponent(file)}`,
   })
   send(response, 200, 'text/html; charset=utf-8', await vite.transformIndexHtml(request.url ?? FRAME_PATH, html))

@@ -1,4 +1,5 @@
-// The canvas's page. The client (client/canvas.ts) fills it with the board's designs.
+// The canvas's page, which the client (client/canvas.ts) fills with the board's designs, and the page
+// the browser out of sight makes pictures in (client/maker.ts).
 
 import { ASSETS_PATH } from '../paths.ts'
 
@@ -39,10 +40,29 @@ export function canvasHtml(): string {
     <button class="tool" id="zoom-in" type="button" title="Zoom in" aria-label="Zoom in">${icon('plus')}</button>
     <span class="sep" aria-hidden="true"></span>
     <button class="tool" id="fit-all" type="button" title="Fit everything" aria-label="Fit everything">${icon('fit')}</button>
+    <span class="pictures-note" id="pictures-note" role="status" title="Pictures of the designs, made out of sight to show them zoomed out" hidden></span>
   </div>
   <div class="notice" id="notice" role="alert" hidden></div>
 </main>
 </body>
+</html>
+`
+}
+
+/**
+ * The page the browser out of sight opens, at `?maker=<n>&engine=<chromium|firefox>`: it asks the
+ * server for designs to picture, one after the other, for as long as it runs.
+ */
+export function makerHtml(): string {
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Melzin (out of sight)</title>
+<link rel="icon" href="data:,">
+<script type="module" src="${ASSETS_PATH}maker.js"></script>
+</head>
+<body style="margin: 0; background: #FFFFFF"></body>
 </html>
 `
 }

@@ -21,8 +21,22 @@ import {
 } from './camera.ts'
 import { gridOf, labels, NAME_SPACE, TITLE_SPACE, type Name, type Title } from './labels.ts'
 import { heightOf, layout, type Layout } from './layout.ts'
-import { keepPages, pageLoaded, type Page } from './pages.ts'
-import { awayOf, distanceOf } from './sight.ts'
+import { keepPages, pageChanged, pageLoaded, type Page } from './pages.ts'
+import {
+  designKey,
+  isFresh,
+  PICTURE_ZOOM,
+  pictureAsk,
+  pictureReadyAt,
+  PICTURES_AT_ONCE,
+  sameAsk,
+  shownAt,
+  type KeptPicture,
+  type Picture,
+  type PictureAsk,
+  type Progress,
+} from './pictures.ts'
+import { awayOf, distanceOf, isAway } from './sight.ts'
 import type { Board, Design, Point, Rect, Size, View } from './types.ts'
 
 /** The canvas has stopped moving once it's been still this long. */
@@ -50,6 +64,14 @@ interface Glide {
   start: number
 }
 
+/** A picture the canvas is making of a page: of its `load`th load, in a frame of a size. */
+export interface Picturing extends Size {
+  load: number
+}
+
+/** Who makes the pictures: a browser out of sight (the server's), the canvas itself, or not known yet. */
+export type Maker = 'unknown' | 'server' | 'canvas'
+
 export interface CanvasState {
   board: Board
   /** The board's designs, by id. */
@@ -59,6 +81,33 @@ export interface CanvasState {
   layout: Layout
   /** The designs whose pages are loaded or loading, by id (see pages.ts). */
   pages: ReadonlyMap<string, Page>
+  /** Pages loaded so far: each load's number (see Page.load). */
+  loads: number
+  /**
+   * Below PICTURE_ZOOM, designs show as pictures. Zooming in, they come back to life once the canvas
+   * stops, not on the way past.
+   */
+  zoomedOut: boolean
+  /** The pictures the canvas shows: in the system's mode, at the screen's density. */
+  ask: PictureAsk
+  maker: Maker
+  /** The picture each design shows, by id. */
+  pictured: ReadonlyMap<string, Picture>
+  /**
+   * The pictures the server keeps up to date that the canvas is still decoding, by design key → their
+   * image: their designs need neither a page nor a picture made meanwhile.
+   */
+  coming: ReadonlyMap<string, string>
+  /** The designs no picture could be made of out of sight: their pages show instead. */
+  failed: ReadonlySet<string>
+  /** The pictures the canvas is making, by id. */
+  picturing: ReadonlyMap<string, Picturing>
+  /** The designs the canvas couldn't make a picture of: id → the load of its page it couldn't. */
+  unpictured: ReadonlyMap<string, number>
+  /** How far the pictures made out of sight have got. */
+  progress: Progress
+  /** The designs by their key for pictures (see pictures.ts): a key the server names. */
+  keys: ReadonlyMap<string, readonly string[]>
   view: View
   /** The canvas's size on the screen. */
   screen: Size
@@ -110,20 +159,56 @@ export type CanvasEvent =
    * Pages are measured once they load, once their fonts come and when their content changes.
    */
   | { type: 'measured'; id: string; width: number; height: number; fonts: boolean; now: number }
-  /** A design's page has loaded in its frame. */
-  | { type: 'page-loaded'; id: string; now: number }
+  /** A design's page has loaded in its frame. `building`: it says it's still building itself. */
+  | { type: 'page-loaded'; id: string; building: boolean; now: number }
+  /** A loaded page's content changed, or it said whether it's still building. */
+  | { type: 'page-changed'; id: string; building: boolean; now: number }
+  /** The system's mode or the screen's density changed: the pictures shown are of another. */
+  | { type: 'ask'; ask: PictureAsk; now: number }
+  /** The server's answer to which pictures it keeps (`kept`, by design key), and whether it makes them. */
+  | { type: 'pictures'; ask: PictureAsk; maker: 'server' | 'canvas'; kept: Readonly<Record<string, KeptPicture>>; progress: Progress; now: number }
+  /** A picture the server keeps, ready to show (its image decoded), for the designs with this key. */
+  | { type: 'picture'; ask: PictureAsk; key: string; picture: KeptPicture; now: number }
+  /** None could be made out of sight of the designs with this key: their pages show instead. */
+  | { type: 'picture-failed'; ask: PictureAsk; key: string; now: number }
+  /** How far the pictures made out of sight have got; `maker`: no browser could make them after all. */
+  | { type: 'progress'; progress: Progress; maker?: 'canvas'; now: number }
+  /** Who makes the pictures, as the server said when asked for them. */
+  | { type: 'maker'; maker: 'server' | 'canvas'; now: number }
+  /** The canvas made a picture of a page (see `picturing`), ready to show. */
+  | ({ type: 'picture-made'; id: string; ask: PictureAsk; url: string; now: number } & Picturing)
+  /** The canvas couldn't make a picture of a page. */
+  | { type: 'picture-not-made'; id: string; load: number; now: number }
   /** Time has passed: a glide goes on, and a canvas that has been still long enough settles. */
   | { type: 'tick'; now: number }
 
 const EMPTY: Board = { title: '', sections: [], designs: [] }
 
-export function initialState(screen: Size, { reducedMotion = false }: { reducedMotion?: boolean } = {}): CanvasState {
+export interface Options {
+  /** The person prefers less motion. */
+  reducedMotion?: boolean
+  /** The pictures to show. Default: of the system's light mode, on a screen of normal density. */
+  ask?: PictureAsk
+}
+
+export function initialState(screen: Size, { reducedMotion = false, ask = pictureAsk(false, 1) }: Options = {}): CanvasState {
   return {
     board: EMPTY,
     designs: new Map(),
     heights: new Map(),
     layout: layout(EMPTY, new Map()),
     pages: new Map(),
+    loads: 0,
+    zoomedOut: false,
+    ask,
+    maker: 'unknown',
+    pictured: new Map(),
+    coming: new Map(),
+    failed: new Set(),
+    picturing: new Map(),
+    unpictured: new Map(),
+    progress: { done: 0, total: 0 },
+    keys: new Map(),
     view: { x: 0, y: 0, z: 1 },
     screen,
     moving: false,
@@ -142,6 +227,10 @@ export function initialState(screen: Size, { reducedMotion = false }: { reducedM
 }
 
 export function update(state: CanvasState, event: CanvasEvent): CanvasState {
+  return refresh(step(state, event), event.now)
+}
+
+function step(state: CanvasState, event: CanvasEvent): CanvasState {
   const { now } = event
   switch (event.type) {
     case 'board':
@@ -196,8 +285,39 @@ export function update(state: CanvasState, event: CanvasEvent): CanvasState {
     case 'measured':
       return withPages(measured(state, event.id, event.width, event.height, event.fonts, now), now)
     case 'page-loaded': {
-      const pages = pageLoaded(state.pages, event.id)
-      return pages === state.pages ? state : withPages({ ...state, pages }, now)
+      const load = state.loads + 1
+      const pages = pageLoaded(state.pages, event.id, load, event.building, now)
+      return pages === state.pages ? state : withPages({ ...state, pages, loads: load }, now)
+    }
+    case 'page-changed': {
+      const pages = pageChanged(state.pages, event.id, event.building, now)
+      return pages === state.pages ? state : { ...state, pages }
+    }
+    case 'ask':
+      return sameAsk(event.ask, state.ask) ? state : withPages({ ...state, ask: event.ask, coming: new Map() }, now)
+    case 'pictures':
+      return sameAsk(event.ask, state.ask) ? withPages(listed(state, event.maker, event.kept, event.progress), now) : state
+    case 'picture':
+      return sameAsk(event.ask, state.ask) ? withPages(pictureKept(state, event.key, event.picture, now), now) : state
+    case 'picture-failed': {
+      const ids = state.keys.get(event.key) ?? []
+      if (!sameAsk(event.ask, state.ask) || ids.every((id) => state.failed.has(id))) return state
+      return withPages({ ...state, failed: new Set([...state.failed, ...ids]) }, now)
+    }
+    case 'progress': {
+      const next = { ...state, progress: event.progress }
+      return event.maker === 'canvas' && state.maker !== 'canvas' ? withPages({ ...next, maker: 'canvas' }, now) : next
+    }
+    case 'maker':
+      return event.maker === state.maker ? state : withPages({ ...state, maker: event.maker }, now)
+    case 'picture-made':
+      return withPages(pictureMade(state, event), now)
+    case 'picture-not-made': {
+      if (!state.picturing.has(event.id)) return state
+      const picturing = new Map(state.picturing)
+      picturing.delete(event.id)
+      const unpictured = state.pages.get(event.id)?.load === event.load ? new Map(state.unpictured).set(event.id, event.load) : state.unpictured
+      return { ...state, picturing, unpictured }
     }
     case 'tick':
       return tick(state, now)
@@ -206,12 +326,18 @@ export function update(state: CanvasState, event: CanvasEvent): CanvasState {
 
 /**
  * When the core wants to hear the time again: 'frame' for the next animation frame (a glide goes
- * on), a time to wake at (the canvas settles), or null when nothing is waiting.
+ * on), a time to wake at (the canvas settles, a page has been drawn long enough to show, a page is
+ * ready to be pictured), or null when nothing is waiting.
  */
 export function nextTick(state: CanvasState): 'frame' | number | null {
   if (state.glide !== null) return 'frame'
-  if (state.moving) return state.settleAt
-  return null
+  let at = state.moving ? state.settleAt : Infinity
+  for (const page of state.pages.values()) {
+    const shown = shownAt(page)
+    if (shown !== null && !page.shown) at = Math.min(at, shown)
+  }
+  if (makesPictures(state)) for (const candidate of toPicture(state)) at = Math.min(at, candidate.at)
+  return at === Infinity ? null : at
 }
 
 /** The design under a point of the screen: its frame, or its name just above it. */
@@ -279,14 +405,65 @@ export function overlay(state: CanvasState): Overlay {
   }
 }
 
+/** What a design's frame shows: its page, its picture over it, or its picture instead of it. */
+export interface FrameLook {
+  /** The address of its picture, or null while it has none. */
+  picture: string | null
+  /** Its picture shows: zoomed out, or until its page has loaded and been drawn a moment. */
+  pictureShown: boolean
+  /** Its page is drawn. When it isn't, a page loaded in it stays, out of sight. */
+  pageDrawn: boolean
+}
+
+/** What each design's frame shows, by id. */
+export function framesOf(state: CanvasState): ReadonlyMap<string, FrameLook> {
+  const looks = new Map<string, FrameLook>()
+  for (const id of state.designs.keys()) {
+    const picture = state.pictured.get(id)
+    const page = state.pages.get(id)
+    const live = page !== undefined && page.shown && (!state.zoomedOut || state.failed.has(id))
+    looks.set(id, { picture: picture?.url ?? null, pictureShown: picture !== undefined && !live, pageDrawn: drawsPage(state, id) })
+  }
+  return looks
+}
+
+/**
+ * The pictures to ask the server for, by design key, nearest the middle of the screen first: of the
+ * designs on the canvas without a picture of their pages as they are, but for those none could be
+ * made of.
+ */
+export function wantedPictures(state: CanvasState): string[] {
+  const wanted = [...state.layout.designs]
+    .filter(([id]) => !state.failed.has(id) && !freshOf(state, id) && !comingOf(state, id))
+    .map(([id, rect]) => ({ key: designKey(state.designs.get(id)!), distance: distanceOf(rect, state.view, state.screen) }))
+    .sort((a, b) => a.distance - b.distance)
+  return [...new Set(wanted.map((design) => design.key))]
+}
+
+/**
+ * Whether the core wants to hear each change of a page's content, not only when it says it's done
+ * building: the canvas makes the pictures, and this page's is still to make.
+ */
+export function followsPage(state: CanvasState, id: string): boolean {
+  return state.maker === 'canvas' && state.pages.has(id) && !freshOf(state, id) && !comingOf(state, id)
+}
+
+/** Whether the canvas has pictures to make, now or once their pages are ready. */
+export function picturesToMake(state: CanvasState): boolean {
+  return state.picturing.size > 0 || (state.maker === 'canvas' && toPicture(state).length > 0)
+}
+
 function sizeText(state: CanvasState, id: string): string {
   const place = state.layout.designs.get(id)
   return place === undefined ? '' : `${place.width} × ${place.height}`
 }
 
-/** The view changed: the canvas is moving, and settles SETTLE_MS after the last change. */
+/**
+ * The view changed: the canvas is moving, and settles SETTLE_MS after the last change. Zoomed out
+ * past PICTURE_ZOOM, designs show as pictures at once; zoomed back in, only once it settles.
+ */
 function moved(state: CanvasState, view: View, now: number): CanvasState {
-  return { ...state, view, moving: true, settleAt: now + SETTLE_MS }
+  return { ...state, view, moving: true, settleAt: now + SETTLE_MS, zoomedOut: state.zoomedOut || view.z < PICTURE_ZOOM }
 }
 
 /** Glides to a view, or jumps there when the person prefers less motion. */
@@ -302,25 +479,179 @@ function tick(state: CanvasState, now: number): CanvasState {
     next = moved(next, glideAt(next.glide.from, next.glide.to, next.screen, t), now)
     if (t >= 1) next = { ...next, glide: null }
   }
-  if (next.moving && now >= next.settleAt) next = withPages({ ...next, moving: false }, now)
+  if (next.moving && now >= next.settleAt) next = withPages({ ...next, moving: false, zoomedOut: next.view.z < PICTURE_ZOOM }, now)
   return next
 }
 
 /**
- * Once the canvas has stopped: the pages of the designs on or near the screen load, nearest the
- * middle first, and the ones not needed unload, but for the KEEP_PAGES seen last.
+ * Once the canvas has stopped: the pages the canvas needs load, nearest the middle of the screen
+ * first, and the ones not needed unload, but for the KEEP_PAGES seen last.
  */
 function withPages(state: CanvasState, now: number): CanvasState {
   if (state.moving) return state
-  const { layout: placed, view, screen } = state
-  const away = awayOf(placed, view, screen)
-  const needed = [...placed.designs]
-    .filter(([id]) => !away.has(id))
+  const { view, screen } = state
+  const needed = [...state.layout.designs]
+    .filter(([id, rect]) => needsPage(state, id, rect))
     .map(([id, rect]) => ({ id, distance: distanceOf(rect, view, screen) }))
     .sort((a, b) => a.distance - b.distance)
     .map((design) => design.id)
   const pages = keepPages(state.pages, needed, (id) => state.designs.has(id), now)
   return pages === state.pages ? state : { ...state, pages }
+}
+
+/**
+ * Whether a design needs its page loaded: on or near the screen zoomed in; zoomed out, when no
+ * picture of it can be made out of sight, or the canvas makes them and its picture is out of date.
+ */
+function needsPage(state: CanvasState, id: string, rect: Rect): boolean {
+  if (isAway(rect, state.view, state.screen)) return false
+  if (!state.zoomedOut || state.failed.has(id)) return true
+  return state.maker === 'canvas' && !freshOf(state, id) && !comingOf(state, id)
+}
+
+/** Whether a design's picture shows its page as it is now (see isFresh). */
+function freshOf(state: CanvasState, id: string): boolean {
+  const rect = state.layout.designs.get(id)
+  return rect !== undefined && isFresh(state.pictured.get(id), rect, state.ask, state.pages.get(id))
+}
+
+/** Whether an up-to-date picture of a design is on its way: kept by the server, its image decoding. */
+function comingOf(state: CanvasState, id: string): boolean {
+  const design = state.designs.get(id)
+  return design !== undefined && state.coming.has(designKey(design))
+}
+
+/**
+ * Whether a design's page is drawn: zoomed in; zoomed out, when no picture of it can be made out
+ * of sight, or the canvas makes them and its picture is out of date. Otherwise its picture shows
+ * instead, and its page, if it's loaded, isn't drawn.
+ */
+function drawsPage(state: CanvasState, id: string): boolean {
+  if (!state.pages.has(id)) return false
+  if (!state.zoomedOut || state.failed.has(id)) return true
+  return state.maker === 'canvas' && !freshOf(state, id) && !comingOf(state, id)
+}
+
+/** Whether the canvas makes the pictures, and can make one more now. */
+function makesPictures(state: CanvasState): boolean {
+  return state.maker === 'canvas' && !state.moving && state.picturing.size < PICTURES_AT_ONCE
+}
+
+/**
+ * After every event: since when each page is drawn and whether it shows yet, and the pictures the
+ * canvas starts making, nearest the middle of the screen first.
+ */
+function refresh(state: CanvasState, now: number): CanvasState {
+  let pages: Map<string, Page> | null = null
+  for (const [id, page] of state.pages) {
+    const rect = state.layout.designs.get(id)
+    const drawn = rect !== undefined && !isAway(rect, state.view, state.screen) && drawsPage(state, id)
+    let next = page
+    if (drawn !== (page.drawnSince !== null)) next = { ...next, drawnSince: drawn ? now : null }
+    const at = shownAt(next)
+    const shown = at !== null && now >= at
+    if (shown !== next.shown) next = { ...next, shown }
+    if (next !== page) (pages ??= new Map(state.pages)).set(id, next)
+  }
+  const next = pages === null ? state : { ...state, pages }
+  if (!makesPictures(next)) return next
+  const ready = toPicture(next)
+    .filter((candidate) => candidate.at <= now)
+    .sort((a, b) => a.distance - b.distance)
+  if (ready.length === 0) return next
+  const picturing = new Map(next.picturing)
+  for (const { id, load, rect } of ready) {
+    if (picturing.size >= PICTURES_AT_ONCE) break
+    picturing.set(id, { load, width: rect.width, height: rect.height })
+  }
+  return { ...next, picturing }
+}
+
+/**
+ * The pages the canvas could make a picture of, once each is ready (`at`): loaded and drawn, with no
+ * picture of it as it is, being made, or that couldn't be made of this load of it.
+ */
+function toPicture(state: CanvasState): { id: string; load: number; rect: Rect; at: number; distance: number }[] {
+  const found = []
+  for (const [id, page] of state.pages) {
+    if (state.picturing.has(id) || state.unpictured.get(id) === page.load || comingOf(state, id)) continue
+    const at = pictureReadyAt(page)
+    const rect = state.layout.designs.get(id)
+    if (at === null || rect === undefined || freshOf(state, id)) continue
+    found.push({ id, load: page.load, rect, at, distance: distanceOf(rect, state.view, state.screen) })
+  }
+  return found
+}
+
+/**
+ * The server's list of the pictures it keeps: a design shows its picture once its image has
+ * decoded (a `picture` event), and until then one up to date is on its way; one it already shows is
+ * up to date or not as the server says, and one the server doesn't keep any more is out of date,
+ * unless the canvas made it.
+ */
+function listed(state: CanvasState, maker: 'server' | 'canvas', kept: Readonly<Record<string, KeptPicture>>, progress: Progress): CanvasState {
+  let pictured: Map<string, Picture> | null = null
+  const coming = new Map<string, string>()
+  for (const [key, ids] of state.keys) {
+    const found = Object.hasOwn(kept, key) ? kept[key] : undefined
+    if (found?.fresh && ids.some((id) => state.pictured.get(id)?.url !== found.url)) coming.set(key, found.url)
+    for (const id of ids) {
+      const picture = state.pictured.get(id)
+      if (picture === undefined) continue
+      let fresh = picture.fresh
+      if (found !== undefined && found.url === picture.url) fresh = found.fresh
+      else if (found === undefined && picture.load === undefined) fresh = false
+      if (fresh !== picture.fresh) (pictured ??= new Map(state.pictured)).set(id, { ...picture, fresh })
+    }
+  }
+  return { ...state, maker, progress, coming, ...(pictured === null ? {} : { pictured }) }
+}
+
+/**
+ * A picture the server keeps shows for the designs with its key. Its height is a design's until its
+ * page loads, for a design that grows with its page.
+ */
+function pictureKept(state: CanvasState, key: string, kept: KeptPicture, now: number): CanvasState {
+  const ids = state.keys.get(key) ?? []
+  if (ids.length === 0) return state
+  const coming = state.coming.has(key) ? new Map([...state.coming].filter(([other]) => other !== key)) : state.coming
+  const pictured = new Map(state.pictured)
+  const failed = new Set(state.failed)
+  let heights: Map<string, number> | null = null
+  for (const id of ids) {
+    const design = state.designs.get(id)!
+    let height = heightOf(design, heights ?? state.heights)
+    if (design.height === undefined && !state.pages.has(id) && kept.height > 0 && kept.height !== height) {
+      height = kept.height
+      ;(heights ??= new Map(state.heights)).set(id, height)
+    }
+    const previous = state.pictured.get(id)
+    if (previous?.url === kept.url && previous.fresh === kept.fresh) continue
+    pictured.set(id, { url: kept.url, width: design.width, height: kept.height || height, ...state.ask, fresh: kept.fresh })
+    failed.delete(id)
+  }
+  const next = { ...state, pictured, coming, failed }
+  return heights === null ? next : refit({ ...next, heights, layout: layout(state.board, heights) }, now)
+}
+
+/** The canvas's picture of a page: shown, if it's still of the page as it is, at its size, in the mode and scale shown. */
+function pictureMade(state: CanvasState, made: Extract<CanvasEvent, { type: 'picture-made' }>): CanvasState {
+  const taking = state.picturing.get(made.id)
+  if (taking === undefined || taking.load !== made.load) return state
+  const picturing = new Map(state.picturing)
+  picturing.delete(made.id)
+  const rect = state.layout.designs.get(made.id)
+  const current =
+    state.pages.get(made.id)?.load === made.load &&
+    rect !== undefined &&
+    rect.width === made.width &&
+    rect.height === made.height &&
+    sameAsk(made.ask, state.ask)
+  if (!current) return { ...state, picturing }
+  const failed = new Set(state.failed)
+  failed.delete(made.id)
+  const picture: Picture = { url: made.url, width: made.width, height: made.height, ...state.ask, fresh: true, load: made.load }
+  return { ...state, picturing, failed, pictured: new Map(state.pictured).set(made.id, picture) }
 }
 
 /** The view that fits 'all' (every design on the canvas) or a design, or null when there's nothing to fit. */
@@ -414,10 +745,44 @@ function withBoard(state: CanvasState, board: Board, now: number): CanvasState {
   for (const [id, page] of pages) {
     const design = designs.get(id)
     if (design === undefined) pages.delete(id)
-    else if (page.loaded && design.url !== state.designs.get(id)?.url) pages.set(id, { ...page, loaded: false })
+    else if (page.loaded && design.url !== state.designs.get(id)?.url) pages.set(id, { ...page, loaded: false, shown: false })
   }
+  // Pictures are kept by a design's key: a design whose key changed (another address or size) has
+  // other pictures, and the canvas asks for them.
+  const keys = new Map<string, string[]>()
+  for (const design of board.designs) {
+    const key = designKey(design)
+    const ids = keys.get(key)
+    if (ids === undefined) keys.set(key, [design.id])
+    else ids.push(design.id)
+  }
+  const sameKey = (id: string) => {
+    const before = state.designs.get(id)
+    const after = designs.get(id)
+    return before !== undefined && after !== undefined && designKey(before) === designKey(after)
+  }
+  const pictured = new Map([...state.pictured].filter(([id]) => sameKey(id)))
+  const coming = new Map([...state.coming].filter(([key]) => keys.has(key)))
+  const failed = new Set([...state.failed].filter(sameKey))
+  const picturing = new Map([...state.picturing].filter(([id]) => sameKey(id)))
+  const unpictured = new Map([...state.unpictured].filter(([id]) => sameKey(id)))
   return refit(
-    { ...state, board, designs, heights, layout: layout(board, heights), pages, selected: keep(state.selected), hover: keep(state.hover) },
+    {
+      ...state,
+      board,
+      designs,
+      heights,
+      layout: layout(board, heights),
+      pages,
+      keys,
+      pictured,
+      coming,
+      failed,
+      picturing,
+      unpictured,
+      selected: keep(state.selected),
+      hover: keep(state.hover),
+    },
     now,
   )
 }

@@ -1,0 +1,176 @@
+// A design's page loaded afresh, out of sight, in a frame of its size, once it has built itself: for
+// the pictures made out of sight (maker.ts), and later for checks and shots. A page that says when
+// it's ready (Melzin's frames, on <html data-melzin-status>) has built once it says so; any page has
+// once it has been quiet a moment, its fonts and images in.
+
+import { BUILD_MS, LOAD_MS, QUIET_MS } from '../core/pictures.ts'
+
+/** Where Melzin's frames say how far they've got: loading, rendering, playing, then ready or error. */
+const STATUS = 'data-melzin-status'
+const DONE = new Set(['ready', 'error'])
+
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+/** A box out of sight, for the frames that load designs afresh; the caller removes it. */
+export function hiddenBox(): HTMLDivElement {
+  const box = document.createElement('div')
+  box.setAttribute('aria-hidden', 'true')
+  box.style.cssText = 'position: fixed; left: 0; top: 0; width: 0; height: 0; overflow: hidden; visibility: hidden; pointer-events: none;'
+  document.body.append(box)
+  return box
+}
+
+/**
+ * A box shown at the top left, over everything, on the white a frame of the canvas has behind its
+ * page: Chromium's tab out of sight is shot with the design in it. The caller removes it.
+ */
+export function shownBox(): HTMLDivElement {
+  const box = document.createElement('div')
+  box.setAttribute('aria-hidden', 'true')
+  box.style.cssText = 'position: fixed; inset: 0; z-index: 2147483647; background: #FFFFFF; overflow: hidden; pointer-events: none;'
+  document.body.append(box)
+  return box
+}
+
+/** A design to open: its page's address, its width, its height if it has one, and its frame's height. */
+export interface OpenDesign {
+  url: string
+  width: number
+  height?: number | undefined
+  frameHeight: number
+}
+
+export interface OpenedPage {
+  frame: HTMLIFrameElement
+  /** It loaded in time (LOAD_MS); otherwise it's as it was then. */
+  finished: boolean
+  /** Its window and document, null when there's no page to see. */
+  win: (Window & typeof globalThis) | null
+  doc: Document | null
+}
+
+/**
+ * A design's page loaded afresh in a frame of its size in `box`, once it has settled. With `grow`, a
+ * design without a height of its own gets a frame as tall as its page, as the canvas shows it.
+ * `scheme`: the system mode its page sees (prefers-color-scheme). The caller removes the frame.
+ */
+export async function openDesign(design: OpenDesign, box: HTMLElement, { grow = false, scheme = 'light' }: { grow?: boolean; scheme?: 'light' | 'dark' } = {}): Promise<OpenedPage> {
+  const frame = document.createElement('iframe')
+  frame.setAttribute('scrolling', 'no')
+  frame.style.cssText = `position: absolute; left: 0; top: 0; border: 0; width: ${design.width}px; height: ${design.frameHeight}px;`
+  frame.style.colorScheme = scheme
+  const loaded = new Promise<boolean>((resolve) => frame.addEventListener('load', () => resolve(true), { once: true }))
+  frame.src = design.url
+  box.append(frame)
+  const finished = await Promise.race([loaded, wait(LOAD_MS).then(() => false)])
+  const doc = frame.contentDocument
+  if (doc?.body == null) return { frame, finished, win: null, doc: null }
+  if (finished) await settle(doc)
+  if (grow && design.height === undefined) {
+    // Measured once: a page always a bit taller than its frame would grow forever
+    const tall = Math.ceil(Math.max(doc.documentElement.scrollHeight, doc.body.scrollHeight))
+    if (tall > design.frameHeight) {
+      frame.style.height = `${tall}px`
+      await settle(doc) // a page that lays itself out again at its new size
+    }
+  }
+  return { frame, finished, win: frame.contentWindow as Window & typeof globalThis, doc }
+}
+
+/**
+ * Waits for a page to have built itself: until it says it's done if it says, then its fonts in, its
+ * content quiet for QUIET_MS (or BUILD_MS, if it keeps changing), the fonts its new content asked for
+ * and its images.
+ */
+export async function settle(doc: Document): Promise<void> {
+  await saysDone(doc)
+  const start = performance.now()
+  await Promise.race([doc.fonts?.ready, wait(BUILD_MS)])
+  await new Promise<void>((resolve) => {
+    let quiet: ReturnType<typeof setTimeout> | undefined
+    const observer = new doc.defaultView!.MutationObserver(() => {
+      clearTimeout(quiet)
+      quiet = setTimeout(done, QUIET_MS)
+    })
+    function done(): void {
+      observer.disconnect()
+      clearTimeout(quiet)
+      clearTimeout(cap)
+      resolve()
+    }
+    observer.observe(doc.documentElement, { childList: true, subtree: true, characterData: true })
+    quiet = setTimeout(done, QUIET_MS)
+    const cap = setTimeout(done, Math.max(QUIET_MS, BUILD_MS - (performance.now() - start)))
+  })
+  await Promise.race([doc.fonts?.ready, wait(BUILD_MS)]) // the fonts the new content asked for
+  await Promise.race([imagesIn(doc), wait(BUILD_MS)]) // a page that builds itself adds them after it loads
+}
+
+/** Until a page that says how far it's got says it's done, or LOAD_MS. */
+function saysDone(doc: Document): Promise<void> {
+  const root = doc.documentElement
+  const status = root.getAttribute(STATUS)
+  if (status === null || DONE.has(status)) return Promise.resolve()
+  return new Promise((resolve) => {
+    const observer = new doc.defaultView!.MutationObserver(() => {
+      if (DONE.has(root.getAttribute(STATUS) ?? 'ready')) done()
+    })
+    const timer = setTimeout(done, LOAD_MS)
+    function done(): void {
+      observer.disconnect()
+      clearTimeout(timer)
+      resolve()
+    }
+    observer.observe(root, { attributes: true, attributeFilter: [STATUS] })
+  })
+}
+
+/** Until the page's images have loaded, or failed to. */
+function imagesIn(doc: Document): Promise<void> {
+  const loading = [...doc.images].filter((image) => !image.complete)
+  return Promise.all(
+    loading.map(
+      (image) =>
+        new Promise<void>((resolve) => {
+          image.addEventListener('load', () => resolve(), { once: true })
+          image.addEventListener('error', () => resolve(), { once: true })
+        }),
+    ),
+  ).then(() => {})
+}
+
+/** The files a page loaded from this server, as it loaded them, with its own address: its picture is made again when one changes. */
+export function filesOf(win: Window, own = true): string[] {
+  const urls = new Set<string>()
+  if (own) urls.add(win.document.URL)
+  try {
+    for (const entry of win.performance.getEntriesByType('resource')) {
+      const url = new URL(entry.name)
+      if (url.origin === location.origin) urls.add(url.href)
+    }
+  } catch {
+    // Can't tell: its own file only
+  }
+  return [...urls]
+}
+
+/** The page's own status, as Melzin's frames say it: null for a page that doesn't say. */
+export function statusOf(doc: Document): string | null {
+  return doc.documentElement?.getAttribute(STATUS) ?? null
+}
+
+/** Whether a page says it's still building itself. */
+export function isBuilding(doc: Document): boolean {
+  const status = statusOf(doc)
+  return status !== null && !DONE.has(status)
+}
+
+/** A blob's bytes as base64, to send in JSON. */
+export function base64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result).slice(String(reader.result).indexOf(',') + 1))
+    reader.onerror = () => reject(reader.error)
+    reader.readAsDataURL(blob)
+  })
+}

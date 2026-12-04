@@ -69,11 +69,16 @@ body {
 /* Well off screen: not drawn (the core says which, see sight.ts) */
 .frame.is-away { content-visibility: hidden; }
 
+/* Zoomed out, a picture of the page over it, and the page not drawn while the picture is up to date
+   (the core says which, see pictures.ts) */
+.page { position: absolute; inset: 0; }
+.frame.is-still .page { content-visibility: hidden; }
+.picture { position: absolute; inset: 0; display: none; width: 100%; height: 100%; pointer-events: none; user-select: none; }
+.frame.is-picture .picture { display: block; }
+
 /* A browser that gives a page it doesn't draw that way a window of almost nothing (Firefox: 10 × 10)
    only hides it instead, so the page keeps its size (see shrinksPagesUndrawn in stage.ts) */
-.world.is-hiding :is(.frame.is-away, .frame.is-out) { content-visibility: visible; visibility: hidden; }
-
-.page { position: absolute; inset: 0; }
+.world.is-hiding :is(.frame.is-away, .frame.is-out, .frame.is-still .page) { content-visibility: visible; visibility: hidden; }
 
 /* The canvas takes every pointer event (the wheel too, so Ctrl + scroll never zooms a page).
    color-scheme is inherited: without normal, the frames would take the canvas's dark, and pages that
@@ -168,6 +173,9 @@ body {
 }
 
 .zoom { min-width: 58px; font-variant-numeric: tabular-nums; }
+
+/* How far the pictures made out of sight have got (stage.ts, progress) */
+.pictures-note { display: inline-flex; align-items: center; padding: 0 8px; font-size: 12px; color: var(--m-text-soft); white-space: nowrap; font-variant-numeric: tabular-nums; }
 
 .sep { width: 1px; height: 20px; margin: 0 4px; background: var(--m-line); }
 

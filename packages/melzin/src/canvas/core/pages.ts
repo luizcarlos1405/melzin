@@ -13,6 +13,25 @@ export interface Page {
   loaded: boolean
   /** When it was last needed. */
   seenAt: number
+  /** Which load it is, once loaded: each load has a number of its own, so a picture of one isn't taken for another's. */
+  load: number
+  /** When it last loaded. */
+  loadedAt: number
+  /** When its content last changed. */
+  changedAt: number
+  /** It says it's still building itself (Melzin's frames do, on <html data-melzin-status>). */
+  building: boolean
+  /** When it started building for good: when it loaded, or when it said it was done. */
+  builtFrom: number
+  /** Since when it's been drawn on the canvas, null while it isn't. */
+  drawnSince: number | null
+  /** It has loaded and been drawn DRAWN_MS: it shows, rather than its picture. */
+  shown: boolean
+}
+
+/** A page that has just started loading. */
+export function loadingPage(now: number): Page {
+  return { loaded: false, seenAt: now, load: 0, loadedAt: 0, changedAt: 0, building: false, builtFrom: 0, drawnSince: null, shown: false }
 }
 
 /**
@@ -28,7 +47,7 @@ export function keepPages(pages: ReadonlyMap<string, Page>, needed: readonly str
     if (page !== undefined) {
       if (page.seenAt !== now) next.set(id, { ...page, seenAt: now })
     } else if (loading < LOADING_AT_ONCE) {
-      next.set(id, { loaded: false, seenAt: now })
+      next.set(id, loadingPage(now))
       loading++
     }
   }
@@ -38,18 +57,23 @@ export function keepPages(pages: ReadonlyMap<string, Page>, needed: readonly str
   return same(pages, next) ? pages : next
 }
 
-/** A page has loaded. */
-export function pageLoaded(pages: ReadonlyMap<string, Page>, id: string): ReadonlyMap<string, Page> {
+/** A page has loaded: its `load`th load. `building`: it says it's still building itself. */
+export function pageLoaded(pages: ReadonlyMap<string, Page>, id: string, load: number, building: boolean, now: number): ReadonlyMap<string, Page> {
   const page = pages.get(id)
-  if (page === undefined || page.loaded) return pages
-  return new Map(pages).set(id, { ...page, loaded: true })
+  if (page === undefined) return pages
+  return new Map(pages).set(id, { ...page, loaded: true, load, loadedAt: now, changedAt: now, building, builtFrom: now, shown: false })
+}
+
+/** A page's content changed, and whether it says it's still building. */
+export function pageChanged(pages: ReadonlyMap<string, Page>, id: string, building: boolean, now: number): ReadonlyMap<string, Page> {
+  const page = pages.get(id)
+  if (page === undefined || !page.loaded) return pages
+  const builtFrom = page.building && !building ? now : page.builtFrom
+  return new Map(pages).set(id, { ...page, changedAt: now, building, builtFrom })
 }
 
 function same(a: ReadonlyMap<string, Page>, b: ReadonlyMap<string, Page>): boolean {
   if (a.size !== b.size) return false
-  for (const [id, page] of a) {
-    const other = b.get(id)
-    if (other === undefined || other.loaded !== page.loaded || other.seenAt !== page.seenAt) return false
-  }
+  for (const [id, page] of a) if (b.get(id) !== page) return false
   return true
 }
