@@ -117,3 +117,14 @@ export const UnbrokenLabel: Story = {
     ],
   },
 }
+
+/**
+ * Just after a vote for Tacos: its row says it's your vote, and the header thanks you. The counts stay
+ * as they are until the host sends new ones.
+ */
+export const AfterVoting: Story = {
+  args: AsDesigned.args,
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByRole('button', { name: 'Vote for Tacos' }))
+  },
+}

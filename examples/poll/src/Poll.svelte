@@ -21,9 +21,21 @@
     options: readonly PollOption[]
     /** Like "12 votes", or "No votes yet". */
     totalLabel: string
+    /** One vote for an option. Every click is a vote, so the host counts each one it gets. */
+    onvote: (vote: { optionId: string }) => void
   }
 
-  let { question, options, totalLabel }: Props = $props()
+  let { question, options, totalLabel, onvote }: Props = $props()
+
+  // The option you last voted for, by its id, so it stays marked when the host sends new counts or
+  // moves the options, and stops being marked when the options no longer have it.
+  let votedId = $state<string | null>(null)
+  const voted = $derived(options.find((option) => option.id === votedId))
+
+  function vote(optionId: string) {
+    votedId = optionId
+    onvote({ optionId })
+  }
 </script>
 
 <main class="page">
@@ -32,7 +44,14 @@
       <p class="pill"><span class="pill-dot"></span>Quick poll</p>
       <h1 class="question">{question}</h1>
       {#if options.length > 0}
-        <p class="hint">Pick one. You can vote as often as you like; it's a demo.</p>
+        <!-- A status, so a screen reader says the thanks after a vote. -->
+        <p class="hint" role="status">
+          {#if voted}
+            Thanks for voting for {voted.label}! You can vote again; it's a demo.
+          {:else}
+            Pick one. You can vote as often as you like; it's a demo.
+          {/if}
+        </p>
       {/if}
     </div>
 
@@ -46,7 +65,7 @@
       <!-- Keyed by id, so new counts keep each row and its button, and the focus with it. -->
       <ul class="options">
         {#each options as option (option.id)}
-          <li class="option">
+          <li class="option" class:voted={option.id === voted?.id}>
             <span class="emoji" aria-hidden="true">{option.emoji}</span>
             <div class="text">
               <p class="label">{option.label}</p>
@@ -56,11 +75,25 @@
                 </svg>
                 <span class="sr-only">Votes:</span>
                 <span class="count">{option.votes}</span>
+                {#if option.id === voted?.id}
+                  <span class="yours">
+                    <svg class="yours-icon" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                      <path
+                        fill-rule="evenodd"
+                        d="M16.704 4.153a.75.75 0 0 1 .143 1.052l-8 10.5a.75.75 0 0 1-1.127.075l-4.5-4.5a.75.75 0 0 1 1.06-1.06l3.894 3.893 7.48-9.817a.75.75 0 0 1 1.05-.143Z"
+                        clip-rule="evenodd"
+                      />
+                    </svg>
+                    Your vote
+                  </span>
+                {/if}
               </p>
             </div>
             <div class="side">
               <p class="percent">{option.percent}</p>
-              <button type="button" class="vote">Vote<span class="sr-only"> for {option.label}</span></button>
+              <button type="button" class="vote" onclick={() => vote(option.id)}>
+                Vote<span class="sr-only"> for {option.label}</span>
+              </button>
             </div>
           </li>
         {/each}
@@ -156,6 +189,10 @@
     border-top: 1px solid var(--stone-100);
   }
 
+  .option.voted {
+    background: color-mix(in oklab, var(--brand-50) 60%, white);
+  }
+
   .emoji {
     display: flex;
     flex-shrink: 0;
@@ -185,8 +222,9 @@
 
   .votes {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 0.375rem;
+    gap: 0.25rem 0.375rem;
     margin: 0.125rem 0 0;
     color: var(--stone-500);
     font-size: 0.875rem;
@@ -205,6 +243,26 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
+  }
+
+  .yours {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    border-radius: 9999px;
+    padding: 0 0.5rem 0 0.375rem;
+    background: var(--brand-50);
+    box-shadow: 0 0 0 1px var(--brand-200);
+    color: var(--brand-700);
+    font-size: 0.75rem;
+    line-height: 1.25rem;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .yours-icon {
+    width: 0.875rem;
+    height: 0.875rem;
   }
 
   .empty {
