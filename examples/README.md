@@ -16,4 +16,6 @@ poll's [Run it](poll/README.md#run-it) says: the install links melzin's command,
    example's root that loads the app's global styles.
 3. Give it a `typecheck` script that runs svelte-check, as poll's does, and tests. The root's `bun run typecheck`
    and `bun test` pick them up, and CI runs them.
-4. Add a README that says how to run it, and a row to the table above.
+4. Give it a `check` script that runs `melzin check`, as poll's does: the root's `bun run check` runs it, and CI
+   does.
+5. Add a README that says how to run it, and a row to the table above.
