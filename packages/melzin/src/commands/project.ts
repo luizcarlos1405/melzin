@@ -6,7 +6,7 @@
 // agent or CI never has to start anything. state never starts one.
 
 import { existsSync, realpathSync } from 'node:fs'
-import { dirname, join, resolve, sep } from 'node:path'
+import { dirname, join, posix, resolve, win32 } from 'node:path'
 import { BOARD_PATH } from '../canvas/paths.ts'
 import { findBrowser } from '../canvas/server/browser.ts'
 import type { Board } from '../canvas/core/types.ts'
@@ -41,11 +41,16 @@ export type Choice = { found: { url: string; health: Health } } | { mismatch: { 
 /**
  * The server to use, of those that answered: one whose root holds the cwd, the deepest root first,
  * with the config asked for, of the same version. A server of another version for the project is a
- * mismatch.
+ * mismatch. On Windows, paths are compared without their letter case, as its files are found.
  */
-export function chooseServer(answers: readonly { url: string; health: Health }[], want: Want): Choice {
-  const holds = (root: string) => want.cwd === root || want.cwd.startsWith(root.endsWith(sep) ? root : `${root}${sep}`)
-  const candidates = answers.filter(({ health }) => holds(health.root) && (want.config === undefined || health.config === want.config))
+export function chooseServer(answers: readonly { url: string; health: Health }[], want: Want, platform: NodeJS.Platform = process.platform): Choice {
+  const paths = platform === 'win32' ? win32 : posix
+  const holds = (root: string) => {
+    const from = paths.relative(root, want.cwd) // without case on Windows
+    return from === '' || (from !== '..' && !from.startsWith(`..${paths.sep}`) && !paths.isAbsolute(from))
+  }
+  const isConfig = (config: string | null) => config !== null && paths.relative(config, want.config!) === ''
+  const candidates = answers.filter(({ health }) => holds(health.root) && (want.config === undefined || isConfig(health.config)))
   if (candidates.length === 0) return { none: true }
   const deepest = Math.max(...candidates.map(({ health }) => health.root.length))
   const atDeepest = candidates.filter(({ health }) => health.root.length === deepest)
@@ -154,7 +159,11 @@ async function askHealth(url: string, signal: AbortSignal): Promise<{ url: strin
   }
 }
 
-/** The path with its links followed, when it exists; else as it is, absolute. */
+/**
+ * The path with its links followed, when it exists; else as it is, absolute. It's spelled as the
+ * server spells its root, so on Windows its letter case is as typed, which chooseServer ignores there.
+ * (realpathSync.native would spell a mapped drive as \\server\share, and the server's root wouldn't.)
+ */
 function realPath(path: string): string {
   try {
     return realpathSync(path)

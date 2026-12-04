@@ -307,6 +307,16 @@ describe('choosing a server', () => {
     expect(chooseServer([at(4321, health('/home/someone', { melzin: '0.1.0' })), at(4322, health('/home/someone/app'))], want)).toEqual({ found: at(4322, health('/home/someone/app')) })
   })
 
+  test('on Windows, whose paths ignore letter case, without it', () => {
+    const windows = { cwd: 'C:\\Users\\Ana\\Shop\\src', version: VERSION }
+    const shop = at(4321, health('c:\\users\\ana\\shop', { config: 'c:\\users\\ana\\shop\\melzin.config.ts' }))
+    expect(chooseServer([shop], windows, 'win32')).toEqual({ found: shop })
+    expect(chooseServer([shop], { ...windows, config: 'C:\\Users\\Ana\\Shop\\melzin.config.ts' }, 'win32')).toEqual({ found: shop })
+    expect(chooseServer([at(4321, health('C:\\Users\\Ana\\Shopping')), at(4322, health('D:\\Users\\Ana\\Shop'))], windows, 'win32')).toEqual({ none: true })
+    // Elsewhere, it counts
+    expect(chooseServer([at(4321, health('/home/someone/App'))], want, 'linux')).toEqual({ none: true })
+  })
+
   test("the project's root: the nearest folder up with a config or a package.json", async () => {
     const root = await realpath(await mkdtemp(join(tmpdir(), 'melzin-root-')))
     try {
