@@ -67,6 +67,19 @@ function json(body: unknown, status = 200, headers: Record<string, string> = {})
   return Response.json(body, { status, headers: { ...NO_STORE, ...headers } })
 }
 
+type Handler = (request: Request) => Response | Promise<Response>
+
+/** A 405, with the methods the path takes. */
+function notAllowed(allow: string): Response {
+  return new Response(`Method not allowed: use ${allow}`, { status: 405, headers: { Allow: allow, ...NO_STORE } })
+}
+
+/** A path's handlers by method. Any other method is a 405, so a POST to the page neither serves it nor builds it. */
+function methods(handlers: Record<string, Handler>): Handler {
+  const allow = Object.keys(handlers).join(', ')
+  return (request) => handlers[request.method]?.(request) ?? notAllowed(allow)
+}
+
 /** Checks the poll and builds the page, then starts the server, so a poll or a page that's broken fails before it listens. */
 export async function createPollServer(options: PollServerOptions = {}) {
   const poll = definePoll(options.poll ?? MEETUP_POLL)
@@ -81,35 +94,35 @@ export async function createPollServer(options: PollServerOptions = {}) {
   const answer = () => json(toPollData(poll, counts), 200, { [REVISION_HEADER]: formatRevision({ started, counted }) })
 
   const serve = (blob: Blob, cacheControl: string) => new Response(blob, { headers: { 'Content-Type': blob.type, 'Cache-Control': cacheControl } })
+  const load = async () => {
+    // In development, loading the page builds it again from the files as they are now.
+    if (development) page = await build(development)
+    return serve(page.html, 'no-cache')
+  }
+  const vote = async (request: Request) => {
+    const read = readVote(poll, request.headers.get('Content-Type'), await request.text())
+    if (!read.ok) return json({ error: read.error }, read.status)
+    counts = countVote(counts, read.vote)
+    counted += 1
+    return answer()
+  }
 
+  // Bun answers a HEAD without the body.
   return Bun.serve({
     port: options.port ?? 3000,
     hostname: options.hostname,
     development,
     routes: {
-      '/': async () => {
-        // In development, loading the page builds it again from the files as they are now.
-        if (development) page = await build(development)
-        return serve(page.html, 'no-cache')
-      },
-      '/api/poll': {
-        GET: answer,
-      },
-      '/api/poll/votes': {
-        POST: async (request) => {
-          const read = readVote(poll, request.headers.get('Content-Type'), await request.text())
-          if (!read.ok) return json({ error: read.error }, read.status)
-          counts = countVote(counts, read.vote)
-          counted += 1
-          return answer()
-        },
-      },
+      '/': methods({ GET: load, HEAD: load }),
+      '/api/poll': methods({ GET: answer, HEAD: answer }),
+      '/api/poll/votes': methods({ POST: vote }),
     },
     // The page's files, whose names change with their content, so a browser can keep them for good.
     // Anything else is a 404.
     fetch: (request) => {
       const found = page.files.get(new URL(request.url).pathname)
       if (found === undefined) return new Response('Not found', { status: 404, headers: NO_STORE })
+      if (request.method !== 'GET' && request.method !== 'HEAD') return notAllowed('GET, HEAD')
       return serve(found, development ? 'no-cache' : 'public, max-age=31536000, immutable')
     },
   })

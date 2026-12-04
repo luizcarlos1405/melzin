@@ -108,10 +108,10 @@ tests/                  contract.test.ts, contract-types.ts, api.test.ts and pag
 | `GET /` | the page, built by Bun, fetched again on each load, and in development built again |
 | `GET /chunk-<hash>.js`, `GET /chunk-<hash>.css` | the page's script and stylesheet, kept for good in production; in development, the script's source map too |
 
-Anything else is a 404.
+Where a route takes GET, it takes HEAD too, which answers the same without the body. Another method on one of these
+paths is a 405, with an `Allow` header that names the methods it takes, and any other path is a 404.
 
 The answers that carry the poll, from `GET /api/poll` and from a vote that counted, have a `Poll-Revision` header,
 like `1796391925874-3`: when the server started, in milliseconds, then the votes it has counted since. The body stays
-what the view shows.
-The page shows an answer only if its revision is at least as new as the one it shows: the same start with as many
-votes counted or more, or a later start, since a restarted server has forgotten the votes.
+what the view shows. The page shows an answer only if its revision is at least as new as the one it shows: the same
+start with as many votes counted or more, or a later start, since a restarted server has forgotten the votes.

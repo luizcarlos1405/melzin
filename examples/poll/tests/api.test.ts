@@ -3,7 +3,7 @@
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { MEETUP_POLL, toPollData, type PollDefinition } from '../poll.ts'
-import { createPollServer } from '../server.ts'
+import { buildPage, createPollServer } from '../server.ts'
 import type { PollData } from '../src/contract.ts'
 import { readRevision } from '../src/revision.ts'
 
@@ -100,10 +100,18 @@ describe('poll API', () => {
     expect((await vote('{"optionId":"pizza"}', 'application/json; charset=utf-8')).status).toBe(200)
   })
 
-  test('only POST counts votes, and only at /api/poll/votes', async () => {
-    expect((await fetch(url('/api/poll/votes'))).status).toBe(404)
-    expect((await fetch(url('/api/poll'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"optionId":"pizza"}' })).status).toBe(404)
+  test('only POST counts votes, and only at /api/poll/votes: another method is a 405 that says which it takes', async () => {
+    for (const method of ['GET', 'HEAD', 'PUT', 'DELETE', 'PATCH']) {
+      const response = await fetch(url('/api/poll/votes'), { method })
+      expect({ method, status: response.status, allow: response.headers.get('allow') }).toEqual({ method, status: 405, allow: 'POST' })
+    }
+    for (const method of ['POST', 'PUT', 'DELETE']) {
+      const response = await fetch(url('/api/poll'), { method, headers: { 'Content-Type': 'application/json' }, body: '{"optionId":"pizza"}' })
+      expect({ method, status: response.status, allow: response.headers.get('allow') }).toEqual({ method, status: 405, allow: 'GET, HEAD' })
+    }
     expect((await shown()).totalLabel).toBe('3 votes')
+    const head = await fetch(url('/api/poll'), { method: 'HEAD' })
+    expect({ status: head.status, type: head.headers.get('content-type'), body: await head.text() }).toEqual({ status: 200, type: 'application/json;charset=utf-8', body: '' })
   })
 
   test('another poll: its own options, in its order, whatever the starting counts name', async () => {
@@ -163,9 +171,37 @@ describe('the page', () => {
     expect(text).toMatch(/\.bar\.svelte-[a-z0-9]+\s*\{/)
   })
 
-  test("anything else is a 404: the sources, the HTML by its name, and a file that isn't there", async () => {
+  test("anything else is a 404, whatever the method: the sources, the HTML by its name, and a file that isn't there", async () => {
     for (const path of ['/index.html', '/src/main.svelte.ts', '/src/Poll.svelte', '/src/app.css', '/server.ts', '/package.json', '/chunk-nothere.js', '/nope', '/favicon.ico']) {
-      expect({ path, status: (await fetch(url(path))).status }).toEqual({ path, status: 404 })
+      for (const method of ['GET', 'POST']) {
+        expect({ path, method, status: (await fetch(url(path), { method })).status }).toEqual({ path, method, status: 404 })
+      }
+    }
+  })
+
+  test('the page and its files answer GET and HEAD only: another method is a 405, and builds nothing', async () => {
+    let builds = 0
+    const counting = (development: boolean) => {
+      builds += 1
+      return buildPage(development)
+    }
+    const dev = await createPollServer({ port: 0, hostname: '127.0.0.1', development: true, buildPage: counting })
+    try {
+      const html = await (await fetch(url('/', dev))).text()
+      const script = /src="(\/chunk-[a-z0-9]+\.js)"/.exec(html)?.[1] ?? ''
+      for (const path of ['/', script]) {
+        const head = await fetch(url(path, dev), { method: 'HEAD' })
+        expect({ path, status: head.status, body: await head.text() }).toEqual({ path, status: 200, body: '' })
+        expect(head.headers.get('content-type')).toContain(path === '/' ? 'text/html' : 'javascript')
+        for (const method of ['POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS']) {
+          const response = await fetch(url(path, dev), { method })
+          expect({ path, method, status: response.status, allow: response.headers.get('allow') }).toEqual({ path, method, status: 405, allow: 'GET, HEAD' })
+        }
+      }
+      // Built when it started, then for the GET and the HEAD of the page: no other method built it.
+      expect(builds).toBe(3)
+    } finally {
+      await dev.stop(true)
     }
   })
 
