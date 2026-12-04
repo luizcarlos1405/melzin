@@ -224,6 +224,19 @@ their framework. `viteConfig: true` loads it under Melzin's, with its Svelte plu
 usually swaps a saved component in place, which a story can't render again with, so a frame that uses one loads
 again instead. `vite` adds what the stories need, such as Tailwind's plugin: `vite: { plugins: [tailwindcss()] }`.
 
+## Type-checking views
+
+svelte-check type-checks the views, their stories and the app around them, as the poll example's
+[package.json](../../examples/poll/package.json) and [tsconfig.json](../../examples/poll/tsconfig.json) set it up:
+
+- Run it on TypeScript 6: svelte-check crashes on TypeScript 7 until it supports the new compiler.
+- Set `allowJs` and `checkJs`, since svelte-check reads a `.svelte` file without `<script lang="ts">` as JavaScript.
+- Pass `--fail-on-warnings`, so a warning fails CI too.
+- Add `melzin/client` for the stylesheets the views import: `"types": ["melzin/client"]` in tsconfig.json, or
+  `/// <reference types="melzin/client" />` in a `.d.ts` file.
+
+`melzin check` doesn't type-check, so CI runs svelte-check beside it.
+
 ## License
 
 MIT

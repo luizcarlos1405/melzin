@@ -23,7 +23,7 @@
       "name": "melzin",
       "version": "0.2.0",
       "bin": {
-        "melzin": "./dist/bin.js",
+        "melzin": "./bin/melzin.js",
       },
       "dependencies": {
         "@sveltejs/vite-plugin-svelte": "^7.3.2",

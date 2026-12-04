@@ -1,9 +1,8 @@
 # Examples
 
 Apps that use Melzin the way a real project would: as a package, with their own views, stories, host and tests. Each
-folder is a workspace of the repository's. On a fresh clone, run `bun install`, `bun run build` and `bun install`
-again at its root, as the poll's [Run it](poll/README.md#run-it) says: the build makes melzin's command, and the
-second install links it.
+folder is a workspace of the repository's. On a fresh clone, run `bun install` and `bun run build` at its root, as the
+poll's [Run it](poll/README.md#run-it) says: the install links melzin's command, and the build makes what it runs.
 
 | Example | What it shows |
 |---|---|

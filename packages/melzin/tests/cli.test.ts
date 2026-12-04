@@ -9,7 +9,7 @@ import { banner, HELP, main, type Output } from '../src/cli.ts'
 import { VERSION } from '../src/server.ts'
 import { FIXTURES, serve } from './helpers.ts'
 
-const BIN = join(import.meta.dir, '..', 'dist', 'bin.js')
+const BIN = join(import.meta.dir, '..', 'bin', 'melzin.js')
 
 async function run(argv: string[]) {
   const out: string[] = []

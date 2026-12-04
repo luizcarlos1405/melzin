@@ -7,9 +7,8 @@ workspace of its own, and depends on melzin as a project would (`"melzin": "work
 
 ## Run it
 
-From the repository's root, run `bun install`, `bun run build`, which builds melzin, and `bun install` again, which
-links melzin's command now that it exists. After a later build, run `bun install` again too, or `bun run canvas` says
-permission denied. Then, from `examples/poll/`:
+From the repository's root, run `bun install`, which links melzin's command, and `bun run build`, which builds
+melzin. Then, from `examples/poll/`:
 
 | Command | What it does |
 |---|---|
@@ -39,7 +38,7 @@ server.ts               the shell: Bun.serve with the API, and the page, built b
 index.html              the page
 src/main.svelte.ts      the page's script, the views' host
 src/revision.ts         which counts an answer of the API shows, so the page can order the answers
-src/env.d.ts            tells TypeScript that CSS imports exist
+src/env.d.ts            tells TypeScript that CSS imports exist, with melzin/client's types
 tests/                  contract.test.ts, contract-types.ts, api.test.ts and page.test.ts
 ```
 
