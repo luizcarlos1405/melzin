@@ -5,7 +5,10 @@
 // take kinds it doesn't know, by their level.
 //
 // The page's facts are what the browser saw of it from outside: its exceptions, console errors and
-// failed requests, as the server's pages (server/pages.ts) gather them.
+// failed requests, as the server's pages (server/pages.ts) gather them. factsProblems turns them into
+// problems.
+
+import type { PageSaid } from './inspector.ts'
 
 export type Level = 'error' | 'layout' | 'note'
 export const LEVELS: readonly Level[] = ['error', 'layout', 'note']
@@ -131,4 +134,180 @@ export function problemOrder(problem: { level: string; kind: string }): number {
   const level = LEVELS.indexOf(problem.level as Level)
   const kind = KINDS.indexOf(problem.kind as Kind)
   return (level < 0 ? LEVELS.length : level) * (KINDS.length + 1) + (kind < 0 ? KINDS.length : kind)
+}
+
+/** What a page's console says that isn't about the page: a Melzin frame's copies of its own errors, and Vite's client, which speaks in every page. */
+const NOT_THE_PAGE = /^\[(?:melzin|vite)\] /
+/** Where Melzin and Vite serve their own modules: not the project's files. */
+const NOT_THE_PROJECT = ['/@vite/', '/@id/', '/@melzin/', '/__melzin/']
+/** A line of a stack: V8's "    at fn (url:1:2)", Firefox's and Safari's "fn@url:1:2". */
+const STACK_LINE = /^\s+at\s|^\S*@\S+:\d+(?::\d+)?\s*$/
+/** The most lines of a message the report keeps. */
+const MOST_LINES = 5
+/** A frame that says one of these is done. */
+const DONE: readonly string[] = ['ready', 'error']
+/** Kinds the same problem can come again as, counted rather than listed again. */
+const COUNTED: readonly string[] = ['script', 'console', 'missing', 'icon', 'load']
+
+/**
+ * What the browser saw of a page, and what the page says of itself when it's a Melzin frame (`said`),
+ * as problems, the story's first: where it failed, its later errors, a load that ran out of time; then
+ * the page's exceptions the frame didn't record, its console errors, and its failed requests. The
+ * same problem again is counted. Left out: the frame's own copies of its errors and Vite's lines in
+ * the console, requests the page stopped making, the favicon Chromium asks for itself, and Vite's
+ * websocket. `where`: the server's origin, to show its files by their paths, and the project's root.
+ */
+export function factsProblems(facts: PageFacts, said: PageSaid | null, where: { origin: string; root: string }): Problem[] {
+  const found = new Map<string, Problem>()
+  const add = (problem: Problem) => {
+    const key = JSON.stringify(problem)
+    const same = found.get(key) as { count?: number } | undefined
+    if (same === undefined) found.set(key, problem)
+    else if (COUNTED.includes(problem.kind)) same.count = (same.count ?? 1) + 1
+  }
+  const origin = originOf(where.origin)
+  // The page's own address in a message, as the path from its root: the same whatever the port
+  const message = (text: string) => (origin === undefined ? trimMessage(text) : trimMessage(text).split(`${origin}/`).join('/'))
+  const source = (stack: string) => {
+    const file = sourceOf(stack, where)
+    return file === undefined ? {} : { source: file }
+  }
+
+  // The story: where it failed, and its errors after that
+  if (said !== null) {
+    let later = said.errors
+    if (said.status === 'error') {
+      const error = said.error ?? said.errors[0] ?? 'it stopped with an error'
+      add({ level: 'error', kind: 'story', while: said.failedWhile ?? 'loading', message: message(error), ...source(error) })
+      const first = later.indexOf(error)
+      if (first >= 0) later = [...later.slice(0, first), ...later.slice(first + 1)]
+    }
+    for (const error of later) add({ level: 'error', kind: 'script', message: message(error), ...source(error) })
+  }
+  const done = said === null ? facts.finished : DONE.includes(said.status)
+  if (!done) add({ level: 'error', kind: 'timeout', seconds: Math.max(1, Math.round(facts.ms / 1000)) })
+
+  // The page: its exceptions (a frame records its own), its console, its requests
+  const recorded = new Set((said?.errors ?? []).map(gist))
+  for (const exception of facts.exceptions) {
+    if (recorded.has(gist(exception.message))) continue
+    add({ level: 'error', kind: 'script', message: message(exception.message), ...source(exception.stack ?? exception.message) })
+  }
+  for (const note of [...facts.console, ...facts.log]) {
+    // A log entry from the network is a failed request, which the requests say
+    if (NOT_THE_PAGE.test(note.message) || note.source === 'network') continue
+    add({ level: 'error', kind: 'console', message: message(note.message) })
+  }
+  for (const request of facts.requests) {
+    if (request.status === undefined && (request.canceled === true || request.failure === 'net::ERR_ABORTED')) continue
+    let url: URL
+    try {
+      url = new URL(request.url)
+    } catch {
+      continue
+    }
+    const local = url.origin === origin
+    if ((local && url.pathname === '/favicon.ico') || request.type === 'WebSocket' || url.protocol === 'ws:' || url.protocol === 'wss:') continue
+    const type = request.type.toLowerCase()
+    if (local && request.status === 404) add({ level: 'error', kind: 'missing', path: decoded(url.pathname), type })
+    else add({ level: 'error', kind: 'load', url: shownUrl(request.url, where.origin), type, failure: request.status === undefined ? (request.failure ?? 'failed') : `HTTP ${request.status}` })
+  }
+  return [...found.values()]
+}
+
+/**
+ * The first file of the project in a stack, from the root: 'src/List.svelte'. Only the file: the
+ * lines in a stack are the compiled code's. A project's file is on the server's origin, and not one
+ * of its dependencies (node_modules) or of Melzin's or Vite's own modules; a /@fs/ path counts when
+ * it's inside the root.
+ */
+export function sourceOf(stack: string, where: { origin: string; root: string }): string | undefined {
+  const origin = originOf(where.origin)
+  const root = where.root.replace(/\\/g, '/').replace(/\/+$/, '')
+  for (const line of stack.split('\n')) {
+    if (!STACK_LINE.test(line)) continue
+    const address = /https?:\/\/[^\s()]+/.exec(line)?.[0].replace(/(?::\d+){1,2}$/, '')
+    if (address === undefined) continue
+    let url: URL
+    try {
+      url = new URL(address)
+    } catch {
+      continue
+    }
+    if (url.origin !== origin) continue
+    const path = decoded(url.pathname)
+    if (path.includes('/node_modules/') || NOT_THE_PROJECT.some((prefix) => path.startsWith(prefix))) continue
+    if (!path.startsWith('/@fs/')) return path.replace(/^\/+/, '')
+    // Served from outside the root's address space: a file of the project only when it's inside the root
+    const file = path.slice('/@fs'.length).replace(/^\/(?=[A-Za-z]:\/)/, '')
+    if (file.startsWith(`${root}/`)) return file.slice(root.length + 1)
+  }
+  return undefined
+}
+
+/** Up to the first blank line, at most 5 lines, without stack lines. */
+export function trimMessage(message: string): string {
+  const lines: string[] = []
+  for (const line of message.replace(/\r\n?/g, '\n').split('\n')) {
+    if (STACK_LINE.test(line)) continue
+    if (line.trim() === '') {
+      if (lines.length > 0) break
+      continue
+    }
+    lines.push(line.trimEnd())
+    if (lines.length === MOST_LINES) break
+  }
+  return lines.join('\n')
+}
+
+/**
+ * A request's address as the report shows it: by its path from the root when it's the server's own
+ * (without the query Vite adds to modules, `t` and `import`), else as it is.
+ */
+export function shownUrl(address: string, origin: string): string {
+  let url: URL
+  try {
+    url = new URL(address)
+  } catch {
+    return address
+  }
+  if (url.origin !== originOf(origin)) return address
+  return `${decoded(url.pathname)}${moduleQuery(url.search)}`
+}
+
+/**
+ * A module's query as Vite names the module: without the time it adds after a save (`t=…`) or
+ * `import`, the rest as it was ('?svelte&type=style&lang.css'), or '' when nothing's left.
+ */
+export function moduleQuery(search: string): string {
+  const kept = search
+    .replace(/^\?/, '')
+    .split('&')
+    .filter((part) => part !== '' && !/^(?:t|import)(?:=|$)/.test(part))
+  return kept.length === 0 ? '' : `?${kept.join('&')}`
+}
+
+/** An error's first line, however the browser or the frame put it: to tell when two say the same. */
+function gist(message: string): string {
+  return (trimMessage(message).split('\n')[0] ?? '')
+    .replace(/^Uncaught (?:\(in promise\) )?/, '')
+    .replace(/^Thrown: /, '')
+    .trim()
+}
+
+/** http://127.0.0.1:4321 of http://127.0.0.1:4321/, or undefined. */
+function originOf(address: string): string | undefined {
+  try {
+    return new URL(address).origin
+  } catch {
+    return undefined
+  }
+}
+
+function decoded(path: string): string {
+  try {
+    return decodeURIComponent(path)
+  } catch {
+    return path
+  }
 }
