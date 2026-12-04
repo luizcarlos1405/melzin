@@ -109,6 +109,17 @@ describe.skipIf(BROWSER_PATH === undefined)('the page checks', () => {
     }
   })
 
+  test('content that goes past its box on purpose: a count on a bell, an open dropdown, a tooltip, a carousel, chips in a row that scrolls', async () => {
+    const found: Record<string, InPageProblem[]> = {}
+    for (const story of ['badge', 'dropdown', 'tooltip', 'carousel', 'chips']) {
+      for (const frame of ['mobile:light', 'desktop:dark']) {
+        const problems = await check(`src-meant--${story}:${frame}`)
+        if (problems.length > 0) found[`${story}:${frame}`] = problems
+      }
+    }
+    expect(found).toEqual({})
+  })
+
   describe('on pages written here', () => {
     const ORIGIN = 'http://melzin.test'
 
@@ -194,6 +205,50 @@ describe.skipIf(BROWSER_PATH === undefined)('the page checks', () => {
         { level: 'note', kind: 'contrast', ratio: 3, needs: 4.5, color: '#949494', background: '#ffffff', selector: 'p.small', text: 'Small and faint' },
         { level: 'note', kind: 'contrast', ratio: 4.4, needs: 4.5, color: '#777777', background: '#ffffff', selector: 'p.graded', text: 'On a gradient' },
         { level: 'note', kind: 'contrast', unmeasured: true, selector: 'p.photo', text: 'Over a photo' },
+      ])
+    })
+
+    test("past a box positioned absolutely or fixed, only the boxes that hide what goes past them cut it, from its containing block out", async () => {
+      const page = `<body style="margin: 0; font: 16px/24px sans-serif">
+        <main style="height: 100px; overflow: hidden">
+          <p class="toast" style="position: fixed; top: 90px; left: 8px; margin: 0">Saved</p>
+        </main>
+        <div style="position: relative; height: 40px">
+          <p class="tip" style="position: absolute; top: 0; left: 0; width: 40px; margin: 0">Supercalifragilistic</p>
+        </div>
+        <div style="position: relative">
+          <div class="frame" style="overflow: hidden; height: 40px">
+            <span class="flag" style="position: absolute; top: 28px; left: 0">New</span>
+          </div>
+        </div>
+        <div class="card" style="position: relative; overflow: hidden; height: 60px">
+          <ul class="menu" style="position: absolute; top: 48px; left: 0; margin: 0; padding: 0; list-style: none"><li>Newest first</li><li>Oldest first</li></ul>
+        </div>
+      </body>`
+      // The toast is fixed to the window, and the flag placed by a box outside the frame: neither is
+      // cut. The tip's word spills out of the tip, and the card cuts its menu's first item off and
+      // hides the other.
+      expect(await checkPage({ '/': page })).toEqual([
+        { level: 'layout', kind: 'cut', selector: '.card', overflow: 'hidden', text: 'Newest first' },
+        { level: 'layout', kind: 'spill', selector: 'p.tip', text: 'Supercalifragilistic' },
+      ])
+    })
+
+    test('a box that scrolls shows what goes past it its way, and one that hides it cuts off what it shows in part', async () => {
+      const page = `<body style="margin: 0; font: 16px/24px sans-serif">
+        <main style="height: 60px; overflow-y: auto">
+          <div style="height: 80px"></div>
+          <div class="card" style="width: 60px">Supercalifragilistic</div>
+        </main>
+        <div class="peek" style="overflow: hidden; width: 300px">
+          <div style="display: flex"><p style="flex: 0 0 260px; margin: 0">Pizza</p><p style="flex: 0 0 260px; margin: 0">Tacos and more</p></div>
+        </div>
+      </body>`
+      // The card is below the main's fold, which scrolls down to it, and its word spills sideways all
+      // the same. The carousel shows the start of its next slide, cut off.
+      expect(await checkPage({ '/': page })).toEqual([
+        { level: 'layout', kind: 'cut', selector: '.peek', overflow: 'hidden', text: 'Tacos and more' },
+        { level: 'layout', kind: 'spill', selector: '.card', text: 'Supercalifragilistic' },
       ])
     })
 
