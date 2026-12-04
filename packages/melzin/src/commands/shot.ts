@@ -1,8 +1,20 @@
-// `melzin shot`: saves a PNG of a story, or of one element in it, for an AI agent to look at. Not
-// built yet: anything but --help says so, and exits with 2.
+// `melzin shot`: saves a PNG of a story, or of one element in it, for an AI agent to look at. The story
+// renders afresh in Melzin's server, out of sight in headless Chrome (routes/shot.ts): this names the
+// story, asks for the picture, saves it and says where, with its size.
 
-import { parseCommand, SHARED } from './args.ts'
-import { EXIT, exitCode, type Command } from './types.ts'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { tmpdir, userInfo } from 'node:os'
+import { basename, dirname, isAbsolute, relative, resolve } from 'node:path'
+import type { PageSaid } from '../canvas/core/inspector.ts'
+import type { Rect } from '../canvas/core/types.ts'
+import { SHOT_PATH } from '../routes/paths.ts'
+import { addressOf, frameName, htmlFileOf, resolveTargets, storyOf } from './addresses.ts'
+import { parseCommand, portOption, SHARED, UsageError } from './args.ts'
+import { postJson } from './http.ts'
+import { CommandError, readKnown, withServer } from './project.ts'
+import { stoppedBy } from './said.ts'
+import { shotPath } from './shot-path.ts'
+import { EXIT, exitCode, type Command, type CommandContext } from './types.ts'
 
 const HELP = `Usage: melzin shot <story> [-s <selector>] [options]
 
@@ -43,18 +55,129 @@ const OPTIONS = {
   output: { type: 'string', short: 'o' },
 } as const
 
+/** The sharpest a shot can be: more makes images too big to be worth it. */
+const MAX_SCALE = 4
+
+/** What the server answers for a shot (routes/shot.ts). */
+interface Shot {
+  png: string
+  width: number
+  height: number
+  box: Rect
+  scale: number
+  matches: number
+  said: PageSaid | null
+}
+
 export const command: Command = {
   name: 'shot',
   summary: 'saves a PNG of a story, or of one element in it',
   help: HELP,
   run: (argv, context) =>
     exitCode('shot', context, async () => {
-      const { values } = parseCommand(argv, OPTIONS)
+      const { values, positionals } = parseCommand(argv, OPTIONS)
       if (values.help) {
         context.out(HELP)
         return EXIT.ok
       }
-      context.err('melzin shot: not built yet')
-      return EXIT.failed
+      if (positionals.length !== 1) throw new UsageError(positionals.length === 0 ? 'name a story to shoot, like src/Poll.stories.ts:AsDesigned' : `name one story, not ${positionals.length}`)
+      if (values.selector !== undefined && values.selector.trim() === '') throw new UsageError('--selector needs a CSS selector')
+      if (values.output !== undefined && values.output.trim() === '') throw new UsageError('--output needs a file')
+      const { selector, output } = values
+      const max = maxOption(values.max)
+      const scale = scaleOption(values.scale)
+      const port = portOption(values.port)
+      const where = { ...(values.config === undefined ? {} : { config: values.config }), ...(port === undefined ? {} : { port }) }
+
+      return withServer(context, { ...where, start: true, browser: true }, async (server) => {
+        const known = await readKnown(server, context.signal)
+        const wanted = { one: true, ...(values.size === undefined ? {} : { sizes: [values.size] }), ...(values.theme === undefined ? {} : { themes: [values.theme] }) }
+        const resolution = resolveTargets(positionals, known, context.cwd, wanted)
+        if ('error' in resolution) throw resolution.exit === 2 ? new UsageError(resolution.error) : new CommandError(resolution.error, 1)
+        const design = resolution.designs[0]!
+        const asked = { design: design.id, ...(selector === undefined ? {} : { selector }), ...(scale === undefined ? {} : { scale }), ...(max === undefined ? {} : { max }) }
+        const answer = await postJson<Shot | { error?: unknown }>(new URL(SHOT_PATH, server.url), asked, context.signal)
+        if (answer.status !== 200) throw new CommandError(errorOf(answer.body) ?? `${server.url} answered ${answer.status}`, answer.status === 404 || answer.status === 422 ? 1 : 2)
+        const shot = answer.body as Shot
+
+        const story = storyOf(design, known)
+        const file = htmlFileOf(design)
+        const path =
+          output === undefined
+            ? shotPath({ tmp: tempFolder(context), user: userName(), project: basename(server.root), root: server.root, name: story?.id ?? file ?? design.id, selector, size: design.size, theme: design.theme })
+            : resolve(context.cwd, output)
+        await mkdir(dirname(path), { recursive: true })
+        await writeFile(path, Buffer.from(shot.png, 'base64'))
+
+        const stopped = stoppedBy(shot.said)
+        if (stopped !== undefined) context.err(`melzin shot: note: ${stopped.what}, and the shot shows its error${stopped.error === undefined ? '' : `: ${stopped.error}`}`)
+        const name = story === undefined ? (file ?? design.id) : addressOf(story)
+        if (values.json) {
+          const about = {
+            path,
+            story: story === undefined ? null : name,
+            file: story?.file ?? file ?? null,
+            design: design.id,
+            size: design.size ?? null,
+            theme: design.theme ?? null,
+            selector: selector ?? null,
+            matches: shot.matches,
+            width: shot.width,
+            height: shot.height,
+            box: shot.box,
+            scale: shot.scale,
+            status: shot.said?.status ?? null,
+          }
+          context.out(JSON.stringify(about, null, 2))
+        } else {
+          const frame = frameName(design)
+          const part = selector === undefined ? '' : `, ${selector}${shot.matches > 1 ? ` (the first of ${shot.matches} matches)` : ''}`
+          context.out(`${name}${frame === '' ? '' : ` at ${frame}`}${part}: ${shownPath(path, context.cwd)} (${shot.width} × ${shot.height})`)
+        }
+        return EXIT.ok
+      })
     }),
+}
+
+/** --max's value: a whole number of px above 0. */
+function maxOption(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined
+  const max = Number(value)
+  if (!/^\d+$/.test(value.trim()) || max < 1) throw new UsageError(`--max must be a whole number of px, like 1000, and '${value}' isn't one`)
+  return max
+}
+
+/** --scale's value: a number above 0, at most MAX_SCALE. */
+function scaleOption(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined
+  const scale = Number(value)
+  if (value.trim() === '' || !Number.isFinite(scale) || scale <= 0 || scale > MAX_SCALE) {
+    throw new UsageError(`--scale must be a number above 0 and at most ${MAX_SCALE}, like 2, and '${value}' isn't one`)
+  }
+  return scale
+}
+
+/** The server's word on what went wrong: its answer's `error`. */
+function errorOf(body: unknown): string | undefined {
+  const error = body !== null && typeof body === 'object' ? (body as { error?: unknown }).error : undefined
+  return typeof error === 'string' && error !== '' ? error : undefined
+}
+
+/** The system's temporary folder, as the command's environment says it. */
+function tempFolder(context: CommandContext): string {
+  return context.env.TMPDIR || context.env.TMP || context.env.TEMP || tmpdir()
+}
+
+function userName(): string {
+  try {
+    return userInfo().username
+  } catch {
+    return 'user' // no name: shared
+  }
+}
+
+/** A path from the cwd when it's inside it, else as it is. */
+function shownPath(path: string, cwd: string): string {
+  const from = relative(cwd, path)
+  return from === '' || from.startsWith('..') || isAbsolute(from) ? path : from
 }
