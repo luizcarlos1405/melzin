@@ -61,7 +61,7 @@ export interface MakersOptions {
 export interface PictureMakers {
   /** Serves the pictures' requests; returns false for every other one. */
   handle(request: IncomingMessage, response: ServerResponse): boolean
-  /** Files changed: pictures that couldn't be made are tried again. */
+  /** Files changed: pictures that couldn't be made are tried again, and the next read the files afresh. */
   filesChanged(): void
   /** Writes what's kept and quits the browser: the server stops. */
   close(): Promise<void>
@@ -89,6 +89,8 @@ export function pictureMakers(options: MakersOptions): PictureMakers {
   const idleMs = options.idleMs ?? HEADLESS_IDLE_MS
   let found: FoundBrowser | null | undefined = options.browser
   let store: PictureStore | null = null
+  /** How many times files have changed: a maker that hears another number reads them afresh. */
+  let saves = 0
   const headless = {
     running: null as RunningBrowser | null,
     opening: null as Promise<void> | null,
@@ -267,7 +269,7 @@ export function pictureMakers(options: MakersOptions): PictureMakers {
     }
     pictures.restarts = 0
     const { id, design, scheme, scale } = job
-    json(response, 200, { id, design, scheme, scale })
+    json(response, 200, { id, design, scheme, scale, saves })
   }
 
   /**
@@ -441,6 +443,7 @@ export function pictureMakers(options: MakersOptions): PictureMakers {
 
     filesChanged() {
       pictures.queue.forgetFailures()
+      saves++
     },
 
     async close() {

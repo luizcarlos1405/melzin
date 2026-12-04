@@ -3,13 +3,14 @@
 // then the next, for as long as it runs. Each design loads afresh in a frame of its size (open.ts),
 // in its own system mode, else the one the canvas shows; once it has settled, Chromium's tab is shot
 // by the server (the frame is at its top left, the only thing in it), and Firefox draws it as the
-// canvas would (picture.ts) and sends it.
+// canvas would (picture.ts) and sends it, reading each file once for all its pictures until files
+// are saved.
 
 import { START_HEIGHT } from '../core/layout.ts'
 import type { Design } from '../core/types.ts'
 import { PICTURES_PATH } from '../paths.ts'
 import { base64, filesOf, hiddenBox, openDesign, shownBox } from './open.ts'
-import { drawDesign } from './picture.ts'
+import { drawDesign, forgetFiles } from './picture.ts'
 
 /** Firefox: pictures drawn at once in its one page. */
 const AT_ONCE = 3
@@ -22,7 +23,12 @@ interface Job {
   design: Design
   scheme: 'light' | 'dark'
   scale: number
+  /** How many times files have changed: when it's another number, the pictures read them afresh. */
+  saves: number
 }
+
+/** The files the pictures share are of this many changes. */
+let read = 0
 
 type Engine = 'chromium' | 'firefox'
 
@@ -42,7 +48,12 @@ async function makeNext(maker: number, engine: Engine): Promise<void> {
     } catch {
       await wait(RETRY_MS) // the server is gone, or busy
     }
-    if (job !== null) await make(job, maker, engine)
+    if (job === null) continue
+    if (job.saves !== read) {
+      read = job.saves
+      forgetFiles()
+    }
+    await make(job, maker, engine)
   }
 }
 
