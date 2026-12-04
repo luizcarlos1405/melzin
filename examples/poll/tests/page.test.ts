@@ -73,6 +73,26 @@ async function until<T>(read: () => Promise<T>, expected: T, timeout = 5000): Pr
   }
 }
 
+/**
+ * Holds the first request to `url` in the browser until `release`, then sends it on to the server, so
+ * other requests reach the server before it; later ones go straight through. `held` settles once it waits.
+ */
+async function hold(page: Page, url: string): Promise<{ held: Promise<void>; release: () => void }> {
+  let waiting = () => {}
+  const held = new Promise<void>((resolve) => (waiting = resolve))
+  let release = () => {}
+  const released = new Promise<void>((resolve) => (release = resolve))
+  let first = true
+  await page.route(url, async (route) => {
+    if (!first) return route.continue()
+    first = false
+    waiting()
+    await released
+    await route.continue()
+  })
+  return { held, release }
+}
+
 for (const development of [true, false]) {
   describe.skipIf(BROWSER_PATH === undefined)(`the page, ${development ? 'development' : 'production'} build`, () => {
     let server: Awaited<ReturnType<typeof createPollServer>>
@@ -331,6 +351,69 @@ for (const development of [true, false]) {
       } finally {
         await page.unroute('**/api/poll')
       }
+    }, TEST_TIMEOUT)
+
+    test("a vote's answer shows even when a refresh sent after the vote came back first", async () => {
+      // The vote for Pizza waits in the browser while a refresh goes and comes back, so the server
+      // answers the refresh before it counts the vote, and the vote's answer, with the vote, comes last.
+      const vote = await hold(page, '**/api/poll/votes')
+      try {
+        await page.getByRole('button', { name: 'Vote for Pizza' }).click()
+        await vote.held
+        const refreshed = page.waitForEvent('requestfinished', (request) => request.method() === 'GET' && request.url().endsWith('/api/poll'))
+        await page.clock.runFor(3000)
+        await refreshed
+        vote.release()
+        await until(() => rows(page), [
+          ['Pizza', '3', '43%', true],
+          ['Tacos', '2', '29%', false],
+          ['Sushi', '2', '29%', false],
+        ])
+        expect(await page.getByText('7 votes', { exact: true }).count()).toBe(1)
+      } finally {
+        vote.release()
+        await page.unroute('**/api/poll/votes')
+      }
+    }, TEST_TIMEOUT)
+
+    test("a late answer to an older vote doesn't move the mark off a newer one", async () => {
+      // The vote for Tacos waits in the browser while a vote for Sushi goes through, then comes back
+      // with the newest counts, both votes in them. Sushi was the last vote, so it stays marked.
+      const first = await hold(page, '**/api/poll/votes')
+      try {
+        await page.getByRole('button', { name: 'Vote for Tacos' }).click()
+        await first.held
+        await page.getByRole('button', { name: 'Vote for Sushi' }).click()
+        await until(() => rows(page), [
+          ['Pizza', '3', '38%', false],
+          ['Tacos', '2', '25%', false],
+          ['Sushi', '3', '38%', true],
+        ])
+        first.release()
+        await until(() => rows(page), [
+          ['Pizza', '3', '33%', false],
+          ['Tacos', '3', '33%', false],
+          ['Sushi', '3', '33%', true],
+        ])
+        expect(await page.getByRole('status').textContent()).toContain('Thanks for voting for Sushi!')
+      } finally {
+        first.release()
+        await page.unroute('**/api/poll/votes')
+      }
+    }, TEST_TIMEOUT)
+
+    test('a server that started again is newer, though it counted fewer votes: its counts show, and the mark goes', async () => {
+      // On the same port, with the votes forgotten, as after a restart. The page's next refresh finds it.
+      const { port } = server
+      await server.stop(true)
+      server = await createPollServer({ port, hostname: '127.0.0.1', development, counts: { pizza: 1 } })
+      await page.clock.runFor(3000)
+      await until(() => rows(page), [
+        ['Pizza', '1', '100%', false],
+        ['Tacos', '0', '0%', false],
+        ['Sushi', '0', '0%', false],
+      ])
+      expect(await page.getByRole('status').textContent()).toContain('Pick one.')
     }, TEST_TIMEOUT)
 
     test(`runs Svelte's ${development ? 'development' : 'production'} build`, async () => {

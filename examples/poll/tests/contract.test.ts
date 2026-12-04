@@ -1,10 +1,12 @@
 // The contract between the backend and the poll view, both ways (decision 4): what toPollData sends is
 // what the view shows, the stories show states it can send, and what the view sends is what readVote
-// takes. All of it pure, so tested without a server or a browser.
+// takes. And the revision that orders the API's answers for the page. All of it pure, so tested
+// without a server or a browser.
 
 import { describe, expect, mock, test } from 'bun:test'
 import { countVote, definePoll, MEETUP_POLL, readVote, toPollData, type Counts, type PollDefinition } from '../poll.ts'
 import type { PollData, PollProps } from '../src/contract.ts'
+import { formatRevision, isAtLeastAsNew, readRevision } from '../src/revision.ts'
 
 // A stories file imports its component, which bun test can't compile. The stories' args are all this
 // test reads, so the component is a stand-in.
@@ -209,5 +211,25 @@ describe('countVote', () => {
     const counts = countVote(countVote({}, read.vote), read.vote)
     expect(Object.getPrototypeOf(counts)).toBe(Object.prototype)
     expect(toPollData(odd, counts).options[0]?.votes).toBe('2')
+  })
+})
+
+describe('revisions', () => {
+  test('a header gives when the server started and the votes it has counted, and nothing else is one', () => {
+    expect(formatRevision({ started: 1796391925874, counted: 3 })).toBe('1796391925874-3')
+    expect(readRevision('1796391925874-3')).toEqual({ started: 1796391925874, counted: 3 })
+    for (const value of [null, '', '3', '1796391925874', '1796391925874-', '-3', '1796391925874-3-1', '1796391925874.3', '1796391925874 - 3', 'a-b']) {
+      expect({ value, revision: readRevision(value) }).toEqual({ value, revision: undefined })
+    }
+  })
+
+  test('newer is more votes counted by the same server, or any count from a server that started later', () => {
+    const at = (started: number, counted: number) => ({ started, counted })
+    expect(isAtLeastAsNew(at(100, 3), at(100, 2))).toBe(true)
+    expect(isAtLeastAsNew(at(100, 2), at(100, 2))).toBe(true)
+    expect(isAtLeastAsNew(at(100, 1), at(100, 2))).toBe(false)
+    // A server that started again has counted fewer votes, and is newer all the same.
+    expect(isAtLeastAsNew(at(200, 0), at(100, 9))).toBe(true)
+    expect(isAtLeastAsNew(at(100, 9), at(200, 0))).toBe(false)
   })
 })

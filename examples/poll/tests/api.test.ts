@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { MEETUP_POLL, toPollData, type PollDefinition } from '../poll.ts'
 import { createPollServer } from '../server.ts'
 import type { PollData } from '../src/contract.ts'
+import { readRevision } from '../src/revision.ts'
 
 let server: Awaited<ReturnType<typeof createPollServer>>
 
@@ -47,6 +48,20 @@ describe('poll API', () => {
     ])
     expect(body.totalLabel).toBe('4 votes')
     expect(await shown()).toEqual(body)
+  })
+
+  test('each answer says which counts it shows: when the server started, then the votes it has counted', async () => {
+    const revision = async (response: Promise<Response>) => readRevision((await response).headers.get('Poll-Revision'))
+    const first = await revision(fetch(url('/api/poll')))
+    if (first === undefined) throw new Error('GET /api/poll has no Poll-Revision header')
+    expect(first.counted).toBe(0)
+    expect(Math.abs(first.started - Date.now())).toBeLessThan(60_000)
+    const counted = { started: first.started, counted: 1 }
+    expect(await revision(vote('{"optionId":"pizza"}'))).toEqual(counted)
+    expect(await revision(fetch(url('/api/poll')))).toEqual(counted)
+    // A vote it refuses counts nothing, and its answer has no revision.
+    expect(await revision(vote('{"optionId":"burgers"}'))).toBeUndefined()
+    expect(await revision(fetch(url('/api/poll')))).toEqual(counted)
   })
 
   test('a bad option is a 400 with an error, and changes nothing', async () => {

@@ -5,6 +5,7 @@
 import { join } from 'node:path'
 import { SveltePlugin } from 'bun-plugin-svelte'
 import { countVote, definePoll, MEETUP_POLL, readVote, toPollData, type Counts, type PollDefinition } from './poll.ts'
+import { formatRevision, REVISION_HEADER } from './src/revision.ts'
 
 /** The page, built. */
 export interface Page {
@@ -60,8 +61,8 @@ export interface PollServerOptions {
 
 const NO_STORE = { 'Cache-Control': 'no-store' }
 
-function json(body: unknown, status = 200): Response {
-  return Response.json(body, { status, headers: NO_STORE })
+function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
+  return Response.json(body, { status, headers: { ...NO_STORE, ...headers } })
 }
 
 /** Checks the poll and builds the page, then starts the server, so a poll or a page that's broken fails before it listens. */
@@ -70,6 +71,11 @@ export async function createPollServer(options: PollServerOptions = {}) {
   let counts: Counts = options.counts ?? {}
   const development = options.development ?? process.env.NODE_ENV !== 'production'
   let page = await buildPage(development)
+  // Which counts an answer shows, for the page to order answers by: when this server started, then
+  // the votes it has counted since.
+  const started = Date.now()
+  let counted = 0
+  const answer = () => json(toPollData(poll, counts), 200, { [REVISION_HEADER]: formatRevision({ started, counted }) })
 
   const serve = (blob: Blob, cacheControl: string) => new Response(blob, { headers: { 'Content-Type': blob.type, 'Cache-Control': cacheControl } })
 
@@ -84,14 +90,15 @@ export async function createPollServer(options: PollServerOptions = {}) {
         return serve(page.html, 'no-cache')
       },
       '/api/poll': {
-        GET: () => json(toPollData(poll, counts)),
+        GET: answer,
       },
       '/api/poll/votes': {
         POST: async (request) => {
           const read = readVote(poll, request.headers.get('Content-Type'), await request.text())
           if (!read.ok) return json({ error: read.error }, read.status)
           counts = countVote(counts, read.vote)
-          return json(toPollData(poll, counts))
+          counted += 1
+          return answer()
         },
       },
     },

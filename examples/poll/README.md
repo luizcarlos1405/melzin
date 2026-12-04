@@ -35,6 +35,7 @@ poll.ts                 the core: the poll, its counts, the adapter and the vote
 server.ts               the shell: Bun.serve with the API, and the page, built by Bun
 index.html              the page
 src/main.svelte.ts      the page's script, the views' host
+src/revision.ts         which counts an answer of the API shows, so the page can order the answers
 src/env.d.ts            tells TypeScript that CSS imports exist
 tests/                  contract.test.ts, contract-types.ts, api.test.ts and page.test.ts
 ```
@@ -71,9 +72,10 @@ tests/                  contract.test.ts, contract-types.ts, api.test.ts and pag
   refresh, every 3 seconds, change that object, and the view updates in place. Its rows are keyed by id, so each
   keeps its element and its button through new counts and changed options, and the focus unless the row itself
   moves. The host marks a vote as yours, with `votedId`, only once the server has counted it, so a vote that fails
-  never shows as yours, and the mark follows its option. Answers are numbered when they're asked for, so a slow
-  refresh never overwrites a newer vote's answer. Each `onvote` payload goes to the API as it is. If the poll can't
-  load, the page says so.
+  never shows as yours, and the mark follows its option. Each answer of the API says which counts it shows, and the
+  page shows one only if it's at least as new as what it shows: a slow refresh never overwrites a newer vote's
+  answer, and a vote's answer still shows after a refresh that overtook it. Each `onvote` payload goes to the API
+  as it is. If the poll can't load, the page says so.
 - **One set of files, two builders**
   ([decision 7](../../docs/decisions/007-plain-svelte-and-its-own-vite-server.md)). Bun's bundler builds the app's
   page with its Svelte plugin, and Melzin's own Vite server builds the canvas, from the same component files and
@@ -106,3 +108,9 @@ tests/                  contract.test.ts, contract-types.ts, api.test.ts and pag
 | `GET /chunk-<hash>.js`, `GET /chunk-<hash>.css` | the page's script and stylesheet, kept for good in production; in development, the script's source map too |
 
 Anything else is a 404.
+
+The answers that carry the poll, from `GET /api/poll` and from a vote that counted, have a `Poll-Revision` header,
+like `1796391925874-3`: when the server started, in milliseconds, then the votes it has counted since. The body stays
+what the view shows.
+The page shows an answer only if its revision is at least as new as the one it shows: the same start with as many
+votes counted or more, or a later start, since a restarted server has forgotten the votes.

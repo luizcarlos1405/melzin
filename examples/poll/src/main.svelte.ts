@@ -7,6 +7,7 @@ import { mount } from 'svelte'
 import type { PollData, PollProps, Vote } from './contract.ts'
 import Header from './Header.svelte'
 import Poll from './Poll.svelte'
+import { isAtLeastAsNew, readRevision, REVISION_HEADER, type Revision } from './revision.ts'
 import './app.css'
 
 /** How often to pick up other people's votes. */
@@ -18,51 +19,70 @@ function element(id: string): HTMLElement {
   return found
 }
 
-async function request(url: string, init?: RequestInit): Promise<PollData> {
+/** An answer of the API: what the view shows, and which counts those are. */
+interface Answer {
+  data: PollData
+  revision: Revision
+}
+
+async function request(url: string, init?: RequestInit): Promise<Answer> {
   const response = await fetch(url, { cache: 'no-store', ...init })
-  if (!response.ok) throw new Error(`${init?.method ?? 'GET'} ${url}: HTTP ${response.status}`)
-  return (await response.json()) as PollData
+  const asked = `${init?.method ?? 'GET'} ${url}`
+  if (!response.ok) throw new Error(`${asked}: HTTP ${response.status}`)
+  const revision = readRevision(response.headers.get(REVISION_HEADER))
+  if (revision === undefined) throw new Error(`${asked}: no ${REVISION_HEADER} header`)
+  return { data: (await response.json()) as PollData, revision }
 }
 
 async function main(): Promise<void> {
   // A static view, with no props.
   mount(Header, { target: element('header') })
 
+  const first = await request('/api/poll')
   const props = $state<PollProps>({
-    ...(await request('/api/poll')),
+    ...first.data,
     // None of the reader's votes has counted yet.
     votedId: undefined,
     onvote: (vote: Vote) => void send(vote),
   })
   mount(Poll, { target: element('poll'), props })
 
-  // Each answer is numbered when it's asked for, and shows only if it's newer than the one showing,
-  // so a slow refresh never overwrites a newer vote's answer.
-  let asked = 0
-  let showing = 0
-  function show(answer: number, data: PollData): void {
-    if (answer < showing) return
-    showing = answer
+  // An answer shows only if its counts are at least as new as those showing, by the server's own
+  // count, whatever order the answers arrive in: a slow refresh never overwrites a newer vote's
+  // answer, and a vote's answer still shows after a refresh that overtook it.
+  let showing = first.revision
+  function show({ data, revision }: Answer): void {
+    if (!isAtLeastAsNew(revision, showing)) return
+    // A server that started again has forgotten every vote, the reader's too.
+    if (revision.started !== showing.started) props.votedId = undefined
+    showing = revision
     Object.assign(props, data)
   }
+
+  // Votes are numbered as they're sent, so a late answer to an older vote doesn't move the mark off a
+  // newer one.
+  let sent = 0
+  let marked = 0
 
   // The view's payload, posted as it is. Only once the server has counted it does the view mark it as
   // the reader's vote, so a vote that fails never shows as theirs, not even for a moment.
   async function send(vote: Vote): Promise<void> {
-    const answer = ++asked
+    const number = ++sent
     try {
       const init = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(vote) }
-      show(answer, await request('/api/poll/votes', init))
-      props.votedId = vote.optionId
+      show(await request('/api/poll/votes', init))
+      if (number > marked) {
+        marked = number
+        props.votedId = vote.optionId
+      }
     } catch (error) {
       console.error('[poll] the vote failed:', error)
     }
   }
 
   setInterval(async () => {
-    const answer = ++asked
     try {
-      show(answer, await request('/api/poll'))
+      show(await request('/api/poll'))
     } catch (error) {
       console.warn('[poll] the refresh failed:', error)
     }
