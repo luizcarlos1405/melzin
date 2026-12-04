@@ -8,16 +8,16 @@
 //   /__melzin/frame?file=src/Poll.stories.ts&story=AsDesigned   one story, in a page of its own
 //
 // The canvas's other routes, for the pictures of the designs, are in canvas/server/routes.ts. The
-// pictures are kept in Melzin's cache, by default node_modules/.cache/melzin/pictures.
+// pictures are kept in Melzin's cache, by default node_modules/.cache/melzin/pictures. The commands'
+// routes (/__melzin/health.json, and the work of check, shot, inspect and catalog) are in routes/.
 //
 // Each story shows at each size and in each theme. The themes are found in the CSS the preview file
 // loads (themes.ts), when the server starts and again when that CSS or the preview file changes.
 
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { svelte } from '@sveltejs/vite-plugin-svelte'
 import {
   createServer as createViteServer,
@@ -39,23 +39,22 @@ import { display, loadConfig, PREVIEW_FILES, resolveConfig, THEME_ATTRIBUTE, typ
 import { installDeterminism } from './determinism.ts'
 import { MelzinError } from './errors.ts'
 import { FRAME_PATH, INDEX_JSON_PATH, frameErrorHtml, frameHtml, frameUrl, scriptJson } from './html.ts'
+import { DEFAULT_PORT, PACKAGE_ROOT, VERSION } from './package.ts'
+import { commandRoutes, type CommandRoutes } from './routes/index.ts'
 import { htmlDesigns, serveHtmlFolders } from './sources/html.ts'
 import { storyDesigns } from './sources/stories.ts'
 import { indexPreview, StoryIndex, type PreviewEntry, type StoryEntry } from './stories.ts'
 import { findThemes } from './themes.ts'
 
-export { FRAME_PATH, INDEX_JSON_PATH, frameUrl }
+export { DEFAULT_PORT, FRAME_PATH, INDEX_JSON_PATH, VERSION, frameUrl }
 
-export const DEFAULT_PORT = 4321
 /** The instant every frame's clock is frozen at, unless a story's `now` says otherwise. */
 export const DEFAULT_NOW = Date.UTC(2026, 0, 15, 12, 0, 0)
 
-const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 /** The frame runtime and its components, built into dist/ whether the server runs from src/ or dist/. */
 const CLIENT_DIR = join(PACKAGE_ROOT, 'dist', 'client')
 /** The canvas's script and stylesheet, built the same way. */
 const CANVAS_DIR = join(PACKAGE_ROOT, 'dist', 'canvas', 'client')
-export const VERSION: string = JSON.parse(readFileSync(join(PACKAGE_ROOT, 'package.json'), 'utf8')).version
 
 /** The URL of the module a frame loads; the plugin below writes it. */
 const FRAME_MODULE = '/@melzin/frame.js'
@@ -78,12 +77,12 @@ export interface ServerOptions {
   /** Vite's cache, and the pictures of the designs. Default: node_modules/.cache/melzin at the root. */
   cacheDir?: string
   /**
-   * The browser to make the canvas's pictures in, out of sight; null for none, and the canvas makes
-   * them itself. Default: found (MELZIN_BROWSER names one, or "none"; else Chrome, Chromium, Edge or
-   * Firefox, whichever is installed).
+   * The browser to make the canvas's pictures in, out of sight, and to load the commands' pages in;
+   * null for none, and the canvas makes its pictures itself. Default: found (MELZIN_BROWSER names one,
+   * or "none"; else Chrome, Chromium, Edge or Firefox, whichever is installed).
    */
   browser?: FoundBrowser | null
-  /** How long that browser stays open with no pictures to make. Default: a minute. */
+  /** How long that browser stays open with nothing to do. Default: a minute. */
   browserIdleMs?: number
 }
 
@@ -150,6 +149,7 @@ export async function startServer(options: ServerOptions = {}): Promise<MelzinSe
   const cacheDir = options.cacheDir ?? join(root, 'node_modules', '.cache', 'melzin')
 
   let vite: ViteDevServer | undefined
+  const origin = () => vite?.resolvedUrls?.local[0] ?? vite?.resolvedUrls?.network[0] ?? 'http://localhost/'
   const canvas = canvasRoutes({
     board: () => boardOf(state),
     clientDir: CANVAS_DIR,
@@ -157,13 +157,29 @@ export async function startServer(options: ServerOptions = {}): Promise<MelzinSe
     picturesDir: join(cacheDir, 'pictures'),
     ...(options.browser === undefined ? {} : { browser: options.browser }),
     ...(options.browserIdleMs === undefined ? {} : { idleMs: options.browserIdleMs }),
-    origin: () => vite?.resolvedUrls?.local[0] ?? vite?.resolvedUrls?.network[0] ?? 'http://localhost/',
+    origin,
+  })
+  const configFile = config.configFile === undefined ? undefined : realPath(config.configFile)
+  const commands = commandRoutes({
+    version: VERSION,
+    root: realPath(config.root),
+    configFile: () => configFile,
+    preview: () => state.preview,
+    index,
+    board: () => boardOf(state),
+    themes: () => state.themes,
+    problems: () => problemsOf(state),
+    vite: () => vite!,
+    origin,
+    ...(options.browser === undefined ? {} : { browser: options.browser }),
+    ...(options.browserIdleMs === undefined ? {} : { idleMs: options.browserIdleMs }),
   })
   const close = async (server: ViteDevServer) => {
+    await commands.close()
     await canvas.close()
     await server.close()
   }
-  vite = await createViteServer(await viteConfigFor(state, options, cacheDir, canvas))
+  vite = await createViteServer(await viteConfigFor(state, options, cacheDir, canvas, commands))
   try {
     await vite.listen()
   } catch (error) {
@@ -251,7 +267,7 @@ export function findSvelte(root: string): string {
   throw new MelzinError(`there's no Svelte in ${root}. Melzin renders stories with the project's own Svelte 5: npm install --save-dev svelte`)
 }
 
-async function viteConfigFor(state: State, options: ServerOptions, cacheDir: string, canvas: CanvasRoutes): Promise<InlineConfig> {
+async function viteConfigFor(state: State, options: ServerOptions, cacheDir: string, canvas: CanvasRoutes, commands: CommandRoutes): Promise<InlineConfig> {
   const { config, index } = state
   const root = config.root
   const entries = index.files().map((file) => file.file)
@@ -276,7 +292,7 @@ async function viteConfigFor(state: State, options: ServerOptions, cacheDir: str
     },
     // Vite finds the dependencies to prebundle from the stories, rather than from HTML pages.
     optimizeDeps: { entries },
-    plugins: [melzinPlugin(state, canvas)],
+    plugins: [melzinPlugin(state, canvas, commands)],
   }
 
   // Svelte swaps a saved component in place, but its swap doesn't reach a story file loaded again:
@@ -307,7 +323,7 @@ async function flatPlugins(option: PluginOption): Promise<Plugin[]> {
   return [value as Plugin]
 }
 
-function melzinPlugin(state: State, canvas: CanvasRoutes): Plugin {
+function melzinPlugin(state: State, canvas: CanvasRoutes, commands: CommandRoutes): Plugin {
   let vite: ViteDevServer
   let themesTimer: ReturnType<typeof setTimeout> | undefined
   // After Vite has seen the change too, so the CSS is read as it is now; then the canvases see the
@@ -337,7 +353,7 @@ function melzinPlugin(state: State, canvas: CanvasRoutes): Plugin {
       vite = server
       server.httpServer?.on('close', () => clearTimeout(themesTimer))
       server.middlewares.use((request, response, next) => {
-        if (canvas.handle(request, response) || serveHtmlFolders(state.config.root, state.config.html, request, response)) return
+        if (canvas.handle(request, response) || commands.handle(request, response) || serveHtmlFolders(state.config.root, state.config.html, request, response)) return
         route(state, vite, request, response).then((handled) => handled || next(), next)
       })
       // The stories and the themes as they are now; then the canvases hear of the file, and of the
@@ -529,4 +545,13 @@ function projectName(root: string): string {
 
 function existsFile(path: string): boolean {
   return existsSync(path) && statSync(path).isFile()
+}
+
+/** The path with its links followed, as the commands compare paths; as it is when it can't be. */
+function realPath(path: string): string {
+  try {
+    return realpathSync(path)
+  } catch {
+    return path
+  }
 }

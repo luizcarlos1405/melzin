@@ -5,6 +5,7 @@ import { existsSync, statSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { loadConfigFromFile, normalizePath, type Alias, type InlineConfig, type UserConfig } from 'vite'
 import { MelzinError } from './errors.ts'
+import { CONFIG_FILES } from './package.ts'
 import { DEFAULT_STORIES, IGNORED } from './stories.ts'
 
 export interface MelzinConfig {
@@ -103,7 +104,6 @@ export const DEFAULT_SIZES: readonly NamedSize[] = [
 /** The attribute on <html> that holds a story's theme, unless the config names another. */
 export const THEME_ATTRIBUTE = 'data-theme'
 
-export const CONFIG_FILES = ['melzin.config.ts', 'melzin.config.mts', 'melzin.config.js', 'melzin.config.mjs']
 export const PREVIEW_FILES = ['melzin.preview.ts', 'melzin.preview.js']
 const OPTIONS = ['stories', 'preview', 'html', 'sizes', 'themes', 'alias', 'publicDir', 'viteConfig', 'vite'] as const
 /** A size's name: it's part of each of its designs' ids. */

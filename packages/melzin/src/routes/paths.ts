@@ -1,0 +1,13 @@
+// Where the commands' requests go on Melzin's server, for the server and the commands alike. The
+// commands also read /__melzin/index.json (html.ts) and /__melzin/board.json (canvas/paths.ts).
+
+/** Which Melzin answers: its version, root, config and process, for a command to find its project's. */
+export const HEALTH_PATH = '/__melzin/health.json'
+/** melzin check: POST the designs, and a line answers for each as it's checked (NDJSON). */
+export const CHECK_PATH = '/__melzin/check'
+/** melzin shot: POST a design, and a selector, for a PNG of it. */
+export const SHOT_PATH = '/__melzin/shot'
+/** melzin inspect: POST a design, and a selector, for its elements as rows. */
+export const INSPECT_PATH = '/__melzin/inspect'
+/** melzin catalog: what the views share. */
+export const CATALOG_PATH = '/__melzin/catalog.json'
