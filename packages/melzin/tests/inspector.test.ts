@@ -16,7 +16,7 @@ const INSPECTOR = join(import.meta.dir, '..', 'dist', 'canvas', 'client', 'inspe
 const ELEMENTS = join(import.meta.dir, '..', 'src', 'canvas', 'client', 'elements.ts')
 
 test('class names a build makes up', () => {
-  for (const name of ['svelte-1x2y3z', 'css-1abc2de-Button', '_abc12', 'Button_label__3xK9q', 'sc-a1b2c3d4']) expect([name, looksGenerated(name)]).toEqual([name, true])
+  for (const name of ['svelte-1x2y3z', 'svelte-qweyia', 'css-1abc2de-Button', '_abc12', 'Button_label__3xK9q', 'sc-a1b2c3d4']) expect([name, looksGenerated(name)]).toEqual([name, true])
   for (const name of ['text-2xl', 'col-6', 'icon-24px', 'h-12', 'w-1/2', 'grid-cols-12', 'title', 'option', 'mt-4']) expect([name, looksGenerated(name)]).toEqual([name, false])
 })
 

@@ -7,12 +7,16 @@
 /** A class that needs no escaping (md:flex and w-1/2 do, and say little anyway). */
 const PLAIN = /^-?[_a-zA-Z][\w-]*$/
 
+/** Svelte's scoping class: its hash comes from the file's name as compiled, and may have no digit, like svelte-qweyia. */
+const SVELTE_SCOPE = /^svelte-[a-z0-9]+$/
+
 /**
- * A class name a build makes up, which changes from build to build: after a dash or an underscore, a
- * run of 5 or more letters and digits that mixes both, like Svelte's svelte-1x2y3z, emotion's
+ * A class name a build makes up, which changes from build to build: Svelte's scoping class, or after
+ * a dash or an underscore, a run of 5 or more letters and digits that mixes both, like emotion's
  * css-1abc2de or CSS modules' _abc12. Tailwind's text-2xl and col-6 aren't.
  */
 export function looksGenerated(name: string): boolean {
+  if (SVELTE_SCOPE.test(name)) return true
   return name
     .split(/[-_]/)
     .slice(1)
