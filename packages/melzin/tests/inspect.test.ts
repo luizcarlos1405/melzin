@@ -135,7 +135,7 @@ describe.skipIf(BROWSER_PATH === undefined)('melzin inspect', () => {
         '  p.label  16,56 100×24  "Pepperoni with extra cheese"  ! cuts text off (overflow: hidden)',
         '  p.ellipsis  16,96 100×24  "Pepperoni with extra cheese"',
         '  p.clamped  16,136 120×48  "Pepperoni with extra cheese and mushroo…"',
-        '  .scroller  16,200 42×48  "One Two Three Four"',
+        '  .scroller  16,200 80×48  "One Two Three Four"',
       ].join('\n'),
     )
     expect((await inspect('src/Beyond.stories.ts:Default', '.row', '--depth', '0')).out).toBe(

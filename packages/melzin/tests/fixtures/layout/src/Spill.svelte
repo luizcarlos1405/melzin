@@ -38,6 +38,7 @@
     overflow: hidden;
   }
   .scroller {
+    width: 80px;
     height: 48px;
     overflow: auto;
   }

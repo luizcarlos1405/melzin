@@ -429,8 +429,10 @@
       gap: 1rem;
     }
 
+    /* A column the shares line up in: wide enough for "100%" in any common font, as its figures are
+       all as wide as a zero (tabular-nums) and its % is about one and a half. */
     .percent {
-      width: 3.5rem;
+      min-width: 5ch;
       font-size: 1.25rem;
     }
   }
