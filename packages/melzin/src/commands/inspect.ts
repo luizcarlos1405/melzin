@@ -1,7 +1,15 @@
-// `melzin inspect`: prints a story's elements as text, with their selectors, boxes, text and styles,
-// for an AI agent to read. Not built yet: anything but --help says so, and exits with 2.
+// `melzin inspect`: prints a story's elements as text, a row each, with their selectors, boxes, text
+// and styles and what the check finds wrong with them, for an AI agent to read sizes, positions and
+// gaps as numbers. The story renders afresh in Melzin's server, out of sight in headless Chrome
+// (routes/inspect.ts): this names the story, asks for the rows and prints them.
 
-import { parseCommand, SHARED } from './args.ts'
+import type { Inspection, PageSaid } from '../canvas/core/inspector.ts'
+import { INSPECT_PATH } from '../routes/paths.ts'
+import { addressOf, frameName, htmlFileOf, resolveTargets, storyOf } from './addresses.ts'
+import { listOption, parseCommand, portOption, SHARED, UsageError } from './args.ts'
+import { postJson } from './http.ts'
+import { CommandError, readKnown, withServer } from './project.ts'
+import { stoppedBy } from './said.ts'
 import { EXIT, exitCode, type Command } from './types.ts'
 
 const HELP = `Usage: melzin inspect <story> [selector] [options]
@@ -39,18 +47,105 @@ const OPTIONS = {
   theme: { type: 'string' },
 } as const
 
+/** What the server answers for an inspection (routes/inspect.ts). */
+type Answer = Inspection & { width: number; height: number; said: PageSaid | null }
+
 export const command: Command = {
   name: 'inspect',
   summary: "prints a story's elements: their selectors, boxes, text and styles",
   help: HELP,
   run: (argv, context) =>
     exitCode('inspect', context, async () => {
-      const { values } = parseCommand(argv, OPTIONS)
+      const { values, positionals } = parseCommand(argv, OPTIONS)
       if (values.help) {
         context.out(HELP)
         return EXIT.ok
       }
-      context.err('melzin inspect: not built yet')
-      return EXIT.failed
+      if (positionals.length === 0) throw new UsageError('name a story to inspect, like src/Poll.stories.ts:AsDesigned')
+      if (positionals.length > 2) throw new UsageError(`name one story and one selector, not ${positionals.length} things`)
+      if (positionals.length === 2 && values.selector !== undefined) throw new UsageError('give the selector once: after the story, or with -s')
+      const selector = positionals[1] ?? values.selector
+      if (selector !== undefined && selector.trim() === '') throw new UsageError('--selector needs a CSS selector')
+      const styles = listOption(values.styles)
+      if (styles !== undefined && styles.length === 0) throw new UsageError('--styles needs the names of styles, like --styles font-size,gap')
+      const depth = depthOption(values.depth)
+      const port = portOption(values.port)
+      const where = { ...(values.config === undefined ? {} : { config: values.config }), ...(port === undefined ? {} : { port }) }
+
+      return withServer(context, { ...where, start: true, browser: true }, async (server) => {
+        const known = await readKnown(server, context.signal)
+        const wanted = { one: true, ...(values.size === undefined ? {} : { sizes: [values.size] }), ...(values.theme === undefined ? {} : { themes: [values.theme] }) }
+        const resolution = resolveTargets(positionals.slice(0, 1), known, context.cwd, wanted)
+        if ('error' in resolution) throw resolution.exit === 2 ? new UsageError(resolution.error) : new CommandError(resolution.error, 1)
+        const design = resolution.designs[0]!
+        const asked = { design: design.id, ...(selector === undefined ? {} : { selector }), ...(styles === undefined ? {} : { styles }), ...(depth === undefined ? {} : { depth }) }
+        const answer = await postJson<Answer | { error?: unknown }>(new URL(INSPECT_PATH, server.url), asked, context.signal)
+        if (answer.status !== 200) throw new CommandError(errorOf(answer.body) ?? `${server.url} answered ${answer.status}`, answer.status === 404 ? 1 : 2)
+        const { said, ...inspection } = answer.body as Answer
+
+        const stopped = stoppedBy(said)
+        if (stopped !== undefined) context.err(`melzin inspect: note: ${stopped.what}${stopped.error === undefined ? '' : `: ${stopped.error}`}`)
+        const story = storyOf(design, known)
+        const file = htmlFileOf(design)
+        const name = story === undefined ? (file ?? design.id) : addressOf(story)
+        if (values.json) {
+          const about = {
+            story: story === undefined ? null : name,
+            file: story?.file ?? file ?? null,
+            design: design.id,
+            size: design.size ?? null,
+            theme: design.theme ?? null,
+            status: said?.status ?? null,
+            ...inspection,
+          }
+          context.out(JSON.stringify(about, null, 2))
+        } else {
+          context.out(formatInspection(name, frameName(design), inspection))
+        }
+        return EXIT.ok
+      })
     }),
+}
+
+/**
+ * The rows as text: what was inspected, then a line for each element, indented by its depth, with
+ * the selector that finds it, its box (x,y width×height), its text, the styles asked for and what's
+ * wrong with it:
+ *
+ *   src/Poll.stories.ts:AsDesigned at mobile (390 × 612): .option (the first of 3 matches)
+ *   li.option:nth-child(1)  16,148 358×56  "Pizza 42%"  font-size: 16px; gap: 8px
+ *     li.option:nth-child(1) .label  72,164 200×24  "Pizza"  font-size: 16px; gap: normal
+ */
+export function formatInspection(name: string, frame: string, inspection: Inspection & { width: number; height: number }): string {
+  const { kind, selector, matches = 0, rows, more, width, height } = inspection
+  const what =
+    kind === 'element'
+      ? `${selector}${matches > 1 ? ` (the first of ${matches} matches)` : ''}`
+      : kind === 'outline'
+        ? 'its outline (landmarks, headings, lists, tables, forms and buttons)'
+        : 'its first levels (it has no landmarks or headings to outline)'
+  const lines = [`${name}${frame === '' ? '' : ` at ${frame}`} (${width} × ${height}): ${what}`]
+  for (const row of rows) {
+    const parts = [`${'  '.repeat(row.depth)}${row.selector}`, `${row.x},${row.y} ${row.width}×${row.height}`]
+    if (row.text !== undefined) parts.push(`"${row.text}"`)
+    if (row.styles !== undefined) parts.push(Object.entries(row.styles).map(([style, value]) => `${style}: ${value || '-'}`).join('; '))
+    if (row.problems !== undefined && row.problems.length > 0) parts.push(`! ${row.problems.join('; ')}`)
+    lines.push(parts.join('  '))
+  }
+  if (rows.length === 0) lines.push('nothing shows in it')
+  if (more > 0) lines.push(`and ${more} more (a selector, or a smaller --depth, lists fewer)`)
+  return lines.join('\n')
+}
+
+/** --depth's value: a whole number of levels. */
+function depthOption(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined
+  if (!/^\d+$/.test(value.trim())) throw new UsageError(`--depth must be a whole number of levels, like 3, and '${value}' isn't one`)
+  return Number(value)
+}
+
+/** The server's word on what went wrong: its answer's `error`. */
+function errorOf(body: unknown): string | undefined {
+  const error = body !== null && typeof body === 'object' ? (body as { error?: unknown }).error : undefined
+  return typeof error === 'string' && error !== '' ? error : undefined
 }
