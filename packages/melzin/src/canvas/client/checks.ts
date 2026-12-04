@@ -1,5 +1,5 @@
-// htmlboard's page checks, run in a design's page by the inspector once it has settled, framework-
-// free: the same for stories and HTML designs. They find:
+// htmlboard's page checks, run in a design's page by the inspector once it has settled and been
+// brought to rest (rest.ts), framework-free: the same for stories and HTML designs. They find:
 //
 //   - a page that shows nothing;
 //   - custom elements nothing defines, fonts that didn't load, and icons drawn from a sprite
@@ -19,6 +19,7 @@ import type { InPageProblem } from '../core/checks.ts'
 import { colorsBehind, imagesBehind, needs, rgbOf, shownRatio, worstContrast, type Rgba } from '../core/contrast.ts'
 import type { CheckOptions } from '../core/inspector.ts'
 import { selectorOf } from './elements.ts'
+import { toRest } from './rest.ts'
 
 /** Elements listed for a problem; the rest are counted. */
 const MOST = 5
@@ -33,6 +34,7 @@ const TOOLS_ELEMENTS = new Set(['melzin-error', 'vite-error-overlay'])
 
 /** What a page's checks find. */
 export async function checkPage(win: Window, doc: Document, { fixedHeight, most = MOST }: CheckOptions): Promise<InPageProblem[]> {
+  await toRest(win, doc)
   const problems: InPageProblem[] = [...undefinedElements(doc), ...missingFonts(doc), ...(await missingIcons(win, doc))]
   const measures = measurer(win, doc)
   if (isBlank(doc, measures)) return [{ level: 'error', kind: 'blank' }, ...problems]

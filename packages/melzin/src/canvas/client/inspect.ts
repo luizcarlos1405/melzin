@@ -2,12 +2,14 @@
 // and what's in it, a few levels deep; or, without a selector, the page's outline: its landmarks,
 // headings, lists, tables, forms and buttons. Each row names its element with a selector that finds
 // it and nothing else (elements.ts), gives its box, a bit of its text and the computed styles asked
-// for, and says what the check finds wrong with it. Ported from htmlboard's client/inspect.js.
+// for, and says what the check finds wrong with it. The page is brought to rest first (rest.ts), so
+// the boxes are where its animations end. Ported from htmlboard's client/inspect.js.
 
 import { shownRatio } from '../core/contrast.ts'
 import type { Inspection, InspectOptions, InspectRow } from '../core/inspector.ts'
 import { layoutProblems, lowContrast, measurer } from './checks.ts'
 import { selectorOf, textOf } from './elements.ts'
+import { toRest } from './rest.ts'
 
 /** Rows at most; the rest are counted. */
 const MOST = 60
@@ -39,11 +41,12 @@ const NOT_SHOWN = new Set(['script', 'style', 'noscript', 'template', 'link', 'm
 /** Melzin's error box and Vite's overlay: the tools', not the design's. */
 const TOOLS_ELEMENTS = new Set(['melzin-error', 'vite-error-overlay'])
 
-export function inspectPage(
+export async function inspectPage(
   win: Window,
   doc: Document,
   { selector, styles = [], depth = DEPTH, most = MOST }: InspectOptions,
-): Inspection | { error: 'selector'; matches: 0; invalid?: boolean } {
+): Promise<Inspection | { error: 'selector'; matches: 0; invalid?: boolean }> {
+  await toRest(win, doc)
   let kind: Inspection['kind']
   let elements: [Element, number][]
   let matches: number | undefined

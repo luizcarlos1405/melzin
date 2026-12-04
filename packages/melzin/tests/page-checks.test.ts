@@ -279,6 +279,23 @@ describe.skipIf(BROWSER_PATH === undefined)('the page checks', () => {
       })
       expect(after).toEqual({ running: 0, opacity: '1', caret: 'rgba(0, 0, 0, 0)' })
     })
+
+    test('check and inspect measure the page at rest too, where its animations end', async () => {
+      const page = `<style>
+          @keyframes slide { from { transform: translateX(300px) } }
+          .card { width: 200px; margin: 0; font: 16px/24px sans-serif; animation: slide 60s both; }
+        </style>
+        <body style="margin: 0"><p class="card">Hello</p></body>`
+      // Sliding in, the card starts across the frame's right edge
+      expect(await checkPage({ '/': page })).toEqual([])
+      expect(await inPage({ '/': page }, (page) => call(page, 'inspect', { selector: '.card' }))).toEqual({
+        kind: 'element',
+        selector: '.card',
+        matches: 1,
+        rows: [{ depth: 0, selector: 'p.card', x: 0, y: 0, width: 200, height: 24, text: 'Hello' }],
+        more: 0,
+      })
+    })
   })
 
   describe("inspect's rows", () => {
