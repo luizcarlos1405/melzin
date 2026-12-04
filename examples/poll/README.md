@@ -16,7 +16,7 @@ permission denied. Then, from `examples/poll/`:
 | `bun run dev` | the app on http://localhost:3000 (`PORT` overrides), built for development, and again on each reload |
 | `bun run start` | the same with `NODE_ENV=production`: the production build, made once |
 | `bun run canvas` | Melzin's canvas on http://localhost:4321, with every story of both views; `npx melzin` does the same |
-| `bun test` | the contract, API and page tests; the page tests drive Chrome or Chromium, from the `PATH` or `MELZIN_TEST_BROWSER`, and are skipped without one, except in CI |
+| `bun test` | the contract, API and page tests, and every story on Melzin's own server; the page and story tests drive Chrome or Chromium, from the `PATH` or `MELZIN_TEST_BROWSER`, and are skipped without one, except in CI |
 | `bun run typecheck` | svelte-check over the TypeScript and the Svelte files, stories and host included |
 
 Open the app in two tabs and vote in one: the other picks up the new counts within 3 seconds. Votes live in memory,
@@ -87,7 +87,8 @@ tests/                  contract.test.ts, contract-types.ts, api.test.ts and pag
   `OneOption`, `NoVotesYet`, `CloseRace`, `Landslide`, `ManyVotes` with millions of votes, `LongQuestion`,
   `LongLabels` with six options whose labels wrap (why a phone stacks each row's share above its button),
   `UnbrokenLabel`, a label with no place to break, and `AfterVoting`, your vote marked, with the counts after it.
-  `tests/contract.test.ts` checks that each is a state the server and the host can make.
+  `tests/contract.test.ts` checks that each is a state the server and the host can make, and `tests/page.test.ts`
+  that Melzin lists each one and renders it in its frame with no error.
 - **Type checking with svelte-check.** Plain `tsc` types every `.svelte` import as taking any props, so it passes
   any story and any host. The example's `typecheck` runs svelte-check instead, with TypeScript 6 in its own
   devDependencies, since svelte-check doesn't run on 7 yet, and `allowJs`, so a view without

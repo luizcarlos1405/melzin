@@ -2,10 +2,13 @@
 // browser of yours), once for the development build and once for the production one. The views mount
 // with the server's data and styles, a vote posts the view's payload and its answer updates the same
 // rows, the "Your vote" mark stays through new counts, and a refresh picks up a vote made elsewhere.
-// A build's tests share one server and one page, and run in order.
+// A build's tests share one server and one page, and run in order. Then the stories, in that Chrome,
+// on Melzin's own server, as `bun run canvas` shows them.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { chromium, type Browser, type Page } from 'playwright-core'
 import { MEETUP_POLL } from '../poll.ts'
 import { createPollServer } from '../server.ts'
@@ -445,3 +448,98 @@ for (const development of [true, false]) {
     })
   })
 }
+
+/** The example's folder, where Melzin runs, as `bun run canvas` does. */
+const EXAMPLE = join(import.meta.dir, '..')
+
+/** What a story's frame says about itself on `window.__melzin`, the parts read here. */
+interface FrameState {
+  status: 'loading' | 'rendering' | 'playing' | 'ready' | 'error'
+  error?: string
+  errors: string[]
+  events: { name: string; prop: string; args: unknown[] }[]
+}
+
+describe.skipIf(BROWSER_PATH === undefined)("the stories, on Melzin's own server", () => {
+  let melzin: ChildProcess | undefined
+  let base: URL
+
+  beforeAll(async () => {
+    // The melzin the example depends on, run with this runtime: CI installs before it builds, so
+    // node_modules/.bin/melzin may not be linked, and an npx or bunx would fetch npm's old melzin.
+    const manifest = Bun.resolveSync('melzin/package.json', EXAMPLE)
+    const { bin } = (await Bun.file(manifest).json()) as { bin: { melzin: string } }
+    const command = join(dirname(manifest), bin.melzin)
+    if (!existsSync(command)) throw new Error(`melzin isn't built: run \`bun run build\` at the repository's root (${command} is missing)`)
+    // In a process group of its own, so stopping the group stops whatever it started too. No browser
+    // for pictures: nothing here opens the canvas.
+    const child = spawn(process.execPath, [command, '--port', '0'], {
+      cwd: EXAMPLE,
+      detached: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, MELZIN_BROWSER: 'none', NO_COLOR: '1' },
+    })
+    melzin = child
+    base = await new Promise<URL>((resolve, reject) => {
+      let output = ''
+      const timer = setTimeout(() => reject(new Error(`melzin gave no URL in 45 s:\n${output}`)), 45_000)
+      child.stdout.on('data', (chunk: Buffer) => {
+        output += chunk
+        const url = /http:\/\/\S+\//.exec(output)?.[0]
+        if (url === undefined) return
+        clearTimeout(timer)
+        resolve(new URL(url))
+      })
+      child.stderr.on('data', (chunk: Buffer) => (output += chunk))
+      child.on('exit', (code, signal) => {
+        clearTimeout(timer)
+        reject(new Error(`melzin stopped (${code ?? signal}) before it listened:\n${output}`))
+      })
+    })
+  }, HOOK_TIMEOUT)
+
+  afterAll(async () => {
+    const child = melzin
+    if (child?.pid === undefined || child.exitCode !== null || child.signalCode !== null) return
+    const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()))
+    process.kill(-child.pid, 'SIGTERM')
+    const stopped = await Promise.race([exited.then(() => true), Bun.sleep(10_000).then(() => false)])
+    if (!stopped) process.kill(-child.pid, 'SIGKILL')
+  }, HOOK_TIMEOUT)
+
+  /** Melzin's list of the stories, with each frame's URL, and what's wrong in the story files. */
+  async function index(): Promise<{ stories: { id: string; file: string; story: string; url: string }[]; problems: unknown[] }> {
+    return (await (await fetch(new URL('/__melzin/index.json', base))).json()) as Awaited<ReturnType<typeof index>>
+  }
+
+  test('lists every story the stories files export, with no problems', async () => {
+    const exported: string[] = []
+    for await (const file of new Bun.Glob('src/**/*.stories.ts').scan(EXAMPLE)) {
+      const source = await Bun.file(join(EXAMPLE, file)).text()
+      for (const [, name] of source.matchAll(/^export const (\w+)/gm)) exported.push(`${file} ${name}`)
+    }
+    const { stories, problems } = await index()
+    expect(problems).toEqual([])
+    expect(stories.map(({ file, story }) => `${file} ${story}`).sort()).toEqual(exported.sort())
+    expect(exported).toContain('src/Poll.stories.ts AfterVoting')
+  }, TEST_TIMEOUT)
+
+  test('renders every story in its frame, ready, with no error and no callback called', async () => {
+    const page = await browser.newPage()
+    try {
+      for (const { id, url } of (await index()).stories) {
+        await page.goto(new URL(url, base).href)
+        await page.waitForFunction(() => ['ready', 'error'].includes(document.documentElement.getAttribute('data-melzin-status') ?? ''), null, { timeout: 30_000 })
+        const frame = await page.evaluate(() => {
+          const { status, error, errors, events } = (window as unknown as { __melzin: FrameState }).__melzin
+          return { status, error, errors, events }
+        })
+        // No story has a play step now, so no frame calls a callback: a story that plays lists here
+        // the ones its play calls.
+        expect({ id, ...frame }).toEqual({ id, status: 'ready', error: undefined, errors: [], events: [] })
+      }
+    } finally {
+      await page.close()
+    }
+  }, 120_000)
+})
