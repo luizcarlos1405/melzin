@@ -13,7 +13,7 @@ permission denied. Then, from `examples/poll/`:
 
 | Command | What it does |
 |---|---|
-| `bun run dev` | the app on http://localhost:3000 (`PORT` overrides), built for development, and again on each reload |
+| `bun run dev` | the app on http://localhost:3000 (`PORT` overrides), on this machine only, built for development, and again on each reload |
 | `bun run start` | the same with `NODE_ENV=production`: the production build, made once |
 | `bun run canvas` | Melzin's canvas on http://localhost:4321, with every story of both views; `npx melzin` does the same |
 | `bun test` | the contract, API and page tests, and every story on Melzin's own server; the page and story tests drive Chrome or Chromium, from the `PATH` or `MELZIN_TEST_BROWSER`, and are skipped without one, except in CI |

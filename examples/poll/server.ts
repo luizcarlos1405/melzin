@@ -50,6 +50,7 @@ export async function buildPage(development: boolean): Promise<Page> {
 export interface PollServerOptions {
   /** Defaults to 3000; 0 picks a free port. */
   port?: number
+  /** Defaults to localhost, so only this machine reaches it. */
   hostname?: string
   /** The question and options. Defaults to MEETUP_POLL. */
   poll?: PollDefinition
@@ -110,7 +111,7 @@ export async function createPollServer(options: PollServerOptions = {}) {
   // Bun answers a HEAD without the body.
   return Bun.serve({
     port: options.port ?? 3000,
-    hostname: options.hostname,
+    hostname: options.hostname ?? 'localhost',
     development,
     routes: {
       '/': methods({ GET: load, HEAD: load }),

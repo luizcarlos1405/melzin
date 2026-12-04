@@ -2,6 +2,7 @@
 // with the production build, so the counts don't depend on the tests' order.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { networkInterfaces } from 'node:os'
 import { MEETUP_POLL, toPollData, type PollDefinition } from '../poll.ts'
 import { buildPage, createPollServer } from '../server.ts'
 import type { PollData } from '../src/contract.ts'
@@ -129,6 +130,27 @@ describe('poll API', () => {
       expect(await (await vote('{"optionId":"pizza"}', 'application/json', other)).json()).toEqual({ error: 'optionId must be one of beach, hills' })
     } finally {
       await other.stop(true)
+    }
+  })
+
+  test('listens on localhost only, unless told where', async () => {
+    const local = await createPollServer({ port: 0, development: false })
+    try {
+      expect(local.url.hostname).toBe('localhost')
+      expect((await fetch(new URL('/api/poll', local.url))).status).toBe(200)
+      // At another of this machine's addresses, as another machine would ask: nothing listens there.
+      const address = Object.values(networkInterfaces())
+        .flat()
+        .find((info) => info?.family === 'IPv4' && !info.internal)?.address
+      if (address !== undefined) {
+        const reached = await fetch(`http://${address}:${local.port}/api/poll`).then(
+          () => true,
+          () => false,
+        )
+        expect({ address, reached }).toEqual({ address, reached: false })
+      }
+    } finally {
+      await local.stop(true)
     }
   })
 
