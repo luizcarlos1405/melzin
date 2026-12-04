@@ -1,0 +1,236 @@
+// The page, end to end: the server's own build, in a headless Chrome the test starts itself (never a
+// browser of yours), once for the development build and once for the production one. The views mount
+// with the server's data and styles, a vote posts the view's payload and its answer updates the same
+// rows, the "Your vote" mark stays through new counts, and a refresh picks up a vote made elsewhere.
+// A build's tests share one server and one page, and run in order.
+
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { existsSync } from 'node:fs'
+import { chromium, type Browser, type Page } from 'playwright-core'
+import { MEETUP_POLL } from '../poll.ts'
+import { createPollServer } from '../server.ts'
+
+/**
+ * A Chromium-family browser to drive, found as melzin's own tests find one: MELZIN_TEST_BROWSER, else
+ * the first on the PATH. Without one these tests are skipped, except in CI, where they fail.
+ */
+const BROWSER_PATH: string | undefined = (() => {
+  const named = process.env.MELZIN_TEST_BROWSER
+  if (named) return named
+  for (const name of ['google-chrome-stable', 'google-chrome', 'chromium', 'chromium-browser', 'microsoft-edge']) {
+    const path = Bun.which(name)
+    if (path !== null) return path
+  }
+  const downloaded = chromium.executablePath()
+  return existsSync(downloaded) ? downloaded : undefined
+})()
+
+if (BROWSER_PATH === undefined && process.env.CI) throw new Error('The page tests need Chrome or Chromium: set MELZIN_TEST_BROWSER to one.')
+
+/** CI is slower, and a fresh browser's first click takes a second. */
+const TEST_TIMEOUT = 30_000
+const HOOK_TIMEOUT = 60_000
+
+let browser: Browser
+
+beforeAll(async () => {
+  if (BROWSER_PATH !== undefined) browser = await chromium.launch({ executablePath: BROWSER_PATH, timeout: 30_000 })
+}, HOOK_TIMEOUT)
+
+afterAll(async () => {
+  await browser?.close()
+})
+
+type Row = [label: string, votes: string, percent: string, yours: boolean]
+
+/** Each row as a reader sees it: its label, votes and share, and whether it says it's your vote. */
+function rows(page: Page): Promise<Row[]> {
+  return page.getByRole('listitem').evaluateAll((items) =>
+    items.map((item): Row => [
+      item.querySelector('.label')?.textContent ?? '',
+      item.querySelector('.count')?.textContent ?? '',
+      item.querySelector('.percent')?.textContent ?? '',
+      item.textContent?.includes('Your vote') ?? false,
+    ]),
+  )
+}
+
+/** Waits until `read` gives `expected`, asking from the test's side, so the page's paused clock doesn't matter. */
+async function until<T>(read: () => Promise<T>, expected: T, timeout = 5000): Promise<void> {
+  const deadline = Date.now() + timeout
+  for (;;) {
+    const value = await read()
+    if (Bun.deepEquals(value, expected)) return
+    if (Date.now() > deadline) {
+      expect(value as unknown).toEqual(expected)
+      return
+    }
+    await Bun.sleep(20)
+  }
+}
+
+for (const development of [true, false]) {
+  describe.skipIf(BROWSER_PATH === undefined)(`the page, ${development ? 'development' : 'production'} build`, () => {
+    let server: Awaited<ReturnType<typeof createPollServer>>
+    let page: Page
+    const problems: string[] = []
+
+    beforeAll(async () => {
+      server = await createPollServer({ port: 0, hostname: '127.0.0.1', development, counts: { pizza: 2, tacos: 1 } })
+      page = await browser.newPage()
+      page.on('pageerror', (error) => problems.push(error.message))
+      page.on('console', (message) => {
+        if (message.type() === 'error' || message.type() === 'warning') problems.push(message.text())
+      })
+      // The page's timers run on a clock the tests move, so a refresh comes only when a test asks.
+      await page.clock.install()
+      await page.goto(server.url.href)
+      await page.getByRole('listitem').first().waitFor()
+      await page.clock.pauseAt(Date.now() + 1000)
+    }, HOOK_TIMEOUT)
+
+    afterAll(async () => {
+      await page?.close()
+      await server?.stop(true)
+    })
+
+    test("mounts the views with the server's data, their own styles and the app's", async () => {
+      expect(await page.getByRole('heading', { level: 1 }).textContent()).toBe(MEETUP_POLL.question)
+      expect(await rows(page)).toEqual([
+        ['Pizza', '2', '67%', false],
+        ['Tacos', '1', '33%', false],
+        ['Sushi', '0', '0%', false],
+      ])
+      expect(await page.getByText('3 votes', { exact: true }).count()).toBe(1)
+      expect(await page.getByRole('banner').textContent()).toContain('Team meetup')
+      const styles = await page.evaluate(() => {
+        const style = (selector: string) => getComputedStyle(document.querySelector(selector)!)
+        const color = (value: string) => {
+          const probe = document.body.appendChild(document.createElement('i'))
+          probe.style.color = value
+          const computed = getComputedStyle(probe).color
+          probe.remove()
+          return computed
+        }
+        return {
+          // app.css's base rules and tokens:
+          bodyMargin: style('body').margin,
+          pageColor: style('body').backgroundColor === color('var(--page)'),
+          // each view's own <style>, with app.css's tokens:
+          pollRadius: style('main section').borderRadius,
+          brandButton: style('main button').backgroundColor === color('var(--brand-600)'),
+          headerBlur: style('header').backdropFilter,
+        }
+      })
+      expect(styles).toEqual({ bodyMargin: '0px', pageColor: true, pollRadius: '24px', brandButton: true, headerBlur: 'blur(8px)' })
+    }, TEST_TIMEOUT)
+
+    test('each Vote button says "Vote for" its option, in its text and in the name Chrome gives it', async () => {
+      const texts = await page.getByRole('listitem').getByRole('button').evaluateAll((buttons) => buttons.map((button) => button.textContent))
+      expect(texts).toEqual(['Vote for Pizza', 'Vote for Tacos', 'Vote for Sushi'])
+      const cdp = await page.context().newCDPSession(page)
+      const { nodes } = await cdp.send('Accessibility.getFullAXTree')
+      await cdp.detach()
+      expect(nodes.filter((node) => node.role?.value === 'button').map((node) => node.name?.value)).toEqual(['Vote for Pizza', 'Vote for Tacos', 'Vote for Sushi'])
+    }, TEST_TIMEOUT)
+
+    test("a vote posts the view's payload, and its answer updates the same rows, with the focus kept", async () => {
+      await page.evaluate(() => Object.assign(window, { rowsBefore: [...document.querySelectorAll('li')] }))
+      const posted = page.waitForRequest((request) => request.method() === 'POST')
+      await page.getByRole('button', { name: 'Vote for Tacos' }).click()
+      const request = await posted
+      expect(new URL(request.url()).pathname).toBe('/api/poll/votes')
+      expect(request.headers()['content-type']).toBe('application/json')
+      expect(request.postDataJSON()).toEqual({ optionId: 'tacos' })
+      await until(() => rows(page), [
+        ['Pizza', '2', '50%', false],
+        ['Tacos', '2', '50%', true],
+        ['Sushi', '0', '0%', false],
+      ])
+      expect(await page.getByText('4 votes', { exact: true }).count()).toBe(1)
+      expect(await page.getByRole('status').textContent()).toContain('Thanks for voting for Tacos!')
+      const kept = await page.evaluate(() => {
+        const before = (window as unknown as { rowsBefore: Element[] }).rowsBefore
+        const after = [...document.querySelectorAll('li')]
+        return { rows: after.length === before.length && after.every((row, index) => row === before[index]), focus: document.activeElement === before[1]?.querySelector('button') }
+      })
+      expect(kept).toEqual({ rows: true, focus: true })
+    }, TEST_TIMEOUT)
+
+    test('a refresh picks up a vote made elsewhere, and "Your vote" stays on Tacos', async () => {
+      await fetch(new URL('/api/poll/votes', server.url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"optionId":"sushi"}' })
+      // Not before the next refresh, 3 s after the last.
+      expect((await rows(page))[2]).toEqual(['Sushi', '0', '0%', false])
+      await page.clock.runFor(3000)
+      await until(() => rows(page), [
+        ['Pizza', '2', '40%', false],
+        ['Tacos', '2', '40%', true],
+        ['Sushi', '1', '20%', false],
+      ])
+      expect(await page.getByText('5 votes', { exact: true }).count()).toBe(1)
+      expect(await page.getByRole('status').textContent()).toContain('Thanks for voting for Tacos!')
+    }, TEST_TIMEOUT)
+
+    test("a slow refresh doesn't overwrite a newer vote's answer", async () => {
+      // The next refresh gets its answer now, with Sushi at 1 vote, but it arrives only after a vote
+      // for Sushi has been answered.
+      let intercepted = () => {}
+      const refreshing = new Promise<void>((resolve) => (intercepted = resolve))
+      let release = () => {}
+      const released = new Promise<void>((resolve) => (release = resolve))
+      await page.route('**/api/poll', async (route) => {
+        const response = await route.fetch()
+        intercepted()
+        await released
+        await route.fulfill({ response })
+      })
+      try {
+        await page.clock.runFor(3000)
+        await refreshing
+        await page.getByRole('button', { name: 'Vote for Sushi' }).click()
+        const answer: Row[] = [
+          ['Pizza', '2', '33%', false],
+          ['Tacos', '2', '33%', false],
+          ['Sushi', '2', '33%', true],
+        ]
+        await until(() => rows(page), answer)
+        const arrived = page.waitForEvent('requestfinished', (request) => request.method() === 'GET' && request.url().endsWith('/api/poll'))
+        release()
+        await arrived
+        // It came, and was dropped: the rows stay as the vote's answer left them.
+        for (const end = Date.now() + 300; Date.now() < end; await Bun.sleep(20)) expect(await rows(page)).toEqual(answer)
+      } finally {
+        release()
+        await page.unroute('**/api/poll')
+      }
+    }, TEST_TIMEOUT)
+
+    test(`runs Svelte's ${development ? 'development' : 'production'} build`, async () => {
+      const svelte = await page.evaluate(() => ({
+        // Svelte's development runtime, from esm-env's `development` condition:
+        runtime: Object.hasOwn(Element.prototype, '__svelte_meta'),
+        // the components compiled for development, each element knowing its place in its file (from
+        // the folder the server runs in):
+        compiled: (document.querySelector('main') as Element & { __svelte_meta?: { loc: { file: string } } }).__svelte_meta?.loc.file.endsWith('src/Poll.svelte') ?? false,
+      }))
+      expect(svelte).toEqual({ runtime: development, compiled: development })
+    }, TEST_TIMEOUT)
+
+    test("says so when the poll can't load, under the header", async () => {
+      const broken = await browser.newPage()
+      try {
+        await broken.route('**/api/poll', (route) => route.fulfill({ status: 500, body: 'Internal error' }))
+        await broken.goto(server.url.href)
+        expect(await broken.getByRole('alert').textContent()).toBe("The poll couldn't load: GET /api/poll: HTTP 500")
+        expect(await broken.getByRole('banner').count()).toBe(1)
+        expect(await broken.getByRole('main').count()).toBe(0)
+      } finally {
+        await broken.close()
+      }
+    }, TEST_TIMEOUT)
+
+    test('the page logged no errors or warnings', () => {
+      expect(problems).toEqual([])
+    })
+  })
+}

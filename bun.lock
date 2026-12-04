@@ -14,6 +14,7 @@
       },
       "devDependencies": {
         "@types/bun": "^1.4.5",
+        "playwright-core": "^1.65.1",
         "svelte-check": "^4.7.9",
         "typescript": "~6.0.3",
       },
