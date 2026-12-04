@@ -88,6 +88,8 @@ export interface Note {
   url?: string
   line?: number
   stack?: string
+  /** A log entry's: what said it, as the DevTools protocol names it (network, security, javascript…). */
+  source?: string
 }
 
 export interface FailedRequest {
@@ -98,6 +100,8 @@ export interface FailedRequest {
   status?: number
   /** Why it failed, when it didn't answer: net::ERR_NAME_NOT_RESOLVED… */
   failure?: string
+  /** The page stopped asking for it: it went, or no longer needed it. */
+  canceled?: boolean
 }
 
 /** What the browser saw of a page, from outside it. */
