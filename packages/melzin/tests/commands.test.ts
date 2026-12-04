@@ -1,20 +1,404 @@
-// The server's side of the commands: the health route, which says which Melzin answers, and the
-// commands' routes, each with its own method, which answer only this machine.
+// What the commands share: their words, their arguments, their exit codes, the names they take for
+// stories, and how they find the Melzin running for the project, or start one out of sight. And the
+// server's side: the health route, and the commands' routes, which answer only this machine.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { rm } from 'node:fs/promises'
-import { createServer, type IncomingMessage } from 'node:http'
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { networkInterfaces } from 'node:os'
-import { join } from 'node:path'
+import { networkInterfaces, tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { KINDS, problemOrder } from '../src/canvas/core/checks.ts'
+import type { Design } from '../src/canvas/core/types.ts'
+import { COMMANDS } from '../src/cli.ts'
+import { addressOf, frameName, htmlFileOf, knownOf, resolveTargets, storyOf, suggestions, type IndexStory, type Known } from '../src/commands/addresses.ts'
+import { listOption, parseCommand, portOption, SHARED } from '../src/commands/args.ts'
+import { getJson, HttpError, postJson, postLines, Unreachable } from '../src/commands/http.ts'
+import { chooseServer, findServer, projectRoot, readKnown, withServer, type Health } from '../src/commands/project.ts'
+import { count, cut, list, slug, wrap } from '../src/commands/text.ts'
+import { CommandError, exitCode, UsageError, type CommandContext } from '../src/commands/types.ts'
+import { frameUrl } from '../src/html.ts'
 import { VERSION } from '../src/package.ts'
-import { sendJson } from '../src/routes/http.ts'
+import { lines, readJson, sendJson } from '../src/routes/http.ts'
 import { commandRoutes, fromThisMachine, type RoutesContext } from '../src/routes/index.ts'
 import { CATALOG_PATH, CHECK_PATH, HEALTH_PATH, INSPECT_PATH, SHOT_PATH } from '../src/routes/paths.ts'
 import { startServer, type MelzinServer } from '../src/server.ts'
-import { HOOK_TIMEOUT, TEST_TIMEOUT, makeProject } from './helpers.ts'
+import { HOOK_TIMEOUT, TEST_TIMEOUT, eventually, makeProject, runCli } from './helpers.ts'
 
 setDefaultTimeout(TEST_TIMEOUT)
+
+/** A command's context, with what it prints. */
+function contextFor(cwd: string, signal = new AbortController().signal) {
+  const printed = { out: [] as string[], err: [] as string[] }
+  const context: CommandContext = {
+    out: (text) => void printed.out.push(text),
+    err: (text) => void printed.err.push(text),
+    cwd,
+    env: {},
+    signal,
+    tty: false,
+  }
+  return { context, printed }
+}
+
+describe('words', () => {
+  test('counts and lists', () => {
+    expect([count(1, 'story', 'stories'), count(3, 'story', 'stories'), count(2, 'frame'), count(0, 'frame')]).toEqual(['1 story', '3 stories', '2 frames', '0 frames'])
+    expect([list([]), list(['mobile']), list(['mobile', 'desktop']), list(['mobile', 'tablet', 'desktop'], 'or')]).toEqual([
+      '',
+      'mobile',
+      'mobile and desktop',
+      'mobile, tablet or desktop',
+    ])
+  })
+
+  test("wrap breaks at spaces, keeps a line's start, and indents the lines it makes", () => {
+    expect(wrap('aaa bbb ccc', 7, '  ')).toBe('aaa bbb\n  ccc')
+    const words = 'renders every story out of sight '.repeat(3).trim()
+    const wrapped = wrap(`  check     ${words}`, 40, ' '.repeat(12)).split('\n')
+    expect(wrapped[0]).toBe('  check     renders every story out of')
+    for (const line of wrapped) expect(line.length).toBeLessThanOrEqual(40)
+    for (const line of wrapped.slice(1)) expect(line).toMatch(/^ {12}\S/)
+    expect(wrapped.join(' ').replace(/\s+/g, ' ').trim()).toBe(`check ${words}`)
+    expect(wrap('short\n\nlines stay', 40)).toBe('short\n\nlines stay')
+    expect(wrap(`a ${'x'.repeat(50)} b`, 20)).toBe(`a\n${'x'.repeat(50)}\nb`)
+  })
+
+  test('cut puts text on one line, cut with an ellipsis; slug makes a file name', () => {
+    expect(cut('Results  show\nafter you vote', 16)).toBe('Results show af…')
+    expect(cut('Short', 16)).toBe('Short')
+    expect([slug('Pizza 42%'), slug('Café au lait!'), slug('--Poll · AsDesigned--')]).toEqual(['pizza-42', 'cafe-au-lait', 'poll-asdesigned'])
+    expect(slug('ab '.repeat(50), 10)).toBe('ab-ab-ab-a')
+    expect(slug('ab '.repeat(50), 9)).toBe('ab-ab-ab')
+  })
+})
+
+describe('arguments', () => {
+  test("an option a command doesn't take, or one without its value, is a usage error", () => {
+    expect(parseCommand(['src', '--port', '4400', '--json'], SHARED)).toMatchObject({ values: { port: '4400', json: true }, positionals: ['src'] })
+    expect(() => parseCommand(['--bogus'], SHARED)).toThrow(new UsageError("Unknown option '--bogus'"))
+    expect(() => parseCommand(['--port'], SHARED)).toThrow(new UsageError("Option '--port <value>' argument missing"))
+  })
+
+  test('--port is a port number, and a list option drops blanks and repeats', () => {
+    expect([portOption(undefined), portOption('4400'), portOption('65535')]).toEqual([undefined, 4400, 65535])
+    for (const value of ['eighty', '0', '65536', '43.5', ' ']) {
+      expect(() => portOption(value)).toThrow(new UsageError(`--port must be a port number, like 4321, and '${value}' isn't one`))
+    }
+    expect(listOption('mobile, desktop,,mobile ')).toEqual(['mobile', 'desktop'])
+    expect(listOption(undefined)).toBeUndefined()
+  })
+})
+
+describe('exit codes', () => {
+  test("a command's mistakes go on stderr, with their codes", async () => {
+    const run = async (work: () => Promise<number>, signal?: AbortSignal) => {
+      const { context, printed } = contextFor('/', signal)
+      return { code: await exitCode('check', context, work), err: printed.err.join('\n') }
+    }
+    expect(await run(async () => 1)).toEqual({ code: 1, err: '' })
+    expect(await run(async () => Promise.reject(new UsageError('name a story')))).toEqual({ code: 2, err: 'melzin check: name a story (melzin check --help)' })
+    expect(await run(async () => Promise.reject(new CommandError('there is no story x', 1)))).toEqual({ code: 1, err: 'melzin check: there is no story x' })
+    expect(await run(async () => Promise.reject(new Unreachable('nothing answers')))).toEqual({ code: 2, err: 'melzin check: nothing answers' })
+    const crash = await run(async () => Promise.reject(new TypeError('boom')))
+    expect(crash.code).toBe(2)
+    expect(crash.err).toStartWith('melzin check: TypeError: boom\n    at ')
+    // Interrupted: 130, quietly, whatever the work did
+    const controller = new AbortController()
+    controller.abort()
+    expect(await run(async () => Promise.reject(new Error('aborted')), controller.signal)).toEqual({ code: 130, err: '' })
+    expect(await run(async () => 0, controller.signal)).toEqual({ code: 130, err: '' })
+  })
+
+  test('each command is in the table, prints its help, and takes only its options', async () => {
+    for (const [name, { summary, load }] of Object.entries(COMMANDS)) {
+      const { command } = await load()
+      expect(command.name).toBe(name)
+      expect(command.summary).toBe(summary)
+      expect(await runCli([name, '--help'])).toEqual({ code: 0, out: command.help, err: '' })
+      expect(await runCli([name, '-h'])).toEqual({ code: 0, out: command.help, err: '' })
+      expect(await runCli([name, '--bogus'])).toEqual({ code: 2, out: '', err: `melzin ${name}: Unknown option '--bogus' (melzin ${name} --help)` })
+    }
+    expect((await runCli(['state', '--config', 'x.ts'])).err).toBe("melzin state: Unknown option '--config' (melzin state --help)")
+    expect(await runCli(['nope'])).toEqual({ code: 2, out: '', err: "melzin: there's no command 'nope'. The commands are check, shot, inspect, state and catalog (melzin --help)." })
+  })
+})
+
+test('problems sort by level, then by kind, with kinds not known yet last in their level', () => {
+  const problems = [
+    { level: 'note', kind: 'contrast' },
+    { level: 'later', kind: 'file' },
+    { level: 'error', kind: 'missing' },
+    { level: 'layout', kind: 'drift' },
+    { level: 'error', kind: 'file' },
+    { level: 'layout', kind: 'beyond' },
+    { level: 'error', kind: 'isolation' },
+  ]
+  expect(problems.toSorted((a, b) => problemOrder(a) - problemOrder(b))).toEqual([
+    { level: 'error', kind: 'file' },
+    { level: 'error', kind: 'missing' },
+    { level: 'error', kind: 'isolation' },
+    { level: 'layout', kind: 'beyond' },
+    { level: 'layout', kind: 'drift' },
+    { level: 'note', kind: 'contrast' },
+    { level: 'later', kind: 'file' },
+  ])
+  expect(new Set(KINDS).size).toBe(KINDS.length)
+})
+
+describe('names of stories', () => {
+  const ROOT = resolve('/home/someone/app')
+  const SIZES = ['mobile', 'desktop']
+  const THEMES = ['light', 'dark']
+
+  const story = (file: string, name: string, id: string): IndexStory => ({ id, file, story: name, name, title: id.split('--')[0]!, url: frameUrl(file, name) })
+  const POLL = story('src/Poll.stories.ts', 'AsDesigned', 'src-poll--as-designed')
+  const CLOSED = story('src/Poll.stories.ts', 'Closed', 'src-poll--closed')
+  const SMALL = story('src/Poll.stories.ts', 'Small', 'src-poll--small')
+  const EMPTY = story('src/forms/Form.stories.ts', 'Empty', 'src-forms-form--empty')
+
+  /** A story's designs as the board makes them: each size, then each theme. */
+  const designsOf = (each: IndexStory, sizes = SIZES): Design[] =>
+    sizes.flatMap((size) =>
+      THEMES.map((theme) => ({ id: `${each.id}:${size}:${theme}`, url: frameUrl(each.file, each.story, theme), name: each.name, section: `stories:${each.file}`, width: 390, column: each.id, size, theme })),
+    )
+  const HOME: Design = { id: 'home', url: '/design/home.html', name: 'Home', section: 'html:design', width: 390 }
+  const ABOUT: Design = { id: 'about-us', url: encodeURI('/design/pages/about us.html'), name: 'About us', section: 'html:design', width: 390 }
+  const DESIGNS = [...designsOf(POLL), ...designsOf(CLOSED), ...designsOf(SMALL, ['mobile']), ...designsOf(EMPTY), HOME, ABOUT]
+
+  const known: Known = knownOf(
+    ROOT,
+    {
+      stories: [POLL, CLOSED, SMALL, EMPTY],
+      problems: [{ file: 'src/Broken.stories.ts' }, { file: 'melzin.preview.ts' }],
+      preview: 'melzin.preview.ts',
+      sizes: [{ name: 'mobile' }, { name: 'desktop' }],
+      themes: { values: THEMES },
+    },
+    { designs: DESIGNS },
+  )
+
+  const ids = (args: string[], wanted = {}, cwd = ROOT) => {
+    const resolution = resolveTargets(args, known, cwd, wanted)
+    if ('error' in resolution) throw new Error(resolution.error)
+    return resolution.designs.map((design) => design.id)
+  }
+  const error = (args: string[], wanted = {}, cwd = ROOT) => resolveTargets(args, known, cwd, wanted)
+
+  test("what's known: the story files, those with problems too, but not the preview", () => {
+    expect(known.storyFiles).toEqual(['src/Broken.stories.ts', 'src/Poll.stories.ts', 'src/forms/Form.stories.ts'])
+    expect(known.sizes).toEqual(SIZES)
+    expect(known.themes).toEqual(THEMES)
+  })
+
+  test('no name: every design, and every story file for its problems', () => {
+    expect(resolveTargets([], known, ROOT)).toEqual({ designs: DESIGNS, files: known.storyFiles as string[] })
+  })
+
+  test('file:Export, from the root or from the cwd', () => {
+    expect(ids(['src/Poll.stories.ts:AsDesigned'])).toEqual(designsOf(POLL).map((design) => design.id))
+    expect(ids(['./src/Poll.stories.ts:Closed'])).toEqual(designsOf(CLOSED).map((design) => design.id))
+    expect(ids(['Poll.stories.ts:Closed'], {}, join(ROOT, 'src'))).toEqual(designsOf(CLOSED).map((design) => design.id))
+    expect(ids(['../Poll.stories.ts:Closed'], {}, join(ROOT, 'src', 'forms'))).toEqual(designsOf(CLOSED).map((design) => design.id))
+    // From the root, even from a folder below it
+    expect(ids(['src/forms/Form.stories.ts:Empty'], {}, join(ROOT, 'src'))).toEqual(designsOf(EMPTY).map((design) => design.id))
+    expect(ids([join(ROOT, 'src', 'Poll.stories.ts:Closed')])).toEqual(designsOf(CLOSED).map((design) => design.id))
+  })
+
+  test("a design's id, a Storybook id, a story file, a folder", () => {
+    expect(ids(['src-poll--closed:mobile:dark'])).toEqual(['src-poll--closed:mobile:dark'])
+    expect(ids(['src-forms-form--empty'])).toEqual(designsOf(EMPTY).map((design) => design.id))
+    expect(resolveTargets(['src/Poll.stories.ts'], known, ROOT)).toEqual({ designs: [...designsOf(POLL), ...designsOf(CLOSED), ...designsOf(SMALL, ['mobile'])], files: ['src/Poll.stories.ts'] })
+    expect(resolveTargets(['src/forms/'], known, ROOT)).toEqual({ designs: designsOf(EMPTY), files: ['src/forms/Form.stories.ts'] })
+    expect(resolveTargets(['.'], known, join(ROOT, 'src'))).toEqual({ designs: DESIGNS.slice(0, -2), files: known.storyFiles as string[] })
+    expect(resolveTargets(['.'], known, ROOT)).toEqual({ designs: DESIGNS, files: known.storyFiles as string[] })
+    expect(resolveTargets(['design'], known, ROOT)).toEqual({ designs: [HOME, ABOUT], files: [] })
+    // A file Melzin can't read: no designs, but the file, for its problems
+    expect(resolveTargets(['src/Broken.stories.ts'], known, ROOT)).toEqual({ designs: [], files: ['src/Broken.stories.ts'] })
+  })
+
+  test("an HTML design's file, with or without .html, or the end of its path", () => {
+    for (const name of ['design/home.html', 'design/home', 'home', 'home.html']) expect(ids([name])).toEqual(['home'])
+    for (const name of ['design/pages/about us.html', 'pages/about us', 'about us']) expect(ids([name])).toEqual(['about-us'])
+  })
+
+  test('the designs come in the board\'s order, once each, narrowed by size and theme', () => {
+    expect(ids(['src-forms-form--empty', 'src/Poll.stories.ts:Small', 'src-forms-form--empty:mobile:light'])).toEqual([
+      ...designsOf(SMALL, ['mobile']).map((design) => design.id),
+      ...designsOf(EMPTY).map((design) => design.id),
+    ])
+    expect(ids([], { sizes: ['desktop'], themes: ['dark'] })).toEqual(['src-poll--as-designed:desktop:dark', 'src-poll--closed:desktop:dark', 'src-forms-form--empty:desktop:dark', 'home', 'about-us'])
+  })
+
+  test("a size or a theme that isn't there is a usage error", () => {
+    expect(error([], { sizes: ['phone'] })).toEqual({ error: 'there\'s no size "phone": the sizes are mobile and desktop', exit: 2 })
+    expect(error(['src/Poll.stories.ts'], { themes: ['sepia'] })).toEqual({ error: 'there\'s no theme "sepia": the themes are light and dark', exit: 2 })
+    const plain = knownOf(ROOT, { stories: [POLL], sizes: [{ name: 'mobile' }], themes: { values: [] } }, { designs: designsOf(POLL) })
+    expect(resolveTargets([], plain, ROOT, { themes: ['dark'] })).toEqual({ error: 'there\'s no theme "dark": stories have no themes', exit: 2 })
+    // Without index.json's sizes and themes, the designs'
+    const bare = knownOf(ROOT, { stories: [POLL] }, { designs: designsOf(POLL) })
+    expect(resolveTargets([], bare, ROOT, { sizes: ['tablet'] })).toEqual({ error: 'there\'s no size "tablet": the sizes are mobile and desktop', exit: 2 })
+  })
+
+  test('one story, for shot and inspect: its first frame, at the size and in the theme asked', () => {
+    const one = { one: true }
+    expect(ids(['src/Poll.stories.ts:AsDesigned'], one)).toEqual(['src-poll--as-designed:mobile:light'])
+    expect(ids(['src/Poll.stories.ts:AsDesigned'], { one: true, sizes: ['desktop'], themes: ['dark'] })).toEqual(['src-poll--as-designed:desktop:dark'])
+    expect(ids(['src/forms/Form.stories.ts'], one)).toEqual(['src-forms-form--empty:mobile:light'])
+    expect(ids(['src-poll--closed:desktop:dark'], one)).toEqual(['src-poll--closed:desktop:dark'])
+    expect(ids(['home'], { one: true, sizes: ['desktop'] })).toEqual(['home'])
+
+    expect(error([], one)).toEqual({ error: 'name a story, like src/Poll.stories.ts:AsDesigned', exit: 2 })
+    expect(error(['home', 'about'], one)).toEqual({ error: 'name one story, not 2', exit: 2 })
+    expect(error(['src/Poll.stories.ts'], one)).toEqual({ error: 'src/Poll.stories.ts has 3 stories: name one, like src/Poll.stories.ts:AsDesigned', exit: 1 })
+    expect(error(['src/forms'], one)).toEqual({ error: 'src/forms is a folder: name one story in it, like src/forms/Form.stories.ts:Empty', exit: 1 })
+    expect(error(['src/Broken.stories.ts'], one)).toEqual({ error: 'src/Broken.stories.ts has no stories', exit: 1 })
+    expect(error(['src/Poll.stories.ts:Small'], { one: true, sizes: ['desktop'] })).toEqual({
+      error: "src/Poll.stories.ts:Small doesn't show at desktop: it shows at mobile, in light and dark",
+      exit: 1,
+    })
+  })
+
+  test("a name it doesn't know: what's close", () => {
+    expect(error(['src/Poll.stories.ts:AsDesign'])).toEqual({ error: "there's no story src/Poll.stories.ts:AsDesign. Did you mean src/Poll.stories.ts:AsDesigned?", exit: 2 })
+    expect(error(['src/Poll.stories.ts:AsDesign'], { one: true })).toEqual({ error: "there's no story src/Poll.stories.ts:AsDesign. Did you mean src/Poll.stories.ts:AsDesigned?", exit: 1 })
+    expect(error(['Poll.stories.ts:closed'], {}, join(ROOT, 'src'))).toEqual({ error: "there's no story src/Poll.stories.ts:closed. Did you mean src/Poll.stories.ts:Closed?", exit: 2 })
+    expect(error(['src/Pol.stories.ts'])).toEqual({ error: "there's no story file or folder src/Pol.stories.ts. Did you mean src/Poll.stories.ts?", exit: 2 })
+    expect(error(['src/Pol.stories.ts'], { one: true })).toEqual({ error: "there's no story src/Pol.stories.ts. Did you mean src/Poll.stories.ts?", exit: 1 })
+    expect(error(['src/form'])).toEqual({ error: "there's no story file or folder src/form. Did you mean src/forms or src/forms/Form.stories.ts?", exit: 2 })
+    expect(error(['src-poll--as-designed:tablet:dark'])).toEqual({
+      error: "there's no story src-poll--as-designed:tablet:dark. Did you mean src-poll--as-designed:mobile:dark?",
+      exit: 2,
+    })
+    expect(error(['nothing-like-it'])).toEqual({ error: "there's no story file or folder nothing-like-it", exit: 2 })
+    expect(suggestions('chek', Object.keys(COMMANDS))).toEqual(['check'])
+    expect(suggestions('s', ['shot', 'state', 'sizes', 'styles'], 3)).toEqual(['shot', 'state', 'sizes'])
+  })
+
+  test("a design's story, file and name", () => {
+    expect(designsOf(CLOSED).map((design) => storyOf(design, known))).toEqual([CLOSED, CLOSED, CLOSED, CLOSED])
+    expect(storyOf(HOME, known)).toBeUndefined()
+    expect(addressOf(POLL)).toBe('src/Poll.stories.ts:AsDesigned')
+    expect([htmlFileOf(HOME), htmlFileOf(ABOUT), htmlFileOf(designsOf(POLL)[0]!)]).toEqual(['design/home.html', 'design/pages/about us.html', undefined])
+    expect([frameName(designsOf(POLL)[1]!), frameName({ ...HOME, size: 'mobile' }), frameName(HOME)]).toEqual(['mobile · dark', 'mobile', ''])
+  })
+})
+
+describe('choosing a server', () => {
+  const health = (root: string, more: Partial<Health> = {}): Health => ({ melzin: VERSION, root, config: null, pid: 1, ...more })
+  const at = (port: number, answer: Health) => ({ url: `http://127.0.0.1:${port}/`, health: answer })
+  const want = { cwd: '/home/someone/app/src', version: VERSION }
+
+  test('its root holds the cwd, and the deepest wins', () => {
+    expect(chooseServer([], want)).toEqual({ none: true })
+    expect(chooseServer([at(4321, health('/home/someone')), at(4322, health('/home/someone/app'))], want)).toEqual({ found: at(4322, health('/home/someone/app')) })
+    expect(chooseServer([at(4321, health('/home/someone/app/src'))], want)).toEqual({ found: at(4321, health('/home/someone/app/src')) })
+    expect(chooseServer([at(4321, health('/'))], want)).toEqual({ found: at(4321, health('/')) })
+    expect(chooseServer([at(4321, health('/home/someone/app/src/forms')), at(4322, health('/home/someone/ap'))], want)).toEqual({ none: true })
+  })
+
+  test('with the config asked for, and of the same version', () => {
+    const config = '/home/someone/app/melzin.config.ts'
+    expect(chooseServer([at(4321, health('/home/someone/app', { config }))], { ...want, config })).toEqual({ found: at(4321, health('/home/someone/app', { config })) })
+    expect(chooseServer([at(4321, health('/home/someone/app'))], { ...want, config })).toEqual({ none: true })
+    expect(chooseServer([at(4321, health('/home/someone/app', { melzin: '0.1.0' }))], want)).toEqual({ mismatch: at(4321, health('/home/someone/app', { melzin: '0.1.0' })) })
+    expect(chooseServer([at(4321, health('/home/someone/app', { melzin: '0.1.0' })), at(4322, health('/home/someone/app'))], want)).toEqual({ found: at(4322, health('/home/someone/app')) })
+    // Another version at a shallower root doesn't count against the one for the cwd
+    expect(chooseServer([at(4321, health('/home/someone', { melzin: '0.1.0' })), at(4322, health('/home/someone/app'))], want)).toEqual({ found: at(4322, health('/home/someone/app')) })
+  })
+
+  test("the project's root: the nearest folder up with a config or a package.json", async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'melzin-root-')))
+    try {
+      await mkdir(join(root, 'site', 'src', 'views'), { recursive: true })
+      await writeFile(join(root, 'package.json'), '{}\n')
+      expect(projectRoot(join(root, 'site', 'src', 'views'))).toBe(root)
+      await writeFile(join(root, 'site', 'melzin.config.mjs'), 'export default {}\n')
+      expect(projectRoot(join(root, 'site', 'src', 'views'))).toBe(join(root, 'site'))
+      expect(projectRoot(root)).toBe(root)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+})
+
+describe("the commands' requests", () => {
+  let server: Server
+  let base: string
+  let gone: AbortSignal | undefined
+
+  beforeAll(async () => {
+    server = createServer((request, response) => {
+      const path = request.url ?? '/'
+      if (path === '/lines') {
+        readJson(request).then((body) => {
+          const answer = lines(response)
+          for (const value of body.values as unknown[]) answer.send(value)
+          answer.end()
+        })
+      } else if (path === '/endless') {
+        const answer = lines(response)
+        gone = answer.signal
+        answer.send({ n: 1 })
+      } else if (path === '/gone') {
+        sendJson(response, 404, { error: 'there is no design src-poll--as-designed:mobile' })
+      } else if (path === '/text') {
+        response.end('not JSON')
+      } else {
+        sendJson(response, 200, { method: request.method, path })
+      }
+    })
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  })
+  afterAll(() => {
+    server.closeAllConnections()
+    return new Promise<void>((done) => server.close(() => done()))
+  })
+
+  const signal = () => new AbortController().signal
+
+  test('JSON asked for and answered, whatever the status', async () => {
+    expect(await getJson(`${base}/thing?x=1`, signal())).toEqual({ status: 200, body: { method: 'GET', path: '/thing?x=1' } })
+    expect(await postJson(`${base}/gone`, {}, signal())).toEqual({ status: 404, body: { error: 'there is no design src-poll--as-designed:mobile' } })
+    await expect(getJson(`${base}/text`, signal())).rejects.toThrow(new HttpError(`${base}/text answered 200 with no JSON`, 200, 'not JSON'))
+  })
+
+  test('lines of JSON, as they come', async () => {
+    const values: unknown[] = []
+    for await (const value of postLines(`${base}/lines`, { values: [1, { design: 'home' }, 'three'] }, signal())) values.push(value)
+    expect(values).toEqual([1, { design: 'home' }, 'three'])
+    const failed = postLines(`${base}/gone`, {}, signal()).next()
+    await expect(failed).rejects.toBeInstanceOf(HttpError)
+    await expect(failed).rejects.toThrow('there is no design src-poll--as-designed:mobile')
+  })
+
+  test('stopping early tells the server, which stops', async () => {
+    for await (const value of postLines(`${base}/endless`, {}, signal())) {
+      expect(value).toEqual({ n: 1 })
+      break
+    }
+    await eventually(async () => expect(gone?.aborted).toBe(true))
+  })
+
+  test("a port where nothing answers is Unreachable; an abort is just that", async () => {
+    const free = createServer()
+    await new Promise<void>((done) => free.listen(0, '127.0.0.1', done))
+    const port = (free.address() as AddressInfo).port
+    await new Promise<void>((done) => free.close(() => done()))
+    const unreachable = await getJson(`http://127.0.0.1:${port}/x?y=1`, signal()).catch((error: unknown) => error)
+    expect(unreachable).toBeInstanceOf(Unreachable)
+    expect((unreachable as Error).message).toStartWith(`nothing answers at http://127.0.0.1:${port}/x: `)
+
+    const controller = new AbortController()
+    const asking = postLines(`${base}/endless`, {}, controller.signal)
+    expect(await asking.next()).toEqual({ value: { n: 1 }, done: false })
+    controller.abort()
+    const aborted = await asking.next().catch((error: unknown) => error)
+    expect(aborted).not.toBeInstanceOf(Unreachable)
+    expect((aborted as Error).name).toBe('AbortError')
+  })
+})
 
 describe("the commands' routes", () => {
   test('answer only this machine', () => {
@@ -54,15 +438,20 @@ describe('a Melzin for the commands', () => {
     'src/Note.stories.js': "import Note from './Note.svelte'\nexport default { component: Note, args: { text: 'Hi' } }\nexport const Typical = {}\n",
   }
   let root: string
+  /** A project no Melzin runs for. */
+  let other: string
   let server: MelzinServer
+  let port: number
 
   beforeAll(async () => {
     root = await makeProject(PROJECT)
+    other = await makeProject(PROJECT)
     server = await startServer({ root, port: 0, logLevel: 'silent', cacheDir: join(root, 'node_modules', '.cache', 'melzin'), browser: null })
+    port = Number(new URL(server.url).port)
   }, HOOK_TIMEOUT)
   afterAll(async () => {
     await server?.close()
-    if (root !== undefined) await rm(root, { recursive: true, force: true })
+    for (const folder of [root, other]) if (folder !== undefined) await rm(folder, { recursive: true, force: true })
   }, HOOK_TIMEOUT)
 
   test('says which Melzin it is', async () => {
@@ -90,4 +479,68 @@ describe('a Melzin for the commands', () => {
     await catalog.arrayBuffer()
     expect([404, 405]).not.toContain(catalog.status)
   })
+
+  test('is found from below its root, on its port, and is what it knows', async () => {
+    const want = { cwd: join(root, 'src'), version: VERSION, port, signal: new AbortController().signal }
+    const choice = await findServer(want)
+    if (!('found' in choice)) throw new Error(`not found: ${JSON.stringify(choice)}`)
+    expect(choice.found.health.root).toBe(root)
+    expect(choice.found.url).toMatch(new RegExp(`^http://(127\\.0\\.0\\.1|\\[::1\\]):${port}/$`))
+    expect(await findServer({ ...want, version: '0.0.1' })).toMatchObject({ mismatch: { health: { melzin: VERSION } } })
+    expect(await findServer({ ...want, config: join(root, 'other.config.js') })).toEqual({ none: true })
+    expect(await findServer({ ...want, cwd: other })).toEqual({ none: true })
+
+    const { context } = contextFor(join(root, 'src'))
+    const used = await withServer(context, { port, start: false, browser: false }, async (each) => each)
+    expect(used).toEqual({ url: choice.found.url, root, own: false })
+    const known = await readKnown(used, context.signal)
+    expect(known.stories.map(addressOf)).toEqual(['src/Note.stories.js:Typical'])
+    expect(known.storyFiles).toEqual(['src/Note.stories.js'])
+    expect(known.designs.map((design) => design.size)).toEqual(['mobile', 'tablet', 'desktop'])
+    expect(known.sizes).toEqual(['mobile', 'tablet', 'desktop'])
+    expect(designIds(resolveTargets(['Note.stories.js:Typical'], known, join(root, 'src'), { one: true }))).toEqual(['src-note--typical:mobile'])
+  })
+
+  test("says why it can't use one", async () => {
+    const free = createServer()
+    await new Promise<void>((done) => free.listen(0, '127.0.0.1', done))
+    const nothing = (free.address() as AddressInfo).port
+    await new Promise<void>((done) => free.close(() => done()))
+    const use = async () => 'used'
+    await expect(withServer(contextFor(root).context, { port: nothing, start: true, browser: false }, use)).rejects.toThrow(
+      new CommandError(`nothing answers as Melzin for this project on port ${nothing}`, 2),
+    )
+    await expect(withServer(contextFor(other).context, { port, start: true, browser: false }, use)).rejects.toThrow(
+      new CommandError(`nothing answers as Melzin for this project on port ${port}`, 2),
+    )
+    await expect(withServer(contextFor(other).context, { start: false, browser: false }, use)).rejects.toThrow(
+      new CommandError('no Melzin is running for this project: start it with melzin', 2),
+    )
+  })
+
+  test('starts one out of sight when none runs, and stops it after', async () => {
+    const { context } = contextFor(join(other, 'src'))
+    let url = ''
+    const stories = await withServer(context, { start: true, browser: false }, async (used) => {
+      expect(used).toMatchObject({ root: other, own: true })
+      expect(used.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/$/)
+      url = used.url
+      return (await readKnown(used, context.signal)).stories.map(addressOf)
+    })
+    expect(stories).toEqual(['src/Note.stories.js:Typical'])
+    await expect(fetch(new URL(HEALTH_PATH, url))).rejects.toThrow()
+  })
+
+  test('an interrupted command ends with 130', async () => {
+    const controller = new AbortController()
+    controller.abort()
+    const { context, printed } = contextFor(other, controller.signal)
+    expect(await exitCode('check', context, () => withServer(context, { start: true, browser: false }, async () => 0))).toBe(130)
+    expect(printed.err).toEqual([])
+  })
 })
+
+function designIds(resolution: ReturnType<typeof resolveTargets>): string[] {
+  if ('error' in resolution) throw new Error(resolution.error)
+  return resolution.designs.map((design) => design.id)
+}

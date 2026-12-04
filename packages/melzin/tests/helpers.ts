@@ -1,10 +1,13 @@
-// What the end-to-end tests share: a browser to load frames in, and Melzin servers on the fixtures.
+// What the end-to-end tests share: a browser to load frames in, Melzin servers on the fixtures, and
+// the commands run in this process.
 
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, realpath, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { chromium, type Browser, type Page } from 'playwright-core'
+import { chromium as playwrightChromium, type Browser, type Page } from 'playwright-core'
+import type { FoundBrowser } from '../src/canvas/server/browser.ts'
+import { runCommand } from '../src/cli.ts'
 import type { FrameState } from '../src/frame-state.ts'
 import { startServer, type MelzinServer, type ServerOptions } from '../src/server.ts'
 
@@ -25,14 +28,19 @@ export const BROWSER_PATH: string | undefined = (() => {
     const path = Bun.which(name)
     if (path !== null) return path
   }
-  const downloaded = chromium.executablePath()
+  const downloaded = playwrightChromium.executablePath()
   return existsSync(downloaded) ? downloaded : undefined
 })()
 
 if (BROWSER_PATH === undefined && process.env.CI) throw new Error('The browser tests need Chrome or Chromium: set MELZIN_TEST_BROWSER to one.')
 
 export function launchBrowser(): Promise<Browser> {
-  return chromium.launch({ executablePath: BROWSER_PATH, timeout: 30_000 })
+  return playwrightChromium.launch({ executablePath: BROWSER_PATH, timeout: 30_000 })
+}
+
+/** The tests' browser, for a Melzin server to drive out of sight (ServerOptions.browser); null without one. */
+export function chromium(): FoundBrowser | null {
+  return BROWSER_PATH === undefined ? null : { path: BROWSER_PATH, name: 'Chromium', engine: 'chromium' }
 }
 
 /**
@@ -113,4 +121,26 @@ export async function makeProject(files: Record<string, string>): Promise<string
     await writeFile(join(root, path), content)
   }
   return root
+}
+
+/**
+ * Runs `melzin <argv>`, a command, in this process, as if from `cwd` (a fixture's folder): its exit
+ * code, and what it printed on stdout and stderr. MELZIN_BROWSER is the tests' browser unless `env`
+ * says otherwise, so a server the command starts out of sight drives it.
+ */
+export async function runCli(
+  argv: string[],
+  options: { cwd?: string; env?: Record<string, string | undefined>; signal?: AbortSignal; tty?: boolean } = {},
+): Promise<{ code: number; out: string; err: string }> {
+  const out: string[] = []
+  const err: string[] = []
+  const code = await runCommand(argv, {
+    out: (text) => void out.push(text),
+    err: (text) => void err.push(text),
+    cwd: options.cwd ?? process.cwd(),
+    env: { ...process.env, ...(BROWSER_PATH === undefined ? {} : { MELZIN_BROWSER: BROWSER_PATH }), ...options.env },
+    signal: options.signal ?? new AbortController().signal,
+    tty: options.tty ?? false,
+  })
+  return { code, out: out.join('\n'), err: err.join('\n') }
 }

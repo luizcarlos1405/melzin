@@ -1,13 +1,30 @@
 // `melzin`: starts Melzin's own Vite server, with the canvas and a frame for every story, and keeps
-// it running until it's stopped. Its output is short and plain, for a person or an agent to read.
+// it running until it's stopped. `melzin <command>` runs one of the commands, for an AI agent or CI
+// to see and check the stories. Each command is a module of its own, loaded only when it runs, so
+// `melzin` never loads them, and a command that needs no server of its own never loads Vite. The
+// output is short and plain, for a person or an agent to read.
 
 import { parseArgs } from 'node:util'
-import { display } from './config.ts'
+import { list, wrap } from './commands/text.ts'
+import { EXIT, type Command, type CommandContext } from './commands/types.ts'
 import { MelzinError } from './errors.ts'
-import { DEFAULT_PORT, startServer, VERSION, type MelzinServer, type Themes } from './server.ts'
-import { htmlDesigns } from './sources/html.ts'
+import { DEFAULT_PORT, VERSION } from './package.ts'
+import type { MelzinServer } from './server.ts'
+
+/** The commands, in the order the help lists them: what each does, and its module. */
+export const COMMANDS: Readonly<Record<string, { summary: string; load(): Promise<{ command: Command }> }>> = {
+  check: {
+    summary: "renders every story out of sight and says what's wrong: script errors, missing files, broken layout",
+    load: () => import('./commands/check.ts'),
+  },
+  shot: { summary: 'saves a PNG of a story, or of one element in it', load: () => import('./commands/shot.ts') },
+  inspect: { summary: "prints a story's elements: their selectors, boxes, text and styles", load: () => import('./commands/inspect.ts') },
+  state: { summary: 'says what the canvas shows: the story selected and the element picked in it', load: () => import('./commands/state.ts') },
+  catalog: { summary: 'lists what the views share: the global styles, the views with their props, the icons', load: () => import('./commands/catalog.ts') },
+}
 
 export const HELP = `Usage: melzin [options]
+       melzin <command> [arguments] [options]
 
 Starts Melzin's own Vite server, whose canvas shows every story of the project in a frame of its
 own, rendered with the project's Svelte and its preview file. Run it from the project's root.
@@ -17,7 +34,12 @@ Options:
   --host <host>    the address to listen on (default localhost; 0.0.0.0 for every one)
   --config <file>  the config file (default melzin.config.ts, .mts, .js or .mjs at the root)
   -v, --version    print Melzin's version
-  -h, --help       print this help`
+  -h, --help       print this help
+
+Commands, for an AI agent or CI to see and check the stories (melzin <command> --help says more):
+${Object.entries(COMMANDS)
+  .map(([name, { summary }]) => wrap(`  ${name.padEnd(10)}${summary}`, 100, ' '.repeat(12)))
+  .join('\n')}`
 
 export interface Output {
   out: (text: string) => void
@@ -27,11 +49,30 @@ export interface Output {
 const CONSOLE: Output = { out: (text) => console.log(text), err: (text) => console.error(text) }
 
 /**
- * Runs `melzin` with these arguments and resolves to its exit code: 0 once the server stops, 1 when
- * it can't start, 2 for arguments it doesn't take. `stop` resolves when the server should stop; by
- * default, on SIGINT or SIGTERM.
+ * Runs `melzin` with these arguments and resolves to its exit code. With no command, it serves: 0
+ * once the server stops, 1 when it can't start, 2 for arguments it doesn't take. With one, the
+ * command's code. `stop` resolves when the server or the command should stop; by default, on SIGINT
+ * or SIGTERM, and a second one ends a command that takes too long to stop.
  */
-export async function main(argv: string[], output: Output = CONSOLE, stop: () => Promise<void> = signal): Promise<number> {
+export async function main(argv: string[], output: Output = CONSOLE, stop?: () => Promise<void>): Promise<number> {
+  const first = argv[0]
+  if (first !== undefined && !first.startsWith('-')) {
+    const controller = new AbortController()
+    const context = { ...output, cwd: process.cwd(), env: process.env, signal: controller.signal, tty: process.stderr.isTTY === true }
+    if (stop !== undefined) {
+      void stop().then(() => controller.abort())
+      return runCommand(argv, context)
+    }
+    const interrupt = () => (controller.signal.aborted ? process.exit(EXIT.interrupted) : controller.abort())
+    process.on('SIGINT', interrupt)
+    process.on('SIGTERM', interrupt)
+    try {
+      return await runCommand(argv, context)
+    } finally {
+      process.off('SIGINT', interrupt)
+      process.off('SIGTERM', interrupt)
+    }
+  }
   let parsed: ReturnType<typeof parse>
   try {
     parsed = parse(argv)
@@ -49,7 +90,8 @@ export async function main(argv: string[], output: Output = CONSOLE, stop: () =>
     return 0
   }
   if (positionals.length > 0) {
-    output.err(`melzin: there's no command '${positionals[0]}'. melzin takes only options for now.\n\n${HELP}`)
+    const name = positionals[0]!
+    output.err(Object.hasOwn(COMMANDS, name) ? `melzin: the command goes first: melzin ${name} [arguments] [options] (melzin ${name} --help)` : noCommand(name))
     return 2
   }
   let port: number | undefined
@@ -63,6 +105,7 @@ export async function main(argv: string[], output: Output = CONSOLE, stop: () =>
 
   let server: MelzinServer
   try {
+    const { startServer } = await import('./server.ts')
     server = await startServer({
       ...(port === undefined ? {} : { port }),
       ...(values.host === undefined ? {} : { host: values.host }),
@@ -73,10 +116,27 @@ export async function main(argv: string[], output: Output = CONSOLE, stop: () =>
     else output.err(`melzin: couldn't start: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`)
     return 1
   }
+  const { banner } = await import('./banner.ts')
   output.out(banner(server))
-  await stop()
+  await (stop ?? signal)()
   await server.close()
   return 0
+}
+
+/** Runs `melzin <command> …`, argv[0] naming the command, in a context: resolves to its exit code. */
+export async function runCommand(argv: string[], context: CommandContext): Promise<number> {
+  const [name = '', ...rest] = argv
+  const entry = Object.hasOwn(COMMANDS, name) ? COMMANDS[name] : undefined
+  if (entry === undefined) {
+    context.err(noCommand(name))
+    return EXIT.failed
+  }
+  const { command } = await entry.load()
+  return command.run(rest, context)
+}
+
+function noCommand(name: string): string {
+  return `melzin: there's no command '${name}'. The commands are ${list(Object.keys(COMMANDS))} (melzin --help).`
 }
 
 function parse(argv: string[]) {
@@ -92,47 +152,6 @@ function parse(argv: string[]) {
     allowPositionals: true,
     strict: true,
   })
-}
-
-/** What the server says when it starts: where it is, what it found, and what's wrong. */
-export function banner(server: MelzinServer): string {
-  const { config, index } = server
-  const files = index.files()
-  const stories = files.reduce((total, file) => total + file.stories.length, 0)
-  const lines = [
-    `Melzin ${VERSION}, with Svelte ${server.svelteVersion}`,
-    `  ${stories} ${stories === 1 ? 'story' : 'stories'} in ${files.length} ${files.length === 1 ? 'file' : 'files'}`,
-  ]
-  const html = config.html.length === 0 ? undefined : htmlDesigns(config.root, config.html)
-  if (html !== undefined) {
-    const folders = config.html.map((folder) => `${display(config.root, folder)}/`).join(', ')
-    lines.push(`  ${html.designs.length} HTML ${html.designs.length === 1 ? 'design' : 'designs'} in ${folders}`)
-  }
-  lines.push(
-    config.preview === undefined
-      ? '  no preview file, so frames get no global styles: import them in melzin.preview.ts'
-      : `  preview file: ${display(config.root, config.preview)}`,
-  )
-  if (config.configFile !== undefined) lines.push(`  config: ${display(config.root, config.configFile)}`)
-  if (config.meteor) lines.push('  a Meteor app: /imports/… and public/ work as in the app')
-  if (config.viteConfig !== false) lines.push(`  with the app's Vite config${typeof config.viteConfig === 'string' ? `: ${display(config.root, config.viteConfig)}` : ''}`)
-  if (stories > 0) lines.push(`  sizes: ${config.sizes.map((size) => size.name).join(', ')}`, `  themes: ${themesLine(server.themes())}`)
-  const problems = [...server.problems().map((problem) => `${problem.file}: ${problem.message}`), ...(html?.problems ?? [])]
-  if (problems.length > 0) {
-    lines.push('', 'Problems:')
-    for (const problem of problems) lines.push(`  ${problem}`)
-  }
-  lines.push('', `  ${server.url}`)
-  return lines.join('\n')
-}
-
-/** The banner's word on the themes: which, and where they come from. */
-function themesLine(themes: Themes): string {
-  if (themes.from === 'off') return 'none, as the config says'
-  if (themes.values.length === 0) return 'none found in the CSS the preview file loads'
-  const values = themes.values.join(', ')
-  if (themes.from === 'config') return `${values}, as the config says`
-  return themes.sources.length === 0 ? values : `${values}, found in ${themes.sources.join(', ')}`
 }
 
 function signal(): Promise<void> {

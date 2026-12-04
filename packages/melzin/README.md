@@ -69,6 +69,33 @@ story uses a module that changed: a component, the story file or the preview fil
 without rendering the stories again. An HTML design's page loads again when a file it used is saved. Story files and
 HTML designs added, renamed or removed show as they are, and the pictures of what changed are made again.
 
+## Commands
+
+`melzin <command>` lets an AI agent, or CI, see and check the stories without a browser window. check, shot, inspect
+and catalog use the Melzin running for the project, or start one out of sight and stop it after; state reads the
+canvas open in a browser. Each prints short plain text, or JSON with `--json`, and exits as ESLint does: 0 when all is
+well, 1 for problems found, 2 when it couldn't run. `melzin <command> --help` says what it takes.
+
+### melzin check
+
+Renders every story out of sight and says what's wrong: script errors, missing files, broken layout. Not built yet.
+
+### melzin shot
+
+Saves a PNG of a story, or of one element in it. Not built yet.
+
+### melzin inspect
+
+Prints a story's elements: their selectors, boxes, text and styles. Not built yet.
+
+### melzin state
+
+Says what the canvas shows: the story selected and the element picked in it. Not built yet.
+
+### melzin catalog
+
+Lists what the views share: the global styles, the views with their props, the icons. Not built yet.
+
 ## Stories
 
 A view's states are stories in Storybook's Component Story Format, in a file next to the component. Melzin finds

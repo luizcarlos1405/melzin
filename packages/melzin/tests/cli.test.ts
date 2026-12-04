@@ -5,7 +5,8 @@ import { spawn, spawnSync } from 'node:child_process'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { banner, HELP, main, type Output } from '../src/cli.ts'
+import { banner } from '../src/banner.ts'
+import { HELP, main, type Output } from '../src/cli.ts'
 import { VERSION } from '../src/server.ts'
 import { FIXTURES, serve } from './helpers.ts'
 
@@ -25,10 +26,11 @@ describe('arguments', () => {
     expect(await run(['-v'])).toEqual({ code: 0, out: VERSION, err: '' })
   })
 
-  test('there are no commands yet, and unknown options are mistakes', async () => {
-    const command = await run(['check'])
-    expect(command.code).toBe(2)
-    expect(command.err).toStartWith("melzin: there's no command 'check'. melzin takes only options for now.")
+  test('unknown commands and unknown options are mistakes', async () => {
+    const commands = "The commands are check, shot, inspect, state and catalog (melzin --help)."
+    expect(await run(['nope'])).toEqual({ code: 2, out: '', err: `melzin: there's no command 'nope'. ${commands}` })
+    expect(await run(['--port', '4400', 'nope'])).toEqual({ code: 2, out: '', err: `melzin: there's no command 'nope'. ${commands}` })
+    expect((await run(['--port', '4400', 'check'])).err).toBe('melzin: the command goes first: melzin check [arguments] [options] (melzin check --help)')
     const option = await run(['--watch'])
     expect(option.code).toBe(2)
     expect(option.err).toStartWith("melzin: Unknown option '--watch'")

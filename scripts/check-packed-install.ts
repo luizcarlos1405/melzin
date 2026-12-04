@@ -2,8 +2,9 @@
 // Packs the melzin package as npm would publish it, installs the tarball into fresh projects with
 // npm, pnpm and Bun, and starts `melzin` in each: under Node for npm and pnpm, under Bun for Bun.
 // Each project is a copy of the Meteor fixture, and one of its stories has to render in a browser
-// (when there's none, the frame's modules have to load instead). Then Ctrl+C has to stop it. Every
-// step has a time limit, and says what it's doing, so CI shows where it stopped. Never publishes.
+// (when there's none, the frame's modules have to load instead). Then Ctrl+C has to stop it. A
+// command has to load too: `melzin check --help`. Every step has a time limit, and says what it's
+// doing, so CI shows where it stopped. Never publishes.
 //
 // Usage: bun scripts/check-packed-install.ts [work folder]
 
@@ -58,8 +59,11 @@ for (const manager of managers) {
     run([...manager.install, tarball, 'svelte@^5.46.4'], { cwd: project })
     const installed = await readFile(join(project, 'node_modules/melzin/package.json'), 'utf8')
     if (installed.includes('workspace:')) throw new Error('the installed package.json has a workspace: range')
+    step('running melzin check --help')
+    const help = run([...manager.start, 'check', '--help'], { cwd: project, timeout: START_MS })
+    if (!help.startsWith('Usage: melzin check')) throw new Error(`melzin check --help printed:\n${help}`)
     await check(manager.start, project, step)
-    step(`installs, renders a story under ${manager.runtime}, and stops on Ctrl+C`)
+    step(`installs, renders a story under ${manager.runtime}, stops on Ctrl+C, and loads a command`)
   } catch (error) {
     failed = true
     console.error(`${manager.name}: ${error instanceof Error ? error.message : String(error)}`)

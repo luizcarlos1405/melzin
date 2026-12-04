@@ -7,8 +7,8 @@ import { existsSync, realpathSync, statSync } from 'node:fs'
 import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { HELP } from '../src/cli.ts'
-import { VERSION } from '../src/server.ts'
+import { COMMANDS, HELP } from '../src/cli.ts'
+import { VERSION } from '../src/package.ts'
 
 const PACKAGE = join(import.meta.dir, '..')
 const BIN = join(PACKAGE, 'bin', 'melzin.js')
@@ -42,9 +42,21 @@ describe('the bin', () => {
     }
   })
 
-  test.each(RUNTIMES)('runs the built CLI, on %s', (_name, runtime) => {
+  test.each(RUNTIMES)('runs the built CLI, and each command, on %s', (_name, runtime) => {
     expect(run(runtime, [BIN, '--version'])).toEqual({ code: 0, out: `${VERSION}\n`, err: '' })
-    expect(run(runtime, [BIN, '--help'])).toEqual({ code: 0, out: `${HELP}\n`, err: '' })
+    const help = run(runtime, [BIN, '--help'])
+    expect(help).toEqual({ code: 0, out: `${HELP}\n`, err: '' })
+    for (const name of Object.keys(COMMANDS)) expect(help.out).toContain(`\n  ${name.padEnd(10)}${COMMANDS[name]!.summary.split(' ').slice(0, 3).join(' ')}`)
+    expect(run(runtime, [BIN, 'nope'])).toEqual({
+      code: 2,
+      out: '',
+      err: "melzin: there's no command 'nope'. The commands are check, shot, inspect, state and catalog (melzin --help).\n",
+    })
+    for (const name of Object.keys(COMMANDS)) {
+      const command = run(runtime, [BIN, name, '--help'])
+      expect(command).toMatchObject({ code: 0, err: '' })
+      expect(command.out).toStartWith(`Usage: melzin ${name}`)
+    }
   })
 
   // The examples are in the workspace, and their install links melzin's bin
