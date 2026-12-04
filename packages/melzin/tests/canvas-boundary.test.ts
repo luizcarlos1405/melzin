@@ -14,11 +14,12 @@ function files(dir: string): string[] {
   )
 }
 
-/** Every module a file imports or re-exports, statically or not. */
+/** Every module a file imports or re-exports, statically or not: in its code, not its comments. */
 function specifiers(source: string): string[] {
   const found: string[] = []
+  const code = source.replace(/\/\*[\s\S]*?\*\/|(^|[^:])\/\/[^\n]*/g, '$1')
   const patterns = [/\b(?:import|export)\s[^'"]*?\bfrom\s*['"]([^'"]+)['"]/g, /\bimport\s*['"]([^'"]+)['"]/g, /\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g]
-  for (const pattern of patterns) for (const match of source.matchAll(pattern)) found.push(match[1]!)
+  for (const pattern of patterns) for (const match of code.matchAll(pattern)) found.push(match[1]!)
   return found
 }
 
