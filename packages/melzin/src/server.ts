@@ -9,8 +9,12 @@
 //
 // The canvas's other routes, for the pictures of the designs, are in canvas/server/routes.ts. The
 // pictures are kept in Melzin's cache, by default node_modules/.cache/melzin/pictures.
+//
+// Each story shows at each size and in each theme. The themes are found in the CSS the preview file
+// loads (themes.ts), when the server starts and again when that CSS or the preview file changes.
 
 import { existsSync, readFileSync, statSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -31,13 +35,14 @@ import type { Board } from './canvas/core/types.ts'
 import { probeScript } from './canvas/probe.ts'
 import type { FoundBrowser } from './canvas/server/browser.ts'
 import { canvasRoutes, type CanvasRoutes } from './canvas/server/routes.ts'
-import { display, loadConfig, PREVIEW_FILES, resolveConfig, type MelzinConfig, type ResolvedConfig } from './config.ts'
+import { display, loadConfig, PREVIEW_FILES, resolveConfig, THEME_ATTRIBUTE, type MelzinConfig, type ResolvedConfig } from './config.ts'
 import { installDeterminism } from './determinism.ts'
 import { MelzinError } from './errors.ts'
 import { FRAME_PATH, INDEX_JSON_PATH, frameErrorHtml, frameHtml, frameUrl, scriptJson } from './html.ts'
 import { htmlDesigns, serveHtmlFolders } from './sources/html.ts'
 import { storyDesigns } from './sources/stories.ts'
-import { StoryIndex, type StoryEntry } from './stories.ts'
+import { indexPreview, StoryIndex, type PreviewEntry, type StoryEntry } from './stories.ts'
+import { findThemes } from './themes.ts'
 
 export { FRAME_PATH, INDEX_JSON_PATH, frameUrl }
 
@@ -54,6 +59,8 @@ export const VERSION: string = JSON.parse(readFileSync(join(PACKAGE_ROOT, 'packa
 
 /** The URL of the module a frame loads; the plugin below writes it. */
 const FRAME_MODULE = '/@melzin/frame.js'
+/** Saves this close together find the themes once. */
+const THEMES_MS = 50
 
 export interface ServerOptions {
   /** The project's root. Default: the current folder. */
@@ -87,15 +94,38 @@ export interface MelzinServer {
   index: StoryIndex
   /** The version of the project's Svelte the frames use. */
   svelteVersion: string
+  /** The themes stories show in, as they are now. */
+  themes(): Themes
+  /** What's wrong in the story files and the preview file, as it is now. */
+  problems(): { file: string; message: string }[]
   vite: ViteDevServer
   close(): Promise<void>
+}
+
+/** The themes stories show in. */
+export interface Themes {
+  /** The attribute on <html> that holds a frame's theme, or `class`. */
+  attribute: string
+  /** In order: as the config names them, else light and dark first. None: each story shows in its own look. */
+  values: string[]
+  /** Where they come from: found in the preview's CSS, named by the config, or off. */
+  from: 'css' | 'config' | 'off'
+  /** The stylesheets they were found in, from the root. */
+  sources: string[]
+  /** What couldn't be read looking for them. */
+  problem?: string
 }
 
 interface State {
   config: ResolvedConfig
   index: StoryIndex
   preview: string | undefined
+  /** What the preview file says for the canvas: its parameters.layout. */
+  previewEntry: PreviewEntry
   project: string
+  themes: Themes
+  /** The files read to find the themes: a change to one finds them again. */
+  themeFiles: ReadonlySet<string>
 }
 
 export async function startServer(options: ServerOptions = {}): Promise<MelzinServer> {
@@ -108,7 +138,15 @@ export async function startServer(options: ServerOptions = {}): Promise<MelzinSe
   }
   const index = new StoryIndex(root, config.stories, config.ignore)
   await index.build()
-  const state: State = { config, index, preview: config.preview, project: projectName(root) }
+  const state: State = {
+    config,
+    index,
+    preview: config.preview,
+    previewEntry: await readPreview(config.preview),
+    project: projectName(root),
+    themes: configuredThemes(config),
+    themeFiles: new Set(),
+  }
   const cacheDir = options.cacheDir ?? join(root, 'node_modules', '.cache', 'melzin')
 
   let vite: ViteDevServer | undefined
@@ -138,7 +176,59 @@ export async function startServer(options: ServerOptions = {}): Promise<MelzinSe
     throw new MelzinError("the server started but didn't say where it listens")
   }
   const server = vite
-  return { url, config, index, svelteVersion, vite, close: () => close(server) }
+  // Once it listens, as Vite's dependencies are then ready for the frames: what the themes need
+  // compiled, the frames get from Vite's cache.
+  await findStoryThemes(state, server)
+  return {
+    url,
+    config,
+    index,
+    svelteVersion,
+    themes: () => state.themes,
+    problems: () => problemsOf(state),
+    vite,
+    close: () => close(server),
+  }
+}
+
+/** The themes as the config says them: named, off, or to find in the preview's CSS (none until they're found). */
+function configuredThemes(config: ResolvedConfig): Themes {
+  const attribute = config.themes?.attribute ?? THEME_ATTRIBUTE
+  if (config.themes === null) return { attribute, values: [], from: 'off', sources: [] }
+  if (config.themes.values !== undefined) return { attribute, values: [...config.themes.values], from: 'config', sources: [] }
+  return { attribute, values: [], from: 'css', sources: [] }
+}
+
+/** Finds the themes in the CSS the preview file loads, when the config doesn't name them. */
+async function findStoryThemes(state: State, vite: ViteDevServer): Promise<void> {
+  const configured = configuredThemes(state.config)
+  if (configured.from !== 'css' || state.preview === undefined) {
+    state.themes = configured
+    state.themeFiles = new Set(state.preview === undefined ? [] : [normalizePath(state.preview)])
+    return
+  }
+  const found = await findThemes(vite.environments.client, specifier(state.config.root, state.preview), configured.attribute)
+  const before = state.themes
+  state.themes = { ...configured, values: found.values, sources: found.sources.map((source) => display(state.config.root, source)) }
+  if (found.problem !== undefined) state.themes.problem = found.problem
+  state.themeFiles = new Set([...found.files, normalizePath(state.preview)])
+  if (found.problem !== undefined && found.problem !== before.problem) vite.config.logger.warn(`melzin: the themes couldn't all be read: ${found.problem}`, { timestamp: true })
+}
+
+/** What the preview file says for the canvas, read from its source. */
+async function readPreview(preview: string | undefined): Promise<PreviewEntry> {
+  if (preview === undefined) return { problems: [] }
+  try {
+    return indexPreview(preview, await readFile(preview, 'utf8'))
+  } catch {
+    return { problems: [] } // gone meanwhile
+  }
+}
+
+/** What's wrong: in the story files, in the sizes and themes they name, and in the preview file. */
+function problemsOf(state: State): { file: string; message: string }[] {
+  const preview = state.preview === undefined ? [] : state.previewEntry.problems.map((message) => ({ file: display(state.config.root, state.preview!), message }))
+  return [...state.index.problems(), ...storyDesigns(state.index.files(), storySettings(state)).problems, ...preview]
 }
 
 /**
@@ -214,6 +304,12 @@ async function flatPlugins(option: PluginOption): Promise<Plugin[]> {
 
 function melzinPlugin(state: State, canvas: CanvasRoutes): Plugin {
   let vite: ViteDevServer
+  let themesTimer: ReturnType<typeof setTimeout> | undefined
+  // After Vite has seen the change too, so the CSS is read as it is now
+  const findAgain = () => {
+    clearTimeout(themesTimer)
+    themesTimer = setTimeout(() => void findStoryThemes(state, vite).catch((error) => vite.config.logger.error(String(error))), THEMES_MS)
+  }
   return {
     name: 'melzin',
     enforce: 'pre',
@@ -227,13 +323,17 @@ function melzinPlugin(state: State, canvas: CanvasRoutes): Plugin {
     },
     configureServer(server) {
       vite = server
+      server.httpServer?.on('close', () => clearTimeout(themesTimer))
       server.middlewares.use((request, response, next) => {
         if (canvas.handle(request, response) || serveHtmlFolders(state.config.root, state.config.html, request, response)) return
         route(state, vite, request, response).then((handled) => handled || next(), next)
       })
       const changed = (removed: boolean) => (path: string) => {
         canvas.filesChanged() // pictures that couldn't be made are tried again
-        void fileChanged(state, vite, path, removed).catch((error) => vite.config.logger.error(String(error)))
+        if (state.themeFiles.has(normalizePath(path))) findAgain()
+        void fileChanged(state, vite, path, removed)
+          .then((previewChanged) => previewChanged && findAgain())
+          .catch((error) => vite.config.logger.error(String(error)))
       }
       server.watcher.on('add', changed(false))
       server.watcher.on('change', changed(false))
@@ -261,10 +361,15 @@ async function route(state: State, vite: ViteDevServer, request: IncomingMessage
   }
   const found = entry.stories.find((candidate) => candidate.story === story)
   const title = found === undefined ? `${story || 'No story'} · ${entry.title}` : `${found.name} · ${found.title}`
+  const theme = url.searchParams.get('theme') || undefined
+  // A theme named light or dark is the system's mode too, wherever the frame is opened
+  const scheme = theme === 'light' || theme === 'dark' ? theme : undefined
   const html = frameHtml({
     title,
-    // The probe first, so the canvas hears of every file the story loads; then the frozen clock and seeded randomness
-    setup: `${probeScript()}\n(${installDeterminism.toString()})(globalThis, ${scriptJson(`${file}:${story}`)}, ${DEFAULT_NOW});`,
+    theme: theme === undefined ? undefined : { attribute: state.themes.attribute, value: theme },
+    // The probe first, so the canvas hears of every file the story loads and the page is in its mode;
+    // then the frozen clock and seeded randomness
+    setup: `${probeScript(scheme)}\n(${installDeterminism.toString()})(globalThis, ${scriptJson(`${file}:${story}`)}, ${DEFAULT_NOW});`,
     module: `${FRAME_MODULE}?file=${encodeURIComponent(file)}`,
   })
   send(response, 200, 'text/html; charset=utf-8', await vite.transformIndexHtml(request.url ?? FRAME_PATH, html))
@@ -307,11 +412,16 @@ function specifier(root: string, path: string): string {
   return `/@fs${absolute.startsWith('/') ? '' : '/'}${absolute}`
 }
 
-async function fileChanged(state: State, vite: ViteDevServer, path: string, removed: boolean): Promise<void> {
+/**
+ * Keeps the index and the preview file up to date with a file that changed. Resolves to true when it
+ * was the preview file: its layout and the CSS it loads may have changed.
+ */
+async function fileChanged(state: State, vite: ViteDevServer, path: string, removed: boolean): Promise<boolean> {
   const { config } = state
   const candidates = PREVIEW_FILES.map((name) => resolve(config.root, name))
-  if (config.previewIsDefault && candidates.includes(path)) {
-    const preview = candidates.find((candidate) => !(removed && candidate === path) && existsFile(candidate))
+  const candidate = config.previewIsDefault && candidates.includes(path)
+  if (candidate) {
+    const preview = candidates.find((each) => !(removed && each === path) && existsFile(each))
     if (preview !== state.preview) {
       state.preview = preview
       // Every frame module names the preview file, so they're all stale.
@@ -321,30 +431,51 @@ async function fileChanged(state: State, vite: ViteDevServer, path: string, remo
       }
       vite.environments.client.hot.send({ type: 'full-reload', path: '*' })
     }
-    return
+  }
+  if (candidate || path === state.preview) {
+    state.previewEntry = await readPreview(state.preview)
+    return true
   }
   const before = state.index.get(state.index.relative(path) ?? '')?.problems.join('\n')
-  if (!(await state.index.update(path, removed))) return
+  if (!(await state.index.update(path, removed))) return false
   const file = state.index.relative(path) ?? path
   const after = state.index.get(file)?.problems ?? []
   if (after.join('\n') !== (before ?? '')) for (const problem of after) vite.config.logger.warn(`melzin: ${file}: ${problem}`, { timestamp: true })
+  return false
 }
 
 /** What the canvas shows: the stories, then the HTML designs, each section in order. */
-export function boardOf(state: Pick<State, 'index' | 'config' | 'project'>): Board {
+export function boardOf(state: Pick<State, 'index' | 'config' | 'project' | 'themes' | 'previewEntry'>): Board {
   const taken = new Set<string>()
-  const stories = storyDesigns(state.index.files(), taken)
+  const stories = storyDesigns(state.index.files(), storySettings(state), taken)
   const html = htmlDesigns(state.config.root, state.config.html, taken)
-  return { title: state.project, sections: [...stories.sections, ...html.sections], designs: [...stories.designs, ...html.designs] }
+  return {
+    title: state.project,
+    sections: [...stories.sections, ...html.sections],
+    designs: [...stories.designs, ...html.designs],
+    sizes: stories.sizes,
+    themes: stories.themes,
+  }
 }
 
-/** `/__melzin/index.json`: every story with its frame's URL, and what's wrong in the story files. */
-export function indexJson(state: Pick<State, 'index' | 'preview' | 'config'>) {
+/** How stories show: at the config's sizes, in the themes, as tall as the preview's layout says. */
+function storySettings(state: Pick<State, 'config' | 'themes' | 'previewEntry'>) {
+  return { sizes: state.config.sizes, themes: state.themes.values, layout: state.previewEntry.layout }
+}
+
+/**
+ * `/__melzin/index.json`: every story with its frame's URL, the sizes and themes they show at, and
+ * what's wrong in the story files and the preview file.
+ */
+export function indexJson(state: State) {
+  const { attribute, values } = state.themes
   return {
     version: VERSION,
     preview: state.preview === undefined ? null : display(state.config.root, state.preview),
+    sizes: state.config.sizes,
+    themes: { attribute, values },
     stories: state.index.stories().map((story: StoryEntry) => ({ ...story, url: frameUrl(story.file, story.story) })),
-    problems: state.index.problems(),
+    problems: problemsOf(state),
   }
 }
 

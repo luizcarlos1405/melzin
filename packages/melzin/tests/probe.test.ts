@@ -1,6 +1,6 @@
 // The probe in a page: in a frame whose color-scheme is light or dark, the page shows in that mode,
-// in Chromium too (Firefox does it itself), so the pictures made out of sight in the system's mode
-// look as they should.
+// in Chromium too (Firefox does it itself), so a design's theme and the pictures made out of sight
+// in the system's mode look as they should.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { createServer, type Server } from 'node:http'

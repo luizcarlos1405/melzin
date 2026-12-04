@@ -93,6 +93,14 @@ export interface ComponentAnnotations<TArgs = Args, TComponent extends AnyCompon
   args?: Partial<TArgs>
   /** The instant the frozen clock shows in the file's stories, unless a story says otherwise. */
   now?: Now
+  /**
+   * The sizes its stories show at on the canvas, by name, like `['mobile', 'desktop']`; every size by
+   * default. Written in place: the canvas reads it without running the file.
+   */
+  sizes?: string[]
+  /** The themes its stories show in on the canvas, like `['light']`; every theme by default. Written in place. */
+  themes?: string[]
+  /** `layout: 'fullscreen'`: its stories fill each size's height, like pages. Otherwise each is as tall as it renders. */
   parameters?: Parameters
   decorators?: OneOrMany<Decorator<TArgs>>
   /** Runs after each story of the file mounts, unless the story has its own. */
@@ -111,6 +119,11 @@ interface BaseStoryAnnotations<TArgs> {
   name?: string
   /** The instant the frozen clock shows. */
   now?: Now
+  /** The sizes it shows at on the canvas, instead of its file's, like `['mobile']`. Written in place. */
+  sizes?: string[]
+  /** The themes it shows in on the canvas, instead of its file's, like `['dark']`. Written in place. */
+  themes?: string[]
+  /** `layout: 'fullscreen'`: it fills each size's height, like a page. Otherwise it's as tall as it renders. */
   parameters?: Parameters
   decorators?: OneOrMany<Decorator<TArgs>>
   play?: PlayFunction<TArgs>
@@ -176,6 +189,7 @@ export interface Preview {
   args?: Args
   /** The instant the frozen clock shows in every story, unless a story or its file says otherwise. */
   now?: Now
+  /** `layout: 'fullscreen'`: every story fills each size's height, unless its file or itself says another layout. */
   parameters?: Parameters
   /** Decorators around every story, outside the story file's own. */
   decorators?: OneOrMany<Decorator>

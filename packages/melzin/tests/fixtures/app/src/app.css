@@ -1,12 +1,21 @@
-/* The app's global styles: what the preview file loads into every frame. */
+/* The app's global styles: what the preview file loads into every frame. They follow the system's
+   mode, so Melzin finds two themes in them, light and dark. */
 :root {
   --brand: rgb(217, 119, 6);
   --ink: rgb(28, 16, 7);
+  --paper: rgb(255, 248, 235);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ink: rgb(255, 243, 214);
+    --paper: rgb(28, 16, 7);
+  }
 }
 
 body {
   margin: 0;
-  background: rgb(255, 248, 235);
+  background: var(--paper);
   color: var(--ink);
   font-family: system-ui, sans-serif;
 }

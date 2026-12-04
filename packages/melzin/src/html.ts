@@ -6,9 +6,12 @@ import type { FrameState } from './frame-state.ts'
 export const FRAME_PATH = '/__melzin/frame'
 export const INDEX_JSON_PATH = '/__melzin/index.json'
 
-/** A story's frame, by its file and export name: `/__melzin/frame?file=src/Poll.stories.ts&story=AsDesigned`. */
-export function frameUrl(file: string, story: string): string {
-  return `${FRAME_PATH}?file=${encodeQuery(file)}&story=${encodeQuery(story)}`
+/**
+ * A story's frame, by its file and export name, and the theme it shows in, if any:
+ * `/__melzin/frame?file=src/Poll.stories.ts&story=AsDesigned&theme=dark`.
+ */
+export function frameUrl(file: string, story: string, theme?: string): string {
+  return `${FRAME_PATH}?file=${encodeQuery(file)}&story=${encodeQuery(story)}${theme === undefined ? '' : `&theme=${encodeQuery(theme)}`}`
 }
 
 /** Encodes a query value, keeping `/` readable. */
@@ -31,12 +34,18 @@ export interface FramePage {
   setup: string
   /** The frame module's URL. */
   module: string
+  /** The theme it shows in: a value of an attribute on <html>, or of its class. */
+  theme?: { attribute: string; value: string } | undefined
 }
 
-/** A story's frame. Vite's transformIndexHtml adds its client before it's served. */
-export function frameHtml({ title, setup, module }: FramePage): string {
+/**
+ * A story's frame, in its theme from the start, before the story or the project's scripts run. Vite's
+ * transformIndexHtml adds its client before it's served.
+ */
+export function frameHtml({ title, setup, module, theme }: FramePage): string {
+  const themed = theme === undefined ? '' : ` ${theme.attribute}="${escapeHtml(theme.value)}"`
   return `<!doctype html>
-<html lang="en" data-melzin-status="loading">
+<html lang="en"${themed} data-melzin-status="loading">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">

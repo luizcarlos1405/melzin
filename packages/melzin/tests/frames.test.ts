@@ -154,16 +154,17 @@ describe.skipIf(BROWSER_PATH === undefined)('frames', () => {
       expect(frame.error).toStartWith('src/Poll.svelte isn\'t a story file. Story files match **/*.stories.{ts,js}. The story files are: src/Broken.stories.ts,')
     })
 
-    test('the canvas shows every story in its frame', async () => {
+    test('the canvas shows every story in its frame, at each size and in each theme', async () => {
       await page.goto(server.url)
       await page.waitForFunction(() => document.title !== 'Melzin')
       expect(await page.title()).toBe('fixture-app · Melzin')
       const board = (await (await fetch(new URL('/__melzin/board.json', server.url))).json()) as { designs: { id: string; name: string; url: string }[] }
-      const question = board.designs.find((design) => design.name === 'Very long question')!
-      expect(question.url).toBe('/__melzin/frame?file=src/Poll.stories.ts&story=LongQuestion')
+      const question = board.designs.find((design) => design.name === 'Very long question · mobile · dark')!
+      expect(question.url).toBe('/__melzin/frame?file=src/Poll.stories.ts&story=LongQuestion&theme=dark')
       await page.locator(`.frame[data-id=${JSON.stringify(question.id)}]`).waitFor({ state: 'attached' })
+      // Three sizes, two themes; one story shows only in light
       const stories = (await (await fetch(new URL('/__melzin/index.json', server.url))).json()).stories.length
-      expect(await page.locator('.frame').count()).toBe(stories)
+      expect(await page.locator('.frame').count()).toBe(stories * 6 - 3)
     })
   })
 

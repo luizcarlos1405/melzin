@@ -3,7 +3,7 @@
 // them show instead, made out of sight or by the canvas, and kept for the next visit.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import type { Browser, Locator, Page } from 'playwright-core'
+import type { Browser, FrameLocator, Locator, Page } from 'playwright-core'
 import { PICTURE_ZOOM } from '../src/canvas/core/pictures.ts'
 import { SETTLE_MS } from '../src/canvas/core/state.ts'
 import type { Board } from '../src/canvas/core/types.ts'
@@ -291,28 +291,81 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas', () => {
 
   describe('stories', () => {
     let server: MelzinServer
+    /** How many stories the fixture app has. */
+    let stories: number
     beforeAll(async () => {
       server = await serve('app')
+      stories = (await (await fetch(new URL('/__melzin/index.json', server.url))).json()).stories.length
     }, HOOK_TIMEOUT)
     afterAll(() => server?.close(), HOOK_TIMEOUT)
 
-    test('every story in its frame, a section per story file, broken ones showing their errors', async () => {
-      await large.goto(server.url)
-      const stories = (await (await fetch(new URL('/__melzin/index.json', server.url))).json()).stories as { name: string }[]
-      await large.waitForFunction((count) => document.querySelectorAll('.frame').length === count, stories.length)
-      expect((await frames(large)).map((frame) => frame.name)).toEqual(stories.map((story) => story.name))
+    /** Opens the canvas on the stories afresh, fitting them all, once every frame is made. */
+    async function openStories(page: Page): Promise<Board> {
+      const board = (await (await fetch(new URL(BOARD_PATH, server.url))).json()) as Board
+      await page.goto(server.url)
+      await page.evaluate(() => localStorage.clear())
+      await page.reload()
+      await page.waitForFunction((count) => document.querySelectorAll('.frame').length === count, board.designs.length)
+      return board
+    }
+
+    /** Fits a design, by its name, so its page loads, and waits until its story is ready or has failed. */
+    async function fitted(page: Page, name: string): Promise<FrameLocator> {
+      const box = (await (await frameOf(page, server, name)).boundingBox())!
+      await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2)
+      const frame = page.frameLocator(`iframe[title="${name}"]`)
+      await frame.locator('html:is([data-melzin-status="ready"], [data-melzin-status="error"])').waitFor({ state: 'attached' })
+      return frame
+    }
+
+    test('every story at three sizes in both themes, in rows grouped by size, a section per story file', async () => {
+      const board = await openStories(large)
+      // One story shows only in light
+      expect(board.designs.length).toBe(stories * 6 - 3)
+      expect(board.sizes?.map((size) => size.name)).toEqual(['mobile', 'tablet', 'desktop'])
+      expect(board.themes).toEqual(['light', 'dark'])
       expect(await large.locator('.section-title:not([hidden])').first().textContent()).toBe('src/Broken')
-      // Fitted, a broken story shows its error, and its frame grows to show the whole error
-      const box = (await (await frameOf(large, server, 'Missing Props')).boundingBox())!
-      await large.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2)
-      const broken = large.frameLocator('iframe[title="Missing Props"]')
+      // Broken's one story, a row each, top to bottom; a story as tall as it renders, a page as tall as its size
+      const broken = (await frames(large)).filter((frame) => frame.name.startsWith('Missing Props'))
+      expect(broken.map((frame) => `${frame.name} ${frame.width}`)).toEqual(
+        ['mobile 390', 'tablet 768', 'desktop 1280'].flatMap((size) => ['light', 'dark'].map((theme) => `Missing Props · ${size.replace(' ', ` · ${theme} `)}`)),
+      )
+      expect(broken.every((frame, index) => index === 0 || frame.top > broken[index - 1]!.top)).toBe(true)
+      const page = (await frames(large)).find((frame) => frame.name === 'As Designed · tablet · dark')!
+      expect([page.width, page.height]).toEqual([768, 1024])
+      // A story that skips the dark theme leaves its place empty there: the next one keeps its column
+      const greetings = (await frames(large)).filter((frame) => frame.name.startsWith('From P') && frame.name.includes('· mobile ·'))
+      expect(greetings.map((frame) => [frame.name, frame.left])).toEqual([
+        ['From Preview · mobile · light', 0],
+        ['From Preview · mobile · dark', 0],
+        ['From Parameters · mobile · light', 390 + 120],
+      ])
+    })
+
+    test("each frame in its theme from the start: on <html>, and the frame's color-scheme for light and dark", async () => {
+      await openStories(large)
+      for (const [theme, background] of [
+        ['dark', 'rgb(28, 16, 7)'],
+        ['light', 'rgb(255, 248, 235)'],
+      ] as const) {
+        const frame = await fitted(large, `From Preview · desktop · ${theme}`)
+        expect(await frame.locator('html').getAttribute('data-theme')).toBe(theme)
+        expect(await frame.locator('body').evaluate((body) => getComputedStyle(body).backgroundColor)).toBe(background)
+      }
+      expect(await large.locator('iframe[title="From Preview · desktop · dark"]').evaluate((iframe) => (iframe as HTMLIFrameElement).style.colorScheme)).toBe('dark')
+    })
+
+    test('a broken story shows its error in its frame, which grows to show the whole error', async () => {
+      await openStories(large)
+      const name = 'Missing Props · desktop · light'
+      const broken = await fitted(large, name)
       await broken.locator('html[data-melzin-status="error"]').waitFor({ state: 'attached' })
       expect(await broken.locator('melzin-error pre').textContent()).toStartWith("TypeError: Cannot read properties of undefined (reading 'length')")
-      await large.waitForFunction(() => {
-        const iframe = document.querySelector<HTMLIFrameElement>('iframe[title="Missing Props"]')!
+      await large.waitForFunction((name) => {
+        const iframe = document.querySelector<HTMLIFrameElement>(`iframe[title="${name}"]`)!
         const error = iframe.contentDocument!.querySelector('melzin-error')!
         return error.getBoundingClientRect().height > 100 && iframe.getBoundingClientRect().height > 0 && iframe.offsetHeight === Math.ceil(error.getBoundingClientRect().height)
-      })
+      }, name)
     })
   })
 })

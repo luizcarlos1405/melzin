@@ -23,6 +23,19 @@ export interface MelzinConfig {
    * htmlboard shows them: every HTML file is a design, and each folder a section.
    */
   html?: string | string[]
+  /**
+   * The sizes stories show at, by name, in CSS px. These are merged over Melzin's: mobile (390 × 844),
+   * tablet (768 × 1024) and desktop (1280 × 800). `false` drops one.
+   */
+  sizes?: Record<string, { width: number; height: number } | false>
+  /**
+   * The themes stories show in. By default they're found in the CSS the preview file loads: the
+   * values of its `[data-theme="…"]` rules, and light and dark when it follows the system's mode. A
+   * list names them; `{ attribute, values }` names the attribute on <html> that holds the theme
+   * (`"class"` for a class), and without `values` finds them in the CSS. `false`: no themes, so each
+   * story shows once at each size, in its own look.
+   */
+  themes?: string[] | { attribute?: string; values?: string[] } | false
   /** Import aliases, like `{ '$lib': 'src/lib' }`, with paths from the project's root. */
   alias?: Record<string, string>
   /** The folder served at `/`, for files like `/logo.svg`. Default: public. `false` serves none. */
@@ -54,6 +67,10 @@ export interface ResolvedConfig {
   previewIsDefault: boolean
   /** The folders of HTML designs, absolute. */
   html: string[]
+  /** The sizes stories show at, in order. */
+  sizes: NamedSize[]
+  /** How stories get their themes, or null for none. */
+  themes: ThemeConfig | null
   alias: Alias[]
   publicDir: string | false
   /** The app's Vite config to load: a path, `true` to find it, or `false`. */
@@ -63,9 +80,36 @@ export interface ResolvedConfig {
   meteor: boolean
 }
 
+/** A size stories show at: its name, and its width and height in CSS px. */
+export interface NamedSize {
+  name: string
+  width: number
+  height: number
+}
+
+/** How stories get their themes: the attribute on <html> that holds one, and the themes, or undefined to find them in the CSS. */
+export interface ThemeConfig {
+  /** An attribute's name, like `data-theme`, or `class` for a class. */
+  attribute: string
+  values?: string[]
+}
+
+/** htmlboard's sizes, which stories show at unless the config says otherwise. */
+export const DEFAULT_SIZES: readonly NamedSize[] = [
+  { name: 'mobile', width: 390, height: 844 },
+  { name: 'tablet', width: 768, height: 1024 },
+  { name: 'desktop', width: 1280, height: 800 },
+]
+/** The attribute on <html> that holds a story's theme, unless the config names another. */
+export const THEME_ATTRIBUTE = 'data-theme'
+
 export const CONFIG_FILES = ['melzin.config.ts', 'melzin.config.mts', 'melzin.config.js', 'melzin.config.mjs']
 export const PREVIEW_FILES = ['melzin.preview.ts', 'melzin.preview.js']
-const OPTIONS = ['stories', 'preview', 'html', 'alias', 'publicDir', 'viteConfig', 'vite'] as const
+const OPTIONS = ['stories', 'preview', 'html', 'sizes', 'themes', 'alias', 'publicDir', 'viteConfig', 'vite'] as const
+/** A size's name: it's part of each of its designs' ids. */
+const SIZE_NAME = /^[\w-]+$/
+/** An attribute's name, as HTML allows it in a tag. */
+const ATTRIBUTE_NAME = /^[a-zA-Z_:][-\w:.]*$/
 
 /** Loads melzin.config.* from the root, or `configFile`. No file means no config; `false` reads none. */
 export async function loadConfig(root: string, configFile?: string | false): Promise<{ config: MelzinConfig; file?: string }> {
@@ -126,6 +170,9 @@ export function resolveConfig(root: string, config: MelzinConfig, configFile?: s
     }
   }
 
+  const sizes = resolveSizes(config.sizes, fail)
+  const themes = resolveThemes(config.themes, fail)
+
   const alias: Alias[] = []
   if (config.alias !== undefined) {
     if (config.alias === null || typeof config.alias !== 'object' || Array.isArray(config.alias)) fail('"alias" must be an object, like { "$lib": "src/lib" }')
@@ -167,6 +214,8 @@ export function resolveConfig(root: string, config: MelzinConfig, configFile?: s
     ignore: [...IGNORED, ...excluded],
     previewIsDefault,
     html,
+    sizes,
+    themes,
     alias,
     publicDir,
     viteConfig,
@@ -176,6 +225,44 @@ export function resolveConfig(root: string, config: MelzinConfig, configFile?: s
   if (preview !== undefined) resolved.preview = preview
   if (config.vite !== undefined) resolved.vite = config.vite
   return resolved
+}
+
+/** Melzin's sizes, with the config's merged over them in its order: a new one goes last, `false` drops one. */
+function resolveSizes(config: MelzinConfig['sizes'], fail: (message: string) => never): NamedSize[] {
+  if (config === undefined) return [...DEFAULT_SIZES]
+  if (config === null || typeof config !== 'object' || Array.isArray(config)) fail('"sizes" must be an object of sizes by name, like { phone: { width: 360, height: 740 } }')
+  const sizes = new Map(DEFAULT_SIZES.map((size) => [size.name, size]))
+  for (const [name, size] of Object.entries(config)) {
+    if (!SIZE_NAME.test(name)) fail(`the size "${name}" needs a name of letters, digits, - and _ only`)
+    if (size === false) {
+      sizes.delete(name)
+      continue
+    }
+    const { width, height } = (size ?? {}) as Partial<NamedSize>
+    if (size === null || typeof size !== 'object' || ![width, height].every((value) => Number.isInteger(value) && value! > 0 && value! <= 10_000)) {
+      fail(`the size "${name}" must be { width, height } in whole CSS px, like { width: 360, height: 740 }, or false to drop it`)
+    }
+    sizes.set(name, { name, width: width!, height: height! })
+  }
+  if (sizes.size === 0) fail('"sizes" drops every size: keep one, so stories have a width to show at')
+  return [...sizes.values()]
+}
+
+/** How stories get their themes: data-theme found in the CSS by default; null for none. */
+function resolveThemes(config: MelzinConfig['themes'], fail: (message: string) => never): ThemeConfig | null {
+  if (config === undefined) return { attribute: THEME_ATTRIBUTE }
+  if (config === false) return null
+  const usage = '"themes" must be a list of themes, like ["light", "dark"], { attribute: "class" } for themes in a class on <html>, or false'
+  const values = (list: unknown): string[] => {
+    if (!Array.isArray(list) || list.some((value) => typeof value !== 'string' || !/^\S+$/.test(value))) fail(`${usage}. A theme is a name without spaces.`)
+    return [...new Set(list as string[])]
+  }
+  if (Array.isArray(config)) return { attribute: THEME_ATTRIBUTE, values: values(config) }
+  if (config === null || typeof config !== 'object') fail(usage)
+  for (const key of Object.keys(config)) if (key !== 'attribute' && key !== 'values') fail(`${usage}. It has no option "${key}".`)
+  const attribute = config.attribute ?? THEME_ATTRIBUTE
+  if (typeof attribute !== 'string' || !ATTRIBUTE_NAME.test(attribute)) fail('the attribute in "themes" must be the name of an attribute on <html>, like "data-mode", or "class"')
+  return config.values === undefined ? { attribute } : { attribute, values: values(config.values) }
 }
 
 /** A path for messages: from the root when it's inside, absolute otherwise. */

@@ -1,39 +1,119 @@
-// Stories as designs on the canvas: a section per story file, and each story a design whose page is
-// its frame. For now each story shows once, as wide as a desktop and as tall as what it renders.
+// Stories as designs on the canvas: a section per story file, and in it a design for each story at
+// each of its sizes, in each of its themes, whose page is its frame in that theme.
+//
+// A section has a row for each size and theme, grouped by size, so a story's frame in one theme sits
+// right above the same frame in the next. Its stories go left to right in every row, each in a column
+// of its own, so a story that skips a size or a theme leaves its place empty and the columns line up.
+// A story with parameters.layout 'fullscreen' fills each size's height; any other is as tall as it
+// renders at that width.
 
-import type { Design, Section } from '../canvas/core/types.ts'
+import type { Design, Row, Section } from '../canvas/core/types.ts'
+import type { NamedSize } from '../config.ts'
 import { frameUrl } from '../html.ts'
 import type { StoryFile } from '../stories.ts'
+import { SCHEMES } from '../themes.ts'
 import { unique } from './html.ts'
 
-/** How wide a story's frame is. */
-export const STORY_WIDTH = 1280
 /** A story's frame starts this short, and grows to what it renders. */
 const START_HEIGHT = 100
+
+export interface StorySettings {
+  /** The sizes, in order. */
+  sizes: readonly NamedSize[]
+  /** The themes, in order. None: each story shows once at each size, in its own look. */
+  themes: readonly string[]
+  /** The preview file's parameters.layout. */
+  layout?: string | undefined
+}
 
 export interface StoryDesigns {
   sections: Section[]
   designs: Design[]
+  /** The sizes and themes the designs are at and in, in order. */
+  sizes: NamedSize[]
+  themes: string[]
+  /** Sizes and themes that story files name and there aren't, by file. */
+  problems: { file: string; message: string }[]
 }
 
 /** The stories of the files, in order. Their ids don't take the ones in `taken`, which gets theirs. */
-export function storyDesigns(files: readonly StoryFile[], taken: Set<string> = new Set()): StoryDesigns {
+export function storyDesigns(files: readonly StoryFile[], settings: StorySettings, taken: Set<string> = new Set()): StoryDesigns {
   const sections: Section[] = []
   const designs: Design[] = []
+  const problems: StoryDesigns['problems'] = []
+  const sizeNames = settings.sizes.map((size) => size.name)
+  const themed = settings.themes.length > 0
+  // Sizes and themes go in a design's name only when stories show in more than one
+  const named = { size: settings.sizes.length > 1, theme: settings.themes.length > 1 }
+
   for (const file of files) {
     if (file.stories.length === 0) continue
     const section = `stories:${file.file}`
-    sections.push({ id: section, name: file.title, description: file.file })
-    for (const story of file.stories) {
-      designs.push({
-        id: unique(story.id, taken),
-        url: frameUrl(story.file, story.story),
-        name: story.name,
-        section,
-        width: STORY_WIDTH,
-        startHeight: START_HEIGHT,
-      })
+    const placed: Design[] = []
+    const told = new Set<string>()
+    const tell = (message: string) => {
+      if (!told.has(message)) problems.push({ file: file.file, message })
+      told.add(message)
     }
+    for (const story of file.stories) {
+      const sizes = narrowed(story.sizes, sizeNames, (name) => tell(`there's no size "${name}": the sizes are ${sizeNames.join(', ')}`))
+      const themes = narrowed(story.themes, settings.themes, (name) =>
+        tell(`there's no theme "${name}": ${themed ? `the themes are ${settings.themes.join(', ')}` : "stories have none, as the preview's CSS has none and the config names none"}`),
+      )
+      const fullscreen = (story.layout ?? settings.layout) === 'fullscreen'
+      for (const size of settings.sizes.filter((each) => sizes.includes(each.name))) {
+        for (const theme of themed ? settings.themes.filter((each) => themes.includes(each)) : [undefined]) {
+          const design: Design = {
+            id: unique([story.id, size.name, ...(theme === undefined ? [] : [theme])].join(':'), taken),
+            url: frameUrl(story.file, story.story, theme),
+            name: [story.name, ...(named.size ? [size.name] : []), ...(named.theme && theme !== undefined ? [theme] : [])].join(' · '),
+            section,
+            width: size.width,
+            row: rowOf(size.name, theme),
+            column: story.id,
+            size: size.name,
+          }
+          if (fullscreen) design.height = size.height
+          else design.startHeight = START_HEIGHT
+          if (theme !== undefined) {
+            design.theme = theme
+            if (SCHEMES.includes(theme)) design.scheme = theme as 'light' | 'dark'
+          }
+          placed.push(design)
+        }
+      }
+    }
+    // The rows its designs are in, grouped by size, in the order of the sizes and themes
+    const used = new Set(placed.map((design) => design.row))
+    const rows: Row[] = []
+    for (const size of settings.sizes) {
+      for (const theme of themed ? settings.themes : [undefined]) {
+        const id = rowOf(size.name, theme)
+        if (used.has(id)) rows.push({ id, name: theme === undefined ? size.name : `${size.name} · ${theme}` })
+      }
+    }
+    sections.push({ id: section, name: file.title, description: file.file, rows })
+    designs.push(...placed)
   }
-  return { sections, designs }
+  const sizes = new Set(designs.map((design) => design.size))
+  const themes = new Set(designs.map((design) => design.theme))
+  return {
+    sections,
+    designs,
+    sizes: settings.sizes.filter((size) => sizes.has(size.name)).map(({ name, width, height }) => ({ name, width, height })),
+    themes: settings.themes.filter((theme) => themes.has(theme)),
+    problems,
+  }
+}
+
+/** A size and theme's row in a section. */
+function rowOf(size: string, theme: string | undefined): string {
+  return theme === undefined ? size : `${size}:${theme}`
+}
+
+/** The names a story narrows to that there are, telling of each one there isn't; all of them when it doesn't narrow. */
+function narrowed(own: readonly string[] | undefined, all: readonly string[], unknown: (name: string) => void): string[] {
+  if (own === undefined) return [...all]
+  for (const name of own) if (!all.includes(name)) unknown(name)
+  return own.filter((name) => all.includes(name))
 }

@@ -1,6 +1,8 @@
 // Finds the project's story files and lists their stories without running them: each file is parsed
 // (TypeScript included, with Vite's parser) for its named exports and what its default export says
-// statically, as Storybook's indexer does. The frames then run the files themselves.
+// statically, as Storybook's indexer does. The frames then run the files themselves. What the canvas
+// needs before a frame loads is read the same way, written in place: the sizes and themes a story
+// shows in, and its parameters.layout, which says how tall its frames are.
 
 import { readFile } from 'node:fs/promises'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
@@ -35,6 +37,26 @@ export interface StoryEntry {
   name: string
   /** Its file's title. */
   title: string
+  /** The sizes it shows at, as it or its file narrows them. Without them, every size. */
+  sizes?: string[]
+  /** The themes it shows in, as it or its file narrows them. Without them, every theme. */
+  themes?: string[]
+  /** Its parameters.layout, its own or its file's, when either says. */
+  layout?: string
+}
+
+/** What a preview file says statically, for the canvas. */
+export interface PreviewEntry {
+  /** Its parameters.layout: every story's, unless its file or itself says another. */
+  layout?: string
+  problems: string[]
+}
+
+/** Where a story file or a story shows, as it says: its own sizes and themes, and its parameters.layout. */
+interface Placement {
+  sizes?: string[]
+  themes?: string[]
+  layout?: string
 }
 
 export interface StoryFile {
@@ -97,7 +119,7 @@ export function indexStoryFile(file: string, source: string): StoryFile {
   }
 
   if (!hasDefault) problems.push('it has no default export: export default { component: YourComponent }')
-  const metaObject = meta === undefined ? undefined : objectProperties(meta)
+  const metaObject = meta === undefined ? undefined : objectProperties(meta, declarations)
   const title = stringProperty(metaObject, 'title') ?? fallbackTitle
   const idBase = stringProperty(metaObject, 'id') ?? title
   const filters: StoryFilters = {}
@@ -109,15 +131,47 @@ export function indexStoryFile(file: string, source: string): StoryFile {
     else filters[key] = filter
   }
 
+  const placed = placement(metaObject, declarations, 'its', problems)
   const stories = exported
     .filter(({ name }) => isExportStory(name, filters))
     .map(({ name, init }): StoryEntry => {
       const story = init === undefined ? undefined : resolveObject(init, declarations)
-      const storyName = stringProperty(story === undefined ? undefined : objectProperties(story), 'name')
-      return { id: toId(idBase, name), file, story: name, name: storyName ?? storyNameFromExport(name), title }
+      const properties = story === undefined ? undefined : objectProperties(story, declarations)
+      const storyName = stringProperty(properties, 'name')
+      const entry: StoryEntry = { id: toId(idBase, name), file, story: name, name: storyName ?? storyNameFromExport(name), title }
+      // The story's own replace its file's
+      const own = placement(properties, declarations, `${name}'s`, problems)
+      const sizes = own.sizes ?? placed.sizes
+      const themes = own.themes ?? placed.themes
+      const layout = own.layout ?? placed.layout
+      if (sizes !== undefined) entry.sizes = sizes
+      if (themes !== undefined) entry.themes = themes
+      if (layout !== undefined) entry.layout = layout
+      return entry
     })
   if (stories.length === 0 && hasDefault) problems.push('it has no stories: add a named export, like export const AsDesigned = {}')
   return { file, title, stories, problems }
+}
+
+/** What the preview file says for the canvas, from its source: its parameters.layout. Never throws. */
+export function indexPreview(file: string, source: string): PreviewEntry {
+  let program: Program
+  try {
+    const result = parseSync(file, source)
+    const error = result.errors[0]
+    if (error !== undefined) return { problems: [`it doesn't parse: ${error.message}`] }
+    program = result.program as unknown as Program
+  } catch (error) {
+    return { problems: [`it doesn't parse: ${error instanceof Error ? error.message : String(error)}`] }
+  }
+  const declarations = topLevelDeclarations(program)
+  let preview: Node | undefined
+  for (const node of program.body) {
+    if (node.type === 'ExportDefaultDeclaration') preview = resolveObject(node.declaration, declarations)
+  }
+  const problems: string[] = []
+  const { layout } = placement(preview === undefined ? undefined : objectProperties(preview, declarations), declarations, 'its', problems, ['layout'])
+  return layout === undefined ? { problems } : { layout, problems }
 }
 
 /** The project's story files and their stories, kept up to date as files change. */
@@ -225,33 +279,97 @@ function topLevelDeclarations(program: Program): Map<string, Node | undefined> {
   return found
 }
 
-/** Follows `meta`, `{…} satisfies Meta<…>`, `{…} as Meta` and parentheses to an object literal. */
-function resolveObject(node: Node | undefined, declarations: Map<string, Node | undefined>, depth = 0): Node | undefined {
+/**
+ * What's written for a value: follows `x satisfies T`, `x as const`, parentheses and the names of
+ * the file's top-level variables to it.
+ */
+function written(node: Node | undefined, declarations: Map<string, Node | undefined>, depth = 0): Node | undefined {
   if (node === undefined || node === null || depth > 8) return undefined
   switch (node.type) {
-    case 'ObjectExpression':
-      return node
     case 'TSSatisfiesExpression':
     case 'TSAsExpression':
     case 'TSNonNullExpression':
     case 'TSTypeAssertion':
     case 'ParenthesizedExpression':
-      return resolveObject(node.expression, declarations, depth + 1)
+      return written(node.expression, declarations, depth + 1)
     case 'Identifier':
-      return resolveObject(declarations.get(node.name), declarations, depth + 1)
+      return declarations.has(node.name) ? written(declarations.get(node.name), declarations, depth + 1) : node
     default:
-      return undefined
+      return node
   }
 }
 
-function objectProperties(node: Node): Map<string, Node> {
+/** Follows `meta`, `{…} satisfies Meta<…>`, `{…} as Meta` and parentheses to an object literal. */
+function resolveObject(node: Node | undefined, declarations: Map<string, Node | undefined>): Node | undefined {
+  const value = written(node, declarations)
+  return value?.type === 'ObjectExpression' ? value : undefined
+}
+
+/** An object literal's properties by name, with those of the objects it spreads that are written in the file. */
+function objectProperties(node: Node, declarations: Map<string, Node | undefined>, depth = 0): Map<string, Node> {
   const properties = new Map<string, Node>()
   for (const property of node.properties ?? []) {
+    if (property.type === 'SpreadElement') {
+      const spread = depth < 8 ? resolveObject(property.argument, declarations) : undefined
+      if (spread !== undefined) for (const [key, value] of objectProperties(spread, declarations, depth + 1)) properties.set(key, value)
+      continue
+    }
     if (property.type !== 'Property' || property.computed) continue
     const key = nameOf(property.key)
     if (key !== undefined) properties.set(key, property.value)
   }
   return properties
+}
+
+const EXAMPLES = { sizes: "sizes: ['mobile', 'desktop']", themes: "themes: ['light']" }
+
+/**
+ * Where a story file (`whose` is "its") or a story shows, as it says in place: its sizes, its themes and
+ * its parameters.layout. One that isn't written in place is a problem, and ignored.
+ */
+function placement(
+  properties: Map<string, Node> | undefined,
+  declarations: Map<string, Node | undefined>,
+  whose: string,
+  problems: string[],
+  keys: readonly (keyof Placement)[] = ['sizes', 'themes', 'layout'],
+): Placement {
+  const placed: Placement = {}
+  if (properties === undefined) return placed
+  for (const key of ['sizes', 'themes'] as const) {
+    const value = keys.includes(key) ? properties.get(key) : undefined
+    if (value === undefined) continue
+    const names = staticNames(value, declarations)
+    if (names === undefined) problems.push(`${whose} ${key} isn't a list of names written in place, like ${EXAMPLES[key]}, so the canvas ignores it`)
+    else placed[key] = names
+  }
+  const parameters = keys.includes('layout') ? resolveObject(properties.get('parameters'), declarations) : undefined
+  const layout = parameters === undefined ? undefined : objectProperties(parameters, declarations).get('layout')
+  if (layout !== undefined) {
+    const value = staticString(layout, declarations)
+    if (value === undefined) problems.push(`${whose} parameters.layout isn't a string written in place, like layout: 'fullscreen', so the canvas ignores it`)
+    else placed.layout = value
+  }
+  return placed
+}
+
+/** A list of strings written in place, like `['mobile', 'desktop']`, or undefined. */
+function staticNames(node: Node, declarations: Map<string, Node | undefined>): string[] | undefined {
+  const value = written(node, declarations)
+  if (value?.type !== 'ArrayExpression') return undefined
+  const names: (string | undefined)[] = value.elements.map((element: Node | null) => (element === null ? undefined : staticString(element, declarations)))
+  return names.every((name) => name !== undefined) ? [...new Set(names as string[])] : undefined
+}
+
+/** A string written in place, or undefined. */
+function staticString(node: Node, declarations: Map<string, Node | undefined>): string | undefined {
+  const value = written(node, declarations)
+  if (value?.type === 'Literal' && typeof value.value === 'string') return value.value
+  if (value?.type === 'TemplateLiteral' && value.expressions.length === 0) {
+    const text = value.quasis[0]?.value?.cooked
+    return typeof text === 'string' ? text : undefined
+  }
+  return undefined
 }
 
 function stringProperty(properties: Map<string, Node> | undefined, key: string): string | undefined {

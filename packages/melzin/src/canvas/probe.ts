@@ -5,10 +5,11 @@
 // picture of the page can say which files it's made of.
 //
 // And it shows the page in its frame's system mode, light or dark, when the frame's color-scheme says
-// one, as the browser out of sight sets it for the mode the canvas shows. Firefox does that itself,
-// as CSS says; Chromium doesn't, so the probe turns the page's rules for prefers-color-scheme on or
-// off, its matchMedia with them, and its `color-scheme: light dark` into that mode, which
-// light-dark() follows. A page with no such frame can be given a mode.
+// one: the canvas sets it for a design in light or dark, and the browser out of sight for the mode
+// the canvas shows. Firefox does that itself, as CSS says; Chromium doesn't, so the probe turns the
+// page's rules for prefers-color-scheme on or off, its matchMedia with them, and its `color-scheme:
+// light dark` into that mode, which light-dark() follows. A page with no such frame can be given a
+// mode (a story's frame in a light or dark theme, opened on its own).
 
 /** The probe as a script's text, for the top of a page's <head>. `scheme`: its mode in no frame that says one. */
 export function probeScript(scheme?: 'light' | 'dark'): string {

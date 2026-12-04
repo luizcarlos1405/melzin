@@ -4,7 +4,7 @@
 import { parseArgs } from 'node:util'
 import { display } from './config.ts'
 import { MelzinError } from './errors.ts'
-import { DEFAULT_PORT, startServer, VERSION, type MelzinServer } from './server.ts'
+import { DEFAULT_PORT, startServer, VERSION, type MelzinServer, type Themes } from './server.ts'
 import { htmlDesigns } from './sources/html.ts'
 
 export const HELP = `Usage: melzin [options]
@@ -116,13 +116,23 @@ export function banner(server: MelzinServer): string {
   if (config.configFile !== undefined) lines.push(`  config: ${display(config.root, config.configFile)}`)
   if (config.meteor) lines.push('  a Meteor app: /imports/… and public/ work as in the app')
   if (config.viteConfig !== false) lines.push(`  with the app's Vite config${typeof config.viteConfig === 'string' ? `: ${display(config.root, config.viteConfig)}` : ''}`)
-  const problems = [...index.problems().map((problem) => `${problem.file}: ${problem.message}`), ...(html?.problems ?? [])]
+  if (stories > 0) lines.push(`  sizes: ${config.sizes.map((size) => size.name).join(', ')}`, `  themes: ${themesLine(server.themes())}`)
+  const problems = [...server.problems().map((problem) => `${problem.file}: ${problem.message}`), ...(html?.problems ?? [])]
   if (problems.length > 0) {
     lines.push('', 'Problems:')
     for (const problem of problems) lines.push(`  ${problem}`)
   }
   lines.push('', `  ${server.url}`)
   return lines.join('\n')
+}
+
+/** The banner's word on the themes: which, and where they come from. */
+function themesLine(themes: Themes): string {
+  if (themes.from === 'off') return 'none, as the config says'
+  if (themes.values.length === 0) return 'none found in the CSS the preview file loads'
+  const values = themes.values.join(', ')
+  if (themes.from === 'config') return `${values}, as the config says`
+  return themes.sources.length === 0 ? values : `${values}, found in ${themes.sources.join(', ')}`
 }
 
 function signal(): Promise<void> {

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
-import { loadConfig, resolveConfig, type MelzinConfig } from '../src/config.ts'
+import { DEFAULT_SIZES, loadConfig, resolveConfig, type MelzinConfig } from '../src/config.ts'
 import { MelzinError } from '../src/errors.ts'
 import { DEFAULT_STORIES, IGNORED } from '../src/stories.ts'
 
@@ -65,8 +65,25 @@ describe('resolveConfig', () => {
     expect(resolveConfig(configured, { html: ['static', './static/'] }).html).toEqual([join(configured, 'static')])
   })
 
+  test("stories show at Melzin's sizes, with the config's merged over them in order: false drops one", () => {
+    expect(resolveConfig(app, {}).sizes).toEqual([...DEFAULT_SIZES])
+    expect(resolveConfig(app, { sizes: { desktop: { width: 1440, height: 900 }, watch: { width: 200, height: 240 }, tablet: false } }).sizes).toEqual([
+      { name: 'mobile', width: 390, height: 844 },
+      { name: 'desktop', width: 1440, height: 900 },
+      { name: 'watch', width: 200, height: 240 },
+    ])
+  })
+
+  test('themes are found in the CSS by default; the config can name them, their attribute, or turn them off', () => {
+    expect(resolveConfig(app, {}).themes).toEqual({ attribute: 'data-theme' })
+    expect(resolveConfig(app, { themes: ['light', 'dark', 'light'] }).themes).toEqual({ attribute: 'data-theme', values: ['light', 'dark'] })
+    expect(resolveConfig(app, { themes: { attribute: 'class' } }).themes).toEqual({ attribute: 'class' })
+    expect(resolveConfig(app, { themes: { attribute: 'data-mode', values: ['dim'] } }).themes).toEqual({ attribute: 'data-mode', values: ['dim'] })
+    expect(resolveConfig(app, { themes: false }).themes).toBeNull()
+  })
+
   test('names the option that is wrong, and how to write it', () => {
-    expect(configError({ storys: [] })).toBe('melzin.config.ts: there\'s no option "storys". Melzin\'s options are stories, preview, html, alias, publicDir, viteConfig, vite.')
+    expect(configError({ storys: [] })).toBe('melzin.config.ts: there\'s no option "storys". Melzin\'s options are stories, preview, html, sizes, themes, alias, publicDir, viteConfig, vite.')
     expect(configError({ stories: [] })).toContain('has only ! globs')
     expect(configError({ stories: ['!a/**'] })).toContain('has only ! globs')
     expect(configError({ stories: [42] })).toContain('"stories" must be a glob or a list of globs')
@@ -80,6 +97,15 @@ describe('resolveConfig', () => {
     expect(configError({ html: 'nope' })).toBe('melzin.config.ts: the folder nope in "html" doesn\'t exist')
     expect(configError({ html: '../meteor' })).toContain('is outside the project')
     expect(configError({ html: [1] })).toContain('"html" must be a folder of HTML designs')
+    expect(configError({ sizes: [] })).toContain('"sizes" must be an object of sizes by name')
+    expect(configError({ sizes: { 'big phone': { width: 400, height: 900 } } })).toContain('the size "big phone" needs a name of letters, digits, - and _ only')
+    expect(configError({ sizes: { phone: { width: 360 } } })).toContain('the size "phone" must be { width, height } in whole CSS px')
+    expect(configError({ sizes: { phone: { width: 360.5, height: 740 } } })).toContain('the size "phone" must be { width, height }')
+    expect(configError({ sizes: { mobile: false, tablet: false, desktop: false } })).toContain('"sizes" drops every size')
+    expect(configError({ themes: 'dark' })).toContain('"themes" must be a list of themes, like ["light", "dark"]')
+    expect(configError({ themes: ['high contrast'] })).toContain('A theme is a name without spaces')
+    expect(configError({ themes: { attribute: 'data mode' } })).toContain('the attribute in "themes" must be the name of an attribute on <html>')
+    expect(configError({ themes: { atribute: 'class' } })).toContain('It has no option "atribute"')
     expect(configError([])).toContain('its default export must be an object')
   })
 })

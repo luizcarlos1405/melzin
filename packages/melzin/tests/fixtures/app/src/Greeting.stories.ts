@@ -6,4 +6,5 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const FromPreview: Story = {}
-export const FromParameters: Story = { parameters: { greeting: 'Olá' } }
+/** Only in the light theme: in the dark rows, its place stays empty. */
+export const FromParameters: Story = { parameters: { greeting: 'Olá' }, themes: ['light'] }

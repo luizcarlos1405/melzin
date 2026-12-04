@@ -2,7 +2,9 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { DEFAULT_STORIES, IGNORED, StoryIndex, indexStoryFile } from '../src/stories.ts'
+import { DEFAULT_SIZES } from '../src/config.ts'
+import { storyDesigns } from '../src/sources/stories.ts'
+import { DEFAULT_STORIES, IGNORED, StoryIndex, indexPreview, indexStoryFile } from '../src/stories.ts'
 
 const names = (source: string, file = 'src/Poll.stories.ts') => indexStoryFile(file, source).stories.map((story) => story.story)
 
@@ -55,6 +57,56 @@ describe('indexStoryFile', () => {
     expect(indexStoryFile('a.stories.ts', source).problems).toEqual([])
   })
 
+  test('reads the sizes, themes and parameters.layout written in place, the story\'s replacing its file\'s', () => {
+    const indexed = indexStoryFile(
+      'src/Members.stories.ts',
+      `const themes = ['light', 'dark'] as const
+      const shared = { parameters: { layout: 'padded' } }
+      export default { component: Members, sizes: ['mobile', 'desktop'], themes, parameters: { layout: 'fullscreen' } } satisfies Meta
+      export const Typical = {}
+      export const Empty = { sizes: ['mobile'], themes: [\`light\`] }
+      export const Card = { ...shared, name: 'As a card' }`,
+    )
+    expect(indexed.problems).toEqual([])
+    const placed = indexed.stories.map(({ story, name, sizes, themes, layout }) => ({ story, name, sizes, themes, layout }))
+    expect(placed).toEqual([
+      { story: 'Typical', name: 'Typical', sizes: ['mobile', 'desktop'], themes: ['light', 'dark'], layout: 'fullscreen' },
+      { story: 'Empty', name: 'Empty', sizes: ['mobile'], themes: ['light'], layout: 'fullscreen' },
+      { story: 'Card', name: 'As a card', sizes: ['mobile', 'desktop'], themes: ['light', 'dark'], layout: 'padded' },
+    ])
+    // Without them, every size and theme, and no layout
+    expect(indexStoryFile('a.stories.ts', 'export default {}; export const A = {}').stories[0]).toEqual({ id: 'a--a', file: 'a.stories.ts', story: 'A', name: 'A', title: 'a' })
+  })
+
+  test('a size, theme or layout that is computed is a problem, and ignored', () => {
+    const indexed = indexStoryFile(
+      'a.stories.ts',
+      `import { SIZES, layout } from './shared'
+      export default { sizes: SIZES, parameters: { layout } }
+      export const A = { themes: ['light', mode()] }
+      export const B = { parameters: { layout: \`full\${'screen'}\` } }`,
+    )
+    expect(indexed.problems).toEqual([
+      "its sizes isn't a list of names written in place, like sizes: ['mobile', 'desktop'], so the canvas ignores it",
+      "its parameters.layout isn't a string written in place, like layout: 'fullscreen', so the canvas ignores it",
+      "A's themes isn't a list of names written in place, like themes: ['light'], so the canvas ignores it",
+      "B's parameters.layout isn't a string written in place, like layout: 'fullscreen', so the canvas ignores it",
+    ])
+    expect(indexed.stories.map((story) => [story.sizes, story.themes, story.layout])).toEqual([
+      [undefined, undefined, undefined],
+      [undefined, undefined, undefined],
+    ])
+  })
+
+  test("reads the preview file's parameters.layout", () => {
+    expect(indexPreview('melzin.preview.ts', "import './app.css'\nexport default { parameters: { layout: 'fullscreen' } } satisfies Preview")).toEqual({ layout: 'fullscreen', problems: [] })
+    expect(indexPreview('melzin.preview.ts', 'const preview = { args: {} }\nexport default preview')).toEqual({ problems: [] })
+    expect(indexPreview('melzin.preview.ts', 'export default { parameters: { layout: pick() } }').problems).toEqual([
+      "its parameters.layout isn't a string written in place, like layout: 'fullscreen', so the canvas ignores it",
+    ])
+    expect(indexPreview('melzin.preview.ts', 'export default {').problems[0]).toStartWith("it doesn't parse:")
+  })
+
   test("says what's wrong with a file, and never throws", () => {
     expect(indexStoryFile('a.stories.ts', 'export const A = {').problems[0]).toStartWith("it doesn't parse:")
     expect(indexStoryFile('a.stories.ts', 'export const A = {}').problems).toEqual(['it has no default export: export default { component: YourComponent }'])
@@ -63,6 +115,83 @@ describe('indexStoryFile', () => {
     const dynamic = indexStoryFile('a.stories.ts', 'export default { excludeStories: names }; export const A = {}')
     expect(dynamic.problems[0]).toContain('excludeStories')
     expect(dynamic.stories.map((story) => story.story)).toEqual(['A'])
+  })
+})
+
+describe('storyDesigns', () => {
+  const file = indexStoryFile(
+    'src/Members.stories.ts',
+    `export default { component: Members }
+    export const Typical = {}
+    export const Empty = { themes: ['light'] }
+    export const Page = { sizes: ['mobile', 'desktop'], parameters: { layout: 'fullscreen' } }`,
+  )
+
+  test('a design for each story at each size, in each theme, in rows grouped by size, its columns lined up', () => {
+    const { sections, designs, sizes, themes, problems } = storyDesigns([file], { sizes: DEFAULT_SIZES, themes: ['light', 'dark'] })
+    expect(problems).toEqual([])
+    expect(sizes).toEqual([...DEFAULT_SIZES])
+    expect(themes).toEqual(['light', 'dark'])
+    expect(sections).toEqual([
+      {
+        id: 'stories:src/Members.stories.ts',
+        name: 'src/Members',
+        description: 'src/Members.stories.ts',
+        rows: ['mobile', 'tablet', 'desktop'].flatMap((size) => ['light', 'dark'].map((theme) => ({ id: `${size}:${theme}`, name: `${size} · ${theme}` }))),
+      },
+    ])
+    const rows = Map.groupBy(designs, (design) => design.row)
+    expect([...rows].map(([row, list]) => `${row}: ${list.map((design) => design.column).join(', ')}`)).toEqual([
+      'mobile:light: src-members--typical, src-members--empty, src-members--page',
+      'mobile:dark: src-members--typical, src-members--page',
+      'tablet:light: src-members--typical, src-members--empty',
+      'tablet:dark: src-members--typical',
+      'desktop:light: src-members--typical, src-members--empty, src-members--page',
+      'desktop:dark: src-members--typical, src-members--page',
+    ])
+    expect(designs[0]).toEqual({
+      id: 'src-members--typical:mobile:light',
+      url: '/__melzin/frame?file=src/Members.stories.ts&story=Typical&theme=light',
+      name: 'Typical · mobile · light',
+      section: 'stories:src/Members.stories.ts',
+      width: 390,
+      startHeight: 100,
+      row: 'mobile:light',
+      column: 'src-members--typical',
+      size: 'mobile',
+      theme: 'light',
+      scheme: 'light',
+    })
+    // A page fills each size's height; the rest are as tall as they render
+    const page = designs.find((design) => design.id === 'src-members--page:desktop:dark')!
+    expect([page.width, page.height, page.startHeight, page.scheme]).toEqual([1280, 800, undefined, 'dark'])
+  })
+
+  test("the preview's layout, other themes, one size, and no themes", () => {
+    const fullscreen = storyDesigns([file], { sizes: DEFAULT_SIZES, themes: [], layout: 'fullscreen' }).designs
+    expect(fullscreen.map((design) => `${design.id} ${design.width}×${design.height}`).slice(0, 3)).toEqual([
+      'src-members--typical:mobile 390×844',
+      'src-members--typical:tablet 768×1024',
+      'src-members--typical:desktop 1280×800',
+    ])
+    expect(fullscreen.map((design) => design.name).slice(0, 3)).toEqual(['Typical · mobile', 'Typical · tablet', 'Typical · desktop'])
+    expect(fullscreen.every((design) => design.theme === undefined && design.scheme === undefined && !design.url.includes('theme='))).toBe(true)
+    // One size and one theme: neither in the names
+    const one = storyDesigns([file], { sizes: [DEFAULT_SIZES[0]!], themes: ['sepia'] }).designs
+    expect(one.map((design) => [design.name, design.theme, design.scheme])).toEqual([
+      ['Typical', 'sepia', undefined],
+      ['Page', 'sepia', undefined],
+    ])
+  })
+
+  test('a size or a theme there isn\'t is a problem, told once for its file', () => {
+    const named = indexStoryFile('src/A.stories.ts', "export default { sizes: ['phone', 'mobile'] }\nexport const A = {}\nexport const B = { themes: ['blue'] }")
+    const { designs, problems } = storyDesigns([named], { sizes: DEFAULT_SIZES, themes: ['light', 'dark'] })
+    expect(problems).toEqual([
+      { file: 'src/A.stories.ts', message: 'there\'s no size "phone": the sizes are mobile, tablet, desktop' },
+      { file: 'src/A.stories.ts', message: 'there\'s no theme "blue": the themes are light, dark' },
+    ])
+    expect(designs.map((design) => design.id)).toEqual(['src-a--a:mobile:light', 'src-a--a:mobile:dark'])
   })
 })
 

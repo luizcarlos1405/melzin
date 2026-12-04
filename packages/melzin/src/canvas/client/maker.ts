@@ -1,9 +1,9 @@
 // Pictures made out of sight. The browser the server opens (server/makers.ts) runs this page at
 // /__melzin/maker?maker=<n>&engine=<chromium|firefox>, which asks the server for a design to picture,
 // then the next, for as long as it runs. Each design loads afresh in a frame of its size (open.ts),
-// in the system mode the canvas shows; once it has settled, Chromium's tab is shot by the server (the
-// frame is at its top left, the only thing in it), and Firefox draws it as the canvas would
-// (picture.ts) and sends it.
+// in its own system mode, else the one the canvas shows; once it has settled, Chromium's tab is shot
+// by the server (the frame is at its top left, the only thing in it), and Firefox draws it as the
+// canvas would (picture.ts) and sends it.
 
 import { START_HEIGHT } from '../core/layout.ts'
 import type { Design } from '../core/types.ts'
@@ -58,7 +58,7 @@ async function make(job: Job, maker: number, engine: Engine): Promise<void> {
     const page = await openDesign(
       { url: design.url, width: design.width, height: design.height, frameHeight: design.height ?? design.startHeight ?? START_HEIGHT },
       box,
-      { grow: true, scheme: job.scheme },
+      { grow: true, scheme: design.scheme ?? job.scheme },
     )
     if (page.doc === null || page.win === null) throw new Error('the page shows nothing')
     const height = Number.parseFloat(page.frame.style.height)

@@ -105,6 +105,15 @@ async function checkServer(server: ReturnType<typeof start>): Promise<void> {
 }
 
 describe('what it says when it starts', () => {
+  test('the sizes, and the themes with where it found them', async () => {
+    const server = await serve('app')
+    try {
+      expect(banner(server)).toContain('  sizes: mobile, tablet, desktop\n  themes: light, dark, found in src/app.css\n')
+    } finally {
+      await server.close()
+    }
+  }, 60_000)
+
   test('counts the HTML designs of the html folders', async () => {
     const server = await serve('html')
     try {
@@ -138,7 +147,7 @@ describe('when it cannot start', () => {
     await writeFile(join(root, 'bad.config.js'), 'export default { storys: ["**/*.stories.ts"] }\n')
     const result = await failure(root, ['--config', 'bad.config.js'])
     expect(result.code).toBe(1)
-    expect(result.stderr).toBe(`melzin: bad.config.js: there's no option "storys". Melzin's options are stories, preview, html, alias, publicDir, viteConfig, vite.`)
+    expect(result.stderr).toBe(`melzin: bad.config.js: there's no option "storys". Melzin's options are stories, preview, html, sizes, themes, alias, publicDir, viteConfig, vite.`)
     expect(await failure(root, ['--config', 'missing.config.js'])).toEqual({ code: 1, stderr: "melzin: the config file missing.config.js doesn't exist" })
   }, 60_000)
 })

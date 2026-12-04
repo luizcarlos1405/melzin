@@ -1,8 +1,10 @@
 import type { Meta, StoryObj } from 'melzin'
 import Poll from './Poll.svelte'
 
+// A page: it fills each size's height
 const meta = {
   component: Poll,
+  parameters: { layout: 'fullscreen' },
   args: {
     question: 'What should we eat at the next team meetup?',
     options: [

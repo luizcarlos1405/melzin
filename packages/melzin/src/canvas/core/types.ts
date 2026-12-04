@@ -1,6 +1,6 @@
-// What the canvas shows. A design is a page at an address, with a size and a name, in a section.
-// Sources make designs (Melzin's stories, htmlboard's HTML files); the canvas knows nothing else
-// about them, and to it a frame is just an address.
+// What the canvas shows. A design is a page at an address, with a size, maybe a theme, and a name, in
+// a section. Sources make designs (Melzin's stories, htmlboard's HTML files); the canvas knows nothing
+// else about them, and to it a frame is just an address.
 
 /** A page on the canvas. */
 export interface Design {
@@ -29,6 +29,15 @@ export interface Design {
    * Default: its id, a column of its own.
    */
   column?: string
+  /** The name of its size, like `mobile`. */
+  size?: string
+  /** The name of its theme, like `dark`. */
+  theme?: string
+  /**
+   * The system mode its page is shown in: its frame's color-scheme, which the page's
+   * prefers-color-scheme and light-dark() follow. Without one, the system's.
+   */
+  scheme?: 'light' | 'dark'
   description?: string
 }
 
@@ -53,6 +62,10 @@ export interface Board {
   title: string
   sections: Section[]
   designs: Design[]
+  /** The sizes its designs are at, in order. */
+  sizes?: NamedSize[]
+  /** The themes its designs are in, in order. */
+  themes?: string[]
 }
 
 export interface Point {
@@ -66,6 +79,11 @@ export interface Size {
 }
 
 export interface Rect extends Point, Size {}
+
+/** A size with a name, like mobile, 390 × 844. */
+export interface NamedSize extends Size {
+  name: string
+}
 
 /**
  * Where the canvas is: a point of the canvas at (cx, cy) shows on the screen at

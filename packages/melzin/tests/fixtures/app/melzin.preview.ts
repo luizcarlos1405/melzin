@@ -5,7 +5,7 @@ import './src/app.css'
 
 export default {
   args: { tone: 'warm' },
-  parameters: { backgrounds: { default: 'paper' }, layout: 'fullscreen' },
+  parameters: { backgrounds: { default: 'paper' } },
   decorators: [() => ({ Component: PreviewFrame, props: { label: 'preview' } })],
   context: ({ parameters }) => new Map([['greeting', parameters.greeting ?? 'Hello from the preview']]),
 } satisfies Preview

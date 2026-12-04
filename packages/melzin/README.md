@@ -7,9 +7,8 @@ own component files, its own Svelte and its global styles, whatever builds the a
 later, Bun or SvelteKit.
 
 > Melzin is being rebuilt on Svelte 5. The canvas is being built now
-> ([#6](https://github.com/luizcarlos1405/melzin/issues/6)): for now it shows each story once, as tall as it renders,
-> and sizes, themes and live updates come next. The plan is in
-> [#2](https://github.com/luizcarlos1405/melzin/issues/2).
+> ([#6](https://github.com/luizcarlos1405/melzin/issues/6)): it shows every story at each size and in each theme,
+> and live updates come next. The plan is in [#2](https://github.com/luizcarlos1405/melzin/issues/2).
 
 ## Install and run
 
@@ -25,13 +24,15 @@ Node 22.12 or later, or Bun 1.4 or later. Run it from the project's root:
 Melzin 0.2.0, with Svelte 5.59.2
   4 stories in 1 file
   preview file: melzin.preview.ts
+  sizes: mobile, tablet, desktop
+  themes: light, dark, found in src/app.css
 
   http://localhost:4321/
 ```
 
-`http://localhost:4321/` opens the canvas: every story in its frame, side by side, with a section per story file.
-Drag or scroll to move it, Ctrl + scroll or pinch to zoom, and double-click a design to fit it. `--port`, `--host`
-and `--config` change where it listens and which config it reads.
+`http://localhost:4321/` opens the canvas: a section per story file, with a row for each size and theme, and the
+file's stories side by side in each row. Drag or scroll to move it, Ctrl + scroll or pinch to zoom, and double-click a
+design to fit it. `--port`, `--host` and `--config` change where it listens and which config it reads.
 
 Zoomed in, only the pages on or near the screen load. Below 25%, each design shows a picture of its page instead, so
 a canvas of hundreds of designs moves smoothly and rests. Melzin makes the pictures out of sight, nearest the middle
@@ -68,19 +69,45 @@ export const AfterVoting: Story = {
 ```
 
 - From the default export, Melzin reads `component`, `args`, `parameters`, `decorators` and `title`. From each
-  story, it reads `args`, `parameters`, `decorators`, `play` and `name`. `includeStories` and `excludeStories` say
-  which named exports are stories.
+  story, it reads `args`, `parameters`, `decorators`, `play` and `name`. Both can also say the `sizes` and `themes`
+  the stories show at, and their `now`, which are Melzin's own. `includeStories` and `excludeStories` say which named
+  exports are stories.
 - `Meta` and `StoryObj` are shaped like Storybook's, so the type checker checks a story's args against its
   component's props. A story has to give every required prop the default export doesn't, except callbacks.
 - Melzin doesn't run `render`, `loaders` or `beforeEach` yet: a story that uses them says so in its frame.
   `.stories.svelte` files come later. Melzin replaces Storybook, so story files don't have to work in it
   ([decision 13](../../docs/decisions/013-melzin-replaces-storybook.md)).
 
+## Sizes and themes
+
+Every story shows at three sizes, mobile (390 × 844), tablet (768 × 1024) and desktop (1280 × 800), and in every theme
+of the app. Melzin finds the themes in the CSS the preview file loads, as htmlboard finds them in a page: each value
+its rules give `data-theme`, as in `[data-theme="sepia"]`, and light and dark when the CSS follows the system's mode,
+with `prefers-color-scheme`, `light-dark()` or `color-scheme: light dark`. Light and dark come together, so CSS with a
+`[data-theme="dark"]` gets a light theme too, its default look.
+
+A frame puts its theme on `<html>` before the story renders, as `data-theme="dark"`. A frame in light or dark also
+shows in that system mode, so CSS that follows the system's mode shows the theme too.
+
+A story file, or a story, can show at fewer sizes or in fewer themes. A story's own list replaces its file's:
+
+```ts
+const meta = { component: Poll, sizes: ['mobile', 'desktop'] } satisfies Meta<typeof Poll>
+export const AtNight: Story = { themes: ['dark'] }
+```
+
+A design is as tall as its story renders, unless its `parameters.layout` is `'fullscreen'`, as for a page: then it
+fills each size's height. The file's default export or the preview file can say it for all their stories.
+
+Melzin reads `sizes`, `themes` and `layout` from the file without running it, so they have to be written there as
+lists and strings. One computed from other values or imported is reported when Melzin starts, as is a name that isn't
+a size or a theme, and the canvas ignores it.
+
 ## Frames
 
-Each story has one URL: `/__melzin/frame?file=src/Poll.stories.ts&story=AsDesigned`. The frame mounts the
-component with the merged args, inside its decorators: the story's own innermost, then the file's, then the preview
-file's.
+A story's frame is at `/__melzin/frame?file=src/Poll.stories.ts&story=AsDesigned`, with `&theme=dark` for a theme.
+The frame mounts the component with the merged args, inside its decorators: the story's own innermost, then the
+file's, then the preview file's.
 
 - **Callbacks log.** Every `on*` prop a story doesn't set gets a logger, so `onvote({ optionId })` shows up in the
   frame's console as `[melzin] vote { optionId: 'pizza' }` instead of failing. A prop that starts with `on` and a
@@ -97,7 +124,8 @@ file's.
 
 A frame says where it is for whatever drives it: `<html data-melzin-status>` is `loading`, `rendering`,
 `playing`, `ready` or `error`, and `window.__melzin` has the status, the error, the story and the callbacks the
-view called. `/__melzin/index.json` lists every story with its frame's URL, and what's wrong in the story files.
+view called. `/__melzin/index.json` lists every story with its frame's URL, the sizes and themes, and what's wrong in
+the story files and the preview file.
 
 ## The preview file
 
@@ -141,6 +169,8 @@ export default defineConfig({
 | `stories` | globs for story files, and `!` globs to leave some out | `**/*.stories.{ts,js}` |
 | `preview` | the preview file | `melzin.preview.ts` or `.js` |
 | `html` | folders of HTML designs, shown as htmlboard shows them | none |
+| `sizes` | sizes by name, added to the three or changing one, or `false` to drop one | mobile, tablet, desktop |
+| `themes` | a list of themes, `{ attribute: 'class' }` for themes in a class on `<html>`, or `false` | found in the CSS |
 | `alias` | import aliases, with paths from the root | none |
 | `publicDir` | the folder served at `/`, or `false` | `public` |
 | `viteConfig` | load the app's own Vite config: `true`, or its path | `false` |
@@ -154,6 +184,13 @@ stories, so a project can move over a design at a time. `html: 'design'` names a
 of them, and every HTML file in it is a design, read as htmlboard reads it: its `<title>`, the size in its
 `<meta name="htmlboard">`, its folder as its section, and the folder's `designs.json`. Melzin serves their pages,
 scripts and stylesheets as they are, as htmlboard does.
+
+**Sizes** are in whole CSS px: `sizes: { phone: { width: 360, height: 740 }, tablet: false }` adds a phone after the
+three and drops the tablet.
+
+**Themes** in another attribute of `<html>` are found the same way: `themes: { attribute: 'class' }` finds `html.dark`
+and `:root.dark`. A list names the themes instead, used as given: `themes: ['dark', 'high-contrast']`, or
+`{ attribute: 'class', values: ['dark'] }`. `themes: false` shows each story once, in no theme.
 
 **The app's own Vite config** isn't loaded by default, since a SvelteKit or Meteor config brings plugins that need
 their framework. `viteConfig: true` loads it under Melzin's, with its Svelte plugin instead of Melzin's. `vite`
