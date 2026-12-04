@@ -203,7 +203,8 @@ export function describeProblem(problem: Problem): string {
     case 'blank':
       return 'the page shows nothing'
     case 'timeout':
-      return `still loading after ${problem.seconds} s, checked as it was`
+      if (problem.while === 'playing') return `play didn't finish in ${problem.seconds} s, checked as it was`
+      return `still ${problem.while ?? 'loading'} after ${problem.seconds} s, checked as it was`
     case 'check':
       return `couldn't check it: ${problem.message}`
     case 'module': {

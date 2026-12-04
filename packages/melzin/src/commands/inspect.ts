@@ -9,7 +9,7 @@ import { addressOf, frameName, htmlFileOf, resolveTargets, storyOf } from './add
 import { listOption, parseCommand, portOption, SHARED, UsageError } from './args.ts'
 import { postJson } from './http.ts'
 import { CommandError, readKnown, withServer } from './project.ts'
-import { stoppedBy } from './said.ts'
+import { stoppedBy, unfinished } from './said.ts'
 import { EXIT, exitCode, type Command } from './types.ts'
 
 const HELP = `Usage: melzin inspect <story> [selector] [options]
@@ -85,6 +85,8 @@ export const command: Command = {
 
         const stopped = stoppedBy(said)
         if (stopped !== undefined) context.err(`melzin inspect: note: ${stopped.what}${stopped.error === undefined ? '' : `: ${stopped.error}`}`)
+        const late = unfinished(said)
+        if (late !== undefined) context.err(`melzin inspect: note: ${late}, and the rows show it as it was`)
         const story = storyOf(design, known)
         const file = htmlFileOf(design)
         const name = story === undefined ? (file ?? design.id) : addressOf(story)

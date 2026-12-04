@@ -53,8 +53,9 @@ describe('factsProblems', () => {
     ])
   })
 
-  test('a page still loading when its time ran out is a timeout, checked as it was', () => {
-    expect(factsProblems(facts({ ms: 30_400, finished: false }), said({ status: 'rendering' }), WHERE)).toEqual([{ level: 'error', kind: 'timeout', seconds: 30 }])
+  test('a page still loading when its time ran out is a timeout, checked as it was, with where its frame was', () => {
+    expect(factsProblems(facts({ ms: 30_400, finished: false }), said({ status: 'rendering' }), WHERE)).toEqual([{ level: 'error', kind: 'timeout', seconds: 30, while: 'rendering' }])
+    expect(factsProblems(facts({ ms: 10_100, finished: false }), said({ status: 'playing' }), WHERE)).toEqual([{ level: 'error', kind: 'timeout', seconds: 10, while: 'playing' }])
     expect(factsProblems(facts({ ms: 200, finished: false }), null, WHERE)).toEqual([{ level: 'error', kind: 'timeout', seconds: 1 }])
     // A frame that says it's done is done, whatever the time
     expect(factsProblems(facts({ finished: false }), said(), WHERE)).toEqual([])

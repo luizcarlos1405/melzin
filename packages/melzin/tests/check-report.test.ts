@@ -108,6 +108,8 @@ describe('describeProblem', () => {
     [{ level: 'error', kind: 'file', message: 'it has no default export' }, 'it has no default export'],
     [{ level: 'error', kind: 'blank' }, 'the page shows nothing'],
     [{ level: 'error', kind: 'timeout', seconds: 10 }, 'still loading after 10 s, checked as it was'],
+    [{ level: 'error', kind: 'timeout', seconds: 10, while: 'rendering' }, 'still rendering after 10 s, checked as it was'],
+    [{ level: 'error', kind: 'timeout', seconds: 10, while: 'playing' }, "play didn't finish in 10 s, checked as it was"],
     [{ level: 'error', kind: 'check', message: 'the browser stopped' }, "couldn't check it: the browser stopped"],
     [{ level: 'error', kind: 'module', file: 'src/Typo.svelte', line: 4, column: 3, message: 'Unexpected token' }, "didn't load: src/Typo.svelte:4:3: Unexpected token"],
     [{ level: 'error', kind: 'module', file: 'src/a.ts', message: 'Expected ";"' }, `didn't load: src/a.ts: Expected ";"`],

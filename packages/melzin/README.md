@@ -101,10 +101,10 @@ src/Noisy.stories.ts:Default
 ```
 
 - **Errors:** a story that doesn't load (with Vite's reason: the file, line and error), throws while rendering (with
-  the first of the project's files in its stack) or fails its `play`; errors after that, and `console.error`; files
-  that aren't there, and requests that failed; fonts that didn't load, icons that aren't in their sprite, custom
-  elements nothing defines, a page that shows nothing, and one that stops answering, like one whose script is stuck
-  in a loop.
+  the first of the project's files in its stack), fails its `play` or isn't done in time, like a `play` that never
+  finishes; errors after that, and `console.error`; files that aren't there, and requests that failed; fonts that
+  didn't load, icons that aren't in their sprite, custom elements nothing defines, a page that shows nothing, and one
+  that stops answering, like one whose script is stuck in a loop.
 - **Layout:** content cut at the frame's right edge, and text cut off or spilling out of its box.
 - **Notes,** which don't fail the check: content below a fullscreen story's frame, and text too close in color to its
   background (WCAG AA). `--quiet` leaves them out.
@@ -139,8 +139,8 @@ selector matches. `--scale 2` makes the image sharper, and `--max 1000` keeps it
 agent pays for an image by its area. Without `-o`, the PNG goes in the project's `node_modules/.cache/melzin/shots`,
 and the next shot of the same replaces it. `-o` names a `.png` file, or a folder for it to go in by that name: one
 that's there, or a new one that ends with `/`. A story that stopped with an error gets its shot too, which shows the
-error, and a note says so. The shot exits with 1 when it can't shoot what was asked, like a selector that matches
-nothing.
+error, and a note says so; so does a story that isn't done in time, like one whose `play` never finishes, shot as it
+was then. The shot exits with 1 when it can't shoot what was asked, like a selector that matches nothing.
 
 ### melzin inspect
 
@@ -160,7 +160,8 @@ li.option:nth-child(1)  16,235 358×102  "🍕 Pizza Votes: 12 48% Vote for Pizz
 With a selector, after the story or with `-s`, it prints the first element the selector matches and what's in it, 3
 levels deep or as deep as `--depth` says. Without one, it prints the story's outline: its landmarks, headings, lists,
 tables, forms and buttons. It prints at most 60 rows, then says how many more. It takes `--size` and `--theme` as
-shot does, and `--json` gives the rows as JSON.
+shot does, and `--json` gives the rows as JSON. As shot does, it notes a story that stopped with an error or isn't
+done in time.
 
 ### melzin state
 

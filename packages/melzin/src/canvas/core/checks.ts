@@ -40,8 +40,8 @@ export type Problem =
   | { level: 'error'; kind: 'file'; message: string }
   /** The page shows nothing. */
   | { level: 'error'; kind: 'blank' }
-  /** Still loading after `seconds`: checked as it was. */
-  | { level: 'error'; kind: 'timeout'; seconds: number }
+  /** Not done after `seconds`: checked as it was. `while`: where a Melzin frame was, loading, rendering or playing. */
+  | { level: 'error'; kind: 'timeout'; seconds: number; while?: 'loading' | 'rendering' | 'playing' }
   /** It couldn't be checked: the browser failed, say. */
   | { level: 'error'; kind: 'check'; message: string }
   /** A module didn't load: Vite's reason, with the file from the root. */
@@ -151,11 +151,12 @@ const COUNTED: readonly string[] = ['script', 'console', 'missing', 'icon', 'loa
 
 /**
  * What the browser saw of a page, and what the page says of itself when it's a Melzin frame (`said`),
- * as problems, the story's first: where it failed, its later errors, a load that ran out of time; then
- * the page's exceptions the frame didn't record, its console errors, and its failed requests. The
- * same problem again is counted. Left out: the frame's own copies of its errors and Vite's lines in
- * the console, requests the page stopped making, the favicon Chromium asks for itself, and Vite's
- * websocket. `where`: the server's origin, to show its files by their paths, and the project's root.
+ * as problems, the story's first: where it failed, its later errors, a load that ran out of time and
+ * where the frame was then; then the page's exceptions the frame didn't record, its console errors,
+ * and its failed requests. The same problem again is counted. Left out: the frame's own copies of its
+ * errors and Vite's lines in the console, requests the page stopped making, the favicon Chromium asks
+ * for itself, and Vite's websocket. `where`: the server's origin, to show its files by their paths,
+ * and the project's root.
  */
 export function factsProblems(facts: PageFacts, said: PageSaid | null, where: { origin: string; root: string }): Problem[] {
   const found = new Map<string, Problem>()
@@ -185,7 +186,12 @@ export function factsProblems(facts: PageFacts, said: PageSaid | null, where: { 
     for (const error of later) add({ level: 'error', kind: 'script', message: message(error), ...source(error) })
   }
   const done = said === null ? facts.finished : DONE.includes(said.status)
-  if (!done) add({ level: 'error', kind: 'timeout', seconds: Math.max(1, Math.round(facts.ms / 1000)) })
+  if (!done) {
+    // Where a frame was: loading, rendering or playing
+    const where = said?.status
+    const at = where === 'loading' || where === 'rendering' || where === 'playing' ? { while: where } : {}
+    add({ level: 'error', kind: 'timeout', seconds: Math.max(1, Math.round(facts.ms / 1000)), ...at })
+  }
 
   // The page: its exceptions (a frame records its own), its console, its requests
   const recorded = new Set((said?.errors ?? []).map(gist))

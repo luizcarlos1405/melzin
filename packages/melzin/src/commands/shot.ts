@@ -12,7 +12,7 @@ import { addressOf, frameName, htmlFileOf, resolveTargets, storyOf } from './add
 import { parseCommand, portOption, SHARED, UsageError } from './args.ts'
 import { postJson } from './http.ts'
 import { CommandError, readKnown, withServer } from './project.ts'
-import { stoppedBy } from './said.ts'
+import { stoppedBy, unfinished } from './said.ts'
 import { shotName, shotsFolder } from './shot-path.ts'
 import { EXIT, exitCode, type Command } from './types.ts'
 
@@ -109,6 +109,8 @@ export const command: Command = {
 
         const stopped = stoppedBy(shot.said)
         if (stopped !== undefined) context.err(`melzin shot: note: ${stopped.what}, and the shot shows its error${stopped.error === undefined ? '' : `: ${stopped.error}`}`)
+        const late = unfinished(shot.said)
+        if (late !== undefined) context.err(`melzin shot: note: ${late}, and the shot shows it as it was`)
         const name = story === undefined ? (file ?? design.id) : addressOf(story)
         if (values.json) {
           const about = {

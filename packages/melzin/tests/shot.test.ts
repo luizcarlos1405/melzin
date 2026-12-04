@@ -16,7 +16,7 @@ import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { clipToFrame, pngSize, shotScale } from '../src/canvas/core/shot.ts'
-import { stoppedBy } from '../src/commands/said.ts'
+import { stoppedBy, unfinished } from '../src/commands/said.ts'
 import { TimeUp } from '../src/canvas/server/pages.ts'
 import { route, shotRequest } from '../src/routes/shot.ts'
 import type { MelzinServer } from '../src/server.ts'
@@ -76,6 +76,13 @@ describe('the parts of a shot', () => {
     expect(stoppedBy({ status: 'error', errors: [], failedWhile: 'playing' })).toEqual({ what: "the story's play function failed" })
     expect(stoppedBy({ status: 'error', errors: [] })).toEqual({ what: 'the story failed' })
     expect([stoppedBy({ status: 'ready', errors: [] }), stoppedBy(null), stoppedBy(undefined)]).toEqual([undefined, undefined, undefined])
+  })
+
+  test("a story that wasn't done when its time ran out says where it was", () => {
+    expect(unfinished({ status: 'playing', errors: [] })).toBe("the story's play function didn't finish in time")
+    expect(unfinished({ status: 'rendering', errors: [] })).toBe('the story was still rendering when its time ran out')
+    expect(unfinished({ status: 'loading', errors: [] })).toBe('the story was still loading when its time ran out')
+    expect([unfinished({ status: 'ready', errors: [] }), unfinished({ status: 'error', errors: [] }), unfinished(null)]).toEqual([undefined, undefined, undefined])
   })
 })
 
