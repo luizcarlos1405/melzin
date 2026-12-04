@@ -116,6 +116,22 @@ describe('indexStoryFile', () => {
     expect(dynamic.problems[0]).toContain('excludeStories')
     expect(dynamic.stories.map((story) => story.story)).toEqual(['A'])
   })
+
+  test('names the component its default export takes, and the import it comes from, for the catalog', () => {
+    const component = (source: string) => indexStoryFile('src/Poll.stories.ts', `${source}\nexport const A = {}`).component
+    const poll = { name: 'Poll', specifier: './Poll.svelte', imported: 'default' }
+    expect(component(`import Poll from './Poll.svelte'\nexport default { component: Poll }`)).toEqual(poll)
+    expect(component(`import Poll from './Poll.svelte'\nconst meta = { component: Poll } satisfies Meta<typeof Poll>\nexport default meta`)).toEqual(poll)
+    expect(component(`import Poll from './Poll.svelte'\nconst meta = { component: Poll }\nexport { meta as default }`)).toEqual(poll)
+    expect(component(`import Poll from './Poll.svelte'\nconst View = Poll\nexport default { component: View } as Meta`)).toEqual(poll)
+    expect(component(`import { Card as C } from '$lib/ui'\nexport default { component: C }`)).toEqual({ name: 'C', specifier: '$lib/ui', imported: 'Card' })
+    // Not a value the file imports, or none named
+    expect(component(`import type Poll from './Poll.svelte'\nexport default { component: Poll }`)).toBeUndefined()
+    expect(component(`import * as Polls from './polls.ts'\nexport default { component: Polls }`)).toBeUndefined()
+    expect(component(`const Poll = {}\nexport default { component: Poll }`)).toBeUndefined()
+    expect(component(`import Poll from './Poll.svelte'\nexport default { title: 'Poll' }`)).toBeUndefined()
+    expect('component' in indexStoryFile('a.stories.ts', 'export default {}; export const A = {}')).toBe(false)
+  })
 })
 
 describe('storyDesigns', () => {

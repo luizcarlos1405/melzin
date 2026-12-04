@@ -2,7 +2,8 @@
 // (TypeScript included, with Vite's parser) for its named exports and what its default export says
 // statically, as Storybook's indexer does. The frames then run the files themselves. What the canvas
 // needs before a frame loads is read the same way, written in place: the sizes and themes a story
-// shows in, and its parameters.layout, which says how tall its frames are.
+// shows in, and its parameters.layout, which says how tall its frames are. So is the component the
+// default export names, and the import it comes from, for the catalog to find the view.
 
 import { readFile } from 'node:fs/promises'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
@@ -62,6 +63,12 @@ interface Placement {
 export interface StoryFile {
   file: string
   title: string
+  /**
+   * The component its default export names, when it's imported in the file: the name it's imported
+   * as, the import's specifier as written, and the name the module exports it by, like
+   * `{ name: 'Poll', specifier: './Poll.svelte', imported: 'default' }`.
+   */
+  component?: { name: string; specifier: string; imported: string }
   stories: StoryEntry[]
   /** What's wrong with the file, or what the index couldn't read in it. */
   problems: string[]
@@ -82,6 +89,7 @@ export function indexStoryFile(file: string, source: string): StoryFile {
 
   const problems: string[] = []
   const declarations = topLevelDeclarations(program)
+  const imports = importedNames(program)
   const exported: { name: string; init?: Node }[] = []
   let meta: Node | undefined
   let hasDefault = false
@@ -150,7 +158,8 @@ export function indexStoryFile(file: string, source: string): StoryFile {
       return entry
     })
   if (stories.length === 0 && hasDefault) problems.push('it has no stories: add a named export, like export const AsDesigned = {}')
-  return { file, title, stories, problems }
+  const component = componentOf(metaObject, declarations, imports)
+  return component === undefined ? { file, title, stories, problems } : { file, title, component, stories, problems }
 }
 
 /** What the preview file says for the canvas, from its source: its parameters.layout. Never throws. */
@@ -277,6 +286,36 @@ function topLevelDeclarations(program: Program): Map<string, Node | undefined> {
     }
   }
   return found
+}
+
+/**
+ * Where each name the file imports as a value comes from: the specifier, and the name the module
+ * exports it by ('default' for `import Poll from './Poll.svelte'`, '*' for a namespace).
+ */
+function importedNames(program: Program): Map<string, { specifier: string; imported: string }> {
+  const found = new Map<string, { specifier: string; imported: string }>()
+  for (const statement of program.body) {
+    if (statement.type !== 'ImportDeclaration' || statement.importKind === 'type' || typeof statement.source?.value !== 'string') continue
+    for (const specifier of statement.specifiers ?? []) {
+      if (specifier.importKind === 'type' || typeof specifier.local?.name !== 'string') continue
+      const imported =
+        specifier.type === 'ImportDefaultSpecifier' ? 'default' : specifier.type === 'ImportNamespaceSpecifier' ? '*' : (specifier.imported?.name ?? specifier.imported?.value)
+      if (typeof imported === 'string') found.set(specifier.local.name, { specifier: statement.source.value, imported })
+    }
+  }
+  return found
+}
+
+/** The component the default export names, when it's a value the file imports, through its own variables. */
+function componentOf(
+  meta: Map<string, Node> | undefined,
+  declarations: Map<string, Node | undefined>,
+  imports: Map<string, { specifier: string; imported: string }>,
+): StoryFile['component'] {
+  const value = written(meta?.get('component'), declarations)
+  if (value?.type !== 'Identifier') return undefined
+  const found = imports.get(value.name)
+  return found === undefined || found.imported === '*' ? undefined : { name: value.name, ...found }
 }
 
 /**
