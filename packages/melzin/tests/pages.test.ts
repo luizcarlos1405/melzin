@@ -5,10 +5,12 @@
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Design } from '../src/canvas/core/types.ts'
 import { NoBrowser, openPages, type Pages } from '../src/canvas/server/pages.ts'
-import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, chromium } from './helpers.ts'
+import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, chromium, eventually } from './helpers.ts'
 
 setDefaultTimeout(TEST_TIMEOUT)
 
@@ -150,23 +152,44 @@ describe.skipIf(BROWSER_PATH === undefined)('in headless Chromium', () => {
   })
 
   test("a page that can't be opened fails, and the next one loads", async () => {
-    const away = openPages({ browser: chromium(), origin: () => `http://127.0.0.1:${closed}/`, inspector, idleMs: 50 })
+    // One tab: had the page that failed kept it, the next would wait for it forever
+    const one = openPages({ browser: chromium(), origin: () => origin, inspector, tabs: 1 })
     try {
-      await expect(away.use(design('/tall.html'), {}, async () => 'loaded')).rejects.toThrow('net::ERR_CONNECTION_REFUSED')
+      await expect(one.use(design(`http://127.0.0.1:${closed}/tall.html`), {}, async () => 'loaded')).rejects.toThrow('net::ERR_CONNECTION_REFUSED')
+      expect(await one.use(design('/tall.html'), {}, async (page) => page.facts.finished)).toBe(true)
     } finally {
-      await away.close()
+      await one.close()
     }
-    expect(await pages.use(design('/tall.html'), {}, async (page) => page.facts.finished)).toBe(true)
   })
 
-  test('the browser quits once idle, and opens again for the next page', async () => {
-    const idle = openPages({ browser: chromium(), origin: () => origin, inspector, idleMs: 50 })
+  test.skipIf(process.platform === 'win32')('the browser quits once idle, and opens again for the next page', async () => {
+    // The browser through a script that writes down the id of each process it starts
+    const folder = await mkdtemp(join(tmpdir(), 'melzin-pages-'))
+    const launches = join(folder, 'launches')
+    const script = join(folder, 'browser.sh')
+    const quoted = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`
+    await writeFile(script, `#!/bin/sh\necho $$ >> ${quoted(launches)}\nexec ${quoted(BROWSER_PATH!)} "$@"\n`, { mode: 0o755 })
+    const started = async () => (await readFile(launches, 'utf8')).trim().split('\n').map(Number)
+    const running = (pid: number) => {
+      try {
+        process.kill(pid, 0)
+        return true
+      } catch {
+        return false
+      }
+    }
+    const idle = openPages({ browser: { path: script, name: 'Chromium', engine: 'chromium' }, origin: () => origin, inspector, idleMs: 50 })
+    const load = () => idle.use(design('/tall.html'), {}, async (page) => ({ height: page.height, started: await started() }))
     try {
-      expect(await idle.use(design('/tall.html'), {}, async (page) => page.height)).toBe(500)
-      await Bun.sleep(300)
-      expect(await idle.use(design('/tall.html'), {}, async (page) => page.height)).toBe(500)
+      const first = await load()
+      expect(first).toEqual({ height: 500, started: [expect.any(Number)] })
+      await eventually(async () => expect(running(first.started[0]!)).toBe(false))
+      const second = await load()
+      expect(second.height).toBe(500)
+      expect(second.started).toHaveLength(2)
     } finally {
       await idle.close()
+      await rm(folder, { recursive: true, force: true })
     }
     await expect(idle.use(design('/tall.html'), {}, async () => 'loaded')).rejects.toThrow('the server stopped')
   })
