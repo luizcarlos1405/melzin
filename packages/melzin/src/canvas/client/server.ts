@@ -1,9 +1,10 @@
 // What the canvas asks Melzin's server, and what it hears from it: the pictures made, the files
-// saved and the board changed.
+// saved and the board changed. And what it tells it: what it shows, for `melzin state`.
 
+import type { StateReport } from '../core/pick.ts'
 import type { KeptPicture, PictureAsk, Progress } from '../core/pictures.ts'
 import type { Board } from '../core/types.ts'
-import { BOARD_PATH, EVENTS_PATH, PICTURES_PATH } from '../paths.ts'
+import { BOARD_PATH, EVENTS_PATH, PICTURES_PATH, STATE_PATH } from '../paths.ts'
 
 /** What the canvas shows. */
 export async function fetchBoard(): Promise<Board> {
@@ -66,6 +67,17 @@ export async function keepPicture(picture: MadePicture): Promise<void> {
   await fetch(PICTURES_PATH, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(picture) })
 }
 
+/**
+ * Tells the server what this tab's canvas shows. `used`: the tab has the focus, so it's the one in
+ * use. Whether the server took it: it doesn't before the tab has connected to the events.
+ */
+export async function reportState(tab: string, report: StateReport, used: boolean): Promise<boolean> {
+  const query = new URLSearchParams({ tab })
+  if (used) query.set('used', '')
+  const response = await fetch(`${STATE_PATH}?${query}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(report) })
+  return response.ok
+}
+
 /** A picture made out of sight, as the server tells it; or none could be. */
 export interface PictureEvent {
   design: string
@@ -89,9 +101,12 @@ export interface ServerEvents {
   pictures(event: Progress & { maker?: boolean }): void
 }
 
-/** Hears the server's events. EventSource connects again by itself when the server comes back. */
-export function listen(events: ServerEvents): EventSource {
-  const source = new EventSource(EVENTS_PATH)
+/**
+ * Hears the server's events, as `tab`: the server keeps what the tab shows while it's connected.
+ * EventSource connects again by itself when the server comes back.
+ */
+export function listen(events: ServerEvents, tab: string): EventSource {
+  const source = new EventSource(`${EVENTS_PATH}?${new URLSearchParams({ tab })}`)
   let lost = false
   const parsed = <T>(listener: (data: T) => void) => (event: MessageEvent<string>) => {
     let data: T

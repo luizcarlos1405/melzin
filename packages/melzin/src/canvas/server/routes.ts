@@ -5,6 +5,8 @@
 //   /__melzin/canvas/…         its scripts and stylesheet
 //   /__melzin/events           what the server tells it, as it happens: the pictures made, files
 //                              saved and the board changed
+//   /__melzin/state            what it shows: each canvas tells it (POST ?tab=…), and a GET says the
+//                              tab used last's, for `melzin state` (see tabs.ts)
 //   /__melzin/maker            the page the browser out of sight makes pictures in
 //   /__melzin/pictures…        the pictures of the designs, and /__melzin/images/… their images (see makers.ts)
 
@@ -12,11 +14,12 @@ import { readFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import type { Board } from '../core/types.ts'
-import { ASSETS_PATH, BOARD_PATH, EVENTS_PATH, MAKER_PATH } from '../paths.ts'
+import { ASSETS_PATH, BOARD_PATH, EVENTS_PATH, MAKER_PATH, STATE_PATH } from '../paths.ts'
 import type { FoundBrowser } from './browser.ts'
 import { eventStream } from './events.ts'
 import { pictureMakers } from './makers.ts'
 import { canvasHtml, makerHtml } from './page.ts'
+import { reportOf, tabOf, tabs } from './tabs.ts'
 
 export interface CanvasOptions {
   /** What the canvas shows, as it is when it's asked. */
@@ -50,6 +53,8 @@ export interface CanvasRoutes {
 
 /** Changes this close together reach the canvases as one. */
 const CHANGES_MS = 50
+/** The most a canvas's report of what it shows can weigh. */
+const STATE_LIMIT = 64 * 1024
 
 const TYPES: Record<string, string> = {
   '.js': 'text/javascript; charset=utf-8',
@@ -60,6 +65,7 @@ const TYPES: Record<string, string> = {
 export function canvasRoutes(options: CanvasOptions): CanvasRoutes {
   const { board, clientDir } = options
   const events = eventStream()
+  const shown = tabs()
   /**
    * The board the canvases were last told of, from when the first asked for it: one that fetched it
    * since may hear of a change it has already, but none misses one.
@@ -78,6 +84,22 @@ export function canvasRoutes(options: CanvasOptions): CanvasRoutes {
     if (saved.size > 0) events.send('files', { files: [...saved] })
     saved.clear()
   }
+  /**
+   * A canvas tells what it shows, at `?tab=<id>`, and `&used` while it has the focus: 204, or 409
+   * when its tab isn't connected to the events yet (it tells again once it is).
+   */
+  const takeState = async (request: IncomingMessage, response: ServerResponse, url: URL) => {
+    const tab = tabOf(url)
+    let report = null
+    try {
+      report = reportOf(JSON.parse(await readBody(request, STATE_LIMIT)))
+    } catch {
+      // not JSON, or too large
+    }
+    if (tab === null || report === null) sendJson(response, 400, { error: 'Not a report of what a canvas shows' })
+    else if (!shown.report(tab, report, Date.now(), url.searchParams.has('used'))) sendJson(response, 409, { error: "The tab isn't connected to the events: tell again once it is" })
+    else response.writeHead(204, { 'Cache-Control': 'no-store' }).end()
+  }
   const makers = pictureMakers({
     designs: () => board().designs,
     root: options.root,
@@ -90,8 +112,13 @@ export function canvasRoutes(options: CanvasOptions): CanvasRoutes {
   return {
     handle(request, response) {
       if (makers.handle(request, response)) return true
+      const url = new URL(request.url ?? '/', 'http://melzin.invalid')
+      const { pathname } = url
+      if (pathname === STATE_PATH && request.method === 'POST') {
+        void takeState(request, response, url)
+        return true
+      }
       if (request.method !== 'GET' && request.method !== 'HEAD') return false
-      const { pathname } = new URL(request.url ?? '/', 'http://melzin.invalid')
       if (pathname === '/') {
         send(request, response, 200, 'text/html; charset=utf-8', canvasHtml())
         return true
@@ -104,6 +131,13 @@ export function canvasRoutes(options: CanvasOptions): CanvasRoutes {
       }
       if (pathname === EVENTS_PATH) {
         events.connect(request, response)
+        // A canvas's tab is open while its events are (the browser out of sight names none)
+        const tab = tabOf(url)
+        if (tab !== null) request.on('close', shown.connect(tab))
+        return true
+      }
+      if (pathname === STATE_PATH) {
+        send(request, response, 200, 'application/json; charset=utf-8', JSON.stringify(shown.current()))
         return true
       }
       if (pathname === MAKER_PATH) {
@@ -142,4 +176,29 @@ function send(request: IncomingMessage, response: ServerResponse, status: number
   response.setHeader('Content-Type', type)
   response.setHeader('Cache-Control', 'no-store')
   response.end(request.method === 'HEAD' ? undefined : body)
+}
+
+function sendJson(response: ServerResponse, status: number, body: unknown): void {
+  if (response.headersSent || response.destroyed) return // answered already, or the asker is gone
+  response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
+  response.end(JSON.stringify(body))
+}
+
+/** A request's body, as text; rejects when it's larger than `limit`. (makers.ts has its own copy.) */
+function readBody(request: IncomingMessage, limit: number): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = []
+    let size = 0
+    request.on('data', (chunk: Buffer) => {
+      size += chunk.length
+      if (size > limit) {
+        reject(new Error('Too large'))
+        request.destroy()
+      } else {
+        chunks.push(chunk)
+      }
+    })
+    request.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
+    request.on('error', reject)
+  })
 }

@@ -31,6 +31,7 @@ const ICONS = {
 
 /** The shortcuts the help lists: what to press, and what it does. */
 const SHORTCUTS: [keys: string, does: string][] = [
+  ['Click', 'Select a design; in the one selected, pick an element'],
   ['Drag, <kbd>Space</kbd> + drag', 'Move around'],
   ['Scroll (<kbd>Shift</kbd>: sideways)', 'Move around'],
   ['<kbd>Ctrl</kbd>/<kbd>⌘</kbd> + scroll, pinch', 'Zoom'],
@@ -45,7 +46,7 @@ const SHORTCUTS: [keys: string, does: string][] = [
   ['<kbd>/</kbd>', 'Search'],
   ['<kbd>R</kbd>', 'Reload the designs'],
   ['<kbd>\\</kbd>', 'Show or hide the list'],
-  ['<kbd>Esc</kbd>', 'Deselect, then clear the search'],
+  ['<kbd>Esc</kbd>', 'Drop the element picked, deselect, then clear the search'],
 ]
 
 const icon = (name: keyof typeof ICONS) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`
@@ -83,7 +84,7 @@ export function canvasHtml(): string {
   </div>
   <p class="no-match" id="no-match" hidden>No design matches the search.</p>
   <nav class="list" id="list" aria-label="Designs by section"></nav>
-  <p class="sidebar-hint">Drag or scroll to move, <kbd>Ctrl</kbd> + scroll or pinch to zoom, double-click a design to fit it. <kbd>?</kbd> lists the shortcuts.</p>
+  <p class="sidebar-hint">Drag or scroll to move, <kbd>Ctrl</kbd> + scroll or pinch to zoom, double-click a design to fit it, and click in the one selected to pick an element. <kbd>?</kbd> lists the shortcuts.</p>
 </aside>
 <main class="viewport" id="viewport" tabindex="-1" aria-label="Canvas">
   <div class="world" id="world"></div>
@@ -92,6 +93,8 @@ export function canvasHtml(): string {
     <div class="outline outline--hover" id="hover" hidden></div>
     <div class="outline outline--selected" id="selection" hidden></div>
     <div class="size" id="size" hidden></div>
+    <div class="outline outline--picked" id="picked" hidden></div>
+    <div class="picked-name" id="picked-name" hidden></div>
   </div>
   <div class="actions" id="actions" role="toolbar" aria-label="The design" hidden>
     <button class="mini" id="copy-image" type="button" title="Copy as an image (C)" aria-label="Copy as an image">${icon('copy')}</button>

@@ -23,11 +23,17 @@
 //
 // A design is copied or saved as an image (image.ts) from the buttons over it, or with C and S: the
 // core loads its page first, and says once it's ready to draw (state.exporting).
+//
+// A click inside the design selected picks the element under the pointer (core/pick.ts): the core
+// says where (state.picking), and the canvas reads the page there, as it finds the element again by
+// its selector once the page has loaded or built itself again. The canvas tells the server what it
+// shows, for `melzin state`: when that changes, when the tab gets the focus, and when it connects.
 
 import { MAX_ZOOM, MIN_ZOOM, ZOOM_STEP } from '../core/camera.ts'
 import { keptFilters } from '../core/filters.ts'
 import { linkFilters, linkOf } from '../core/links.ts'
 import { firstFound, listOf } from '../core/list.ts'
+import { escapeOf, stateReport, type PageElement, type Picking } from '../core/pick.ts'
 import { designKey, pictureAsk, pictureParams, sameAsk, type KeptPicture, type PictureAsk } from '../core/pictures.ts'
 import {
   actionsFor,
@@ -44,6 +50,7 @@ import {
   type Picturing,
 } from '../core/state.ts'
 import type { Board, Design, View } from '../core/types.ts'
+import { selectorOf, textOf } from './elements.ts'
 import { FilterMenus } from './filters.ts'
 import { copiesImages, copyPng, download, imageName, pngOf, saveFolder, savesInFolders, writePng, type Png } from './image.ts'
 import { wire } from './input.ts'
@@ -51,11 +58,19 @@ import { listenKeys } from './keys.ts'
 import { ListPanel } from './list.ts'
 import { base64, filesOf } from './open.ts'
 import { drawDesign, forgetFiles } from './picture.ts'
-import { fetchBoard, keepPicture, listen, listPictures, wantPictures } from './server.ts'
+import { fetchBoard, keepPicture, listen, listPictures, reportState, wantPictures } from './server.ts'
 import { Stage } from './stage.ts'
 
 /** The view is saved once it has stopped changing this long. */
 const SAVE_MS = 300
+/** What the canvas shows is told to the server once it has stopped changing this long. */
+const STATE_MS = 250
+
+/**
+ * This tab's name for the server, which keeps what each canvas shows. randomUUID is only there on
+ * https or localhost: on the network (--host), the tab makes up a name of its own.
+ */
+const TAB = crypto.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
 
 const byId = (id: string): HTMLElement => {
   const element = document.getElementById(id)
@@ -119,14 +134,23 @@ async function start(): Promise<void> {
       hover: byId('hover'),
       selection: byId('selection'),
       size: byId('size'),
+      picked: byId('picked'),
+      pickedName: byId('picked-name'),
       actions: byId('actions'),
       zoom: byId('zoom'),
       picturesNote: byId('pictures-note'),
     },
     {
       measured: (id, measure) => dispatch({ type: 'measured', id, ...measure, now: performance.now() }),
-      loaded: (id, building) => dispatch({ type: 'page-loaded', id, building, now: performance.now() }),
-      changed: (id, building) => dispatch({ type: 'page-changed', id, building, now: performance.now() }),
+      // Built, a page's element picked is found again
+      loaded: (id, building) => {
+        dispatch({ type: 'page-loaded', id, building, now: performance.now() })
+        if (!building) findPicked(id)
+      },
+      changed: (id, building) => {
+        dispatch({ type: 'page-changed', id, building, now: performance.now() })
+        if (!building) findPicked(id)
+      },
       // A page's changes matter to a picture the canvas is to make of it: whether it has built itself
       following: (id) => followsPage(state, id),
     },
@@ -363,13 +387,23 @@ async function start(): Promise<void> {
       case 'escape':
         // One thing at a time, and not while a menu is open: Escape closes it
         if (document.querySelector('.menu:popover-open') !== null) return false
-        if (!help.hidden) showHelp(false)
-        else if (state.selected !== null) dispatch({ type: 'select', id: null, fit: false, now })
-        else if (search.value !== '') {
-          search.value = ''
-          dispatch({ type: 'search', text: '', now })
-        } else return false
-        return true
+        switch (escapeOf(state, { help: !help.hidden, search: search.value })) {
+          case 'help':
+            showHelp(false)
+            return true
+          case 'unpick':
+            dispatch({ type: 'unpick', now })
+            return true
+          case 'deselect':
+            dispatch({ type: 'select', id: null, fit: false, now })
+            return true
+          case 'search':
+            search.value = ''
+            dispatch({ type: 'search', text: '', now })
+            return true
+          case null:
+            return false
+        }
     }
   })
 
@@ -413,9 +447,19 @@ async function start(): Promise<void> {
       after.board !== before.board ||
       after.unfound !== before.unfound ||
       after.exporting !== before.exporting ||
-      (after.press?.moved ?? false) !== (before.press?.moved ?? false)
+      (after.press?.moved ?? false) !== (before.press?.moved ?? false) ||
+      after.picked !== before.picked ||
+      // The element picked shows while its page does
+      (after.picked !== null && (after.pages !== before.pages || after.zoomedOut !== before.zoomedOut || after.failed !== before.failed))
     ) {
       stage.paint(overlay(after))
+    }
+    if (after.picking !== before.picking && after.picking !== null) {
+      // After this render: the element there, read from its page
+      const asked = after.picking
+      queueMicrotask(() => {
+        if (state.picking === asked) answerPick(asked)
+      })
     }
     if (after.exporting !== before.exporting && job !== null) {
       // The image's page is ready to draw, or its design has gone
@@ -476,6 +520,17 @@ async function start(): Promise<void> {
     if (after.view !== before.view) {
       clearTimeout(saveTimer)
       saveTimer = setTimeout(() => writeStore(storeKey, after.view), SAVE_MS)
+    }
+    if (
+      after.selected !== before.selected ||
+      after.picked !== before.picked ||
+      after.layout !== before.layout ||
+      after.query !== before.query ||
+      after.filters !== before.filters ||
+      after.hidden !== before.hidden ||
+      after.board !== before.board
+    ) {
+      tellState()
     }
   }
 
@@ -621,6 +676,62 @@ async function start(): Promise<void> {
     })()
   }
 
+  // ---------------------------------------------------------------- picking, and what the canvas shows
+
+  /** A design's page, when it's loaded in its frame and the canvas can read it. */
+  function documentOf(id: string): Document | null {
+    try {
+      return stage.page(id)?.contentDocument ?? null
+    } catch {
+      return null // another site's page
+    }
+  }
+
+  /** The element under the point a click asked for, in its design's page; none on the page's own background. */
+  function answerPick({ id, point }: Picking): void {
+    const doc = documentOf(id)
+    const found = doc?.elementFromPoint(point.x, point.y) ?? null
+    const element = found === null || found === doc?.documentElement || found === doc?.body ? null : described(found)
+    dispatch({ type: 'picked', id, element, now: performance.now() })
+  }
+
+  /** The element picked in a design, found again by its selector in its page as it is now: where it is, or gone. */
+  function findPicked(id: string): void {
+    const { picked } = state
+    const doc = picked?.id === id ? documentOf(id) : null
+    if (picked === null || doc === null) return
+    let found: Element | null = null
+    try {
+      found = doc.querySelector(picked.selector)
+    } catch {
+      // not a selector that page can read
+    }
+    dispatch({ type: 'picked', id, element: found === null ? null : described(found), now: performance.now() })
+  }
+
+  /** The report the server was last told, as JSON, and whether to tell it again whatever it is. */
+  let told = ''
+  let tellAnyway = false
+  let stateTimer: ReturnType<typeof setTimeout> | undefined
+
+  /**
+   * Tells the server what the canvas shows, once it has stopped changing STATE_MS, if that's new to
+   * it; `anyway`: whatever it is (the tab got the focus, or connected).
+   */
+  function tellState(anyway = false): void {
+    tellAnyway ||= anyway
+    clearTimeout(stateTimer)
+    stateTimer = setTimeout(() => {
+      const report = stateReport(state)
+      const json = JSON.stringify(report)
+      if (json === told && !tellAnyway) return
+      told = json
+      tellAnyway = false
+      // Not taken: the server is gone, or hasn't seen the tab connect yet. Told again when it does.
+      void reportState(TAB, report, document.hasFocus()).catch(() => false)
+    }, STATE_MS)
+  }
+
   // Before the first paint, so the stage starts from what the core says rather than from nothing.
   // The canvas opens on its view before the designs come, so no page loads for a view it won't show.
   // A link to a design opens on it, else on the view of last time.
@@ -638,30 +749,37 @@ async function start(): Promise<void> {
     dispatch,
   )
 
-  listen({
-    connected(again) {
-      if (!again) return
-      // Files may have changed while the server was gone
-      void refreshBoard()
-      saved(null)
+  listen(
+    {
+      connected(again) {
+        // A server that started again knows nothing of this tab
+        tellState(true)
+        if (!again) return
+        // Files may have changed while the server was gone
+        void refreshBoard()
+        saved(null)
+      },
+      board() {
+        void refreshBoard()
+      },
+      files(files) {
+        saved(files)
+      },
+      picture(event) {
+        const ask = pictureParams(event)
+        if (!sameAsk(ask, state.ask)) return // another canvas's
+        if (event.failed) dispatch({ type: 'picture-failed', ask, key: event.design, now: performance.now() })
+        else if (typeof event.url === 'string') showKept(event.design, { url: event.url, height: Number(event.height) || 0, fresh: event.fresh !== false }, ask)
+      },
+      pictures(event) {
+        const progress = { done: Number(event.done) || 0, total: Number(event.total) || 0 }
+        dispatch({ type: 'progress', progress, ...(event.maker === false ? { maker: 'canvas' as const } : {}), now: performance.now() })
+      },
     },
-    board() {
-      void refreshBoard()
-    },
-    files(files) {
-      saved(files)
-    },
-    picture(event) {
-      const ask = pictureParams(event)
-      if (!sameAsk(ask, state.ask)) return // another canvas's
-      if (event.failed) dispatch({ type: 'picture-failed', ask, key: event.design, now: performance.now() })
-      else if (typeof event.url === 'string') showKept(event.design, { url: event.url, height: Number(event.height) || 0, fresh: event.fresh !== false }, ask)
-    },
-    pictures(event) {
-      const progress = { done: Number(event.done) || 0, total: Number(event.total) || 0 }
-      dispatch({ type: 'progress', progress, ...(event.maker === false ? { maker: 'canvas' as const } : {}), now: performance.now() })
-    },
-  })
+    TAB,
+  )
+  // With several canvases open, the one used last answers melzin state
+  addEventListener('focus', () => tellState(true))
   void askPictures()
   // Pages that follow the system's mode look otherwise in the other
   dark.addEventListener('change', () => {
@@ -678,6 +796,12 @@ function uses(iframe: HTMLIFrameElement, paths: ReadonlySet<string>): boolean {
   } catch {
     return true // another site's page
   }
+}
+
+/** An element of a page as the canvas names it: a selector that finds it alone, a bit of its text, and its box in the page's px. */
+function described(el: Element): PageElement {
+  const { x, y, width, height } = el.getBoundingClientRect()
+  return { selector: selectorOf(el), text: textOf(el), box: { x, y, width, height } }
 }
 
 /** What the address's hash names, decoded, without `#`. */

@@ -1,7 +1,8 @@
 // The canvas's DOM: a frame for each design, with its page loaded in it when the core says and its
-// picture over it or instead of it, and over them, in screen px, the names, the titles, the outlines
-// and the size of the design selected. It writes what the core says (the board, the layout, the
-// pages, what each frame shows, the overlay), and only what changed since it last wrote it.
+// picture over it or instead of it, and over them, in screen px, the names, the titles, the outlines,
+// the size of the design selected and the element picked in it. It writes what the core says (the
+// board, the layout, the pages, what each frame shows, the overlay), and only what changed since it
+// last wrote it.
 //
 // It also measures the pages of the designs without a height of their own, and says what it found
 // (measured): once a page loads, once its fonts have come, when its content changes, and when it's
@@ -34,6 +35,9 @@ export interface StageElements {
   hover: HTMLElement
   selection: HTMLElement
   size: HTMLElement
+  /** The element picked, outlined, and its selector above it. */
+  picked: HTMLElement
+  pickedName: HTMLElement
   /** The buttons over a design that copy and save it. */
   actions: HTMLElement
   zoom: HTMLElement
@@ -268,6 +272,13 @@ export class Stage {
     if (overlay.size !== null) {
       this.#write.text(size, overlay.size.text)
       this.#write.style(size, 'transform', `translate(${overlay.size.x}px, ${overlay.size.y}px) translateX(-50%)`)
+    }
+    const { picked, pickedName } = this.#elements
+    this.#outline(picked, overlay.picked)
+    this.#write.hidden(pickedName, overlay.picked === null)
+    if (overlay.picked !== null) {
+      this.#write.text(pickedName, overlay.picked.name)
+      this.#write.style(pickedName, 'transform', `translate(${Math.round(overlay.picked.x)}px, ${Math.round(overlay.picked.y)}px) translateY(calc(-100% - 4px))`)
     }
     const { actions } = this.#elements
     this.#write.hidden(actions, overlay.actions === null)
