@@ -2,7 +2,7 @@
 // Chromium, and reports what htmlboard's commits measured:
 //
 //   pan and zoom      frames per second while the wheel moves the canvas, fitted to every design
-//   CPU at rest       of the browser's processes, once the canvas has settled
+//   CPU at rest       of the browser's processes, for 15 s once the canvas has settled
 //   memory            the browser's processes (proportional set size), at rest
 //   pictures          how long after opening until every design shows a picture, made out of sight;
 //                     and opened again, with the pictures kept, until they all show
@@ -11,8 +11,9 @@
 //
 //   bun scripts/benchmark-canvas.ts [--designs 240] [--folders 24] [--only melzin|htmlboard] [--headed]
 //
-// CPU is the time Chromium says its processes used (one core is 100%). Memory is read from /proc, so
-// it's Linux only; elsewhere it shows as n/a.
+// CPU is the time Chromium says its processes used (one core is 100%). Over less time than 15 s, it
+// varies from one run to the next more than the canvases differ. Memory is read from /proc, so it's
+// Linux only; elsewhere it shows as n/a.
 
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { mkdtemp } from 'node:fs/promises'
@@ -38,7 +39,7 @@ const { values: options } = parseArgs({
     only: { type: 'string' },
     headed: { type: 'boolean', default: false },
     'pan-ms': { type: 'string', default: '3000' },
-    'rest-ms': { type: 'string', default: '5000' },
+    'rest-ms': { type: 'string', default: '15000' },
     'settle-ms': { type: 'string', default: '60000' },
   },
 })
