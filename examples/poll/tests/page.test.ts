@@ -1,9 +1,10 @@
 // The page, end to end: the server's own build, in a headless Chrome the test starts itself (never a
 // browser of yours), once for the development build and once for the production one. The views mount
-// with the server's data and styles, a vote posts the view's payload and its answer updates the same
-// rows, the "Your vote" mark stays through new counts, and a refresh picks up a vote made elsewhere.
-// A build's tests share one server and one page, and run in order. Then the stories, in that Chrome,
-// on Melzin's own server, as `bun run canvas` shows them.
+// with the server's data and styles; a vote posts the view's payload, and its answer updates the same
+// rows and marks it, but a vote that fails shows nothing; a refresh picks up a vote made elsewhere;
+// the rows and the mark follow changed options by id; and answers show in the server's order,
+// whatever order they arrive in. A build's tests share one server and one page, and run in order.
+// Then the stories, in that Chrome, on Melzin's own server, as `bun run canvas` shows them.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { spawn, type ChildProcess } from 'node:child_process'
