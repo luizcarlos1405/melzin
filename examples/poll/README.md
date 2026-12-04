@@ -47,8 +47,9 @@ tests/                  contract.test.ts, contract-types.ts, api.test.ts and pag
      written in. Its stories file has only `AsDesigned`, since the canvas shows story files.
   2. [Give the poll typed props, and a story for each of its states][stage-2]: props shaped for the screen, the
      sample content moved into `AsDesigned`'s args, and a story for each state.
-  3. [Send each vote out through onvote, and mark the option voted for][stage-3]: the callback, and the one piece
-     of state the view keeps, the option you voted for.
+  3. [Send each vote out through onvote, and mark the option voted for][stage-3]: the callback, and a mark on the
+     option you voted for. The view kept the mark itself at first, so a vote that failed still showed as yours;
+     it's now a prop, `votedId`, that the host sets once the vote has counted.
 
   Then the host: `server.ts` and `src/main.svelte.ts`. `Header.svelte` has no props, and ships as it was designed:
   a view that needs no data can stop at the first stage.
@@ -57,7 +58,8 @@ tests/                  contract.test.ts, contract-types.ts, api.test.ts and pag
   shows: the options in the poll's order, never sorted by votes, so a row doesn't move away from the pointer about
   to vote on it; each one's votes formatted for the reader, like "1,284,031", and its share, like "36%"; and the
   total's label, like "No votes yet" or "39 votes". The view only shows them. The adapter returns Poll's own props
-  without `onvote`, read from the view in `src/contract.ts`, so svelte-check fails when the two disagree.
+  without `onvote` and `votedId`, read from the view in `src/contract.ts`, so svelte-check fails when the two
+  disagree.
 - **A functional core and an imperative shell**
   ([decision 12](../../docs/decisions/012-functional-core-imperative-shell.md)). `poll.ts` decides, with plain
   functions on plain data: the adapter, counting a vote, reading a vote request, and refusing a poll with two
@@ -67,9 +69,10 @@ tests/                  contract.test.ts, contract-types.ts, api.test.ts and pag
 - **The host** ([decision 4](../../docs/decisions/004-isolation-instead-of-purity.md)). `src/main.svelte.ts` mounts
   Header, and Poll with a `$state` props object: `mount(Poll, { target, props })`. Each vote's answer and each
   refresh, every 3 seconds, change that object, and the view updates in place. Its rows are keyed by id, so each
-  keeps its element, its button and the focus, and the option you voted for stays marked. Answers are numbered
-  when they're asked for, so a slow refresh never overwrites a newer vote's answer. Each `onvote` payload goes to
-  the API as it is. If the poll can't load, the page says so.
+  keeps its element, its button and the focus. The host marks a vote as yours, with `votedId`, only once the server
+  has counted it, so a vote that fails never shows as yours, and the mark stays on its option through new counts.
+  Answers are numbered when they're asked for, so a slow refresh never overwrites a newer vote's answer. Each
+  `onvote` payload goes to the API as it is. If the poll can't load, the page says so.
 - **One set of files, two builders**
   ([decision 7](../../docs/decisions/007-plain-svelte-and-its-own-vite-server.md)). Bun's bundler builds the app's
   page with its Svelte plugin, and Melzin's own Vite server builds the canvas, from the same component files and
@@ -80,8 +83,8 @@ tests/                  contract.test.ts, contract-types.ts, api.test.ts and pag
   the states a design has to survive, so they show on the canvas before they show up in production: `Empty`,
   `OneOption`, `NoVotesYet`, `CloseRace`, `Landslide`, `ManyVotes` with millions of votes, `LongQuestion`,
   `LongLabels` with six options whose labels wrap (why a phone stacks each row's share above its button),
-  `UnbrokenLabel`, a label with no place to break, and `AfterVoting`, which votes in its `play` step.
-  `tests/contract.test.ts` checks that each is a state the server can send.
+  `UnbrokenLabel`, a label with no place to break, and `AfterVoting`, your vote marked, with the counts after it.
+  `tests/contract.test.ts` checks that each is a state the server and the host can make.
 - **Type checking with svelte-check.** Plain `tsc` types every `.svelte` import as taking any props, so it passes
   any story and any host. The example's `typecheck` runs svelte-check instead, with TypeScript 6 in its own
   devDependencies, since svelte-check doesn't run on 7 yet, and `allowJs`, so a view without

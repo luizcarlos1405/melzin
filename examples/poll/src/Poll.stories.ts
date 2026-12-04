@@ -119,12 +119,18 @@ export const UnbrokenLabel: Story = {
 }
 
 /**
- * Just after a vote for Tacos: its row says it's your vote, and the header thanks you. The counts stay
- * as they are until the host sends new ones.
+ * AsDesigned once a vote for Tacos has counted: the host shows the server's counts with it, one more
+ * for Tacos, and marks it as your vote. Its row says so, and the header thanks you.
  */
 export const AfterVoting: Story = {
-  args: AsDesigned.args,
-  play: async ({ canvas, userEvent }) => {
-    await userEvent.click(canvas.getByRole('button', { name: 'Vote for Tacos' }))
+  args: {
+    ...AsDesigned.args,
+    options: [
+      { id: 'pizza', label: 'Pizza', emoji: '🍕', votes: '12', percent: '46%' },
+      { id: 'tacos', label: 'Tacos', emoji: '🌮', votes: '10', percent: '38%' },
+      { id: 'sushi', label: 'Sushi', emoji: '🍣', votes: '4', percent: '15%' },
+    ],
+    totalLabel: '26 votes',
+    votedId: 'tacos',
   },
 }

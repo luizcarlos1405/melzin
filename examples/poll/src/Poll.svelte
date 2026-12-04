@@ -21,21 +21,23 @@
     options: readonly PollOption[]
     /** Like "12 votes", or "No votes yet". */
     totalLabel: string
-    /** One vote for an option. Every click is a vote, so the host counts each one it gets. */
+    /**
+     * The option the reader's vote went to, by its id, once the host has it: after the server counted
+     * the vote, never before. Its row says "Your vote", and the header thanks the reader for it.
+     */
+    votedId?: string
+    /**
+     * One vote for an option. Every click is a vote, so the host counts each one it gets, and marks
+     * it with votedId once it has counted.
+     */
     onvote: (vote: { optionId: string }) => void
   }
 
-  let { question, options, totalLabel, onvote }: Props = $props()
+  let { question, options, totalLabel, votedId, onvote }: Props = $props()
 
-  // The option you last voted for, by its id, so it stays marked when the host sends new counts or
-  // moves the options, and stops being marked when the options no longer have it.
-  let votedId = $state<string | null>(null)
+  // Found by id, so the mark stays on its option when the host sends new counts or moves the options,
+  // and goes while the options don't have it.
   const voted = $derived(options.find((option) => option.id === votedId))
-
-  function vote(optionId: string) {
-    votedId = optionId
-    onvote({ optionId })
-  }
 </script>
 
 <main class="page">
@@ -93,7 +95,7 @@
               <p class="percent">{option.percent}</p>
               <!-- Svelte drops the whitespace a tag starts with, so the space before "for" is an
                    expression: the name stays "Vote for Pizza" whatever the build. -->
-              <button type="button" class="vote" onclick={() => vote(option.id)}>
+              <button type="button" class="vote" onclick={() => onvote({ optionId: option.id })}>
                 Vote<span class="sr-only">{' '}for {option.label}</span>
               </button>
             </div>

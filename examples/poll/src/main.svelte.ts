@@ -1,9 +1,10 @@
 // The page's client, and the views' host (decision 4): it mounts Header, and Poll with a $state props
 // object, which it updates with each vote's answer and with a refresh every 3 s, and it posts each
-// vote the view sends to the API. A .svelte.ts module, so it can use $state.
+// vote the view sends to the API, marking it as the reader's once it has counted. A .svelte.ts module,
+// so it can use $state.
 
 import { mount } from 'svelte'
-import type { PollData, Vote } from './contract.ts'
+import type { PollData, PollProps, Vote } from './contract.ts'
 import Header from './Header.svelte'
 import Poll from './Poll.svelte'
 import './app.css'
@@ -27,7 +28,12 @@ async function main(): Promise<void> {
   // A static view, with no props.
   mount(Header, { target: element('header') })
 
-  const props = $state({ ...(await request('/api/poll')), onvote: (vote: Vote) => void send(vote) })
+  const props = $state<PollProps>({
+    ...(await request('/api/poll')),
+    // None of the reader's votes has counted yet.
+    votedId: undefined,
+    onvote: (vote: Vote) => void send(vote),
+  })
   mount(Poll, { target: element('poll'), props })
 
   // Each answer is numbered when it's asked for, and shows only if it's newer than the one showing,
@@ -40,12 +46,14 @@ async function main(): Promise<void> {
     Object.assign(props, data)
   }
 
-  // The view's payload, posted as it is.
+  // The view's payload, posted as it is. Only once the server has counted it does the view mark it as
+  // the reader's vote, so a vote that fails never shows as theirs, not even for a moment.
   async function send(vote: Vote): Promise<void> {
     const answer = ++asked
     try {
       const init = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(vote) }
       show(answer, await request('/api/poll/votes', init))
+      props.votedId = vote.optionId
     } catch (error) {
       console.error('[poll] the vote failed:', error)
     }

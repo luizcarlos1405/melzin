@@ -4,7 +4,7 @@
 
 import { describe, expect, mock, test } from 'bun:test'
 import { countVote, definePoll, MEETUP_POLL, readVote, toPollData, type Counts, type PollDefinition } from '../poll.ts'
-import type { PollData } from '../src/contract.ts'
+import type { PollData, PollProps } from '../src/contract.ts'
 
 // A stories file imports its component, which bun test can't compile. The stories' args are all this
 // test reads, so the component is a stand-in.
@@ -21,6 +21,11 @@ const TEA_OR_COFFEE: PollDefinition = {
 
 const votes = (data: PollData) => data.options.map((option) => option.votes)
 const percents = (data: PollData) => data.options.map((option) => option.percent)
+/** The counts behind what the view shows, read back from its votes. */
+const countsOf = (data: PollData): Counts => Object.fromEntries(data.options.map(({ id, votes }) => [id, Number(votes.replaceAll(',', ''))]))
+
+/** A story's args: what the server sends, and maybe the host's mark. */
+type StoryArgs = PollData & Pick<PollProps, 'votedId'>
 
 describe('toPollData', () => {
   test('zero votes: 0% everywhere, and a friendly total', () => {
@@ -115,19 +120,27 @@ describe('definePoll', () => {
 })
 
 describe('the stories', () => {
-  // Each story's args are what toPollData sends for some poll and its counts: the poll from the
-  // story's question and options, the counts from their votes.
-  test('show states the adapter can produce', () => {
+  // Each story's args are what toPollData sends for some poll and its counts, the poll from the
+  // story's question and options, the counts from their votes, with maybe the host's mark on one of
+  // the options.
+  test('show states the adapter and the host can produce', () => {
     // The states #7 asks for: empty, one option, long text, many votes, after voting.
     expect(Object.keys(stories)).toEqual(expect.arrayContaining(['Empty', 'OneOption', 'LongQuestion', 'LongLabels', 'ManyVotes', 'AfterVoting']))
     // As Melzin does, the default export's args first, then the story's.
-    const shared = (meta as { args?: Partial<PollData> }).args
+    const shared = (meta as { args?: Partial<StoryArgs> }).args
     for (const [name, story] of Object.entries(stories)) {
-      const args = { ...shared, ...story.args } as PollData
-      const poll = definePoll({ question: args.question, options: args.options.map(({ id, label, emoji }) => ({ id, label, emoji })) })
-      const counts = Object.fromEntries(args.options.map(({ id, votes }) => [id, Number(votes.replaceAll(',', ''))]))
-      expect({ name, args }).toEqual({ name, args: toPollData(poll, counts) })
+      const { votedId, ...data } = { ...shared, ...story.args } as StoryArgs
+      const poll = definePoll({ question: data.question, options: data.options.map(({ id, label, emoji }) => ({ id, label, emoji })) })
+      expect({ name, data }).toEqual({ name, data: toPollData(poll, countsOf(data)) })
+      if (votedId !== undefined) expect({ name, votedId: data.options.some((option) => option.id === votedId) }).toEqual({ name, votedId: true })
     }
+  })
+
+  test('AfterVoting is AsDesigned once a vote for Tacos has counted: one more vote for it, and marked', () => {
+    const before = stories.AsDesigned.args as StoryArgs
+    const after = stories.AfterVoting.args as StoryArgs
+    expect(countsOf(after)).toEqual(countVote(countsOf(before), { optionId: 'tacos' }))
+    expect([before.votedId, after.votedId]).toEqual([undefined, 'tacos'])
   })
 
   test('AsDesigned shows the meetup poll', () => {

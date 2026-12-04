@@ -43,6 +43,9 @@ afterAll(async () => {
 
 type Row = [label: string, votes: string, percent: string, yours: boolean]
 
+/** What a vote the server answers with a 500 logs, by first lines: Chrome logs the status, the host the failure. */
+const FAILED_VOTE = ['Failed to load resource: the server responded with a status of 500 (Internal Server Error)', '[poll] the vote failed: Error: POST /api/poll/votes: HTTP 500']
+
 /** Each row as a reader sees it: its label, votes and share, and whether it says it's your vote. */
 function rows(page: Page): Promise<Row[]> {
   return page.getByRole('listitem').evaluateAll((items) =>
@@ -74,6 +77,8 @@ for (const development of [true, false]) {
     let server: Awaited<ReturnType<typeof createPollServer>>
     let page: Page
     const problems: string[] = []
+    /** The problems logged so far, each by its first line, sorted, and forgotten. */
+    const takeProblems = () => problems.splice(0).map((problem) => problem.split('\n')[0]).sort()
 
     beforeAll(async () => {
       server = await createPollServer({ port: 0, hostname: '127.0.0.1', development, counts: { pizza: 2, tacos: 1 } })
@@ -134,6 +139,35 @@ for (const development of [true, false]) {
       expect(nodes.filter((node) => node.role?.value === 'button').map((node) => node.name?.value)).toEqual(['Vote for Pizza', 'Vote for Tacos', 'Vote for Sushi'])
     }, TEST_TIMEOUT)
 
+    test('a vote that fails shows no mark and no thanks, not even for a moment', async () => {
+      // Everything the page shows from the click on, recorded as it changes.
+      await page.evaluate(() => {
+        const seen: string[] = []
+        const observer = new MutationObserver(() => {
+          if (document.querySelector('.yours') !== null) seen.push('Your vote')
+          if (document.querySelector('[role="status"]')?.textContent?.includes('Thanks')) seen.push('Thanks')
+        })
+        observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true })
+        Object.assign(window, { seen, observer })
+      })
+      await page.route('**/api/poll/votes', (route) => route.fulfill({ status: 500, body: 'Internal error' }))
+      try {
+        await page.getByRole('button', { name: 'Vote for Pizza' }).click()
+        await until(async () => problems.some((problem) => problem.startsWith('[poll] the vote failed')), true)
+        expect(await rows(page)).toEqual([
+          ['Pizza', '2', '67%', false],
+          ['Tacos', '1', '33%', false],
+          ['Sushi', '0', '0%', false],
+        ])
+        expect(await page.getByRole('status').textContent()).toContain('Pick one.')
+        expect(await page.evaluate(() => (window as unknown as { seen: string[] }).seen)).toEqual([])
+        expect(takeProblems()).toEqual(FAILED_VOTE)
+      } finally {
+        await page.evaluate(() => (window as unknown as { observer: MutationObserver }).observer.disconnect())
+        await page.unroute('**/api/poll/votes')
+      }
+    }, TEST_TIMEOUT)
+
     test("a vote posts the view's payload, and its answer updates the same rows, with the focus kept", async () => {
       await page.evaluate(() => Object.assign(window, { rowsBefore: [...document.querySelectorAll('li')] }))
       const posted = page.waitForRequest((request) => request.method() === 'POST')
@@ -155,6 +189,23 @@ for (const development of [true, false]) {
         return { rows: after.length === before.length && after.every((row, index) => row === before[index]), focus: document.activeElement === before[1]?.querySelector('button') }
       })
       expect(kept).toEqual({ rows: true, focus: true })
+    }, TEST_TIMEOUT)
+
+    test('a vote that fails leaves the mark and the thanks on the last vote that counted', async () => {
+      await page.route('**/api/poll/votes', (route) => route.fulfill({ status: 500, body: 'Internal error' }))
+      try {
+        await page.getByRole('button', { name: 'Vote for Sushi' }).click()
+        await until(async () => problems.some((problem) => problem.startsWith('[poll] the vote failed')), true)
+        expect(await rows(page)).toEqual([
+          ['Pizza', '2', '50%', false],
+          ['Tacos', '2', '50%', true],
+          ['Sushi', '0', '0%', false],
+        ])
+        expect(await page.getByRole('status').textContent()).toContain('Thanks for voting for Tacos!')
+        expect(takeProblems()).toEqual(FAILED_VOTE)
+      } finally {
+        await page.unroute('**/api/poll/votes')
+      }
     }, TEST_TIMEOUT)
 
     test('a refresh picks up a vote made elsewhere, and "Your vote" stays on Tacos', async () => {
