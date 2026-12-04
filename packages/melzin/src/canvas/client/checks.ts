@@ -291,10 +291,11 @@ export function lowContrast(win: Window, doc: Document, measures: Measures = mea
   return { low, unmeasured }
 }
 
-/** A bit of a text, on one line: at most 40 characters. */
+/** A bit of a text, on one line: at most 40 characters, counted by code point so an emoji isn't cut in half. */
 export function snippet(text: string): string {
   const flat = text.replace(/\s+/g, ' ').trim()
-  return flat.length > 40 ? `${flat.slice(0, 39)}…` : flat
+  const chars = Array.from(flat)
+  return chars.length > 40 ? `${chars.slice(0, 39).join('')}…` : flat
 }
 
 /** Nothing shows: no text, and no element with a size that isn't hidden. */

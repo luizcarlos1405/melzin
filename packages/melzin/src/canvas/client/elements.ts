@@ -77,5 +77,6 @@ export function textOf(el: Element, most = 40): string {
     ((el as HTMLElement).innerText ?? el.textContent ?? '').replace(/\s+/g, ' ').trim() ||
     ['aria-label', 'alt', 'placeholder', 'title'].map((name) => el.getAttribute?.(name)).find(Boolean) ||
     (typeof (el as HTMLInputElement).value === 'string' ? (el as HTMLInputElement).value : '')
-  return said.length > most ? `${said.slice(0, most - 1)}…` : said
+  const chars = Array.from(said) // by code point, so an emoji isn't cut in half
+  return chars.length > most ? `${chars.slice(0, most - 1).join('')}…` : said
 }

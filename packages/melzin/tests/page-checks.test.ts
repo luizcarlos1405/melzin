@@ -8,6 +8,8 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { join } from 'node:path'
 import type { Browser, Page } from 'playwright-core'
+import { snippet } from '../src/canvas/client/checks.ts'
+import { textOf } from '../src/canvas/client/elements.ts'
 import type { InPageProblem } from '../src/canvas/core/checks.ts'
 import { INSPECTOR_GLOBAL, type Inspector } from '../src/canvas/core/inspector.ts'
 import type { Design } from '../src/canvas/core/types.ts'
@@ -28,6 +30,13 @@ function call<K extends keyof Inspector>(page: Page, name: K, ...args: Parameter
     [INSPECTOR_GLOBAL, name, args as unknown[]] as const,
   ) as Promise<Awaited<ReturnType<Inspector[K]>>>
 }
+
+test('a bit of text is cut at 40 characters, never through an emoji', () => {
+  const long = `${'x'.repeat(38)}🍕🍕🍕`
+  expect(snippet(`  ${long}\n`)).toBe(`${'x'.repeat(38)}🍕…`)
+  expect(textOf({ innerText: long } as unknown as Element)).toBe(`${'x'.repeat(38)}🍕…`)
+  expect(snippet('🍕 Pizza')).toBe('🍕 Pizza')
+})
 
 describe.skipIf(BROWSER_PATH === undefined)('the page checks', () => {
   let server: MelzinServer
