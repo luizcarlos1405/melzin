@@ -1,4 +1,9 @@
 {
   "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    // svelte-check reads a .svelte file without <script lang="ts">, as Header.svelte, as JavaScript:
+    // allowJs gives it a type (a component with no props), where strict mode would fail with TS7016.
+    "allowJs": true
+  },
   "include": ["*.ts", "src"]
 }
