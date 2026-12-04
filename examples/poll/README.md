@@ -17,7 +17,7 @@ permission denied. Then, from `examples/poll/`:
 | `bun run start` | the same with `NODE_ENV=production`: the production build, made once |
 | `bun run canvas` | Melzin's canvas on http://localhost:4321, with every story of both views; `npx melzin` does the same |
 | `bun test` | the contract, API and page tests, and every story on Melzin's own server; the page and story tests drive Chrome or Chromium, from the `PATH` or `MELZIN_TEST_BROWSER`, and are skipped without one, except in CI |
-| `bun run typecheck` | svelte-check over the TypeScript and the Svelte files, stories and host included |
+| `bun run typecheck` | svelte-check over every TypeScript and Svelte file of the example, stories, host and tests included, failing on any error or warning |
 
 Open the app in two tabs and vote in one: the other picks up the new counts within 3 seconds. Votes live in memory,
 so restarting the server resets the poll.
@@ -91,9 +91,10 @@ tests/                  contract.test.ts, contract-types.ts, api.test.ts and pag
   that Melzin lists each one and renders it in its frame with no error.
 - **Type checking with svelte-check.** Plain `tsc` types every `.svelte` import as taking any props, so it passes
   any story and any host. The example's `typecheck` runs svelte-check instead, with TypeScript 6 in its own
-  devDependencies, since svelte-check doesn't run on 7 yet, and `allowJs`, so a view without
-  `<script lang="ts">`, like Header, gets a type. `tests/contract-types.ts` has errors it expects, which plain
-  `tsc` would report as unused.
+  devDependencies, since svelte-check doesn't run on 7 yet. `allowJs` and `checkJs` give a view without
+  `<script lang="ts">`, like Header, a type, and check its markup as they check the others'. Warnings fail it as
+  errors do, since svelte-check's accessibility warnings are design checks. `tests/contract-types.ts` has errors it
+  expects, which plain `tsc` would report as unused.
 
 [stage-1]: https://github.com/luizcarlos1405/melzin/commit/94c5361
 [stage-2]: https://github.com/luizcarlos1405/melzin/commit/ce21445

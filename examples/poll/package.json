@@ -8,7 +8,7 @@
     "start": "NODE_ENV=production bun server.ts",
     "canvas": "melzin",
     "test": "bun test",
-    "typecheck": "svelte-check --tsconfig ./tsconfig.json"
+    "typecheck": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings"
   },
   "dependencies": {
     "bun-plugin-svelte": "0.0.6",
