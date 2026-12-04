@@ -749,7 +749,8 @@ function oneLine(type: TypeNode): string {
   for (const object of objects) {
     text += source.slice(at, object.start)
     const members: Node[] = object.type === 'TSTypeLiteral' ? object.members : object.body
-    text += members.length === 0 ? '{}' : `{ ${members.map((member) => oneLine({ node: member, source })).join('; ')} }`
+    // A member's text ends with its own ; or , when it's written with one
+    text += members.length === 0 ? '{}' : `{ ${members.map((member) => oneLine({ node: member, source }).replace(/\s*[;,]$/, '')).join('; ')} }`
     at = object.end
   }
   return squash(text + source.slice(at, node.end)).replace(/^\|\s*/, '')

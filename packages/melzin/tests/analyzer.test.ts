@@ -313,6 +313,19 @@ describe('the props', () => {
     expect([untyped.unread, untyped.stage]).toEqual([["it takes its props as one object, props, with no type, so the analyzer can't name them"], 2])
   })
 
+  test('written on one line, one ; between members, whether they end in ; or , or nothing', async () => {
+    const view = await read(`<script lang="ts">
+  interface Item { id: string; label: string }
+  type Pair = { first: Item, second: Item; }
+  let { rows, pair }: { rows: { id: string, label: string }[]; pair: Pair } = $props()
+</script>`)
+    expect(view.props).toEqual([
+      { name: 'rows', type: '{ id: string; label: string }[]', optional: false },
+      { name: 'pair', type: 'Pair', optional: false },
+    ])
+    expect(view.types.map((type) => type.text)).toEqual(['type Pair = { first: Item; second: Item }', 'interface Item { id: string; label: string }'])
+  })
+
   test("in JavaScript: a JSDoc @type, or a @typedef with @property lines; a type that isn't TypeScript's is said", async () => {
     const typedef = await read(`<script>
   /**
