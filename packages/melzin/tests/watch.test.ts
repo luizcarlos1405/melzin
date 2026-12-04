@@ -7,22 +7,9 @@ import { join } from 'node:path'
 import type { Browser, Page } from 'playwright-core'
 import type { MelzinServer } from '../src/server.ts'
 import { startServer } from '../src/server.ts'
-import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, launchBrowser, openFrame, styleOf } from './helpers.ts'
+import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, eventually, launchBrowser, openFrame, styleOf } from './helpers.ts'
 
 setDefaultTimeout(TEST_TIMEOUT)
-
-/** Retries `check` until it passes, for what the file watcher does in its own time. */
-async function eventually<T>(check: () => Promise<T>, timeout = 10_000): Promise<T> {
-  const until = Date.now() + timeout
-  for (;;) {
-    try {
-      return await check()
-    } catch (error) {
-      if (Date.now() > until) throw error
-      await Bun.sleep(100)
-    }
-  }
-}
 
 describe.skipIf(BROWSER_PATH === undefined)('while it runs', () => {
   let root: string

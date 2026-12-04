@@ -277,9 +277,12 @@ async function viteConfigFor(state: State, options: ServerOptions, cacheDir: str
     plugins: [melzinPlugin(state, canvas)],
   }
 
+  // Svelte swaps a saved component in place, but its swap doesn't reach a story file loaded again:
+  // the frames render their story again instead, with every module that changed (client/frame.ts).
+  const melzinSvelte = () => svelte({ compilerOptions: { hmr: false } })
   let merged: InlineConfig
   if (config.viteConfig === false) {
-    merged = mergeConfig(melzin, { plugins: [svelte()] })
+    merged = mergeConfig(melzin, { plugins: [melzinSvelte()] })
   } else {
     const file = config.viteConfig === true ? undefined : config.viteConfig
     const loaded = await loadConfigFromFile({ command: 'serve', mode: 'development' }, file, root, options.logLevel ?? 'warn')
@@ -287,7 +290,7 @@ async function viteConfigFor(state: State, options: ServerOptions, cacheDir: str
     const app = loaded.config
     // The app's config usually has the Svelte plugin already, with its own options; two would clash.
     const hasSvelte = (await flatPlugins(app.plugins)).some((plugin) => plugin.name.startsWith('vite-plugin-svelte'))
-    merged = mergeConfig(app, hasSvelte ? melzin : mergeConfig(melzin, { plugins: [svelte()] }))
+    merged = mergeConfig(app, hasSvelte ? melzin : mergeConfig(melzin, { plugins: [melzinSvelte()] }))
   }
   if (typeof config.vite === 'function') merged = (await config.vite(merged)) ?? merged
   else if (config.vite !== undefined) merged = mergeConfig(merged, config.vite)
@@ -383,23 +386,30 @@ function notAStoryFile(state: State, file: string): string {
   return `${asked} Story files match ${state.config.stories.join(', ')}. ${known}`
 }
 
-/** The module a frame loads: it imports the project's Svelte, Melzin's runtime, and then the story. */
+/**
+ * The module a frame loads: it imports the project's Svelte, Melzin's runtime, and then the story.
+ * It takes Vite's hot updates of the story file and the preview file, which load through it: it runs
+ * anew in the frames that have it, and renders their story again, in place.
+ */
 function frameModule(state: State, file: string): string {
   const { root } = state.config
   // Only story files: the frame page checks too, but a file can go between the page and its module.
   if (state.index.get(file) === undefined) return `throw new Error(${JSON.stringify(notAStoryFile(state, file))});\n`
   const preview = state.preview === undefined ? 'null' : `() => import(${JSON.stringify(specifier(root, state.preview))})`
   return [
-    `import { mount, tick } from "svelte";`,
+    `import { mount, unmount, tick } from "svelte";`,
     `import Frame from ${JSON.stringify(specifier(root, join(CLIENT_DIR, 'Frame.svelte')))};`,
     `import { renderFrame } from ${JSON.stringify(specifier(root, join(CLIENT_DIR, 'frame.js')))};`,
     `renderFrame({`,
-    `  svelte: { mount, tick },`,
+    `  svelte: { mount, unmount, tick },`,
     `  Frame,`,
     `  file: ${JSON.stringify(file)},`,
     `  stories: () => import(${JSON.stringify(specifier(root, resolve(root, file)))}),`,
     `  preview: ${preview},`,
+    `  hot: import.meta.hot,`,
+    `  url: import.meta.url,`,
     `});`,
+    `if (import.meta.hot) import.meta.hot.accept();`,
     '',
   ].join('\n')
 }

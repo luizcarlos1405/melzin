@@ -2,8 +2,14 @@
 // server's frame module calls `renderFrame` with the story file and the preview file to load. The
 // frame mounts the story's component with the merged args inside its decorators, runs `play`, and
 // reports where it is on `window.__melzin` and `<html data-melzin-status>`.
+//
+// A save renders the story again, in place, through Vite's hot reload: the frame module takes the
+// update of every module the story uses, and runs anew with them (Melzin's Svelte doesn't swap
+// components in place). Only the frames that use what changed render again, and a stylesheet changes
+// in place. A module that takes its own updates, such as a component Svelte swaps with the app's own
+// Vite config, reloads the frame instead: the story can't render again with it in place.
 
-import type { Component, mount as svelteMount, tick as svelteTick } from 'svelte'
+import type { Component, mount as svelteMount, tick as svelteTick, unmount as svelteUnmount } from 'svelte'
 import { STATUS_ATTRIBUTE, type FrameState, type FrameStatus } from '../frame-state.ts'
 import type { ContextEntries, PlayContext, StoryContext } from '../types.ts'
 import { eventName, withCallbackLoggers } from './callbacks.ts'
@@ -15,7 +21,7 @@ type Module = Record<string, unknown>
 
 export interface FrameOptions {
   /** The project's own Svelte: the frame mounts with it, so there's one Svelte runtime. */
-  svelte: { mount: typeof svelteMount; tick: typeof svelteTick }
+  svelte: { mount: typeof svelteMount; unmount: typeof svelteUnmount; tick: typeof svelteTick }
   /** Melzin's root component (Frame.svelte), compiled by the project's Svelte. */
   Frame: Component<{ layer: Layer; onerror: (error: unknown) => void }>
   /** The story file, from the project's root. */
@@ -23,9 +29,20 @@ export interface FrameOptions {
   stories: () => Promise<Module>
   /** Loads the preview file, or null when the project has none. */
   preview: (() => Promise<Module>) | null
+  /** The frame module's `import.meta.hot`, without hot reload none: what's updated in the frame. */
+  hot?: Hot | undefined
+  /** The frame module's address (`import.meta.url`). */
+  url?: string
+}
+
+/** What the frame uses of Vite's `import.meta.hot`. */
+export interface Hot {
+  on(event: 'vite:afterUpdate', listener: (payload: { updates: { type: string; path: string }[] }) => void): void
 }
 
 const ROOT_ID = 'melzin-root'
+/** A stylesheet's module, as Vite tells it (and a Svelte component's styles, `?svelte&type=style&lang.css`). */
+const STYLESHEET = /\.(?:css|less|sass|scss|styl|stylus|pcss|postcss|sss)(?:$|\?)/
 
 /** An error whose message is already the whole report. */
 class LoadError extends StoryError {}
@@ -36,18 +53,78 @@ declare global {
   }
 }
 
+/** The render under way, if any: rendering again stops it where it can. */
+let current: AbortController | null = null
+/** The options to render the story with next, once the render under way has stopped. */
+let next: FrameOptions | null = null
+/** The renders under way, one after the other. */
+let rendering: Promise<void> | null = null
+/** The story mounted, to unmount before rendering it again. */
+let mounted: ReturnType<typeof svelteMount> | null = null
+/** The instant the clock showed when the page started, for a story that stops saying its own. */
+let startClock: number | undefined
+
 export async function renderFrame(options: FrameOptions): Promise<void> {
+  window.addEventListener('pagehide', () => current?.abort(), { once: true })
+  // A module the story uses took its own update in this frame: it reloads. The frame module renders
+  // the story again by running anew, and a stylesheet changes the page as it is.
+  if (options.hot !== undefined) {
+    const self = moduleOf(options.url ?? '')
+    options.hot.on('vite:afterUpdate', ({ updates }) => {
+      const updated = updates.filter((update) => update.type === 'js-update' && !STYLESHEET.test(update.path)).map((update) => moduleOf(update.path))
+      if (!updated.includes(self) && updated.some(loaded)) location.reload()
+    })
+  }
+  await render(options)
+}
+
+/**
+ * Renders the story, again if it was already: once the render under way has stopped, so a `play`
+ * still running (which nothing can stop) doesn't act on the new one. Saves that come meanwhile
+ * render it once, with the latest modules.
+ */
+function render(options: FrameOptions): Promise<void> {
+  next = options
+  current?.abort()
+  rendering ??= (async () => {
+    while (next !== null) {
+      const latest = next
+      next = null
+      await renderStory(latest)
+    }
+    rendering = null
+  })()
+  return rendering
+}
+
+async function renderStory(options: FrameOptions): Promise<void> {
   const frame = window.__melzin
   const exportName = new URLSearchParams(location.search).get('story') ?? ''
+  const pageClock = (startClock ??= frame.now)
   const abort = new AbortController()
-  window.addEventListener('pagehide', () => abort.abort(), { once: true })
+  current = abort
+  const { signal } = abort
+  // The story before goes, with what it said and heard
+  if (mounted !== null) {
+    const before = mounted
+    mounted = null
+    void Promise.resolve(options.svelte.unmount(before)).catch(() => {}) // it may have failed half-built
+  }
+  document.getElementById(ROOT_ID)?.replaceChildren()
+  for (const shown of document.querySelectorAll('melzin-error')) shown.remove()
+  frame.status = 'loading'
+  frame.error = undefined
+  frame.errors = []
+  frame.events = []
+  document.documentElement.setAttribute(STATUS_ATTRIBUTE, 'loading')
 
   const setStatus = (status: FrameStatus) => {
-    if (frame.status === 'error') return
+    if (signal.aborted || frame.status === 'error') return
     frame.status = status
     document.documentElement.setAttribute(STATUS_ATTRIBUTE, status)
   }
   const fail = (error: unknown) => {
+    if (signal.aborted) return
     const message = describeError(error)
     frame.errors.push(message)
     if (frame.status === 'error' || frame.status === 'ready') {
@@ -61,10 +138,11 @@ export async function renderFrame(options: FrameOptions): Promise<void> {
   }
   // Errors outside the boundary: in event handlers, timers, promises nobody awaited, and in modules
   // the story file loads. Before the story is ready they stop it; after, they're still recorded.
-  window.addEventListener('error', (event: ErrorEvent) => fail(event.error ?? event.message))
-  window.addEventListener('unhandledrejection', (event: PromiseRejectionEvent) => fail(event.reason))
-  // A function, so TypeScript doesn't take the status as fixed while `fail` can change it.
-  const failed = () => frame.status === 'error'
+  window.addEventListener('error', (event: ErrorEvent) => fail(event.error ?? event.message), { signal })
+  window.addEventListener('unhandledrejection', (event: PromiseRejectionEvent) => fail(event.reason), { signal })
+  // A function, so TypeScript doesn't take the status as fixed while `fail` can change it. A render
+  // that's to be done again stops too.
+  const stopped = () => frame.status === 'error' || signal.aborted
 
   try {
     let stories: Module
@@ -75,26 +153,27 @@ export async function renderFrame(options: FrameOptions): Promise<void> {
       fail(new LoadError(describeLoadError(error)))
       return
     }
+    if (signal.aborted) return
     const story = composeStory({ file: options.file, exportName, stories, preview })
     document.title = `${story.name} · ${story.title}`
     frame.story = { id: story.id, file: story.file, story: story.exportName, name: story.name, title: story.title }
 
     // The render starts from the story's own clock and a fresh seed, whatever the modules used.
-    if (story.now !== undefined) frame.setClock(story.now)
+    frame.setClock(story.now ?? pageClock)
     frame.reseed(frame.seed)
 
     const root = document.getElementById(ROOT_ID)
     if (root === null) throw new Error(`The frame has no #${ROOT_ID} to render into.`)
-    const context = storyContext(story, root, abort.signal, (prop, args) => {
+    const context = storyContext(story, root, signal, (prop, args) => {
       const event = { name: eventName(prop), prop, args }
-      frame.events.push(event)
+      if (!signal.aborted) frame.events.push(event)
       console.info(`[melzin] ${event.name}`, ...args)
     })
     const layer = decorateStory(context, story.decorators)
     const svelteContext = story.context === undefined ? undefined : contextMap(typeof story.context === 'function' ? story.context(context) : story.context)
 
     setStatus('rendering')
-    options.svelte.mount(options.Frame, {
+    mounted = options.svelte.mount(options.Frame, {
       target: root,
       props: { layer, onerror: fail },
       ...(svelteContext === undefined ? {} : { context: svelteContext }),
@@ -103,17 +182,34 @@ export async function renderFrame(options: FrameOptions): Promise<void> {
     // Laying the page out starts loading the fonts it uses, so `fonts.ready` waits for them.
     root.getBoundingClientRect()
     await document.fonts?.ready
-    if (failed()) return
+    if (stopped()) return
 
     if (story.play !== undefined) {
       setStatus('playing')
       await story.play(await playContext(context))
-      if (failed()) return
+      if (stopped()) return
     }
     setStatus('ready')
   } catch (error) {
     fail(error)
   }
+}
+
+/** A module as Vite names it, whatever the browser asked for: its path and query, but for the time Vite adds to the address after an update. */
+function moduleOf(url: string): string {
+  try {
+    const address = new URL(url, location.href)
+    address.searchParams.delete('t')
+    address.searchParams.delete('import')
+    return `${address.pathname}${address.search}`
+  } catch {
+    return url
+  }
+}
+
+/** Whether the page has loaded a module (the probe keeps the list of everything it loaded). */
+function loaded(module: string): boolean {
+  return performance.getEntriesByType('resource').some((entry) => moduleOf(entry.name) === module)
 }
 
 function storyContext(story: ComposedStory, canvasElement: HTMLElement, abortSignal: AbortSignal, log: (prop: string, args: unknown[]) => void): StoryContext {

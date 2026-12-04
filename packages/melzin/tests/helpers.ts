@@ -1,9 +1,9 @@
 // What the end-to-end tests share: a browser to load frames in, and Melzin servers on the fixtures.
 
 import { existsSync } from 'node:fs'
-import { mkdtemp } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { chromium, type Browser, type Page } from 'playwright-core'
 import type { FrameState } from '../src/frame-state.ts'
 import { startServer, type MelzinServer, type ServerOptions } from '../src/server.ts'
@@ -87,4 +87,30 @@ export function styleOf(page: Page, selector: string, property: string): Promise
     },
     [selector, property],
   )
+}
+
+/** Retries `check` until it passes, for what the file watcher does in its own time. */
+export async function eventually<T>(check: () => Promise<T>, timeout = 10_000): Promise<T> {
+  const until = Date.now() + timeout
+  for (;;) {
+    try {
+      return await check()
+    } catch (error) {
+      if (Date.now() > until) throw error
+      await Bun.sleep(100)
+    }
+  }
+}
+
+/** A project in a folder of its own, with these files (by their paths from its root) and Melzin's Svelte. */
+export async function makeProject(files: Record<string, string>): Promise<string> {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'melzin-project-')))
+  await mkdir(join(root, 'node_modules'))
+  await symlink(await realpath(join(import.meta.dir, '..', 'node_modules', 'svelte')), join(root, 'node_modules', 'svelte'))
+  await writeFile(join(root, 'package.json'), '{ "name": "project", "private": true, "type": "module" }\n')
+  for (const [path, content] of Object.entries(files)) {
+    await mkdir(dirname(join(root, path)), { recursive: true })
+    await writeFile(join(root, path), content)
+  }
+  return root
 }
