@@ -19,6 +19,7 @@ import {
   type Pinch,
   type Wheel,
 } from './camera.ts'
+import { isShown, NO_FILTERS, toggled, type FilterKind, type Filters } from './filters.ts'
 import { gridOf, labels, NAME_SPACE, TITLE_SPACE, type Name, type Title } from './labels.ts'
 import { heightOf, layout, type Layout } from './layout.ts'
 import { keepPages, pageChanged, pageLoaded, type Page } from './pages.ts'
@@ -78,6 +79,9 @@ export interface CanvasState {
   designs: ReadonlyMap<string, Design>
   /** What the pages of the designs without a height measured, by id. */
   heights: ReadonlyMap<string, number>
+  /** The sizes and themes the filters hide: their designs aren't on the canvas. */
+  filters: Filters
+  /** Where the designs the filters show go. */
   layout: Layout
   /** The designs whose pages are loaded or loading, by id (see pages.ts). */
   pages: ReadonlyMap<string, Page>
@@ -154,6 +158,8 @@ export type CanvasEvent =
   /** Fits everything ('all') or a design, by its id. */
   | { type: 'fit'; target: string; now: number }
   | { type: 'select'; id: string | null; fit: boolean; now: number }
+  /** Shows or hides the designs of a size or a theme; then everything is fitted. */
+  | { type: 'filter'; kind: FilterKind; name: string; shown: boolean; now: number }
   /**
    * A page said its size: the width it's laid out at, its height, and whether its fonts have come.
    * Pages are measured once they load, once their fonts come and when their content changes.
@@ -189,13 +195,16 @@ export interface Options {
   reducedMotion?: boolean
   /** The pictures to show. Default: of the system's light mode, on a screen of normal density. */
   ask?: PictureAsk
+  /** What the filters hide. Default: nothing. */
+  filters?: Filters
 }
 
-export function initialState(screen: Size, { reducedMotion = false, ask = pictureAsk(false, 1) }: Options = {}): CanvasState {
+export function initialState(screen: Size, { reducedMotion = false, ask = pictureAsk(false, 1), filters = NO_FILTERS }: Options = {}): CanvasState {
   return {
     board: EMPTY,
     designs: new Map(),
     heights: new Map(),
+    filters,
     layout: layout(EMPTY, new Map()),
     pages: new Map(),
     loads: 0,
@@ -282,6 +291,8 @@ function step(state: CanvasState, event: CanvasEvent): CanvasState {
     }
     case 'select':
       return select({ ...state, autoFit: event.fit ? null : state.autoFit }, event.id, event.fit, now)
+    case 'filter':
+      return withPages(filtered(state, toggled(state.filters, state.board, event.kind, event.name, event.shown), now), now)
     case 'measured':
       return withPages(measured(state, event.id, event.width, event.height, event.fonts, now), now)
     case 'page-loaded': {
@@ -415,10 +426,10 @@ export interface FrameLook {
   pageDrawn: boolean
 }
 
-/** What each design's frame shows, by id. */
+/** What each design's frame shows, by id: the designs on the canvas, as the filters hide the others. */
 export function framesOf(state: CanvasState): ReadonlyMap<string, FrameLook> {
   const looks = new Map<string, FrameLook>()
-  for (const id of state.designs.keys()) {
+  for (const id of state.layout.designs.keys()) {
     const picture = state.pictured.get(id)
     const page = state.pages.get(id)
     const live = page !== undefined && page.shown && (!state.zoomedOut || state.failed.has(id))
@@ -485,17 +496,18 @@ function tick(state: CanvasState, now: number): CanvasState {
 
 /**
  * Once the canvas has stopped: the pages the canvas needs load, nearest the middle of the screen
- * first, and the ones not needed unload, but for the KEEP_PAGES seen last.
+ * first, and the ones not needed unload, but for the KEEP_PAGES seen last. The pages of the designs
+ * the filters hide unload.
  */
 function withPages(state: CanvasState, now: number): CanvasState {
-  if (state.moving) return state
+  if (state.moving || state.glide !== null) return state
   const { view, screen } = state
   const needed = [...state.layout.designs]
     .filter(([id, rect]) => needsPage(state, id, rect))
     .map(([id, rect]) => ({ id, distance: distanceOf(rect, view, screen) }))
     .sort((a, b) => a.distance - b.distance)
     .map((design) => design.id)
-  const pages = keepPages(state.pages, needed, (id) => state.designs.has(id), now)
+  const pages = keepPages(state.pages, needed, (id) => state.layout.designs.has(id), now)
   return pages === state.pages ? state : { ...state, pages }
 }
 
@@ -594,7 +606,7 @@ function listed(state: CanvasState, maker: 'server' | 'canvas', kept: Readonly<R
   const coming = new Map<string, string>()
   for (const [key, ids] of state.keys) {
     const found = Object.hasOwn(kept, key) ? kept[key] : undefined
-    if (found?.fresh && ids.some((id) => state.pictured.get(id)?.url !== found.url)) coming.set(key, found.url)
+    if (found?.fresh && ids.some((id) => state.layout.designs.has(id) && state.pictured.get(id)?.url !== found.url)) coming.set(key, found.url)
     for (const id of ids) {
       const picture = state.pictured.get(id)
       if (picture === undefined) continue
@@ -631,7 +643,7 @@ function pictureKept(state: CanvasState, key: string, kept: KeptPicture, now: nu
     failed.delete(id)
   }
   const next = { ...state, pictured, coming, failed }
-  return heights === null ? next : refit({ ...next, heights, layout: layout(state.board, heights) }, now)
+  return heights === null ? next : refit({ ...next, heights, layout: placed(state.board, heights, state.filters) }, now)
 }
 
 /** The canvas's picture of a page: shown, if it's still of the page as it is, at its size, in the mode and scale shown. */
@@ -673,7 +685,7 @@ function refit(state: CanvasState, now: number): CanvasState {
 }
 
 function select(state: CanvasState, id: string | null, fit: boolean, now: number): CanvasState {
-  const selected = id !== null && state.designs.has(id) ? id : null
+  const selected = id !== null && state.layout.designs.has(id) ? id : null
   const next = selected === state.selected ? state : { ...state, selected }
   if (selected === null || !fit) return next
   const view = fitOf(next, selected)
@@ -727,7 +739,7 @@ function measured(state: CanvasState, id: string, width: number, height: number,
   const measuredHeight = Math.ceil(height)
   if (measuredHeight <= 0 || measuredHeight === heightOf(design, state.heights)) return state
   const heights = new Map(state.heights).set(id, measuredHeight)
-  return refit({ ...state, heights, layout: layout(state.board, heights) }, now)
+  return refit({ ...state, heights, layout: placed(state.board, heights, state.filters) }, now)
 }
 
 function withBoard(state: CanvasState, board: Board, now: number): CanvasState {
@@ -739,7 +751,7 @@ function withBoard(state: CanvasState, board: Board, now: number): CanvasState {
       return design !== undefined && design.height === undefined && design.width === state.designs.get(id)?.width
     }),
   )
-  const keep = (id: string | null) => (id !== null && designs.has(id) ? id : null)
+  const keep = (id: string | null) => (id !== null && designs.has(id) && isShown(state.filters, designs.get(id)!) ? id : null)
   // A design whose address changed loads its page again.
   const pages = new Map(state.pages)
   for (const [id, page] of pages) {
@@ -772,7 +784,7 @@ function withBoard(state: CanvasState, board: Board, now: number): CanvasState {
       board,
       designs,
       heights,
-      layout: layout(board, heights),
+      layout: placed(board, heights, state.filters),
       pages,
       keys,
       pictured,
@@ -785,4 +797,22 @@ function withBoard(state: CanvasState, board: Board, now: number): CanvasState {
     },
     now,
   )
+}
+
+/** Where the designs the filters show go. */
+function placed(board: Board, heights: ReadonlyMap<string, number>, filters: Filters): Layout {
+  return layout(board, heights, (design) => isShown(filters, design))
+}
+
+/**
+ * The filters changed: the rows of what they hide close up, a design hidden can't stay selected or
+ * hovered, and the canvas glides to fit everything it shows.
+ */
+function filtered(state: CanvasState, filters: Filters, now: number): CanvasState {
+  if (filters === state.filters) return state
+  const place = placed(state.board, state.heights, filters)
+  const keep = (id: string | null) => (id !== null && place.designs.has(id) ? id : null)
+  const next: CanvasState = { ...state, filters, layout: place, selected: keep(state.selected), hover: keep(state.hover), autoFit: state.autoFit === null ? null : 'all' }
+  const view = fitOf(next, 'all')
+  return view === null ? next : glideTo(next, view, now)
 }

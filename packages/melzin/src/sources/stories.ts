@@ -29,7 +29,7 @@ export interface StorySettings {
 export interface StoryDesigns {
   sections: Section[]
   designs: Design[]
-  /** The sizes and themes the designs are at and in, in order. */
+  /** The sizes and themes the designs are at and in, in order, for the canvas's filters. */
   sizes: NamedSize[]
   themes: string[]
   /** Sizes and themes that story files name and there aren't, by file. */

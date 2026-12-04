@@ -32,7 +32,8 @@ Melzin 0.2.0, with Svelte 5.59.2
 
 `http://localhost:4321/` opens the canvas: a section per story file, with a row for each size and theme, and the
 file's stories side by side in each row. Drag or scroll to move it, Ctrl + scroll or pinch to zoom, and double-click a
-design to fit it. `--port`, `--host` and `--config` change where it listens and which config it reads.
+design to fit it. The Sizes and Themes menus in the toolbar hide rows: a reload keeps them hidden, and a new tab shows
+them all. `--port`, `--host` and `--config` change where it listens and which config it reads.
 
 Zoomed in, only the pages on or near the screen load. Below 25%, each design shows a picture of its page instead, so
 a canvas of hundreds of designs moves smoothly and rests. Melzin makes the pictures out of sight, nearest the middle

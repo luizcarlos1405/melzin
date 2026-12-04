@@ -7,8 +7,11 @@
 // asks for the ones missing or out of date, which a browser out of sight makes, nearest the middle of
 // the screen first; the server tells of each one made. With no such browser, the canvas makes them
 // itself, of the pages the core says, and sends them to the server to keep.
+//
+// The size and theme filters are kept for the tab: a reload shows what they showed.
 
 import { MAX_ZOOM, MIN_ZOOM } from '../core/camera.ts'
+import { keptFilters } from '../core/filters.ts'
 import { designKey, pictureAsk, pictureParams, sameAsk, type KeptPicture, type PictureAsk } from '../core/pictures.ts'
 import {
   followsPage,
@@ -24,6 +27,7 @@ import {
   type Picturing,
 } from '../core/state.ts'
 import type { Board, View } from '../core/types.ts'
+import { FilterMenus } from './filters.ts'
 import { wire } from './input.ts'
 import { base64, filesOf } from './open.ts'
 import { drawDesign, forgetFiles } from './picture.ts'
@@ -55,10 +59,16 @@ async function start(): Promise<void> {
   // The pictures shown are of pages in the system's mode, sharp at the screen's density
   const dark = matchMedia('(prefers-color-scheme: dark)')
   const currentAsk = () => pictureAsk(dark.matches, devicePixelRatio)
+  const storeKey = `melzin:${board.title}:view`
+  const filtersKey = `melzin:${board.title}:filters`
 
   let state: CanvasState = initialState(
     { width: viewport.clientWidth, height: viewport.clientHeight },
-    { reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches, ask: currentAsk() },
+    {
+      reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
+      ask: currentAsk(),
+      filters: keptFilters(readStore(filtersKey, () => sessionStorage)),
+    },
   )
   const stage = new Stage(
     {
@@ -79,7 +89,15 @@ async function start(): Promise<void> {
       following: (id) => followsPage(state, id),
     },
   )
-  const storeKey = `melzin:${board.title}:view`
+  const menus = new FilterMenus(
+    {
+      sizes: byId('sizes') as HTMLButtonElement,
+      sizesMenu: byId('sizes-menu'),
+      themes: byId('themes') as HTMLButtonElement,
+      themesMenu: byId('themes-menu'),
+    },
+    (kind, name, shown) => dispatch({ type: 'filter', kind, name, shown, now: performance.now() }),
+  )
 
   let frame = 0
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -123,6 +141,12 @@ async function start(): Promise<void> {
       stage.paint(overlay(after))
     }
     if (after.progress !== before.progress) stage.progress(after.progress)
+    if (after.filters !== before.filters || after.board !== before.board) menus.render(after.board, after.filters)
+    if (after.filters !== before.filters) {
+      writeStore(filtersKey, after.filters, () => sessionStorage)
+      // The designs shown again may have pictures kept, or need theirs made
+      queueMicrotask(() => void askPictures())
+    }
     if (after.pictured !== before.pictured) {
       // A picture the canvas made: its image goes with it
       for (const [id, picture] of before.pictured) {
@@ -155,9 +179,12 @@ async function start(): Promise<void> {
   /** The picture last asked to show for each design key, so one that decodes late doesn't replace a newer one. */
   const latest = new Map<string, string>()
 
-  /** Shows a picture the server keeps, once its image has decoded: no blank between the one before and it. */
+  /**
+   * Shows a picture the server keeps, once its image has decoded: no blank between the one before and
+   * it. Not for the designs the filters hide.
+   */
   function showKept(key: string, kept: KeptPicture, ask: PictureAsk): void {
-    const ids = state.keys.get(key) ?? []
+    const ids = (state.keys.get(key) ?? []).filter((id) => state.layout.designs.has(id))
     if (ids.length === 0 || ids.every((id) => state.pictured.get(id)?.url === kept.url)) return
     latest.set(key, kept.url)
     const image = new Image()
@@ -275,19 +302,20 @@ function savedView(value: unknown): View | null {
   return { x: x!, y: y!, z: Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z!)) }
 }
 
-// The browser's storage can be off, or full: the canvas then just doesn't remember.
-function readStore(key: string): unknown {
+// The browser's storage can be off, or full: the canvas then just doesn't remember. The view is kept
+// for good, the filters for the tab.
+function readStore(key: string, storage: () => Storage = () => localStorage): unknown {
   try {
-    const value = localStorage.getItem(key)
+    const value = storage().getItem(key)
     return value === null ? null : JSON.parse(value)
   } catch {
     return null
   }
 }
 
-function writeStore(key: string, value: unknown): void {
+function writeStore(key: string, value: unknown, storage: () => Storage = () => localStorage): void {
   try {
-    localStorage.setItem(key, JSON.stringify(value))
+    storage().setItem(key, JSON.stringify(value))
   } catch {
     // not remembered
   }

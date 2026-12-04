@@ -17,6 +17,7 @@ import {
   wheelView,
   zoomAt,
 } from '../src/canvas/core/camera.ts'
+import { isShown, keptFilters, NO_FILTERS, optionsOf, toggled } from '../src/canvas/core/filters.ts'
 import { gridOf, labels, NAME_SPACE, TITLE_FONT, TITLE_MIN, TITLE_SPACE } from '../src/canvas/core/labels.ts'
 import { FRAME_GAP, layout, ROW_GAP, SECTION_GAP, START_HEIGHT } from '../src/canvas/core/layout.ts'
 import { KEEP_PAGES, keepPages, LOADING_AT_ONCE, loadingPage, pageLoaded, type Page } from '../src/canvas/core/pages.ts'
@@ -632,5 +633,97 @@ describe('pictures', () => {
     expect([...state.picturing.keys()]).toEqual(['about'])
     expect(nextTick(state)).toBe(300 + LOAD_MS)
     expect(update(state, { type: 'tick', now: 300 + LOAD_MS }).picturing.has('phone')).toBe(true)
+  })
+})
+
+describe('filters', () => {
+  /** Stories a and b at two sizes, in two themes, rows grouped by size; b only in light. */
+  const story = (id: string, size: string, width: number, theme: 'light' | 'dark') =>
+    design(`${id}:${size}:${theme}`, 'stories', width, { size, theme, scheme: theme, row: `${size}:${theme}`, column: id, height: 600 })
+  const THEMED: Board = {
+    title: 'Themed',
+    sections: [{ id: 'stories', name: 'Stories', rows: ['mobile:light', 'mobile:dark', 'desktop:light', 'desktop:dark'].map((id) => ({ id })) }],
+    designs: [
+      story('a', 'mobile', 390, 'light'),
+      story('b', 'mobile', 390, 'light'),
+      story('a', 'mobile', 390, 'dark'),
+      story('a', 'desktop', 1280, 'light'),
+      story('b', 'desktop', 1280, 'light'),
+      story('a', 'desktop', 1280, 'dark'),
+      design('html', 'other', 800, { height: 600 }),
+    ],
+    sizes: [
+      { name: 'mobile', width: 390, height: 844 },
+      { name: 'desktop', width: 1280, height: 800 },
+    ],
+    themes: ['light', 'dark'],
+  }
+  THEMED.sections.push({ id: 'other', name: 'Other' })
+  const filter = (kind: 'sizes' | 'themes', name: string, shown: boolean, now: number): CanvasEvent => ({ type: 'filter', kind, name, shown, now })
+  const ids = (state: CanvasState) => [...state.layout.designs.keys()]
+
+  test('they hide the designs of a size or a theme; one of each the board has stays shown', () => {
+    expect(optionsOf(THEMED, 'sizes')).toEqual(['mobile', 'desktop'])
+    expect(optionsOf(THEMED, 'themes')).toEqual(['light', 'dark'])
+    const dark = toggled(NO_FILTERS, THEMED, 'themes', 'dark', false)
+    expect(dark).toEqual({ sizes: [], themes: ['dark'] })
+    expect(toggled(dark, THEMED, 'themes', 'dark', false)).toBe(dark) // so already
+    expect(toggled(dark, THEMED, 'themes', 'light', false)).toBe(dark) // the last theme shown
+    expect(toggled(dark, THEMED, 'themes', 'dark', true)).toEqual(NO_FILTERS)
+    expect(isShown(dark, THEMED.designs[0]!)).toBe(true)
+    expect(isShown(dark, THEMED.designs[2]!)).toBe(false)
+    expect(isShown({ sizes: ['mobile'], themes: ['light', 'dark'] }, THEMED.designs[6]!)).toBe(true) // no size, no theme
+  })
+
+  test('hidden rows close up, the rest keep their columns, and the canvas glides to fit what shows', () => {
+    const state = opened(THEMED)
+    expect(state.layout.designs.get('a:desktop:light')).toMatchObject({ x: 0, y: 2 * (600 + ROW_GAP) })
+    const next = update(state, filter('themes', 'dark', false, 1000))
+    expect(next.filters).toEqual({ sizes: [], themes: ['dark'] })
+    expect(ids(next)).toEqual(['a:mobile:light', 'b:mobile:light', 'a:desktop:light', 'b:desktop:light', 'html'])
+    expect(next.layout.designs.get('a:desktop:light')).toMatchObject({ x: 0, y: 600 + ROW_GAP })
+    expect(next.layout.designs.get('b:desktop:light')).toMatchObject({ x: 1280 + FRAME_GAP })
+    expect(next.glide?.to).toEqual(fitView(boundsOf(next.layout.designs.values())!, SCREEN, TITLE_SPACE))
+    // Hiding the last theme does nothing
+    expect(update(next, filter('themes', 'light', false, 1100))).toBe(next)
+    // Hiding a size too
+    expect(ids(update(next, filter('sizes', 'mobile', false, 1200)))).toEqual(['a:desktop:light', 'b:desktop:light', 'html'])
+  })
+
+  test('the pages of what they hide unload, and no picture is wanted of it; shown again, it is', () => {
+    const ASK = pictureAsk(false, 1)
+    let start = run(
+      initialState(SCREEN, { reducedMotion: true }),
+      { type: 'open', view: { x: 0, y: 0, z: 0.5 }, now: 0 },
+      { type: 'board', board: THEMED, now: 0 },
+      { type: 'tick', now: SETTLE_MS },
+      { type: 'pictures', ask: ASK, maker: 'server', kept: {}, progress: { done: 0, total: 0 }, now: SETTLE_MS },
+    )
+    // Every page near the view loaded, a few at a time
+    for (let now = 300; [...start.pages.values()].some((page) => !page.loaded); now += 10) {
+      const loading = [...start.pages].find(([, page]) => !page.loaded)![0]
+      start = update(start, { type: 'page-loaded', id: loading, building: false, now })
+    }
+    expect(start.pages.has('a:mobile:dark')).toBe(true)
+    const hidden = run(start, filter('themes', 'dark', false, 1000), { type: 'tick', now: 1000 + SETTLE_MS })
+    expect([...hidden.pages.keys()].filter((id) => id.endsWith(':dark'))).toEqual([])
+    expect(framesOf(hidden).has('a:mobile:dark')).toBe(false)
+    const wanted = wantedPictures({ ...hidden, zoomedOut: true })
+    expect(wanted.some((key) => key.includes('dark'))).toBe(false)
+    const shown = run(hidden, filter('themes', 'dark', true, 2000), { type: 'tick', now: 2000 + SETTLE_MS })
+    expect(wantedPictures({ ...shown, zoomedOut: true }).some((key) => key.includes('a:mobile:dark'))).toBe(true)
+    expect(framesOf(shown).has('a:mobile:dark')).toBe(true)
+  })
+
+  test('the canvas starts with the filters kept for the tab; a design they hide is never selected', () => {
+    const kept = keptFilters(JSON.parse(JSON.stringify({ sizes: ['mobile'], themes: [], other: 1 })))
+    expect(kept).toEqual({ sizes: ['mobile'], themes: [] })
+    expect(keptFilters(null)).toBe(NO_FILTERS)
+    expect(keptFilters({ sizes: 'mobile', themes: [1, 'dark'] })).toEqual({ sizes: [], themes: ['dark'] })
+    const state = run(initialState(SCREEN, { filters: kept }), { type: 'board', board: THEMED, now: 0 }, { type: 'open', view: null, now: 0 })
+    expect(ids(state)).toEqual(['a:desktop:light', 'b:desktop:light', 'a:desktop:dark', 'html'])
+    expect(update(state, { type: 'select', id: 'a:mobile:light', fit: false, now: 10 }).selected).toBeNull()
+    const selected = update(state, { type: 'select', id: 'a:desktop:dark', fit: false, now: 10 })
+    expect(update(selected, filter('themes', 'dark', false, 20)).selected).toBeNull()
   })
 })

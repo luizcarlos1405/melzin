@@ -36,7 +36,7 @@ export function loadingPage(now: number): Page {
 
 /**
  * The pages to have next. `needed`: the designs whose pages are needed, nearest the middle first.
- * `exists`: whether a design is still on the board; the pages of the others go.
+ * `exists`: whether a design is still on the canvas; the pages of the others go.
  */
 export function keepPages(pages: ReadonlyMap<string, Page>, needed: readonly string[], exists: (id: string) => boolean, now: number): ReadonlyMap<string, Page> {
   const next = new Map<string, Page>()

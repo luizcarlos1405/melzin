@@ -10,6 +10,8 @@ const ICONS = {
   minus: '<path d="M5 12h14"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   fit: '<path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/>',
+  sizes: '<path d="M18 8V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h8M10 19v-4M7 19h5"/><rect width="6" height="10" x="16" y="12" rx="2"/>',
+  themes: '<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/>',
 }
 
 const icon = (name: keyof typeof ICONS) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`
@@ -35,6 +37,11 @@ export function canvasHtml(): string {
     <div class="size" id="size" hidden></div>
   </div>
   <div class="toolbar" role="toolbar" aria-label="View">
+    <button class="tool" id="sizes" type="button" popovertarget="sizes-menu" title="Sizes to show" hidden>${icon('sizes')}<span class="tool-label">Sizes</span></button>
+    <div class="menu" id="sizes-menu" popover role="group" aria-label="Sizes to show"></div>
+    <button class="tool" id="themes" type="button" popovertarget="themes-menu" title="Themes to show" hidden>${icon('themes')}<span class="tool-label">Themes</span></button>
+    <div class="menu" id="themes-menu" popover role="group" aria-label="Themes to show"></div>
+    <span class="sep sep--filters" aria-hidden="true"></span>
     <button class="tool" id="zoom-out" type="button" title="Zoom out" aria-label="Zoom out">${icon('minus')}</button>
     <button class="tool zoom" id="zoom" type="button" title="Actual size" aria-label="Actual size">100%</button>
     <button class="tool" id="zoom-in" type="button" title="Zoom in" aria-label="Zoom in">${icon('plus')}</button>

@@ -299,11 +299,14 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas', () => {
     }, HOOK_TIMEOUT)
     afterAll(() => server?.close(), HOOK_TIMEOUT)
 
-    /** Opens the canvas on the stories afresh, fitting them all, once every frame is made. */
+    /** Opens the canvas on the stories afresh, fitting them all with nothing filtered, once every frame is made. */
     async function openStories(page: Page): Promise<Board> {
       const board = (await (await fetch(new URL(BOARD_PATH, server.url))).json()) as Board
       await page.goto(server.url)
-      await page.evaluate(() => localStorage.clear())
+      await page.evaluate(() => {
+        localStorage.clear()
+        sessionStorage.clear()
+      })
       await page.reload()
       await page.waitForFunction((count) => document.querySelectorAll('.frame').length === count, board.designs.length)
       return board
@@ -366,6 +369,36 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas', () => {
         const error = iframe.contentDocument!.querySelector('melzin-error')!
         return error.getBoundingClientRect().height > 100 && iframe.getBoundingClientRect().height > 0 && iframe.offsetHeight === Math.ceil(error.getBoundingClientRect().height)
       }, name)
+    })
+
+    test('the size and theme filters show and hide their rows, which close up, kept for the tab', async () => {
+      await openStories(large)
+      const out = () => large.locator('.frame.is-out').count()
+      const top = async (name: string) => (await frames(large)).find((frame) => frame.name === name)!.top
+      expect(await out()).toBe(0)
+      // Dark hidden: its rows close up, and light, the last theme shown, can't be hidden
+      await large.locator('#themes').click()
+      await large.locator('#themes-menu input[value="dark"]').uncheck()
+      await large.waitForFunction((count) => document.querySelectorAll('.frame.is-out').length === count, (stories - 1) * 3)
+      expect(await large.locator('#themes-menu input[value="light"]').isDisabled()).toBe(true)
+      expect(await large.locator('#themes .tool-label').textContent()).toBe('Themes 1/2')
+      const mobile = await top('Missing Props · mobile · light')
+      expect(await top('Missing Props · tablet · light')).toBe(mobile + (await frames(large)).find((frame) => frame.name === 'Missing Props · mobile · light')!.height + 160)
+      await large.keyboard.press('Escape')
+      // Kept for the tab
+      await large.reload()
+      await large.waitForFunction((count) => document.querySelectorAll('.frame.is-out').length === count, (stories - 1) * 3)
+      // Tablet hidden too, then everything shown again
+      await large.locator('#sizes').click()
+      expect(await large.locator('#sizes-menu .menu-item').allTextContents()).toEqual(['mobile390 × 844', 'tablet768 × 1024', 'desktop1280 × 800'])
+      await large.locator('#sizes-menu input[value="tablet"]').uncheck()
+      await large.waitForFunction((count) => document.querySelectorAll('.frame.is-out').length === count, (stories - 1) * 3 + stories)
+      await large.locator('#sizes-menu input[value="tablet"]').check()
+      await large.keyboard.press('Escape')
+      await large.locator('#themes').click()
+      await large.locator('#themes-menu input[value="dark"]').check()
+      await large.waitForFunction(() => document.querySelectorAll('.frame.is-out').length === 0)
+      expect(await large.evaluate(() => sessionStorage.getItem('melzin:fixture-app:filters'))).toBe('{"sizes":[],"themes":[]}')
     })
   })
 })

@@ -29,9 +29,9 @@ export interface Design {
    * Default: its id, a column of its own.
    */
   column?: string
-  /** The name of its size, like `mobile`. */
+  /** The name of its size, like `mobile`: the canvas's size filter shows and hides designs by it. */
   size?: string
-  /** The name of its theme, like `dark`. */
+  /** The name of its theme, like `dark`: the theme filter shows and hides designs by it. */
   theme?: string
   /**
    * The system mode its page is shown in: its frame's color-scheme, which the page's
@@ -62,9 +62,9 @@ export interface Board {
   title: string
   sections: Section[]
   designs: Design[]
-  /** The sizes its designs are at, in order. */
+  /** The sizes its designs are at, in order: the size filter lists them. */
   sizes?: NamedSize[]
-  /** The themes its designs are in, in order. */
+  /** The themes its designs are in, in order: the theme filter lists them. */
   themes?: string[]
 }
 

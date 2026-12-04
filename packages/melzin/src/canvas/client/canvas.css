@@ -174,6 +174,45 @@ body {
 
 .zoom { min-width: 58px; font-variant-numeric: tabular-nums; }
 
+/* The size and theme filters (filters.ts): a button for each, then a separator, when the board has
+   more than one size or theme */
+.tool-label { font-variant-numeric: tabular-nums; }
+.tool.is-filtered { color: var(--m-accent); }
+.toolbar:not(:has(#sizes:not([hidden]), #themes:not([hidden]))) .sep--filters { display: none; }
+
+/* A filter's menu, above its button (filters.ts places it) */
+.menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  min-width: 180px;
+  max-width: calc(100vw - 16px);
+  padding: 4px;
+  border: 1px solid var(--m-line);
+  border-radius: 10px;
+  background: var(--m-raised);
+  box-shadow: var(--m-float);
+  color: var(--m-text);
+  font: inherit;
+  font-size: 13px;
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.menu-item:hover { background: var(--m-wash); }
+.menu-item input { margin: 0; accent-color: var(--m-accent); cursor: inherit; }
+.menu-item:has(input:disabled) { cursor: default; }
+.menu-name { flex: 1; }
+.menu-note { color: var(--m-text-soft); font-size: 12px; font-variant-numeric: tabular-nums; }
+
 /* How far the pictures made out of sight have got (stage.ts, progress) */
 .pictures-note { display: inline-flex; align-items: center; padding: 0 8px; font-size: 12px; color: var(--m-text-soft); white-space: nowrap; font-variant-numeric: tabular-nums; }
 
