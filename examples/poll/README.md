@@ -1,0 +1,104 @@
+# Melzin example: meetup poll
+
+A quick poll, "What should we eat at the next team meetup?", with a list of options and a Vote button on each.
+`Poll.svelte` is the view, taken through Melzin's three stages, and `Header.svelte` a static view that stays at the
+first. A small Bun server owns the votes, and its page mounts both views with Svelte's `mount`. The example is a
+workspace of its own, and depends on melzin as a project would (`"melzin": "workspace:*"`).
+
+## Run it
+
+From the repository's root, run `bun install`, `bun run build`, which builds melzin, and `bun install` again, which
+links melzin's command now that it exists. After a later build, run `bun install` again too, or `npx melzin` says
+permission denied. Then, from `examples/poll/`:
+
+| Command | What it does |
+|---|---|
+| `bun run dev` | the app on http://localhost:3000 (`PORT` overrides), built for development, and again on each reload |
+| `bun run start` | the same with `NODE_ENV=production`: the production build, made once |
+| `bun run canvas` | Melzin's canvas on http://localhost:4321, with every story of both views; `npx melzin` does the same |
+| `bun test` | the contract, API and page tests; the page tests drive Chrome or Chromium, from the `PATH` or `MELZIN_TEST_BROWSER`, and are skipped without one, except in CI |
+| `bun run typecheck` | svelte-check over the TypeScript and the Svelte files, stories and host included |
+
+Open the app in two tabs and vote in one: the other picks up the new counts within 3 seconds. Votes live in memory,
+so restarting the server resets the poll.
+
+## Files
+
+```
+src/Poll.svelte         the poll: the question, a row per option with its votes, share and Vote button, the total
+src/Poll.stories.ts     its states, as stories
+src/Header.svelte       a static view, at stage 1 for good, with its stories file next to it
+src/app.css             the app's global styles: its colors, its font and a few base rules
+melzin.preview.ts       loads app.css into every story's frame, as the page does
+src/contract.ts         the view's data and vote, read from Poll's props: what the API sends and takes
+poll.ts                 the core: the poll, its counts, the adapter and the vote rules, all pure
+server.ts               the shell: Bun.serve with the API, and the page, built by Bun
+index.html              the page
+src/main.svelte.ts      the page's script, the views' host
+src/env.d.ts            tells TypeScript that CSS imports exist
+tests/                  contract.test.ts, contract-types.ts, api.test.ts and page.test.ts
+```
+
+## What it shows
+
+- **The three stages, in the view's history** ([decision 3](../../docs/decisions/003-design-in-three-stages.md)).
+  The view's first three commits walk them (`git log --reverse -- src/Poll.svelte`):
+  1. [Start the poll example as a static Svelte design][stage-1]: HTML and a `<style>`, with the sample content
+     written in. Its stories file has only `AsDesigned`, since the canvas shows story files.
+  2. [Give the poll typed props, and a story for each of its states][stage-2]: props shaped for the screen, the
+     sample content moved into `AsDesigned`'s args, and a story for each state.
+  3. [Send each vote out through onvote, and mark the option voted for][stage-3]: the callback, and the one piece
+     of state the view keeps, the option you voted for.
+
+  Then the host: `server.ts` and `src/main.svelte.ts`. `Header.svelte` has no props, and ships as it was designed:
+  a view that needs no data can stop at the first stage.
+- **The adapter.** The backend defines the poll (`MEETUP_POLL` in `poll.ts`: the question, and options with an id,
+  a label and an emoji) and stores plain counts by option id. `toPollData` turns them into exactly what the view
+  shows: the options in the poll's order, never sorted by votes, so a row doesn't move away from the pointer about
+  to vote on it; each one's votes formatted for the reader, like "1,284,031", and its share, like "36%"; and the
+  total's label, like "No votes yet" or "39 votes". The view only shows them. The adapter returns Poll's own props
+  without `onvote`, read from the view in `src/contract.ts`, so svelte-check fails when the two disagree.
+- **A functional core and an imperative shell**
+  ([decision 12](../../docs/decisions/012-functional-core-imperative-shell.md)). `poll.ts` decides, with plain
+  functions on plain data: the adapter, counting a vote, reading a vote request, and refusing a poll with two
+  options that share an id, since the view keys its rows by id and Svelte checks that only in development builds.
+  `server.ts` only keeps the counts and serves. So the rules are tested in milliseconds, and the server and the
+  page get a few tests each against the real thing.
+- **The host** ([decision 4](../../docs/decisions/004-isolation-instead-of-purity.md)). `src/main.svelte.ts` mounts
+  Header, and Poll with a `$state` props object: `mount(Poll, { target, props })`. Each vote's answer and each
+  refresh, every 3 seconds, change that object, and the view updates in place. Its rows are keyed by id, so each
+  keeps its element, its button and the focus, and the option you voted for stays marked. Answers are numbered
+  when they're asked for, so a slow refresh never overwrites a newer vote's answer. Each `onvote` payload goes to
+  the API as it is. If the poll can't load, the page says so.
+- **One set of files, two builders**
+  ([decision 7](../../docs/decisions/007-plain-svelte-and-its-own-vite-server.md)). Bun's bundler builds the app's
+  page with its Svelte plugin, and Melzin's own Vite server builds the canvas, from the same component files and
+  the same `app.css`. Neither needs the other. The server calls `Bun.build` itself, since Bun reads `bunfig.toml`
+  from the current directory only, and builds development with whitespace minified too, so both builds render the
+  poll as the canvas does. `tests/page.test.ts` checks both builds in headless Chrome.
+- **Stories as hostile states** ([decision 5](../../docs/decisions/005-states-are-stories.md)). Poll's stories are
+  the states a design has to survive, so they show on the canvas before they show up in production: `Empty`,
+  `OneOption`, `NoVotesYet`, `CloseRace`, `Landslide`, `ManyVotes` with millions of votes, `LongQuestion`,
+  `LongLabels` with six options whose labels wrap (why a phone stacks each row's share above its button),
+  `UnbrokenLabel`, a label with no place to break, and `AfterVoting`, which votes in its `play` step.
+  `tests/contract.test.ts` checks that each is a state the server can send.
+- **Type checking with svelte-check.** Plain `tsc` types every `.svelte` import as taking any props, so it passes
+  any story and any host. The example's `typecheck` runs svelte-check instead, with TypeScript 6 in its own
+  devDependencies, since svelte-check doesn't run on 7 yet, and `allowJs`, so a view without
+  `<script lang="ts">`, like Header, gets a type. `tests/contract-types.ts` has errors it expects, which plain
+  `tsc` would report as unused.
+
+[stage-1]: https://github.com/luizcarlos1405/melzin/commit/94c5361
+[stage-2]: https://github.com/luizcarlos1405/melzin/commit/ce21445
+[stage-3]: https://github.com/luizcarlos1405/melzin/commit/4352563
+
+## API
+
+| Route | Answer |
+|---|---|
+| `GET /api/poll` | what the view shows (`PollData` in `src/contract.ts`), never cached |
+| `POST /api/poll/votes` with `{"optionId": "pizza"}`, the view's vote payload | counts the vote and answers what the view shows next; 415 if the `Content-Type` isn't `application/json`, and 400 for a body that isn't JSON or an id the poll doesn't have, each with an `{"error"}` that says why |
+| `GET /` | the page, built by Bun, fetched again on each load, and in development built again |
+| `GET /chunk-<hash>.js`, `GET /chunk-<hash>.css` | the page's script and stylesheet, kept for good in production; in development, the script's source map too |
+
+Anything else is a 404.

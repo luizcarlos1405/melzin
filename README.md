@@ -19,10 +19,11 @@ component the app renders. Nothing gets handed off or translated.
 
 > **Being rebuilt on Svelte 5.** Melzin started as its own UI framework, with Vue-like `m-` directives and a
 > runtime, and it's moving to Svelte. The steps are the sub-issues of
-> [#2](https://github.com/luizcarlos1405/melzin/issues/2). The first is in: the [`melzin`](packages/melzin/)
-> package renders every story in a frame of its own, though it isn't on npm yet. The directive version and its docs
-> are kept at the [`directives-final`](https://github.com/luizcarlos1405/melzin/tree/directives-final) tag. Ideas,
-> questions and critique are very welcome in [issues](https://github.com/luizcarlos1405/melzin/issues).
+> [#2](https://github.com/luizcarlos1405/melzin/issues/2). The first ones are in: the [`melzin`](packages/melzin/)
+> package shows every story on a canvas, though it isn't on npm yet, and [a poll](examples/poll/) goes from a static
+> design to a small app. The directive version and its docs are kept at the
+> [`directives-final`](https://github.com/luizcarlos1405/melzin/tree/directives-final) tag. Ideas, questions and
+> critique are very welcome in [issues](https://github.com/luizcarlos1405/melzin/issues).
 
 ## Why
 
@@ -111,6 +112,7 @@ behind it.
 ```
 docs/             how Melzin works, and the decisions behind it, one file each
 packages/melzin/  the melzin command, which renders every story in a frame, and the types for stories
+examples/         apps that use Melzin as a project would, so far a meetup poll
 assets/           the logo, the icon and Zin, the mascot
 ```
 

@@ -1,0 +1,18 @@
+# Examples
+
+Apps that use Melzin the way a real project would: as a package, with their own views, stories, host and tests. Each
+folder is a workspace, so `bun install` at the repository's root links everything.
+
+| Example | What it shows |
+|---|---|
+| [poll](poll/) | a meetup poll taken through the three stages, from a static design to a view with props, stories and an `onvote` callback; a Bun server whose page, built by Bun, mounts it with a `$state` props object; and contract, API and page tests |
+
+## Adding an example
+
+1. Create `examples/<name>/` with a `package.json` named `melzin-example-<name>` (`"private": true`) that depends
+   on `"melzin": "workspace:*"` and `svelte`. Copy `poll/package.json` and `poll/tsconfig.json` as a starting point.
+2. Put each view in a `.svelte` file with a `.stories.ts` file next to it, and a `melzin.preview.ts` at the
+   example's root that loads the app's global styles.
+3. Give it a `typecheck` script that runs svelte-check, as poll's does, and tests. The root's `bun run typecheck`
+   and `bun test` pick them up, and CI runs them.
+4. Add a README that says how to run it, and a row to the table above.
