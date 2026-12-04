@@ -169,7 +169,7 @@ describe('the page', () => {
     }
   })
 
-  test('development serves source maps, and builds the page again on each load', async () => {
+  test('development serves source maps, and a page built again from the same files has the same names', async () => {
     const dev = await createPollServer({ port: 0, hostname: '127.0.0.1', development: true })
     try {
       const html = await (await fetch(url('/', dev))).text()
@@ -179,10 +179,26 @@ describe('the page', () => {
       const map = /\/\/# sourceMappingURL=(\S+)\s*$/.exec(await js.text())?.[1]
       expect(map).toBe(`${script}.map`)
       expect((await fetch(url(`${script}.map`, dev))).status).toBe(200)
-      // Built again, from the same files: the same names.
       expect(await (await fetch(url('/', dev))).text()).toBe(html)
     } finally {
       await dev.stop(true)
+    }
+  })
+
+  test('development builds the page again for each load, and serves that build; production builds it once', async () => {
+    for (const development of [true, false]) {
+      // A builder that counts its builds, and names each in its page.
+      let builds = 0
+      const buildPage = async () => ({ html: new Blob([`build ${++builds}`], { type: 'text/html' }), files: new Map<string, Blob>() })
+      const other = await createPollServer({ port: 0, hostname: '127.0.0.1', development, buildPage })
+      try {
+        const loads = [await (await fetch(url('/', other))).text(), await (await fetch(url('/', other))).text()]
+        expect({ development, builds, loads }).toEqual(
+          development ? { development, builds: 3, loads: ['build 2', 'build 3'] } : { development, builds: 1, loads: ['build 1', 'build 1'] },
+        )
+      } finally {
+        await other.stop(true)
+      }
     }
   })
 })

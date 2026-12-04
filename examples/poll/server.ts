@@ -57,6 +57,8 @@ export interface PollServerOptions {
   counts?: Counts
   /** Builds the page for development, and again on each load of it. Defaults to NODE_ENV !== 'production'. */
   development?: boolean
+  /** What builds the page: buildPage, unless a test counts the builds with its own. */
+  buildPage?: (development: boolean) => Promise<Page>
 }
 
 const NO_STORE = { 'Cache-Control': 'no-store' }
@@ -70,7 +72,8 @@ export async function createPollServer(options: PollServerOptions = {}) {
   const poll = definePoll(options.poll ?? MEETUP_POLL)
   let counts: Counts = options.counts ?? {}
   const development = options.development ?? process.env.NODE_ENV !== 'production'
-  let page = await buildPage(development)
+  const build = options.buildPage ?? buildPage
+  let page = await build(development)
   // Which counts an answer shows, for the page to order answers by: when this server started, then
   // the votes it has counted since.
   const started = Date.now()
@@ -86,7 +89,7 @@ export async function createPollServer(options: PollServerOptions = {}) {
     routes: {
       '/': async () => {
         // In development, loading the page builds it again from the files as they are now.
-        if (development) page = await buildPage(development)
+        if (development) page = await build(development)
         return serve(page.html, 'no-cache')
       },
       '/api/poll': {
