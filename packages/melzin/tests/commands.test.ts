@@ -1,6 +1,7 @@
 // What the commands share: their words, their arguments, their exit codes, the names they take for
 // stories, and how they find the Melzin running for the project, or start one out of sight. And the
-// server's side: the health route, and the commands' routes, which answer only this machine.
+// server's side: the health route, and the commands' routes, which answer only this machine, and
+// take a POST only as JSON, from no page or one of the server's own.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
@@ -10,6 +11,7 @@ import { networkInterfaces, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { KINDS, problemOrder } from '../src/canvas/core/checks.ts'
 import type { Design } from '../src/canvas/core/types.ts'
+import { EVENTS_PATH, PICTURES_PATH, STATE_PATH } from '../src/canvas/paths.ts'
 import { COMMANDS } from '../src/cli.ts'
 import { addressOf, frameName, htmlFileOf, knownOf, resolveTargets, storyOf, suggestions, type IndexStory, type Known } from '../src/commands/addresses.ts'
 import { listOption, parseCommand, portOption, SHARED } from '../src/commands/args.ts'
@@ -20,7 +22,7 @@ import { CommandError, exitCode, UsageError, type CommandContext } from '../src/
 import { frameUrl } from '../src/html.ts'
 import { VERSION } from '../src/package.ts'
 import { lines, readJson, sendJson } from '../src/routes/http.ts'
-import { commandRoutes, fromThisMachine, type RoutesContext } from '../src/routes/index.ts'
+import { commandRoutes, fromItsPages, fromThisMachine, sendsJson, type RoutesContext } from '../src/routes/index.ts'
 import { CATALOG_PATH, CHECK_PATH, HEALTH_PATH, INSPECT_PATH, SHOT_PATH } from '../src/routes/paths.ts'
 import { startServer, type MelzinServer } from '../src/server.ts'
 import { HOOK_TIMEOUT, TEST_TIMEOUT, eventually, makeProject, runCli } from './helpers.ts'
@@ -428,6 +430,26 @@ describe("the commands' routes", () => {
     expect(['192.168.1.5', '::ffff:192.168.1.5', '10.0.0.1', 'fe80::1', undefined].map(from)).toEqual([false, false, false, false, false])
   })
 
+  test("take a POST only from no page, as a command sends it, or from one of the server's own", () => {
+    const from = (headers: Record<string, string>) => fromItsPages({ headers } as unknown as IncomingMessage)
+    expect(from({ host: '127.0.0.1:4321' })).toBe(true)
+    expect(from({ host: '127.0.0.1:4321', origin: 'http://127.0.0.1:4321' })).toBe(true)
+    expect(from({ host: 'LocalHost:4321', origin: 'http://localhost:4321' })).toBe(true)
+    expect(from({ host: '[::1]:4321', origin: 'http://[::1]:4321' })).toBe(true)
+    // Another site's: another port, another name, a page with no origin
+    expect(from({ host: '127.0.0.1:4321', origin: 'http://127.0.0.1:5173' })).toBe(false)
+    expect(from({ host: '127.0.0.1:4321', origin: 'http://localhost:4321' })).toBe(false)
+    expect(from({ host: '127.0.0.1:4321', origin: 'https://example.com' })).toBe(false)
+    expect(from({ host: '127.0.0.1:4321', origin: 'null' })).toBe(false)
+    expect(from({ origin: 'http://127.0.0.1:4321' })).toBe(false)
+  })
+
+  test("and only as JSON, which a page of another site can't send without asking first", () => {
+    const sends = (type?: string) => sendsJson({ headers: type === undefined ? {} : { 'content-type': type } } as unknown as IncomingMessage)
+    expect([sends('application/json'), sends('application/json; charset=utf-8'), sends('Application/JSON')]).toEqual([true, true, true])
+    expect([sends(), sends('text/plain;charset=UTF-8'), sends('application/x-www-form-urlencoded'), sends('multipart/form-data; boundary=x')]).toEqual([false, false, false, false])
+  })
+
   // Through an address of this machine on its network, when it has one
   const lan = Object.values(networkInterfaces())
     .flat()
@@ -490,15 +512,49 @@ describe('a Melzin for the commands', () => {
       const wrong = await fetch(new URL(path, server.url))
       expect([wrong.status, wrong.headers.get('allow'), await wrong.json()]).toEqual([405, 'POST', { error: `${path} takes POST` }])
       // The route's own answer, whatever it is once built: no browser here, and nothing asked
-      const answer = await fetch(new URL(path, server.url), { method: 'POST', body: '{}' })
+      const answer = await fetch(new URL(path, server.url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
       await answer.arrayBuffer()
-      expect([404, 405]).not.toContain(answer.status)
+      expect([403, 404, 405, 415]).not.toContain(answer.status)
     }
     const wrong = await fetch(new URL(CATALOG_PATH, server.url), { method: 'POST' })
     expect([wrong.status, wrong.headers.get('allow'), await wrong.json()]).toEqual([405, 'GET, HEAD', { error: `${CATALOG_PATH} takes GET and HEAD` }])
     const catalog = await fetch(new URL(CATALOG_PATH, server.url))
     await catalog.arrayBuffer()
     expect([404, 405]).not.toContain(catalog.status)
+  })
+
+  test("takes the commands' POSTs as JSON, from no page or its own, and the canvas's as it did", async () => {
+    const own = new URL(server.url).origin
+    const post = (path: string, headers: Record<string, string>, body = '{}') => fetch(new URL(path, server.url), { method: 'POST', headers, body })
+    const json = { 'Content-Type': 'application/json' }
+    // A page of another site can send text, or a form, without asking first: they aren't JSON
+    const notJson: Record<string, string>[] = [{}, { 'Content-Type': 'text/plain' }, { 'Content-Type': 'application/x-www-form-urlencoded' }]
+    for (const path of [CHECK_PATH, SHOT_PATH, INSPECT_PATH]) {
+      for (const headers of notJson) {
+        const text = await post(path, headers)
+        expect([text.status, await text.json()]).toEqual([415, { error: `${path} takes JSON (Content-Type: application/json)` }])
+      }
+      // Once a preflight lets it send JSON, its Origin names it
+      for (const origin of ['http://localhost:5173', 'null']) {
+        const foreign = await post(path, { ...json, Origin: origin })
+        expect([foreign.status, await foreign.json()]).toEqual([403, { error: "Melzin's commands don't answer other sites' pages" }])
+      }
+      const fromOwn = await post(path, { 'Content-Type': 'application/json; charset=utf-8', Origin: own })
+      await fromOwn.arrayBuffer()
+      expect([403, 404, 405, 415]).not.toContain(fromOwn.status)
+    }
+    // The canvas's POSTs, which name its page's origin, aren't the commands': what it shows, and the pictures it wants
+    const tab = new AbortController()
+    try {
+      const events = await fetch(new URL(`${EVENTS_PATH}?tab=own`, server.url), { signal: tab.signal })
+      await events.body!.getReader().read() // connected
+      const report = { selected: null, element: null, search: 'own', hidden: { sizes: [], themes: [], sections: [] } }
+      expect((await post(`${STATE_PATH}?tab=own&used`, { ...json, Origin: own }, JSON.stringify(report))).status).toBe(204)
+      const wanted = await post(`${PICTURES_PATH}/wanted`, { ...json, Origin: own }, JSON.stringify({ designs: [] }))
+      expect([wanted.status, await wanted.json()]).toEqual([200, { maker: false, queued: 0 }])
+    } finally {
+      tab.abort()
+    }
   })
 
   test('is found from below its root, on its port, and is what it knows', async () => {

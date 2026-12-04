@@ -10,7 +10,9 @@
 // Each route is a module of its own, loaded the first time it's asked for, so the server loads none
 // it isn't asked for. They answer only this machine: a command always asks from it, and a server
 // listening on the network (--host 0.0.0.0) shouldn't let the network drive its browser or read
-// where the project is.
+// where the project is. A page of another site open in a browser here asks from this machine too,
+// so a POST must be JSON, which such a page can't send without asking first, and come from no page
+// (a command sends no Origin) or from one of this server's.
 
 import { readFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -105,6 +107,14 @@ export function commandRoutes(context: RoutesContext): CommandRoutes {
         sendJson(response, 405, { error: `${pathname} takes ${route.methods.join(' and ')}` }, { Allow: route.methods.join(', ') })
         return true
       }
+      if (request.method === 'POST' && !fromItsPages(request)) {
+        sendJson(response, 403, { error: "Melzin's commands don't answer other sites' pages" })
+        return true
+      }
+      if (request.method === 'POST' && !sendsJson(request)) {
+        sendJson(response, 415, { error: `${pathname} takes JSON (Content-Type: application/json)` })
+        return true
+      }
       route
         .load()
         .then((module) => module.route(request, response, context, shared))
@@ -125,6 +135,26 @@ export function commandRoutes(context: RoutesContext): CommandRoutes {
 export function fromThisMachine(request: IncomingMessage): boolean {
   const address = request.socket.remoteAddress ?? ''
   return address === '::1' || /^(::ffff:)?127\./i.test(address)
+}
+
+/**
+ * A request no page sent, as a command's, or one of this server's pages did: a browser names the
+ * page's origin, and it's the address asked.
+ */
+export function fromItsPages(request: IncomingMessage): boolean {
+  const { origin, host } = request.headers
+  if (origin === undefined) return true
+  try {
+    return host !== undefined && new URL(origin).host === host.toLowerCase()
+  } catch {
+    return false // "null": a sandboxed page's, or a file's
+  }
+}
+
+/** A request whose body is JSON, as its Content-Type says: application/json, with a charset or not. */
+export function sendsJson(request: IncomingMessage): boolean {
+  const type = request.headers['content-type']
+  return type !== undefined && type.split(';')[0]!.trim().toLowerCase() === 'application/json'
 }
 
 function readInspector(): string {
