@@ -388,6 +388,28 @@ describe('the props', () => {
     expect(javascript.stage).toBe(2)
   })
 
+  test("from Svelte 4's export { klass as class }, by the name it's exported as; $$restProps is a rest prop", async () => {
+    const view = await read(`<script>
+  /** Classes for its root. */
+  let klass = ''
+  /** @type {number} */
+  let size = 2
+  const VERSION = 1
+  function reset() {}
+  export { klass as class, size, VERSION, reset }
+</script>
+
+<div class={klass} {...$$restProps}>{size}</div>`)
+    expect(view.props).toEqual([
+      { name: 'class', optional: true, default: "''", doc: 'Classes for its root.' },
+      { name: 'size', type: 'number', optional: true, default: '2' },
+    ])
+    expect([view.rest, view.stage]).toEqual(['$$restProps', 2])
+
+    const passing = await read('<button {...$$restProps}><slot /></button>')
+    expect([passing.language, passing.props, passing.rest, passing.stage]).toEqual(['none', [], '$$restProps', 2])
+  })
+
   test("callbacks: on… with a function's type, or one it can't tell, or untyped and not plainly a value", async () => {
     const typed = await read(`<script lang="ts">
   import type { Handler } from './handlers.ts'

@@ -6,10 +6,10 @@
 //
 // Props are read from `let { … }: Props = $props()` or `$props() as Props` (or `satisfies Props`),
 // where Props is an interface, a type alias or a type written in place; in JavaScript, from a JSDoc
-// @type on that line, or a @typedef with @property lines; and from the legacy `export let`. Defaults
-// and $bindable() come from the destructuring, and docs from the JSDoc comment just before each
-// member. What it can't read, such as a props type imported from another file, it says in `unread`
-// rather than guess.
+// @type on that line, or a @typedef with @property lines; and from the legacy `export let` and
+// `export { klass as class }`, with $$restProps as a rest prop. Defaults and $bindable() come from
+// the destructuring, and docs from the JSDoc comment just before each member. What it can't read,
+// such as a props type imported from another file, it says in `unread` rather than guess.
 
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -63,6 +63,8 @@ export function analyzeSvelte(compiler: Compiler, source: string, file: string):
   declareTypedefs(reading)
 
   const read: PropsRead = ast.instance ? propsOf(ast.instance.content.body, reading) : { props: [], extends: [], unnamed: false }
+  // Svelte 4's $$restProps: the props it doesn't name, passed on
+  if (read.rest === undefined && mentions([ast.instance, ast.fragment], '$$restProps')) read.rest = '$$restProps'
   const rendered = renderedNames(ast.fragment)
   const props: PropInfo[] = []
   const callbacks: PropInfo[] = []
@@ -286,7 +288,7 @@ function parseType(reading: Reading, text: string): TypeNode | undefined {
 
 // ---------------------------------------------------------------- props
 
-/** The props, from `$props()` and from the legacy `export let`. */
+/** The props, from `$props()` and from the legacy `export let` and `export { klass as class }`. */
 function propsOf(body: Node[], reading: Reading): PropsRead {
   const read: PropsRead = { props: [], extends: [], unnamed: false }
   for (const statement of body) {
@@ -295,6 +297,8 @@ function propsOf(body: Node[], reading: Reading): PropsRead {
       if (declarator !== undefined) runesProps(statement, declarator, reading, read)
     } else if (statement.type === 'ExportNamedDeclaration' && statement.declaration?.type === 'VariableDeclaration' && statement.declaration.kind !== 'const') {
       legacyProps(statement, reading, read)
+    } else if (statement.type === 'ExportNamedDeclaration' && !statement.declaration && !statement.source) {
+      exportedProps(statement, body, reading, read)
     }
   }
   return read
@@ -405,27 +409,48 @@ function destructured(pattern: Node, reading: Reading): { props: Prop[]; rest?: 
 
 /** Svelte 4's `export let name: Type = value`, each with its JSDoc: a doc, and a @type in JavaScript. */
 function legacyProps(statement: Node, reading: Reading, read: PropsRead): void {
+  for (const declarator of statement.declaration.declarations as Node[]) {
+    if (declarator.id?.type === 'Identifier') read.props.push(legacyProp(statement, declarator, declarator.id.name, reading))
+  }
+}
+
+/**
+ * Svelte 4's `let klass = ''` with `export { klass as class }`: a prop by the name it's exported as. A
+ * const or a function it exports isn't one, as with `export const`.
+ */
+function exportedProps(statement: Node, body: Node[], reading: Reading, read: PropsRead): void {
+  for (const specifier of (statement.specifiers ?? []) as Node[]) {
+    const local: unknown = specifier.local?.name
+    const name = keyName(specifier.exported)
+    const declaration = body.find((each) => each.type === 'VariableDeclaration' && each.kind !== 'const' && (each.declarations as Node[]).some((declarator) => declarator.id?.name === local))
+    const declarator = (declaration?.declarations as Node[] | undefined)?.find((each) => each.id?.type === 'Identifier' && each.id.name === local)
+    if (declaration === undefined || declarator === undefined || name === undefined) continue
+    const prop = legacyProp(declaration, declarator, name, reading)
+    if (name !== local) prop.local = declarator.id.name
+    read.props.push(prop)
+  }
+}
+
+/** A legacy prop, from its `let`: its type, or its JSDoc's @type; its value, as its default; its JSDoc's doc. */
+function legacyProp(statement: Node, declarator: Node, name: string, reading: Reading): Prop {
   const comment = jsdocBefore(statement.start, reading)
   const typeTag = jsdocTags(comment?.value ?? '').find((tag) => tag.name === 'type')
   const [written] = braced(typeTag?.text ?? '')
-  for (const declarator of statement.declaration.declarations as Node[]) {
-    if (declarator.id?.type !== 'Identifier') continue
-    const prop: Prop = { name: declarator.id.name, optional: declarator.init !== null && declarator.init !== undefined }
-    const annotation: Node | undefined = declarator.id.typeAnnotation?.typeAnnotation
-    if (annotation !== undefined) prop.type = { node: annotation, source: reading.source }
-    else if (written !== undefined) {
-      const parsed = parseType(reading, written)
-      if (parsed) prop.type = parsed
-      else prop.typeText = flatten(written)
-    }
-    if (prop.optional) {
-      prop.default = reading.source.slice(declarator.init.start, declarator.init.end)
-      prop.defaultKind = kindOf(declarator.init)
-    }
-    const doc = comment === undefined ? undefined : jsdocText(comment.value)
-    if (doc !== undefined) prop.doc = doc
-    read.props.push(prop)
+  const prop: Prop = { name, optional: declarator.init !== null && declarator.init !== undefined }
+  const annotation: Node | undefined = declarator.id.typeAnnotation?.typeAnnotation
+  if (annotation !== undefined) prop.type = { node: annotation, source: reading.source }
+  else if (written !== undefined) {
+    const parsed = parseType(reading, written)
+    if (parsed) prop.type = parsed
+    else prop.typeText = flatten(written)
   }
+  if (prop.optional) {
+    prop.default = reading.source.slice(declarator.init.start, declarator.init.end)
+    prop.defaultKind = kindOf(declarator.init)
+  }
+  const doc = comment === undefined ? undefined : jsdocText(comment.value)
+  if (doc !== undefined) prop.doc = doc
+  return prop
 }
 
 /** Whether a default is a function, plainly not one, or can't be told. */
@@ -690,6 +715,18 @@ function renderedNames(fragment: Node): Set<string> {
     return false
   })
   return names
+}
+
+/** Whether the code names something, like $$restProps. */
+function mentions(roots: unknown[], name: string): boolean {
+  let found = false
+  for (const root of roots) {
+    walk(root, (node) => {
+      if (node.type === 'Identifier' && node.name === name) found = true
+      return !found
+    })
+  }
+  return found
 }
 
 /** The <svg> elements in the markup, not counting one inside another. */
