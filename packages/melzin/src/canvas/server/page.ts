@@ -22,7 +22,28 @@ const ICONS = {
   fit: '<path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/>',
   sizes: '<path d="M18 8V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h8M10 19v-4M7 19h5"/><rect width="6" height="10" x="16" y="12" rx="2"/>',
   themes: '<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/>',
+  open: '<path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+  reload: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8M21 3v5h-5M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16M8 16H3v5"/>',
+  help: '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3M12 17h.01"/>',
 }
+
+/** The shortcuts the help lists: what to press, and what it does. */
+const SHORTCUTS: [keys: string, does: string][] = [
+  ['Drag, <kbd>Space</kbd> + drag', 'Move around'],
+  ['Scroll (<kbd>Shift</kbd>: sideways)', 'Move around'],
+  ['<kbd>Ctrl</kbd>/<kbd>⌘</kbd> + scroll, pinch', 'Zoom'],
+  ['<kbd>+</kbd> <kbd>−</kbd>', 'Zoom in, out'],
+  ['<kbd>Shift</kbd> + <kbd>0</kbd>', 'Actual size'],
+  ['<kbd>Shift</kbd> + <kbd>1</kbd>', 'Fit everything'],
+  ['<kbd>Shift</kbd> + <kbd>2</kbd>, double-click', 'Fit the design'],
+  ['<kbd>←</kbd> <kbd>→</kbd>', 'Previous, next design'],
+  ['<kbd>↑</kbd> <kbd>↓</kbd>', 'The design above, below'],
+  ['<kbd>Enter</kbd>', 'Open the design on its own'],
+  ['<kbd>/</kbd>', 'Search'],
+  ['<kbd>R</kbd>', 'Reload the designs'],
+  ['<kbd>\\</kbd>', 'Show or hide the list'],
+  ['<kbd>Esc</kbd>', 'Deselect, then clear the search'],
+]
 
 const icon = (name: keyof typeof ICONS) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`
 
@@ -59,7 +80,7 @@ export function canvasHtml(): string {
   </div>
   <p class="no-match" id="no-match" hidden>No design matches the search.</p>
   <nav class="list" id="list" aria-label="Designs by section"></nav>
-  <p class="sidebar-hint">Drag or scroll to move, <kbd>Ctrl</kbd> + scroll or pinch to zoom, double-click a design to fit it.</p>
+  <p class="sidebar-hint">Drag or scroll to move, <kbd>Ctrl</kbd> + scroll or pinch to zoom, double-click a design to fit it. <kbd>?</kbd> lists the shortcuts.</p>
 </aside>
 <main class="viewport" id="viewport" tabindex="-1" aria-label="Canvas">
   <div class="world" id="world"></div>
@@ -70,20 +91,30 @@ export function canvasHtml(): string {
     <div class="size" id="size" hidden></div>
   </div>
   <div class="toolbar" role="toolbar" aria-label="View">
-    <button class="tool" id="toggle-list" type="button" title="Show or hide the list" aria-label="Show or hide the list" aria-pressed="true">${icon('list')}</button>
+    <button class="tool" id="toggle-list" type="button" title="Show or hide the list (\\)" aria-label="Show or hide the list" aria-pressed="true">${icon('list')}</button>
     <span class="sep" aria-hidden="true"></span>
     <button class="tool" id="sizes" type="button" popovertarget="sizes-menu" title="Sizes to show" hidden>${icon('sizes')}<span class="tool-label">Sizes</span></button>
     <div class="menu" id="sizes-menu" popover role="group" aria-label="Sizes to show"></div>
     <button class="tool" id="themes" type="button" popovertarget="themes-menu" title="Themes to show" hidden>${icon('themes')}<span class="tool-label">Themes</span></button>
     <div class="menu" id="themes-menu" popover role="group" aria-label="Themes to show"></div>
     <span class="sep sep--filters" aria-hidden="true"></span>
-    <button class="tool" id="zoom-out" type="button" title="Zoom out" aria-label="Zoom out">${icon('minus')}</button>
-    <button class="tool zoom" id="zoom" type="button" title="Actual size" aria-label="Actual size">100%</button>
-    <button class="tool" id="zoom-in" type="button" title="Zoom in" aria-label="Zoom in">${icon('plus')}</button>
+    <button class="tool" id="zoom-out" type="button" title="Zoom out (−)" aria-label="Zoom out">${icon('minus')}</button>
+    <button class="tool zoom" id="zoom" type="button" title="Actual size (Shift + 0)" aria-label="Actual size">100%</button>
+    <button class="tool" id="zoom-in" type="button" title="Zoom in (+)" aria-label="Zoom in">${icon('plus')}</button>
     <span class="sep" aria-hidden="true"></span>
-    <button class="tool" id="fit-all" type="button" title="Fit everything" aria-label="Fit everything">${icon('fit')}</button>
+    <button class="tool" id="fit-all" type="button" title="Fit everything (Shift + 1)" aria-label="Fit everything">${icon('fit')}</button>
+    <a class="tool" id="open" target="_blank" rel="noopener" title="Open the design selected on its own (Enter)" aria-disabled="true">${icon('open')}<span>Open</span></a>
+    <button class="tool" id="reload" type="button" title="Reload the designs (R)" aria-label="Reload the designs">${icon('reload')}</button>
     <span class="pictures-note" id="pictures-note" role="status" title="Pictures of the designs, made out of sight to show them zoomed out" hidden></span>
+    <button class="tool" id="help-toggle" type="button" title="Shortcuts (?)" aria-label="Shortcuts" aria-expanded="false" aria-controls="help">${icon('help')}</button>
   </div>
+  <section class="help" id="help" aria-label="Shortcuts" hidden>
+    <h2>Shortcuts</h2>
+    <dl>
+${SHORTCUTS.map(([keys, does]) => `      <div><dt>${keys}</dt><dd>${does}</dd></div>`).join('\n')}
+    </dl>
+  </section>
+  <div class="toast" id="toast" role="status"></div>
   <div class="empty" id="empty" hidden>
     <p id="empty-text"></p>
     <button class="empty-show" id="empty-show" type="button">Show every section</button>

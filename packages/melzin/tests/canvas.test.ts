@@ -307,7 +307,8 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas', () => {
         localStorage.clear()
         sessionStorage.clear()
       })
-      await page.reload()
+      // Not a reload: the address took the filters the tab had
+      await page.goto(server.url)
       await page.waitForFunction((count) => document.querySelectorAll('.frame').length === count, board.designs.length)
       return board
     }
@@ -469,6 +470,48 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas', () => {
       }, story.column!)
       await selected('From Preview · mobile · dark')
       expect(await address()).toBe(`?sizes=mobile,tablet&themes=dark#${story.id}`)
+    })
+
+    test('keys: the arrows go from design to design, Enter opens one, ? lists them, and Escape lets go of one thing at a time', async () => {
+      const board = await openStories(large)
+      const selected = (name: string | null) =>
+        large.waitForFunction((name) => (document.querySelector('#list .item[aria-current="true"] .name')?.textContent ?? null) === name, name)
+      await large.keyboard.press('ArrowRight')
+      await selected('Missing Props · mobile · light')
+      await large.keyboard.press('ArrowDown')
+      await selected('Missing Props · mobile · dark')
+      await large.keyboard.press('ArrowLeft')
+      await selected('Missing Props · mobile · light')
+      // Enter opens it on its own, as the toolbar's Open does
+      const design = board.designs.find((each) => each.name === 'Missing Props · mobile · light')!
+      expect(await large.locator('#open').getAttribute('href')).toBe(design.url)
+      const [opened] = await Promise.all([large.context().waitForEvent('page'), large.keyboard.press('Enter')])
+      await opened.waitForLoadState('domcontentloaded')
+      expect(opened.url()).toBe(new URL(design.url, server.url).href)
+      await opened.close()
+      // ? lists the shortcuts; Escape closes them, then deselects
+      await large.keyboard.press('?')
+      expect(await large.locator('#help').isVisible()).toBe(true)
+      expect(await large.locator('#help-toggle').getAttribute('aria-expanded')).toBe('true')
+      await large.keyboard.press('Escape')
+      expect(await large.locator('#help').isHidden()).toBe(true)
+      await selected('Missing Props · mobile · light')
+      await large.keyboard.press('Escape')
+      await selected(null)
+      expect(await large.locator('#open').getAttribute('aria-disabled')).toBe('true')
+      // \\ hides the list, / shows it again to search
+      await large.keyboard.press('\\')
+      expect(await large.locator('#app').getAttribute('class')).toContain('is-collapsed')
+      await large.keyboard.press('/')
+      expect(await large.locator('#app').getAttribute('class')).not.toContain('is-collapsed')
+      expect(await large.evaluate(() => document.activeElement?.id)).toBe('search')
+      await large.keyboard.type('poll')
+      await large.keyboard.press('Tab')
+      await large.keyboard.press('Escape')
+      expect(await large.locator('#search').inputValue()).toBe('')
+      // R loads every design again
+      await large.keyboard.press('r')
+      await large.locator('#toast.is-on', { hasText: 'Designs reloaded' }).waitFor()
     })
   })
 })

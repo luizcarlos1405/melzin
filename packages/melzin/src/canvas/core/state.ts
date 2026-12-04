@@ -22,6 +22,7 @@ import {
 import { filtersOn, isShown, NO_FILTERS, showing, toggled, type FilterKind, type Filters } from './filters.ts'
 import { gridOf, labels, NAME_SPACE, TITLE_SPACE, type Name, type Title } from './labels.ts'
 import { heightOf, layout, readingOrder, type Layout } from './layout.ts'
+import { steppedTo, type Direction } from './keys.ts'
 import { linkedDesign } from './links.ts'
 import { foldedNow, hiddenOn } from './list.ts'
 import { keepPages, pageChanged, pageLoaded, pageRebuilding, pagesReloading, type Page } from './pages.ts'
@@ -190,6 +191,8 @@ export type CanvasEvent =
    * at once rather than gliding there, and keeps fitting it as pages are measured.
    */
   | { type: 'link'; name: string; open: boolean; now: number }
+  /** An arrow key: selects the design it goes to (see keys.ts) and fits it. */
+  | { type: 'step'; direction: Direction; now: number }
   /** Moves the canvas by screen px at once, as the list comes or goes beside it: what's on screen stays put. */
   | { type: 'pan'; dx: number; dy: number; now: number }
   /**
@@ -378,6 +381,10 @@ function step(state: CanvasState, event: CanvasEvent): CanvasState {
       if (id === null) return state
       const went = goTo(state, id, now)
       return withPages(event.open ? refit({ ...went, glide: null, autoFit: id }, now) : went, now)
+    }
+    case 'step': {
+      const id = steppedTo(state, event.direction)
+      return id === null ? state : withPages(select({ ...state, autoFit: null }, id, true, now), now)
     }
     case 'pan':
       // While it fits what it fitted, the canvas fits it again in its new size instead

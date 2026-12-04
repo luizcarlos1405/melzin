@@ -403,6 +403,8 @@ kbd {
 
 .tool:hover { background: var(--m-wash); }
 .tool[aria-pressed='true'] { color: var(--m-accent-text); }
+a.tool { text-decoration: none; }
+.tool[aria-disabled='true'] { opacity: 0.4; pointer-events: none; }
 
 .tool svg {
   width: 17px;
@@ -460,6 +462,53 @@ kbd {
 
 .sep { width: 1px; height: 20px; margin: 0 4px; background: var(--m-line); }
 
+/* The shortcuts (?), above the toolbar's right end */
+.help {
+  position: absolute;
+  right: 16px;
+  bottom: 72px;
+  width: min(340px, calc(100% - 32px));
+  max-height: calc(100% - 88px);
+  overflow: auto;
+  padding: 14px 16px 10px;
+  border: 1px solid var(--m-line);
+  border-radius: 10px;
+  background: var(--m-glass);
+  backdrop-filter: blur(16px) saturate(1.4);
+  box-shadow: var(--m-float);
+  font-size: 13px;
+}
+
+.help h2 { margin: 0 0 8px; font-size: 15px; font-weight: 700; }
+.help dl { margin: 0; }
+.help dl > div { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; border-top: 1px solid var(--m-line-soft); }
+.help dt { color: var(--m-text-soft); }
+.help dd { margin: 0; text-align: right; }
+
+/* What a key or a button just did, for a moment, at the top */
+.toast {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  max-width: calc(100% - 32px);
+  padding: 8px 14px;
+  border: 1px solid var(--m-line);
+  border-radius: 8px;
+  background: var(--m-glass);
+  backdrop-filter: blur(16px) saturate(1.4);
+  box-shadow: var(--m-float);
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0;
+  transform: translateX(-50%);
+  transition: opacity 0.2s;
+  pointer-events: none;
+}
+
+.toast.is-on { opacity: 1; }
+
 /* The canvas with nothing to show, as every section is hidden, and the way back */
 .empty {
   position: absolute;
@@ -505,10 +554,14 @@ kbd {
   transform: translate(-50%, -50%);
 }
 
+/* Phones: the toolbar keeps its icons only, and scrolls sideways if it must */
 @media (max-width: 600px) {
-  .toolbar { bottom: 10px; }
+  .toolbar { bottom: 10px; max-width: calc(100% - 16px); overflow-x: auto; scrollbar-width: none; }
+  .tool span { display: none; }
+  .zoom { min-width: 48px; }
+  .help { bottom: 64px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .group-toggle svg { transition: none; }
+  .toast, .group-toggle svg { transition: none; }
 }

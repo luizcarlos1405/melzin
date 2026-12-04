@@ -20,6 +20,7 @@ import {
 import { filtersOn, isShown, keptFilters, NO_FILTERS, optionsOf, toggled } from '../src/canvas/core/filters.ts'
 import { gridOf, labels, NAME_SPACE, TITLE_FONT, TITLE_MIN, TITLE_SPACE } from '../src/canvas/core/labels.ts'
 import { FRAME_GAP, layout, readingOrder, ROW_GAP, SECTION_GAP, START_HEIGHT } from '../src/canvas/core/layout.ts'
+import { commandOf, steppedTo } from '../src/canvas/core/keys.ts'
 import { linkedDesign, linkFilters, linkOf } from '../src/canvas/core/links.ts'
 import { firstFound, listOf } from '../src/canvas/core/list.ts'
 import { KEEP_PAGES, keepPages, LOADING_AT_ONCE, loadingPage, pageLoaded, type Page } from '../src/canvas/core/pages.ts'
@@ -1183,5 +1184,93 @@ describe('links', () => {
     expect(later.selected).toBe('poll--typical:desktop:dark')
     expect(later.autoFit).toBeNull()
     expect(later.glide?.to).toEqual(fits(later, 'poll--typical:desktop:dark'))
+  })
+})
+
+describe('keys', () => {
+  /** Stories a and b in rows, b skipping one, then two HTML designs. */
+  const story = (id: string, size: string, width: number, theme: string) =>
+    design(`${id}:${size}:${theme}`, 'stories', width, { size, theme, row: `${size}:${theme}`, column: id, height: 600 })
+  const KEYED: Board = {
+    title: 'Keyed',
+    sections: [
+      { id: 'stories', name: 'Stories', rows: [{ id: 'mobile:light' }, { id: 'mobile:dark' }, { id: 'desktop:light' }] },
+      { id: 'html', name: 'Screens' },
+    ],
+    designs: [
+      story('a', 'mobile', 390, 'light'),
+      story('b', 'mobile', 390, 'light'),
+      story('a', 'mobile', 390, 'dark'),
+      story('a', 'desktop', 1280, 'light'),
+      story('b', 'desktop', 1280, 'light'),
+      design('home', 'html', 1280, { height: 800 }),
+      design('about', 'html', 1280, { height: 800 }),
+    ],
+  }
+  const from = (state: CanvasState, id: string | null) => ({ ...state, selected: id })
+
+  test("each key's command, as htmlboard has them", () => {
+    const key = (key: string, code: string, shift = false) => commandOf({ key, code, shift })
+    expect(key('!', 'Digit1', true)).toBe('fit-all')
+    expect(key('f', 'KeyF')).toBe('fit-all')
+    expect(key('@', 'Digit2', true)).toBe('fit-selected')
+    expect(key(')', 'Digit0', true)).toBe('actual-size')
+    expect(key('0', 'Digit0')).toBe('actual-size')
+    expect([key('=', 'Equal'), key('+', 'Equal', true), key('+', 'NumpadAdd')]).toEqual(['zoom-in', 'zoom-in', 'zoom-in'])
+    expect([key('-', 'Minus'), key('_', 'Minus', true), key('-', 'NumpadSubtract')]).toEqual(['zoom-out', 'zoom-out', 'zoom-out'])
+    expect(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].map((name) => key(name, name))).toEqual(['previous', 'next', 'up', 'down'])
+    expect(key('Enter', 'Enter')).toBe('open')
+    expect(key('R', 'KeyR', true)).toBe('reload')
+    expect(key('/', 'Slash')).toBe('search')
+    expect(key('?', 'Slash', true)).toBe('help')
+    expect([key('\\', 'Backslash'), key('[', 'BracketLeft'), key(']', 'BracketRight')]).toEqual(['list', 'list', 'list'])
+    expect(key('Escape', 'Escape')).toBe('escape')
+    // htmlboard's categories: Melzin has its size filter instead
+    expect(key('1', 'Digit1')).toBeNull()
+    expect(key('x', 'KeyX')).toBeNull()
+  })
+
+  test('← and → go through the designs in the order the canvas reads, round from one end to the other', () => {
+    const state = opened(KEYED)
+    expect(steppedTo(state, 'next')).toBe('a:mobile:light')
+    expect(steppedTo(state, 'previous')).toBe('about')
+    expect(steppedTo(from(state, 'b:mobile:light'), 'next')).toBe('a:mobile:dark')
+    expect(steppedTo(from(state, 'about'), 'next')).toBe('a:mobile:light')
+    expect(steppedTo(from(state, 'a:mobile:light'), 'previous')).toBe('about')
+    // Only what the search finds, and what's on the canvas
+    const found = update(state, { type: 'search', text: 'desktop', now: 1000 })
+    expect(steppedTo(found, 'next')).toBe('a:desktop:light')
+    expect(steppedTo(from(found, 'b:desktop:light'), 'next')).toBe('a:desktop:light')
+    const hidden = update(state, { type: 'hide', ids: ['stories'], hidden: true, now: 1000 })
+    expect(steppedTo(hidden, 'next')).toBe('home')
+    expect(steppedTo(update(state, { type: 'search', text: 'nothing', now: 1000 }), 'next')).toBeNull()
+  })
+
+  test('↑ and ↓ go to the row above or below: to the same story there, else the design nearest along it', () => {
+    const state = opened(KEYED)
+    expect(steppedTo(from(state, 'a:mobile:light'), 'down')).toBe('a:mobile:dark')
+    expect(steppedTo(from(state, 'a:mobile:dark'), 'down')).toBe('a:desktop:light')
+    // b has no dark design: the nearest one in that row
+    expect(steppedTo(from(state, 'b:mobile:light'), 'down')).toBe('a:mobile:dark')
+    expect(steppedTo(from(state, 'b:desktop:light'), 'up')).toBe('a:mobile:dark')
+    // Into the next section, and back
+    expect(steppedTo(from(state, 'b:desktop:light'), 'down')).toBe('about')
+    expect(steppedTo(from(state, 'home'), 'up')).toBe('a:desktop:light')
+    // Nothing further that way
+    expect(steppedTo(from(state, 'about'), 'down')).toBeNull()
+    expect(steppedTo(from(state, 'b:mobile:light'), 'up')).toBeNull()
+    // None selected: the first, or the last
+    expect(steppedTo(state, 'down')).toBe('a:mobile:light')
+    expect(steppedTo(state, 'up')).toBe('about')
+  })
+
+  test('an arrow selects the design it goes to and fits it; with nowhere to go, nothing changes', () => {
+    const state = opened(KEYED)
+    const stepped = update(state, { type: 'step', direction: 'next', now: 1000 })
+    expect(stepped.selected).toBe('a:mobile:light')
+    expect(stepped.autoFit).toBeNull()
+    expect(stepped.glide?.to).toEqual(fitView(stepped.layout.designs.get('a:mobile:light')!, SCREEN, NAME_SPACE))
+    const top = run(stepped, { type: 'tick', now: 5000 })
+    expect(update(top, { type: 'step', direction: 'up', now: 6000 })).toBe(top)
   })
 })

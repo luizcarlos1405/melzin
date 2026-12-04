@@ -8,8 +8,8 @@ later, Bun or SvelteKit.
 
 > Melzin is being rebuilt on Svelte 5. The canvas is being built now
 > ([#6](https://github.com/luizcarlos1405/melzin/issues/6)): it shows every story at each size and in each theme,
-> follows saves, lists the designs beside it, with a search, and links to them. Shortcuts and copying pictures come
-> next. The plan is in [#2](https://github.com/luizcarlos1405/melzin/issues/2).
+> follows saves, lists the designs beside it, with a search, links to them, and has htmlboard's keys. Copying and
+> saving a design as an image come next. The plan is in [#2](https://github.com/luizcarlos1405/melzin/issues/2).
 
 ## Install and run
 
@@ -45,6 +45,10 @@ The address links to what the canvas shows: the design selected, as `#` and its 
 when the menus hide some, as `?sizes=mobile,desktop&themes=dark`. Opened, it shows that design, fitted, with those
 sizes and themes. A story's id after `#` opens on its first design, and an HTML design's file, with or without
 `.html`, on that design.
+
+`?` lists the keys. The arrows go from design to design: ← and → in the order the canvas reads them, ↑ and ↓ to the
+row above or below, to the same story's design there. Enter opens the design selected on its own, `/` searches, and
+`R` loads every design again.
 
 Zoomed in, only the pages on or near the screen load. Below 25%, each design shows a picture of its page instead, so
 a canvas of hundreds of designs moves smoothly and rests. Melzin makes the pictures out of sight, nearest the middle

@@ -18,8 +18,10 @@
 //
 // The address follows the design selected and the filters (see core/links.ts), so it links to what
 // the canvas shows: opened, it shows that, and a hash changed by hand goes to the design it names.
+//
+// Keys (keys.ts) do what the toolbar's buttons do, and more: ? lists them.
 
-import { MAX_ZOOM, MIN_ZOOM } from '../core/camera.ts'
+import { MAX_ZOOM, MIN_ZOOM, ZOOM_STEP } from '../core/camera.ts'
 import { keptFilters } from '../core/filters.ts'
 import { linkFilters, linkOf } from '../core/links.ts'
 import { firstFound, listOf } from '../core/list.ts'
@@ -40,6 +42,7 @@ import {
 import type { Board, View } from '../core/types.ts'
 import { FilterMenus } from './filters.ts'
 import { wire } from './input.ts'
+import { listenKeys } from './keys.ts'
 import { ListPanel } from './list.ts'
 import { base64, filesOf } from './open.ts'
 import { drawDesign, forgetFiles } from './picture.ts'
@@ -167,6 +170,100 @@ async function start(): Promise<void> {
   }
   toggleList.addEventListener('click', () => showList(app.classList.contains('is-collapsed')))
 
+  const openLink = byId('open') as HTMLAnchorElement
+  const help = byId('help')
+  const helpToggle = byId('help-toggle')
+  const toastBox = byId('toast')
+  let toastTimer: ReturnType<typeof setTimeout> | undefined
+
+  /** Says what was just done, for a moment. */
+  function toast(text: string): void {
+    toastBox.textContent = text
+    toastBox.classList.add('is-on')
+    clearTimeout(toastTimer)
+    toastTimer = setTimeout(() => toastBox.classList.remove('is-on'), 1800)
+  }
+
+  function showHelp(shown: boolean): void {
+    help.hidden = !shown
+    helpToggle.setAttribute('aria-expanded', String(shown))
+  }
+  helpToggle.addEventListener('click', () => showHelp(help.hidden === true))
+
+  /** Fetches the board again and loads every page again, as after a save of every file. */
+  async function reloadAll(): Promise<void> {
+    if (!(await refreshBoard())) {
+      toast("The designs couldn't load: is Melzin still running?")
+      return
+    }
+    forgetFiles()
+    const ids = [...state.pages.keys()].filter((id) => stage.page(id) !== null)
+    if (ids.length > 0) {
+      dispatch({ type: 'reload', ids, now: performance.now() })
+      for (const id of ids) stage.reload(id)
+    }
+    void askPictures()
+    toast('Designs reloaded')
+  }
+  byId('reload').addEventListener('click', () => void reloadAll())
+
+  listenKeys((command) => {
+    const now = performance.now()
+    switch (command) {
+      case 'fit-all':
+        dispatch({ type: 'fit', target: 'all', now })
+        return true
+      case 'fit-selected':
+        if (state.selected !== null) dispatch({ type: 'fit', target: state.selected, now })
+        return true
+      case 'actual-size':
+        dispatch({ type: 'actual-size', now })
+        return true
+      case 'zoom-in':
+        dispatch({ type: 'zoom', factor: ZOOM_STEP, now })
+        return true
+      case 'zoom-out':
+        dispatch({ type: 'zoom', factor: 1 / ZOOM_STEP, now })
+        return true
+      case 'previous':
+      case 'next':
+      case 'up':
+      case 'down':
+        dispatch({ type: 'step', direction: command, now })
+        return true
+      case 'open': {
+        const design = state.selected === null ? undefined : state.designs.get(state.selected)
+        if (design === undefined) return false
+        window.open(design.url, '_blank', 'noopener')
+        return true
+      }
+      case 'reload':
+        void reloadAll()
+        return true
+      case 'search':
+        if (app.classList.contains('is-collapsed')) showList(true)
+        search.focus()
+        search.select()
+        return true
+      case 'list':
+        showList(app.classList.contains('is-collapsed'))
+        return true
+      case 'help':
+        showHelp(help.hidden === true)
+        return true
+      case 'escape':
+        // One thing at a time, and not while a menu is open: Escape closes it
+        if (document.querySelector('.menu:popover-open') !== null) return false
+        if (!help.hidden) showHelp(false)
+        else if (state.selected !== null) dispatch({ type: 'select', id: null, fit: false, now })
+        else if (search.value !== '') {
+          search.value = ''
+          dispatch({ type: 'search', text: '', now })
+        } else return false
+        return true
+    }
+  })
+
   let frame = 0
   let timer: ReturnType<typeof setTimeout> | undefined
   let saveTimer: ReturnType<typeof setTimeout> | undefined
@@ -228,6 +325,12 @@ async function start(): Promise<void> {
     if (after.progress !== before.progress) stage.progress(after.progress)
     if (after.filters !== before.filters || after.board !== before.board) menus.render(after.board, after.filters)
     if (after.filters !== before.filters) writeStore(filtersKey, after.filters, () => sessionStorage)
+    if (after.selected !== before.selected || after.board !== before.board) {
+      const design = after.selected === null ? undefined : after.designs.get(after.selected)
+      if (design === undefined) openLink.removeAttribute('href')
+      else openLink.href = design.url
+      openLink.setAttribute('aria-disabled', String(design === undefined))
+    }
     if (after.selected !== before.selected || after.filters !== before.filters || after.board !== before.board) {
       const link = linkOf(after)
       if (location.search + location.hash !== link) history.replaceState(history.state, '', location.pathname + link)
@@ -316,19 +419,21 @@ async function start(): Promise<void> {
   let fetches = 0
 
   /** Shows the board as it is now, if it changed: designs added, gone, renamed or resized. */
-  async function refreshBoard(): Promise<void> {
+  /** Fetches the board, and shows it if it changed; false when the server is gone. */
+  async function refreshBoard(): Promise<boolean> {
     const fetch = ++fetches
     let next: Board
     try {
       next = await fetchBoard()
     } catch {
-      return // the server is gone: fetched again once it's back
+      return false // the server is gone: fetched again once it's back
     }
     const json = JSON.stringify(next)
-    if (fetch !== fetches || json === shownBoard) return
+    if (fetch !== fetches || json === shownBoard) return true
     shownBoard = json
     dispatch({ type: 'board', board: next, now: performance.now() })
     void askPictures() // of the new designs, and of the ones of another size
+    return true
   }
 
   /**
