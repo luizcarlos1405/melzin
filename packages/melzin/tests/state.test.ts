@@ -1,0 +1,238 @@
+// `melzin state`: what the canvas open in a browser shows, for an agent to know what the person means
+// by "this". The whole way in a browser: the canvas opened on a story, an element in it clicked, then
+// the command, as text and as JSON, run here and as installed. And how it names and prints what the
+// canvas told, and why it can't when no Melzin or no canvas is open: it never starts one.
+
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
+import { execFile } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { join } from 'node:path'
+import { promisify } from 'node:util'
+import type { Browser, Page } from 'playwright-core'
+import type { StateReport } from '../src/canvas/core/pick.ts'
+import type { Board } from '../src/canvas/core/types.ts'
+import { BOARD_PATH } from '../src/canvas/paths.ts'
+import { knownOf, type IndexJson } from '../src/commands/addresses.ts'
+import { formatState, stateResult, type StateResult } from '../src/commands/state.ts'
+import { startServer, type MelzinServer } from '../src/server.ts'
+import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, eventually, launchBrowser, makeProject, runCli } from './helpers.ts'
+
+setDefaultTimeout(TEST_TIMEOUT)
+
+const NOTHING: StateReport = { selected: null, element: null, search: '', hidden: { sizes: [], themes: [], sections: [] } }
+
+describe('what it says', () => {
+  const AT = 'http://127.0.0.1:4321/'
+  const POLL = '/__melzin/frame?file=src%2FPoll.stories.ts&story=LongQuestion'
+  const CLOCK = '/__melzin/frame?file=src%2FClock.stories.ts&story=Typical'
+  const INDEX: IndexJson = {
+    stories: [
+      { id: 'src-poll--long-question', file: 'src/Poll.stories.ts', story: 'LongQuestion', name: 'Long Question', title: 'src/Poll', url: POLL },
+      { id: 'src-clock--typical', file: 'src/Clock.stories.ts', story: 'Typical', name: 'Typical', title: 'src/Clock', url: CLOCK },
+    ],
+  }
+  const BOARD: Board = {
+    title: 'app',
+    sections: [
+      { id: 'stories:src/Poll.stories.ts', name: 'src/Poll' },
+      { id: 'stories:src/Clock.stories.ts', name: 'src/Clock' },
+      { id: 'html:design:screens', name: 'screens' },
+    ],
+    designs: [
+      { id: 'src-poll--long-question:mobile', url: POLL, name: 'Long Question · mobile', section: 'stories:src/Poll.stories.ts', width: 390, column: 'src-poll--long-question', size: 'mobile' },
+      { id: 'src-clock--typical:mobile', url: CLOCK, name: 'Typical · mobile', section: 'stories:src/Clock.stories.ts', width: 390, column: 'src-clock--typical', size: 'mobile' },
+      { id: 'design/screens/home', url: '/design/01-screens/home.html', name: 'Home', section: 'html:design:screens', width: 1280, height: 820 },
+    ],
+  }
+  const KNOWN = knownOf('/project', INDEX, BOARD)
+
+  test('the story selected, at its size, the element picked in it, the search and what the menus hide', () => {
+    const report: StateReport = {
+      selected: { id: 'src-poll--long-question:mobile', url: POLL, name: 'Long Question · mobile', size: 'mobile', width: 390, height: 712 },
+      element: { selector: '.question', text: 'What should we have for the team lunch…' },
+      search: 'long',
+      hidden: { sizes: ['tablet'], themes: [], sections: [] },
+    }
+    const result = stateResult(AT, 1, report, KNOWN, BOARD)
+    expect(result).toEqual({
+      url: AT,
+      open: 1,
+      selected: {
+        story: 'src/Poll.stories.ts:LongQuestion',
+        file: 'src/Poll.stories.ts',
+        design: 'src-poll--long-question:mobile',
+        name: 'Long Question · mobile',
+        size: 'mobile',
+        theme: null,
+        width: 390,
+        height: 712,
+      },
+      element: { selector: '.question', text: 'What should we have for the team lunch…' },
+      search: 'long',
+      hidden: { sizes: ['tablet'], themes: [], sections: [] },
+    })
+    expect(formatState(result)).toBe(
+      ['selected: src/Poll.stories.ts:LongQuestion at mobile (390 × 712)', 'element: .question "What should we have for the team lunch…"', 'search: "long" · hidden: tablet'].join('\n'),
+    )
+  })
+
+  test('nothing selected, files hidden by their names, and the tabs open', () => {
+    const report = { ...NOTHING, hidden: { sizes: [], themes: ['dark'], sections: ['stories:src/Clock.stories.ts', 'html:design:screens', 'gone'] } }
+    const result = stateResult(AT, 2, report, KNOWN, BOARD)
+    expect(result).toEqual({ url: AT, open: 2, selected: null, element: null, search: '', hidden: { sizes: [], themes: ['dark'], sections: ['src/Clock.stories.ts', 'screens', 'gone'] } })
+    expect(formatState(result)).toBe('selected: nothing\nhidden: dark, src/Clock.stories.ts, screens and gone\n(2 tabs have the canvas open: this is the one used last)')
+    expect(formatState(stateResult(AT, 1, NOTHING, KNOWN, BOARD))).toBe('selected: nothing')
+  })
+
+  test('an HTML design by its file, a story in a theme, and one gone since the canvas told', () => {
+    const html = stateResult(AT, 1, { ...NOTHING, selected: { id: 'design/screens/home', url: '/design/01-screens/home.html', name: 'Home', width: 1280, height: 820 }, element: { selector: 'img.logo', text: '' } }, KNOWN, BOARD)
+    expect(html.selected).toEqual({ story: null, file: 'design/01-screens/home.html', design: 'design/screens/home', name: 'Home', size: null, theme: null, width: 1280, height: 820 })
+    expect(formatState(html)).toBe('selected: design/01-screens/home.html (1280 × 820)\nelement: img.logo')
+    const dark = { id: 'src-clock--typical:mobile:dark', url: CLOCK, name: 'Typical · mobile · dark', size: 'mobile', theme: 'dark', width: 390, height: 300 }
+    expect(formatState(stateResult(AT, 1, { ...NOTHING, selected: dark }, KNOWN, BOARD))).toBe('selected: src/Clock.stories.ts:Typical at mobile · dark (390 × 300)')
+    const gone = { ...dark, id: 'src-clock--old:mobile', url: '/__melzin/frame?file=src%2FClock.stories.ts&story=Old' }
+    expect(stateResult(AT, 1, { ...NOTHING, selected: gone }, KNOWN, BOARD).selected).toMatchObject({ story: null, file: null, design: 'src-clock--old:mobile' })
+    expect(formatState(stateResult(AT, 1, { ...NOTHING, selected: gone }, KNOWN, BOARD))).toBe('selected: src-clock--old:mobile (390 × 300)')
+  })
+})
+
+describe.skipIf(BROWSER_PATH === undefined)('in a browser', () => {
+  const PROJECT = {
+    'melzin.config.js': 'export default {}\n',
+    'src/Note.svelte': '<script>\n  let { title, text } = $props()\n</script>\n\n<article class="note">\n  <h1 class="title">{title}</h1>\n  <p class="text">{text}</p>\n</article>\n',
+    'src/Note.stories.js':
+      "import Note from './Note.svelte'\n\nexport default { component: Note, args: { title: 'Lunch', text: 'What should we have for the team lunch on Friday?' } }\n\nexport const Typical = {}\n",
+  }
+  /** As a person opens the canvas: animations are instant, so a click lands where it's aimed. */
+  const VIEW = { viewport: { width: 1400, height: 900 }, reducedMotion: 'reduce' } as const
+  let root: string
+  /** A project no Melzin runs for. */
+  let other: string
+  let server: MelzinServer
+  let port: number
+  let board: Board
+  let browser: Browser
+
+  beforeAll(async () => {
+    root = await makeProject(PROJECT)
+    other = await makeProject(PROJECT)
+    server = await startServer({ root, port: 0, logLevel: 'silent', cacheDir: join(root, 'node_modules', '.cache', 'melzin'), browser: null })
+    port = Number(new URL(server.url).port)
+    board = (await (await fetch(new URL(BOARD_PATH, server.url))).json()) as Board
+    browser = await launchBrowser()
+  }, HOOK_TIMEOUT)
+  afterAll(async () => {
+    await browser?.close()
+    await server?.close()
+    for (const folder of [root, other]) if (folder !== undefined) await rm(folder, { recursive: true, force: true })
+  }, HOOK_TIMEOUT)
+
+  const state = (...args: string[]) => runCli(['state', '--port', String(port), ...args], { cwd: root })
+  const at = () => expect.stringMatching(new RegExp(`^http://(127\\.0\\.0\\.1|\\[::1\\]):${port}/$`))
+  const design = (size: string) => board.designs.find((each) => each.size === size)!
+
+  test("says why it can't: no Melzin runs for the project, or no canvas is open; it starts none", async () => {
+    expect(await runCli(['state'], { cwd: other })).toEqual({ code: 2, out: '', err: 'melzin state: no Melzin is running for this project: start it with melzin' })
+    const free = createServer()
+    await new Promise<void>((done) => free.listen(0, '127.0.0.1', done))
+    const nothing = (free.address() as AddressInfo).port
+    await new Promise<void>((done) => free.close(() => done()))
+    expect(await runCli(['state', '--port', String(nothing)], { cwd: root })).toEqual({
+      code: 2,
+      out: '',
+      err: `melzin state: nothing answers as Melzin for this project on port ${nothing}`,
+    })
+    const none = await state()
+    expect(none).toMatchObject({ code: 2, out: '' })
+    expect(none.err).toMatch(new RegExp(`^melzin state: Melzin runs at http://(127\\.0\\.0\\.1|\\[::1\\]):${port}/, but no canvas is open: open it in a browser$`))
+    expect(await state('extra')).toEqual({ code: 2, out: '', err: "melzin state: it takes no arguments, and got 'extra' (melzin state --help)" })
+  })
+
+  test(
+    'says what the canvas shows: the story selected, the element clicked in it, the search and what is hidden',
+    async () => {
+      const mobile = design('mobile')
+      const page = await browser.newPage(VIEW)
+      let second: Page | undefined
+      try {
+        // Opened on a link to the story at mobile: selected, nothing picked yet
+        await page.goto(`${server.url}#${mobile.id}`)
+        await page.locator('#list .item[aria-current="true"]').waitFor()
+        await eventually(async () => {
+          const answer = await state()
+          expect(answer).toMatchObject({ code: 0, err: '' })
+          expect(answer.out).toMatch(/^selected: src\/Note\.stories\.js:Typical at mobile \(390 × \d+\)$/)
+        })
+
+        // A click on its title, once its page shows, picks it
+        const frame = page.frameLocator(`iframe[title="${mobile.name}"]`)
+        await frame.locator('html[data-melzin-status="ready"]').waitFor({ state: 'attached' })
+        await eventually(async () => {
+          const box = (await frame.locator('h1.title').boundingBox())!
+          await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+          await page.locator('#picked-name').waitFor({ state: 'visible', timeout: 1000 })
+        })
+        expect(await page.locator('#picked-name').textContent()).toBe('h1.title')
+        // As JSON, and as text: the frame as tall as its page, measured
+        const result = await eventually(async () => {
+          const json = await state('--json')
+          expect(json).toMatchObject({ code: 0, err: '' })
+          const told = JSON.parse(json.out) as StateResult
+          expect(told.element).toEqual({ selector: 'h1.title', text: 'Lunch' })
+          return told
+        })
+        const height = result.selected?.height ?? 0
+        expect(result).toEqual({
+          url: at(),
+          open: 1,
+          selected: { story: 'src/Note.stories.js:Typical', file: 'src/Note.stories.js', design: mobile.id, name: mobile.name, size: 'mobile', theme: null, width: 390, height },
+          element: { selector: 'h1.title', text: 'Lunch' },
+          search: '',
+          hidden: { sizes: [], themes: [], sections: [] },
+        })
+        expect(height).toBe(await page.locator(`.frame[data-id="${mobile.id}"]`).evaluate((frame) => Number.parseFloat((frame as HTMLElement).style.height)))
+        const picked = `selected: src/Note.stories.js:Typical at mobile (390 × ${height})\nelement: h1.title "Lunch"`
+        expect(await state()).toEqual({ code: 0, out: picked, err: '' })
+        // As installed, on its own: it finds this Melzin and asks it
+        if (existsSync(join(import.meta.dir, '..', 'dist', 'cli.js'))) {
+          const installed = await promisify(execFile)(Bun.which('node') ?? process.execPath, [join(import.meta.dir, '..', 'bin', 'melzin.js'), 'state', '--port', String(port)], { cwd: root })
+          expect(installed).toEqual({ stdout: `${picked}\n`, stderr: '' })
+        }
+
+        // The search, and a size hidden; the menu closed with Escape keeps the element
+        await page.locator('#search').fill('Typical')
+        await page.locator('#sizes').click()
+        await page.locator('#sizes-menu input[value="tablet"]').uncheck()
+        await page.keyboard.press('Escape')
+        await page.locator('#sizes-menu').waitFor({ state: 'hidden' })
+        expect(await page.locator('#picked-name').isVisible()).toBe(true)
+        const narrowed = 'search: "typical" · hidden: tablet'
+        await eventually(async () => expect((await state()).out).toBe(`${picked}\n${narrowed}`))
+        // Escape lets go of the element, then of the story
+        await page.keyboard.press('Escape')
+        await page.locator('#picked-name').waitFor({ state: 'hidden' })
+        await eventually(async () => expect((await state()).out).toBe(`selected: src/Note.stories.js:Typical at mobile (390 × ${height})\n${narrowed}`))
+
+        // A second tab: it answers while it's the one used last
+        second = await browser.newPage(VIEW)
+        await second.goto(server.url)
+        await eventually(async () => expect((await state()).out).toBe('selected: nothing\n(2 tabs have the canvas open: this is the one used last)'))
+        await page.locator('#list .item', { hasText: design('desktop').name }).click()
+        await eventually(async () => expect((await state()).out).toMatch(/^selected: src\/Note\.stories\.js:Typical at desktop \(1280 × \d+\)\nsearch: "typical" · hidden: tablet\n\(2 tabs have/))
+        // Closed, a tab is forgotten
+        await second.close()
+        second = undefined
+        await eventually(async () => expect((await state()).out).toMatch(/^selected: src\/Note\.stories\.js:Typical at desktop \(1280 × \d+\)\nsearch: "typical" · hidden: tablet$/))
+        await page.close()
+        await eventually(async () => expect((await state()).err).toEndWith('but no canvas is open: open it in a browser'))
+      } finally {
+        await second?.close()
+        if (!page.isClosed()) await page.close()
+      }
+    },
+    60_000,
+  )
+})

@@ -129,7 +129,18 @@ Prints a story's elements: their selectors, boxes, text and styles. Not built ye
 
 ### melzin state
 
-Says what the canvas shows: the story selected and the element picked in it. Not built yet.
+Says what the canvas open in the browser shows, for an AI agent to know what you mean by "this": the story selected,
+at its size and theme, the element picked in it, the search, and the sizes, themes and files hidden.
+
+```
+selected: src/Poll.stories.ts:LongQuestion at mobile (390 × 712)
+element: p.question "What should we have for the team lunch…"
+search: "long" · hidden: tablet
+```
+
+A click inside the design selected picks the element under the pointer. Its selector finds it alone in its page, so
+it goes straight into `melzin shot -s`. With several tabs open, the one used last answers. It never starts a Melzin:
+it exits with 2 when none runs for the project, or no canvas is open in a browser.
 
 ### melzin catalog
 

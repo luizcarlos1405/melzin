@@ -1,9 +1,19 @@
-// `melzin state`: says what the canvas shows in the browser, the story selected and the element
-// picked in it, for an AI agent to know what "this" is. Not built yet: anything but --help says so,
-// and exits with 2.
+// `melzin state`: says what the canvas open in a browser shows, for an AI agent to know what the
+// person means by "this": the story selected, at its size and theme, the element picked in it, the
+// search, and the sizes, themes and files hidden. Each canvas tells the server what it shows (see
+// canvas/server/tabs.ts), and with several open, the one used last answers. It never starts a
+// server: only a canvas the person has open can say what they're looking at.
 
-import { parseCommand, SHARED } from './args.ts'
-import { EXIT, exitCode, type Command } from './types.ts'
+import type { StateReport } from '../canvas/core/pick.ts'
+import type { Board, Design } from '../canvas/core/types.ts'
+import { BOARD_PATH, STATE_PATH } from '../canvas/paths.ts'
+import { INDEX_JSON_PATH } from '../html.ts'
+import { addressOf, htmlFileOf, knownOf, storyOf, type IndexJson, type Known } from './addresses.ts'
+import { parseCommand, portOption, SHARED, UsageError } from './args.ts'
+import { getJson } from './http.ts'
+import { withServer, type UsedServer } from './project.ts'
+import { list } from './text.ts'
+import { CommandError, EXIT, exitCode, type Command } from './types.ts'
 
 const HELP = `Usage: melzin state [options]
 
@@ -25,18 +35,135 @@ const OPTIONS = {
   help: SHARED.help,
 } as const
 
+/** What `melzin state` prints, as --json gives it. */
+export interface StateResult {
+  /** Where the Melzin whose canvas this is runs. */
+  url: string
+  /** The tabs that have the canvas open: the one used last answers. */
+  open: number
+  /**
+   * The design selected: its story (src/Poll.stories.ts:AsDesigned), or null for an HTML design; its
+   * file (the story file, or the HTML design's); its id on the canvas, and its name there; its size
+   * and theme; and its frame's size now, a page's measured height.
+   */
+  selected: {
+    story: string | null
+    file: string | null
+    design: string
+    name: string
+    size: string | null
+    theme: string | null
+    width: number
+    height: number
+  } | null
+  element: { selector: string; text: string } | null
+  /** The search's words, in lower case and without accents. */
+  search: string
+  /** The sizes and themes the menus hide, and the files (an HTML design's section, by its name) hidden from the canvas. */
+  hidden: { sizes: string[]; themes: string[]; sections: string[] }
+}
+
+/** What GET /__melzin/state answers. */
+interface Shown {
+  open: number
+  state: StateReport | null
+}
+
 export const command: Command = {
   name: 'state',
   summary: 'says what the canvas shows: the story selected and the element picked in it',
   help: HELP,
   run: (argv, context) =>
     exitCode('state', context, async () => {
-      const { values } = parseCommand(argv, OPTIONS)
+      const { values, positionals } = parseCommand(argv, OPTIONS)
       if (values.help) {
         context.out(HELP)
         return EXIT.ok
       }
-      context.err('melzin state: not built yet')
-      return EXIT.failed
+      if (positionals.length > 0) throw new UsageError(`it takes no arguments, and got '${positionals[0]}'`)
+      const port = portOption(values.port)
+      const result = await withServer(context, { ...(port === undefined ? {} : { port }), start: false, browser: false }, (server) => readState(server, context.signal))
+      context.out(values.json ? JSON.stringify(result, null, 2) : formatState(result))
+      return EXIT.ok
     }),
+}
+
+/** What the canvas open shows, with its story named: an error (exit 2) when no canvas is open, or none has said yet. */
+async function readState(server: UsedServer, signal: AbortSignal): Promise<StateResult> {
+  const [shown, index, board] = await Promise.all([
+    getJson<Shown>(new URL(STATE_PATH, server.url), signal),
+    getJson<IndexJson>(new URL(INDEX_JSON_PATH, server.url), signal),
+    getJson<Board>(new URL(BOARD_PATH, server.url), signal),
+  ])
+  for (const answer of [shown, index, board]) {
+    if (answer.status !== 200) throw new CommandError(`${server.url} answered ${answer.status} when asked what the canvas shows`, 2)
+  }
+  const { open, state } = shown.body
+  if (open === 0) throw new CommandError(`Melzin runs at ${server.url}, but no canvas is open: open it in a browser`, 2)
+  if (state === null) throw new CommandError(`Melzin runs at ${server.url}, but the canvas open hasn't said what it shows yet: try again in a moment`, 2)
+  return stateResult(server.url, open, state, knownOf(server.root, index.body, board.body), board.body)
+}
+
+/** The report of the tab used last, with its story and files named from what the server knows. */
+export function stateResult(url: string, open: number, report: StateReport, known: Known, board: Pick<Board, 'sections'>): StateResult {
+  const { selected } = report
+  let shown: StateResult['selected'] = null
+  if (selected !== null) {
+    // The design as the canvas had it: its address names its story, even if the board changed since
+    const design: Design = { id: selected.id, url: selected.url, name: selected.name, section: '', width: selected.width }
+    const story = storyOf(design, known)
+    shown = {
+      story: story === undefined ? null : addressOf(story),
+      file: story?.file ?? htmlFileOf(design) ?? null,
+      design: selected.id,
+      name: selected.name,
+      size: selected.size ?? null,
+      theme: selected.theme ?? null,
+      width: selected.width,
+      height: selected.height,
+    }
+  }
+  return {
+    url,
+    open,
+    selected: shown,
+    element: report.element,
+    search: report.search,
+    hidden: { sizes: report.hidden.sizes, themes: report.hidden.themes, sections: report.hidden.sections.map((id) => sectionName(id, known, board)) },
+  }
+}
+
+/**
+ * What the canvas shows, in a few lines:
+ *
+ *   selected: src/Poll.stories.ts:LongQuestion at mobile (390 × 712)
+ *   element: .question "What should we have for the team lunch…"
+ *   search: "long" · hidden: tablet
+ */
+export function formatState(result: StateResult): string {
+  const lines: string[] = []
+  const { selected, element } = result
+  if (selected === null) {
+    lines.push('selected: nothing')
+  } else {
+    const frame = [selected.size, selected.theme].filter((name) => name !== null).join(' · ')
+    const at = selected.story !== null && frame !== '' ? ` at ${frame}` : ''
+    lines.push(`selected: ${selected.story ?? selected.file ?? selected.design}${at} (${selected.width} × ${selected.height})`)
+  }
+  if (element !== null) lines.push(`element: ${element.selector}${element.text === '' ? '' : ` "${element.text}"`}`)
+  const hidden = [...result.hidden.sizes, ...result.hidden.themes, ...result.hidden.sections]
+  const narrowed = [...(result.search === '' ? [] : [`search: "${result.search}"`]), ...(hidden.length === 0 ? [] : [`hidden: ${list(hidden)}`])]
+  if (narrowed.length > 0) lines.push(narrowed.join(' · '))
+  if (result.open > 1) lines.push(`(${result.open} tabs have the canvas open: this is the one used last)`)
+  return lines.join('\n')
+}
+
+/** A section hidden from the canvas, by what names it: a story file's path, else its name on the board. */
+function sectionName(id: string, known: Known, board: Pick<Board, 'sections'>): string {
+  for (const design of known.designs) {
+    if (design.section !== id) continue
+    const story = storyOf(design, known)
+    if (story !== undefined) return story.file
+  }
+  return board.sections.find((section) => section.id === id)?.name || id
 }
