@@ -88,8 +88,9 @@ file's.
 - **`play` runs after mount,** with the `canvas` (Testing Library's queries) and `userEvent` that Storybook passes,
   and `step`.
 - **The clock is frozen and randomness seeded,** so a story renders the same on every load and every machine.
-  `Date.now()`, `new Date()` and `Temporal.Now` show 2026-01-15T12:00:00Z, or the instant in the story's
-  `parameters: { melzin: { now: '2030-05-01T08:00:00Z' } }`. Timers keep running. `Math.random()`,
+  `Date.now()`, `new Date()` and `Temporal.Now` show 2026-01-15T12:00:00Z, or the instant the story says with
+  `now: '2030-05-01T08:00:00Z'`, next to its `args` (or its file's default export, or the preview file, for all of
+  their stories). Timers keep running. `Math.random()`,
   `crypto.getRandomValues()` and `crypto.randomUUID()` give the same values for the same story each time.
 - **Errors are reported, not hidden.** A story that throws, a failing `play`, or a story file Melzin can't read
   shows what went wrong in the frame.

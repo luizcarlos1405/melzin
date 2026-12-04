@@ -42,7 +42,7 @@ import { StoryIndex, type StoryEntry } from './stories.ts'
 export { FRAME_PATH, INDEX_JSON_PATH, frameUrl }
 
 export const DEFAULT_PORT = 4321
-/** The instant every frame's clock is frozen at, unless a story's `parameters.melzin.now` says otherwise. */
+/** The instant every frame's clock is frozen at, unless a story's `now` says otherwise. */
 export const DEFAULT_NOW = Date.UTC(2026, 0, 15, 12, 0, 0)
 
 const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')

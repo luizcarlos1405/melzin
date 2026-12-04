@@ -7,4 +7,4 @@ type Story = StoryObj<typeof meta>
 
 export const Frozen: Story = {}
 export const Other: Story = {}
-export const Moved: Story = { parameters: { melzin: { now: '2030-05-01T08:00:00Z' } } }
+export const Moved: Story = { now: '2030-05-01T08:00:00Z' }

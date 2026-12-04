@@ -63,13 +63,14 @@ export const Decorated: Story = {
   name: 'With decorators',
   args: { options: [] },
   decorators: [(story) => story(), () => Wrapper, () => ({ Component: Wrapper, props: {} }), (story, { args }) => story({ args: { ...args, question: 'Changed' } })],
-  parameters: { melzin: { now: '2030-01-01T00:00:00Z' }, layout: 'centered' },
+  now: '2030-01-01T00:00:00Z',
+  parameters: { layout: 'centered' },
 }
 
 export const BadClock: Story = {
   args: { options: [] },
   // @ts-expect-error the frozen clock takes a Date, a string or milliseconds
-  parameters: { melzin: { now: true } },
+  now: true,
 }
 
 // The default export is checked against the props too.

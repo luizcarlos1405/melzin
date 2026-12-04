@@ -12,18 +12,15 @@ export type AnyComponent = Component<any, any, any>
 /** A story's args: the props its component gets. */
 export type Args = Record<string, any>
 
-/** What Melzin reads from a story's `parameters.melzin`. */
-export interface MelzinParameters {
-  /**
-   * The instant the frame's frozen clock shows, to `Date.now()`, `new Date()` and `Temporal.Now`.
-   * Every frame has one. Default: 2026-01-15T12:00:00Z.
-   */
-  now?: Date | string | number
-}
+/**
+ * The instant a frame's frozen clock shows, to `Date.now()`, `new Date()` and `Temporal.Now`: a Date,
+ * an ISO string like '2030-05-01T08:00:00Z', or milliseconds. Every frame has one. Default:
+ * 2026-01-15T12:00:00Z.
+ */
+export type Now = Date | string | number
 
 /** A story's parameters, merged deeply from the preview file, the default export and the story. */
 export interface Parameters {
-  melzin?: MelzinParameters
   [name: string]: unknown
 }
 
@@ -94,6 +91,8 @@ export interface ComponentAnnotations<TArgs = Args, TComponent extends AnyCompon
   id?: string
   /** Args every story in the file starts from. */
   args?: Partial<TArgs>
+  /** The instant the frozen clock shows in the file's stories, unless a story says otherwise. */
+  now?: Now
   parameters?: Parameters
   decorators?: OneOrMany<Decorator<TArgs>>
   /** Runs after each story of the file mounts, unless the story has its own. */
@@ -110,6 +109,8 @@ export interface ComponentAnnotations<TArgs = Args, TComponent extends AnyCompon
 interface BaseStoryAnnotations<TArgs> {
   /** Its name, when it isn't the export's name in words. */
   name?: string
+  /** The instant the frozen clock shows. */
+  now?: Now
   parameters?: Parameters
   decorators?: OneOrMany<Decorator<TArgs>>
   play?: PlayFunction<TArgs>
@@ -173,6 +174,8 @@ export type ContextEntries = Map<unknown, unknown> | Record<string | symbol, unk
 export interface Preview {
   /** Args every story starts from. */
   args?: Args
+  /** The instant the frozen clock shows in every story, unless a story or its file says otherwise. */
+  now?: Now
   parameters?: Parameters
   /** Decorators around every story, outside the story file's own. */
   decorators?: OneOrMany<Decorator>

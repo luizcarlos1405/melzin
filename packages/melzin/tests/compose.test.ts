@@ -34,12 +34,19 @@ describe('composeStory', () => {
 
   test('merges parameters deeply, with arrays and other values replaced', () => {
     const story = compose(
-      { default: { component: Poll, parameters: { a: { x: 1, list: [1, 2] }, melzin: { now: '2030-01-01T00:00:00Z' } } }, Typical: { parameters: { a: { y: 2, list: [3] } } } },
+      { default: { component: Poll, parameters: { a: { x: 1, list: [1, 2] }, layout: 'fullscreen' } }, Typical: { parameters: { a: { y: 2, list: [3] } } } },
       'Typical',
       { parameters: { a: { z: 0 }, b: true } },
     )
-    expect(story.parameters).toEqual({ a: { z: 0, x: 1, y: 2, list: [3] }, b: true, melzin: { now: '2030-01-01T00:00:00Z' } })
-    expect(story.now).toBe(Date.UTC(2030, 0, 1))
+    expect(story.parameters).toEqual({ a: { z: 0, x: 1, y: 2, list: [3] }, b: true, layout: 'fullscreen' })
+  })
+
+  test("the frozen clock shows the story's now, else its file's, else the preview file's", () => {
+    const meta = { component: Poll, now: '2031-01-01T00:00:00Z' }
+    expect(compose({ default: meta, Typical: { now: new Date(Date.UTC(2032, 0, 1)) } }, 'Typical', { now: 0 }).now).toBe(Date.UTC(2032, 0, 1))
+    expect(compose({ default: meta, Typical: {} }, 'Typical', { now: 0 }).now).toBe(Date.UTC(2031, 0, 1))
+    expect(compose({ default: { component: Poll }, Typical: {} }, 'Typical', { default: { now: 86_400_000 } }).now).toBe(86_400_000)
+    expect(compose({ default: { component: Poll }, Typical: {} }, 'Typical').now).toBeUndefined()
   })
 
   test('stacks decorators from the story outward to the preview file', () => {
@@ -93,7 +100,13 @@ describe('composeStory', () => {
     expect(composeError({ default: { component: Poll }, Typical: { args: [] } })).toContain("args in the story Typical isn't an object")
     expect(composeError({ default: { component: Poll }, Typical: { decorators: ['x'] } })).toContain("The story Typical's decorator 1 isn't a function")
     expect(composeError({ default: { component: Poll }, Typical: { play: 'click' } })).toContain("play in the story Typical isn't a function")
-    expect(composeError({ default: { component: Poll }, Typical: { parameters: { melzin: { now: 'soon' } } } })).toContain("parameters.melzin.now isn't a date")
+    expect(composeError({ default: { component: Poll }, Typical: { now: 'soon' } })).toBe(
+      "now in the story Typical isn't a date: it's \"soon\". Use a Date, an ISO string like '2026-03-01T09:00:00Z', or milliseconds.",
+    )
+    // Melzin's settings are at the top of a story, not in parameters.melzin
+    expect(composeError({ default: { component: Poll }, Typical: { parameters: { melzin: { now: '2030-05-01T08:00:00Z' } } } })).toBe(
+      "The story Typical sets parameters.melzin.now, which is now at the top, next to args: now: '2030-05-01T08:00:00Z'.",
+    )
   })
 })
 

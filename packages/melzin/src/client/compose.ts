@@ -24,7 +24,7 @@ export interface ComposedStory {
   play?: PlayFunction
   /** The preview file's `context`, if it has one. */
   context?: Preview['context']
-  /** The frozen clock's instant from `parameters.melzin.now`, in milliseconds; undefined keeps the default. */
+  /** The frozen clock's instant from `now`, in milliseconds; undefined keeps the default. */
   now?: number
 }
 
@@ -118,7 +118,7 @@ export function composeStory({ file, exportName, stories, preview }: ComposeInpu
   }
   if (play !== undefined) composed.play = play as PlayFunction
   if (context !== undefined) composed.context = context
-  const now = clockOf(parameters)
+  const now = clockOf(levels)
   if (now !== undefined) composed.now = now
   return composed
 }
@@ -169,15 +169,28 @@ export function mergeParameters(...sources: unknown[]): Parameters {
   return merged
 }
 
-function clockOf(parameters: Parameters): number | undefined {
-  const melzin = parameters.melzin
-  if (!isPlainObject(melzin) || melzin.now === undefined) return undefined
-  const now = melzin.now
-  const time = now instanceof Date ? now.getTime() : typeof now === 'number' ? now : typeof now === 'string' ? Date.parse(now) : Number.NaN
-  if (!Number.isFinite(time)) {
-    throw new StoryError(`parameters.melzin.now isn't a date: it's ${describeValue(now)}. Use a Date, an ISO string like '2026-03-01T09:00:00Z', or milliseconds.`)
+/**
+ * The frozen clock's instant: the story's `now`, else its file's, else the preview file's. Melzin's
+ * settings are at the top of a story, so `parameters.melzin.now` says where it went.
+ */
+function clockOf(levels: readonly [string, Annotations][]): number | undefined {
+  for (const [where, annotations] of levels) {
+    const melzin = isPlainObject(annotations.parameters) ? annotations.parameters.melzin : undefined
+    if (isPlainObject(melzin) && melzin.now !== undefined) {
+      const value = typeof melzin.now === 'string' ? JSON.stringify(melzin.now).replaceAll('"', "'") : '…'
+      throw new StoryError(`${capitalize(where)} sets parameters.melzin.now, which is now at the top, next to args: now: ${value}.`)
+    }
   }
-  return time
+  for (const [where, annotations] of [...levels].reverse()) {
+    const now = annotations.now
+    if (now === undefined) continue
+    const time = now instanceof Date ? now.getTime() : typeof now === 'number' ? now : typeof now === 'string' ? Date.parse(now) : Number.NaN
+    if (!Number.isFinite(time)) {
+      throw new StoryError(`now in ${where} isn't a date: it's ${describeValue(now)}. Use a Date, an ISO string like '2026-03-01T09:00:00Z', or milliseconds.`)
+    }
+    return time
+  }
+  return undefined
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
