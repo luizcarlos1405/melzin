@@ -4,6 +4,7 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
+    "test": "bun test",
     "typecheck": "svelte-check --tsconfig ./tsconfig.json"
   },
   "dependencies": {

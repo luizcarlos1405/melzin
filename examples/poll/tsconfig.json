@@ -5,5 +5,5 @@
     // allowJs gives it a type (a component with no props), where strict mode would fail with TS7016.
     "allowJs": true
   },
-  "include": ["*.ts", "src"]
+  "include": ["*.ts", "src", "tests"]
 }
