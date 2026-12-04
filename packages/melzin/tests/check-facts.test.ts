@@ -217,6 +217,14 @@ describe("a module that didn't load", () => {
     expect(moduleProblem(prefixed, ROOT, '/src/a.ts')).toEqual({ level: 'error', kind: 'module', file: 'src/a.ts', message: 'Expected ";"', plugin: 'vite:esbuild' })
   })
 
+  test("a place a source map names is from the module's own folder: a .svelte file's import that doesn't resolve", () => {
+    const message = 'Failed to resolve import "./Gone.svelte" from "src/lib/Deep.svelte". Does the file exist?'
+    const unresolved = { message, id: `${ROOT}/src/lib/Deep.svelte`, loc: { file: 'Deep.svelte', line: 2, column: 19 }, plugin: 'vite:import-analysis' }
+    expect(moduleProblem(unresolved, ROOT, '/src/lib/Deep.svelte')).toEqual({ level: 'error', kind: 'module', file: 'src/lib/Deep.svelte', line: 2, column: 19, message, plugin: 'vite:import-analysis' })
+    // Without the module's id, from the module asked for
+    expect(moduleProblem({ ...unresolved, id: undefined }, ROOT, '/src/lib/Deep.svelte?import').file).toBe('src/lib/Deep.svelte')
+  })
+
   test('without a file in the error, the module asked for; outside the root, the whole path', () => {
     expect(moduleProblem(new Error('Failed to resolve import "./gone.ts"'), ROOT, '/src/Poll Two.ts?lang.ts')).toEqual({
       level: 'error',

@@ -12,7 +12,7 @@
 // When the asker goes (Ctrl+C in the command), the frames left aren't loaded.
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { isAbsolute, relative, sep } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { ViteDevServer } from 'vite'
 import { factsProblems, moduleQuery, shownUrl, trimMessage, type PageFacts, type Problem } from '../canvas/core/checks.ts'
 import type { Design } from '../canvas/core/types.ts'
@@ -177,7 +177,11 @@ export function moduleProblem(error: unknown, root: string, module: string): Mod
     id?: unknown
     plugin?: unknown
   }
-  const absolute = typeof loc?.file === 'string' ? loc.file : typeof id === 'string' ? id : undefined
+  // The place's file is absolute, or from the module's own folder when a source map named it: a
+  // .svelte file's import that doesn't resolve is in 'Deep.svelte'
+  const own = typeof id === 'string' ? id.replace(/\?.*$/, '') : moduleFile(module, root)
+  const placed = typeof loc?.file === 'string' ? (isAbsolute(loc.file) ? loc.file : resolve(dirname(own), loc.file)) : undefined
+  const absolute = placed ?? (typeof id === 'string' ? id : undefined)
   const file = absolute === undefined ? module.replace(/[?#].*$/, '').replace(/^\/+/, '') : fromRoot(absolute, root)
   const text = typeof message === 'string' ? message : error instanceof Error ? error.message : String(error)
   const problem: ModuleProblem = { level: 'error', kind: 'module', file, message: trimMessage(withoutPlace(text, absolute)) || text.trim() }
@@ -199,6 +203,12 @@ export function withCauses(problems: readonly Problem[], causes: readonly Cause[
     ...modules.values(),
     ...problems.filter((problem) => !(problem.kind === 'story' && problem.while === 'loading') && !(problem.kind === 'load' && explained.has(problem.url))),
   ]
+}
+
+/** The file of a module asked for: '/src/A.svelte' in the root, '/@fs/elsewhere/a.ts' where it says. */
+function moduleFile(module: string, root: string): string {
+  const path = module.replace(/[?#].*$/, '')
+  return path.startsWith('/@fs/') ? path.slice('/@fs'.length).replace(/^\/(?=[A-Za-z]:\/)/, '') : join(root, path)
 }
 
 /** A file from the root, with forward slashes, without a query; as it is when it's outside the root. */
