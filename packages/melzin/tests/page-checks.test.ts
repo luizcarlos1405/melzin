@@ -1,8 +1,9 @@
-// The page checks, which the inspector runs in a design's page (canvas/client/checks.ts): Playwright
-// loads the layout fixture's frames as the server's pages do, at the frame's size and in its system
-// mode, grown to the page's height when the design has no height of its own, adds the built inspector
-// (dist/canvas/client/inspector.js) and calls its check. What needs no story (a page that shows
-// nothing, custom elements, fonts, icons, the rules of contrast) is checked on pages written here.
+// What the inspector measures in a design's page: the page checks (canvas/client/checks.ts), inspect's
+// rows and shot's box. Playwright loads the layout fixture's frames as the server's pages do, at the
+// frame's size and in its system mode, grown to the page's height when the design has no height of
+// its own, adds the built inspector (dist/canvas/client/inspector.js) and calls it. What needs no
+// story (a page that shows nothing, custom elements, fonts, icons, the rules of contrast, animations)
+// is measured on pages written here.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { join } from 'node:path'
@@ -193,6 +194,118 @@ describe.skipIf(BROWSER_PATH === undefined)('the page checks', () => {
         { level: 'layout', kind: 'spill', selector: '.tile:nth-child(1)', text: 'Tile0withalongname' },
         { level: 'layout', kind: 'spill', selector: '.tile:nth-child(2)', text: 'Tile1withalongname' },
         { level: 'layout', kind: 'spill', more: 5 },
+      ])
+    })
+
+    test("shot's box: an element with no size, and the page at rest, its animations finished or stopped and its caret hidden", async () => {
+      const page = `<style>
+          @keyframes spin { to { transform: rotate(360deg) } }
+          @keyframes appear { from { opacity: 0 } }
+          .spinner { width: 20px; height: 20px; animation: spin 1s linear infinite; }
+          .card { animation: appear 60s both; }
+        </style>
+        <div class="spinner"></div><p class="card">Hello</p><div class="empty"></div><input value="Typed" autofocus>`
+      const after = await inPage({ '/': page }, async (page) => {
+        expect(await call(page, 'shootBox', { selector: '.empty' })).toEqual({ error: 'empty', matches: 1 })
+        return page.evaluate(() => ({
+          running: document.getAnimations().filter((animation) => animation.playState === 'running').length,
+          opacity: getComputedStyle(document.querySelector('.card')!).opacity,
+          caret: getComputedStyle(document.querySelector('input')!).caretColor,
+        }))
+      })
+      expect(after).toEqual({ running: 0, opacity: '1', caret: 'rgba(0, 0, 0, 0)' })
+    })
+  })
+
+  describe("inspect's rows", () => {
+    const LIST = 'src-list--default:mobile:light'
+
+    test("the story's outline: its landmarks, headings, lists and buttons, from the story's root, each as deep as those around it", async () => {
+      expect(await inDesign(LIST, (page) => call(page, 'inspect', {}))).toEqual({
+        kind: 'outline',
+        rows: [
+          { depth: 0, selector: 'main.page', x: 0, y: 0, width: 390, height: 272, text: 'Lunch P Pizza Vote T Tacos Vote S Sushi…' },
+          { depth: 1, selector: 'h1.title', x: 16, y: 16, width: 358, height: 40, text: 'Lunch' },
+          { depth: 1, selector: 'ul.options', x: 16, y: 72, width: 358, height: 184, text: 'P Pizza Vote T Tacos Vote S Sushi Vote' },
+          { depth: 2, selector: 'li.option:nth-child(1) button.vote', x: 298, y: 84, width: 64, height: 32, text: 'Vote' },
+          { depth: 2, selector: 'li.option:nth-child(2) button.vote', x: 298, y: 148, width: 64, height: 32, text: 'Vote' },
+          { depth: 2, selector: 'li.option:nth-child(3) button.vote', x: 298, y: 212, width: 64, height: 32, text: 'Vote' },
+        ],
+        more: 0,
+      })
+    })
+
+    test('an element and what is in it, with the styles asked for, as deep as asked, and at most `most` rows', async () => {
+      const [all, shallow, most] = await inDesign(LIST, (page) =>
+        Promise.all([
+          call(page, 'inspect', { selector: '.option', styles: ['gap', 'height'] }),
+          call(page, 'inspect', { selector: '.option', depth: 0 }),
+          call(page, 'inspect', { selector: 'main', most: 2 }),
+        ]),
+      )
+      expect(all).toEqual({
+        kind: 'element',
+        selector: '.option',
+        matches: 3,
+        rows: [
+          { depth: 0, selector: 'li.option:nth-child(1)', x: 16, y: 72, width: 358, height: 56, text: 'P Pizza Vote', styles: { gap: '8px', height: '56px' } },
+          { depth: 1, selector: 'li.option:nth-child(1) .initial', x: 28, y: 84, width: 32, height: 32, text: 'P', styles: { gap: 'normal', height: '32px' } },
+          { depth: 1, selector: 'li.option:nth-child(1) .name', x: 68, y: 88, width: 222, height: 24, text: 'Pizza', styles: { gap: 'normal', height: '24px' } },
+          { depth: 1, selector: 'li.option:nth-child(1) button.vote', x: 298, y: 84, width: 64, height: 32, text: 'Vote', styles: { gap: 'normal', height: '32px' } },
+        ],
+        more: 0,
+      })
+      expect(shallow).toMatchObject({ kind: 'element', matches: 3, rows: [{ depth: 0, selector: 'li.option:nth-child(1)' }], more: 0 })
+      // main, its title and list, the list's 3 options and their 9 children: 15 rows
+      expect(most).toMatchObject({ kind: 'element', matches: 1, rows: [{ selector: 'main.page' }, { selector: 'h1.title' }], more: 13 })
+    })
+
+    test("a selector that matches nothing, or isn't one", async () => {
+      expect(await inDesign(LIST, (page) => Promise.all([call(page, 'inspect', { selector: '.nope' }), call(page, 'inspect', { selector: 'li[' })]))).toEqual([
+        { error: 'selector', matches: 0 },
+        { error: 'selector', matches: 0, invalid: true },
+      ])
+    })
+
+    test('a page with no outline to speak of: its first levels', async () => {
+      expect(await inDesign('src-faint--default:mobile:dark', (page) => call(page, 'inspect', {}))).toMatchObject({
+        kind: 'levels',
+        rows: [
+          { depth: 0, selector: '.card', text: 'What should we eat? Results show after …' },
+          { depth: 1, selector: 'p.question', text: 'What should we eat?' },
+          // What the check finds wrong with an element is on its row
+          { depth: 1, selector: 'p.hint', problems: ['contrast 2.6:1, needs 4.5 (#636363 on #222222)'] },
+        ],
+        more: 0,
+      })
+    })
+
+    test('what the check finds wrong with each element', async () => {
+      const problemsOf = (inspection: Awaited<ReturnType<Inspector['inspect']>>) => ('rows' in inspection ? Object.fromEntries(inspection.rows.map((row) => [row.selector, row.problems ?? []])) : inspection)
+      expect(problemsOf(await inDesign('src-spill--default:mobile:light', (page) => call(page, 'inspect', { selector: '.stack', depth: 1 })))).toEqual({
+        '.stack': [],
+        '.tile': ['text spills out of it'],
+        'p.label': ['cuts text off (overflow: hidden)'],
+        'p.ellipsis': [],
+        'p.clamped': [],
+        '.scroller': [],
+      })
+      expect(await inDesign('src-beyond--default:mobile:light', (page) => call(page, 'inspect', { selector: '.row', depth: 0 }))).toMatchObject({
+        rows: [{ selector: '.row', x: 0, width: 480, problems: ['cut at the right edge: it reaches 480 (the frame is 390 px wide)'] }],
+      })
+    })
+  })
+
+  describe("shot's box", () => {
+    test("the whole page, or the first element a selector finds, in whole px from the page's top left", async () => {
+      const boxes = await inDesign('src-list--default:mobile:light', (page) =>
+        Promise.all([call(page, 'shootBox', {}), call(page, 'shootBox', { selector: '.option' }), call(page, 'shootBox', { selector: '.nope' }), call(page, 'shootBox', { selector: 'li[' })]),
+      )
+      expect(boxes).toEqual([
+        { box: { x: 0, y: 0, width: 390, height: 272 }, matches: 1 },
+        { box: { x: 16, y: 72, width: 358, height: 56 }, matches: 3 },
+        { error: 'selector', matches: 0 },
+        { error: 'selector', matches: 0, invalid: true },
       ])
     })
   })
