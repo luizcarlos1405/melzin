@@ -3,10 +3,20 @@
 
 import { ASSETS_PATH } from '../paths.ts'
 
-/** Melzin's mark: brackets in cream on the canvas's dark, and a drop of honey. */
-const FAVICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><style>.b{stroke:#6B3410}@media (prefers-color-scheme:dark){.b{stroke:#FFF3D6}}</style><defs><linearGradient id="d" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FDE68A"/><stop offset=".4" stop-color="#FBBF24"/><stop offset=".75" stop-color="#F59E0B"/><stop offset="1" stop-color="#D97706"/></linearGradient></defs><g class="b" fill="none" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"><path d="M36 15.4H30L10 50L30 84.6H36"/><path d="M64 15.4H70L90 50L70 84.6H64"/></g><path d="M50 31C50 31 37 46 37 55A13 13 0 0 0 63 55C63 46 50 31 50 31Z" fill="url(#d)"/></svg>`
+/** Melzin's mark: brackets, and a drop of honey. */
+const MARK = `<defs><linearGradient id="honey" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FDE68A"/><stop offset=".4" stop-color="#FBBF24"/><stop offset=".75" stop-color="#F59E0B"/><stop offset="1" stop-color="#D97706"/></linearGradient></defs><g class="b" fill="none" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"><path d="M36 15.4H30L10 50L30 84.6H36"/><path d="M64 15.4H70L90 50L70 84.6H64"/></g><path d="M50 31C50 31 37 46 37 55A13 13 0 0 0 63 55C63 46 50 31 50 31Z" fill="url(#honey)"/>`
+
+/** The mark as the tab's icon: brackets in cream on a dark tab bar, else in brown. */
+const FAVICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><style>.b{stroke:#6B3410}@media (prefers-color-scheme:dark){.b{stroke:#FFF3D6}}</style>${MARK}</svg>`
 
 const ICONS = {
+  list: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  unfold: '<path d="m7 15 5 5 5-5M7 9l5-5 5 5"/>',
+  fold: '<path d="m7 20 5-5 5 5M7 4l5 5 5-5"/>',
+  eye: '<path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0"/><circle cx="12" cy="12" r="3"/>',
+  eyeOff:
+    '<path d="M10.73 5.08a10.74 10.74 0 0 1 11.2 6.57 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-1.44 2.49M14.08 14.16a3 3 0 0 1-4.24-4.24M17.48 17.5a10.75 10.75 0 0 1-15.42-5.15 1 1 0 0 1 0-.7 10.75 10.75 0 0 1 4.45-5.14M2 2l20 20"/>',
   minus: '<path d="M5 12h14"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   fit: '<path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/>',
@@ -28,6 +38,29 @@ export function canvasHtml(): string {
 <script type="module" src="${ASSETS_PATH}canvas.js"></script>
 </head>
 <body>
+<div class="app" id="app">
+<aside class="sidebar" aria-label="Designs">
+  <div class="brand"><svg class="brand-mark" viewBox="0 0 100 100" aria-hidden="true">${MARK}</svg><span>Melzin</span></div>
+  <header class="sidebar-head"><h1 id="title">Designs</h1><span class="count" id="count"></span></header>
+  <div class="search">
+    ${icon('search')}
+    <input type="search" id="search" placeholder="Search" aria-label="Search the designs" autocomplete="off" spellcheck="false">
+    <kbd aria-hidden="true">/</kbd>
+  </div>
+  <div class="sections-bar" id="sections-bar" hidden>
+    <span class="sections-label">Sections</span>
+    <div class="sections-tools" role="group" aria-label="Every section">
+      <button class="mini" id="unfold-all" type="button" title="Unfold every section" aria-label="Unfold every section">${icon('unfold')}</button>
+      <button class="mini" id="fold-all" type="button" title="Fold every section" aria-label="Fold every section">${icon('fold')}</button>
+      <span class="mini-gap" aria-hidden="true"></span>
+      <button class="mini" id="show-all" type="button" title="Show every section on the canvas" aria-label="Show every section">${icon('eye')}</button>
+      <button class="mini" id="hide-all" type="button" title="Hide every section from the canvas" aria-label="Hide every section">${icon('eyeOff')}</button>
+    </div>
+  </div>
+  <p class="no-match" id="no-match" hidden>No design matches the search.</p>
+  <nav class="list" id="list" aria-label="Designs by section"></nav>
+  <p class="sidebar-hint">Drag or scroll to move, <kbd>Ctrl</kbd> + scroll or pinch to zoom, double-click a design to fit it.</p>
+</aside>
 <main class="viewport" id="viewport" tabindex="-1" aria-label="Canvas">
   <div class="world" id="world"></div>
   <div class="overlay" id="overlay" aria-hidden="true">
@@ -37,6 +70,8 @@ export function canvasHtml(): string {
     <div class="size" id="size" hidden></div>
   </div>
   <div class="toolbar" role="toolbar" aria-label="View">
+    <button class="tool" id="toggle-list" type="button" title="Show or hide the list" aria-label="Show or hide the list" aria-pressed="true">${icon('list')}</button>
+    <span class="sep" aria-hidden="true"></span>
     <button class="tool" id="sizes" type="button" popovertarget="sizes-menu" title="Sizes to show" hidden>${icon('sizes')}<span class="tool-label">Sizes</span></button>
     <div class="menu" id="sizes-menu" popover role="group" aria-label="Sizes to show"></div>
     <button class="tool" id="themes" type="button" popovertarget="themes-menu" title="Themes to show" hidden>${icon('themes')}<span class="tool-label">Themes</span></button>
@@ -49,8 +84,13 @@ export function canvasHtml(): string {
     <button class="tool" id="fit-all" type="button" title="Fit everything" aria-label="Fit everything">${icon('fit')}</button>
     <span class="pictures-note" id="pictures-note" role="status" title="Pictures of the designs, made out of sight to show them zoomed out" hidden></span>
   </div>
+  <div class="empty" id="empty" hidden>
+    <p id="empty-text"></p>
+    <button class="empty-show" id="empty-show" type="button">Show every section</button>
+  </div>
   <div class="notice" id="notice" role="alert" hidden></div>
 </main>
+</div>
 </body>
 </html>
 `

@@ -400,5 +400,43 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas', () => {
       await large.waitForFunction(() => document.querySelectorAll('.frame.is-out').length === 0)
       expect(await large.evaluate(() => sessionStorage.getItem('melzin:fixture-app:filters'))).toBe('{"sizes":[],"themes":[]}')
     })
+
+    test('the list beside the canvas: each story file with its designs, searched, gone to, and hidden from the canvas, kept', async () => {
+      const board = await openStories(large)
+      const total = board.designs.length
+      const items = (count: number) => large.waitForFunction((count) => document.querySelectorAll('#list .item').length === count, count)
+      const out = (count: number) => large.waitForFunction((count) => document.querySelectorAll('.frame.is-out').length === count, count)
+      await items(total)
+      expect(await large.locator('#title').textContent()).toBe('fixture-app')
+      expect(await large.locator('#count').textContent()).toBe(String(total))
+      expect(await large.locator('#list .group-name').allTextContents()).toEqual(board.sections.map((section) => section.name))
+      // What the search finds is listed; on the canvas, the rest fade
+      await large.locator('#search').fill('missing DARK')
+      await items(3)
+      expect(await large.locator('#list .item .name').allTextContents()).toEqual(['mobile', 'tablet', 'desktop'].map((size) => `Missing Props · ${size} · dark`))
+      expect(await large.locator('#count').textContent()).toBe(`3 of ${total}`)
+      expect(await large.locator('.frame.is-dimmed').count()).toBe(total - 3)
+      // Enter goes to the first it finds, Escape clears it
+      await large.locator('#search').press('Enter')
+      await large.waitForFunction(() => document.querySelector('#list .item[aria-current="true"] .name')?.textContent === 'Missing Props · mobile · dark')
+      expect(await large.locator('#size').textContent()).toStartWith('390 × ')
+      await large.locator('#search').press('Escape')
+      await items(total)
+      expect(await large.locator('.frame.is-dimmed').count()).toBe(0)
+      // A section's eye hides it from the canvas, for good
+      const broken = large.locator('#list .group').first()
+      await broken.locator('.group-head').hover()
+      await broken.locator('.group-eye').click()
+      await out(6)
+      expect(await broken.getAttribute('class')).toContain('is-hidden')
+      expect(await large.locator('#count').textContent()).toBe(`${total - 6} of ${total}`)
+      await large.reload()
+      await out(6)
+      expect(await large.evaluate(() => localStorage.getItem('melzin:fixture-app:hidden'))).toBe(JSON.stringify([board.sections[0]!.id]))
+      // A design of a hidden section, gone to from the list, shows it again
+      await large.locator('#list .item', { hasText: 'Missing Props · tablet · light' }).click()
+      await out(0)
+      expect(await large.locator('#size').textContent()).toStartWith('768 × ')
+    })
   })
 })

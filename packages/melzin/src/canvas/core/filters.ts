@@ -48,6 +48,13 @@ export function filtersOn(filters: Filters, board: Board): Filters {
   return next
 }
 
+/** The filters with a design's size and theme shown: the same filters when they show them already. */
+export function showing(filters: Filters, design: Design): Filters {
+  if (isShown(filters, design)) return filters
+  const without = (hidden: readonly string[], name: string | undefined) => hidden.filter((other) => other !== name)
+  return { sizes: without(filters.sizes, design.size), themes: without(filters.themes, design.theme) }
+}
+
 /** Filters kept from before (as JSON gave them back), or none. */
 export function keptFilters(value: unknown): Filters {
   if (value === null || typeof value !== 'object') return NO_FILTERS

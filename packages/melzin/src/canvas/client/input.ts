@@ -14,7 +14,7 @@ export interface InputElements {
 }
 
 /** Over these, the canvas's input is theirs. */
-const CONTROLS = '.toolbar, .notice'
+const CONTROLS = '.toolbar, .notice, .empty'
 
 /** Safari's pinch on a trackpad. */
 interface GestureEvent extends UIEvent {

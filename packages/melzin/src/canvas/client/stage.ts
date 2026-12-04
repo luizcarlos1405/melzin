@@ -249,8 +249,11 @@ export class Stage {
     for (const id of this.#named) if (!named.has(id)) this.#hide(this.#frames.get(id)?.label)
     this.#named = named
 
-    // Well off screen, a design isn't drawn
+    // Well off screen, a design isn't drawn; one the search doesn't find fades
     for (const [id, frame] of this.#frames) {
+      const dimmed = overlay.dimmed.has(id)
+      this.#write.toggle(frame.frame, 'is-dimmed', dimmed)
+      this.#write.toggle(frame.label, 'is-dimmed', dimmed)
       const away = overlay.away.has(id)
       if (frame.away === away) continue
       frame.frame.classList.toggle('is-away', away)

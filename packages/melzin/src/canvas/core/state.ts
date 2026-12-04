@@ -19,9 +19,10 @@ import {
   type Pinch,
   type Wheel,
 } from './camera.ts'
-import { filtersOn, isShown, NO_FILTERS, toggled, type FilterKind, type Filters } from './filters.ts'
+import { filtersOn, isShown, NO_FILTERS, showing, toggled, type FilterKind, type Filters } from './filters.ts'
 import { gridOf, labels, NAME_SPACE, TITLE_SPACE, type Name, type Title } from './labels.ts'
-import { heightOf, layout, type Layout } from './layout.ts'
+import { heightOf, layout, readingOrder, type Layout } from './layout.ts'
+import { foldedNow, hiddenOn } from './list.ts'
 import { keepPages, pageChanged, pageLoaded, pageRebuilding, pagesReloading, type Page } from './pages.ts'
 import {
   designKey,
@@ -37,7 +38,8 @@ import {
   type PictureAsk,
   type Progress,
 } from './pictures.ts'
-import { awayOf, distanceOf, isAway } from './sight.ts'
+import { found, searchText, searchWords } from './search.ts'
+import { awayOf, distanceOf, inSight, isAway } from './sight.ts'
 import type { Board, Design, Point, Rect, Size, View } from './types.ts'
 
 /** The canvas has stopped moving once it's been still this long. */
@@ -81,7 +83,19 @@ export interface CanvasState {
   heights: ReadonlyMap<string, number>
   /** The sizes and themes the filters hide: their designs aren't on the canvas. */
   filters: Filters
-  /** Where the designs the filters show go. */
+  /** The sections hidden from the canvas, by id: their designs aren't on it (see list.ts). */
+  hidden: ReadonlySet<string>
+  /** The sections folded in the list, by id; while a search runs, the ones folded since it started. */
+  folded: ReadonlySet<string>
+  searchFolded: ReadonlySet<string>
+  /** The search's words (see search.ts), and the designs it doesn't find, which fade on the canvas. */
+  query: readonly string[]
+  unfound: ReadonlySet<string>
+  /** What the search looks in for each design, by id. */
+  searchTexts: ReadonlyMap<string, string>
+  /** The board's designs in the order the canvas reads (see readingOrder). */
+  order: readonly string[]
+  /** Where the designs on the canvas go: those the filters show, outside hidden sections. */
   layout: Layout
   /** The designs whose pages are loaded or loading, by id (see pages.ts). */
   pages: ReadonlyMap<string, Page>
@@ -160,6 +174,18 @@ export type CanvasEvent =
   | { type: 'select'; id: string | null; fit: boolean; now: number }
   /** Shows or hides the designs of a size or a theme; then everything is fitted. */
   | { type: 'filter'; kind: FilterKind; name: string; shown: boolean; now: number }
+  /** Hides sections from the canvas, or shows them; when nothing on the canvas is in sight then, it fits everything. */
+  | { type: 'hide'; ids: readonly string[]; hidden: boolean; now: number }
+  /** Shows one section alone on the canvas, or every section again when it was. */
+  | { type: 'solo'; id: string; now: number }
+  /** Folds sections in the list, or unfolds them. */
+  | { type: 'fold'; ids: readonly string[]; folded: boolean; now: number }
+  /** What the search looks for (see search.ts). */
+  | { type: 'search'; text: string; now: number }
+  /** Goes to a design: shows it when a hidden section or the filters keep it off the canvas, selects it and fits it. */
+  | { type: 'go'; id: string; now: number }
+  /** Moves the canvas by screen px at once, as the list comes or goes beside it: what's on screen stays put. */
+  | { type: 'pan'; dx: number; dy: number; now: number }
   /**
    * A page said its size: the width it's laid out at, its height, and whether its fonts have come.
    * Pages are measured once they load, once their fonts come and when their content changes.
@@ -199,14 +225,27 @@ export interface Options {
   ask?: PictureAsk
   /** What the filters hide. Default: nothing. */
   filters?: Filters
+  /** The sections hidden from the canvas, and those folded in the list, by id. Default: none. */
+  hidden?: Iterable<string>
+  folded?: Iterable<string>
 }
 
-export function initialState(screen: Size, { reducedMotion = false, ask = pictureAsk(false, 1), filters = NO_FILTERS }: Options = {}): CanvasState {
+export function initialState(
+  screen: Size,
+  { reducedMotion = false, ask = pictureAsk(false, 1), filters = NO_FILTERS, hidden = [], folded = [] }: Options = {},
+): CanvasState {
   return {
     board: EMPTY,
     designs: new Map(),
     heights: new Map(),
     filters,
+    hidden: new Set(hidden),
+    folded: new Set(folded),
+    searchFolded: new Set(),
+    query: [],
+    unfound: new Set(),
+    searchTexts: new Map(),
+    order: [],
     layout: layout(EMPTY, new Map()),
     pages: new Map(),
     loads: 0,
@@ -295,6 +334,43 @@ function step(state: CanvasState, event: CanvasEvent): CanvasState {
       return select({ ...state, autoFit: event.fit ? null : state.autoFit }, event.id, event.fit, now)
     case 'filter':
       return withPages(filtered(state, toggled(state.filters, state.board, event.kind, event.name, event.shown), now), now)
+    case 'hide': {
+      const hidden = new Set(state.hidden)
+      for (const id of event.ids) {
+        if (event.hidden) hidden.add(id)
+        else hidden.delete(id)
+      }
+      return withPages(withHidden(state, hidden, true, now), now)
+    }
+    case 'solo': {
+      const ids = state.board.sections.map((section) => section.id)
+      if (!ids.includes(event.id)) return state
+      const alone = !state.hidden.has(event.id) && ids.every((id) => id === event.id || state.hidden.has(id))
+      return withPages(withHidden(state, new Set(alone ? [] : ids.filter((id) => id !== event.id)), true, now), now)
+    }
+    case 'fold': {
+      const searching = state.query.length > 0
+      const before = foldedNow(state)
+      const after = new Set(before)
+      for (const id of event.ids) {
+        if (event.folded) after.add(id)
+        else after.delete(id)
+      }
+      if (sameSet(before, after)) return state
+      return searching ? { ...state, searchFolded: after } : { ...state, folded: after }
+    }
+    case 'search': {
+      const query = searchWords(event.text)
+      if (query.length === state.query.length && query.every((word, index) => word === state.query[index])) return state
+      // A new search opens the folded sections, to show what it finds
+      return { ...state, query, unfound: unfoundBy(state.searchTexts, query), searchFolded: state.query.length === 0 ? new Set() : state.searchFolded }
+    }
+    case 'go':
+      return withPages(goTo(state, event.id, now), now)
+    case 'pan':
+      // While it fits what it fitted, the canvas fits it again in its new size instead
+      if (state.autoFit !== null || (event.dx === 0 && event.dy === 0)) return state
+      return withPages(moved({ ...state, glide: null }, { ...state.view, x: state.view.x + event.dx, y: state.view.y + event.dy }, now), now)
     case 'measured':
       return withPages(measured(state, event.id, event.width, event.height, event.fonts, now), now)
     case 'page-loaded': {
@@ -397,6 +473,8 @@ export interface Overlay {
   size: (Point & { text: string }) | null
   /** The designs well off screen, which aren't drawn. */
   away: ReadonlySet<string>
+  /** The designs the search doesn't find, which fade. */
+  dimmed: ReadonlySet<string>
 }
 
 export function overlay(state: CanvasState): Overlay {
@@ -424,6 +502,7 @@ export function overlay(state: CanvasState): Overlay {
         ? null
         : { x: selection.x + selection.width / 2, y: selection.y + selection.height + 8, text: sizeText(state, state.selected) },
     away: awayOf(state.layout, view, state.screen),
+    dimmed: state.unfound,
   }
 }
 
@@ -656,7 +735,7 @@ function pictureKept(state: CanvasState, key: string, kept: KeptPicture, now: nu
     failed.delete(id)
   }
   const next = { ...state, pictured, coming, failed }
-  return heights === null ? next : refit({ ...next, heights, layout: placed(state.board, heights, state.filters) }, now)
+  return heights === null ? next : refit({ ...next, heights, layout: placed(state.board, heights, state.filters, state.hidden) }, now)
 }
 
 /** The canvas's picture of a page: shown, if it's still of the page as it is, at its size, in the mode and scale shown. */
@@ -752,7 +831,7 @@ function measured(state: CanvasState, id: string, width: number, height: number,
   const measuredHeight = Math.ceil(height)
   if (measuredHeight <= 0 || measuredHeight === heightOf(design, state.heights)) return state
   const heights = new Map(state.heights).set(id, measuredHeight)
-  return refit({ ...state, heights, layout: placed(state.board, heights, state.filters) }, now)
+  return refit({ ...state, heights, layout: placed(state.board, heights, state.filters, state.hidden) }, now)
 }
 
 function withBoard(state: CanvasState, board: Board, now: number): CanvasState {
@@ -765,7 +844,10 @@ function withBoard(state: CanvasState, board: Board, now: number): CanvasState {
       return design !== undefined && design.height === undefined && design.width === state.designs.get(id)?.width
     }),
   )
-  const keep = (id: string | null) => (id !== null && designs.has(id) && isShown(filters, designs.get(id)!) ? id : null)
+  const place = placed(board, heights, filters, state.hidden)
+  const keep = (id: string | null) => (id !== null && place.designs.has(id) ? id : null)
+  const sections = new Map(board.sections.map((section) => [section.id, section]))
+  const searchTexts = new Map(board.designs.map((design) => [design.id, searchText(design, sections.get(design.section))]))
   // A design whose address changed loads its page again.
   const pages = new Map(state.pages)
   for (const [id, page] of pages) {
@@ -799,7 +881,10 @@ function withBoard(state: CanvasState, board: Board, now: number): CanvasState {
       designs,
       heights,
       filters,
-      layout: placed(board, heights, filters),
+      searchTexts,
+      unfound: unfoundBy(searchTexts, state.query),
+      order: readingOrder(board),
+      layout: place,
       pages,
       keys,
       pictured,
@@ -814,9 +899,50 @@ function withBoard(state: CanvasState, board: Board, now: number): CanvasState {
   )
 }
 
-/** Where the designs the filters show go. */
-function placed(board: Board, heights: ReadonlyMap<string, number>, filters: Filters): Layout {
-  return layout(board, heights, (design) => isShown(filters, design))
+/** Where the designs the filters show go, but for those of hidden sections. */
+function placed(board: Board, heights: ReadonlyMap<string, number>, filters: Filters, hidden: ReadonlySet<string>): Layout {
+  const off = hiddenOn(hidden, board)
+  return layout(board, heights, (design) => isShown(filters, design) && !off.has(design.section))
+}
+
+/** The designs whose text doesn't have every word of the search: none when it has no words. */
+function unfoundBy(texts: ReadonlyMap<string, string>, query: readonly string[]): ReadonlySet<string> {
+  const unfound = new Set<string>()
+  if (query.length > 0) for (const [id, text] of texts) if (!found(query, text)) unfound.add(id)
+  return unfound
+}
+
+function sameSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  return a.size === b.size && [...a].every((id) => b.has(id))
+}
+
+/**
+ * Sections hidden or shown: their designs leave the canvas or come back, a design gone can't stay
+ * selected or hovered, and when nothing on the canvas is in sight then, it glides to fit everything
+ * (`reveal`).
+ */
+function withHidden(state: CanvasState, hidden: ReadonlySet<string>, reveal: boolean, now: number): CanvasState {
+  if (sameSet(hidden, state.hidden)) return state
+  const place = placed(state.board, state.heights, state.filters, hidden)
+  const keep = (id: string | null) => (id !== null && place.designs.has(id) ? id : null)
+  const next = refit({ ...state, hidden, layout: place, selected: keep(state.selected), hover: keep(state.hover), autoFit: state.autoFit === null ? null : 'all' }, now)
+  if (!reveal || next.autoFit !== null || place.designs.size === 0 || inSight(place, next.view, next.screen)) return next
+  const view = fitOf(next, 'all')
+  return view === null ? next : glideTo(next, view, now)
+}
+
+/** Goes to a design: its section shown, its size and theme shown, selected and fitted. */
+function goTo(state: CanvasState, id: string, now: number): CanvasState {
+  const design = state.designs.get(id)
+  if (design === undefined) return state
+  let next: CanvasState = { ...state, autoFit: null }
+  if (next.hidden.has(design.section)) next = withHidden(next, new Set([...next.hidden].filter((section) => section !== design.section)), false, now)
+  const filters = showing(next.filters, design)
+  if (filters !== next.filters) {
+    const place = placed(next.board, next.heights, filters, next.hidden)
+    next = { ...next, filters, layout: place, hover: next.hover !== null && place.designs.has(next.hover) ? next.hover : null }
+  }
+  return select(next, id, true, now)
 }
 
 /**
@@ -825,7 +951,7 @@ function placed(board: Board, heights: ReadonlyMap<string, number>, filters: Fil
  */
 function filtered(state: CanvasState, filters: Filters, now: number): CanvasState {
   if (filters === state.filters) return state
-  const place = placed(state.board, state.heights, filters)
+  const place = placed(state.board, state.heights, filters, state.hidden)
   const keep = (id: string | null) => (id !== null && place.designs.has(id) ? id : null)
   const next: CanvasState = { ...state, filters, layout: place, selected: keep(state.selected), hover: keep(state.hover), autoFit: state.autoFit === null ? null : 'all' }
   const view = fitOf(next, 'all')

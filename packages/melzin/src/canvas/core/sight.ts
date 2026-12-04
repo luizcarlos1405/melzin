@@ -17,6 +17,16 @@ export function isAway(rect: Rect, view: View, screen: Size): boolean {
   return left + rect.width * view.z < -mx || left > screen.width + mx || top + rect.height * view.z < -my || top > screen.height + my
 }
 
+/** Whether any of a layout's designs is on the screen, even a bit of it. */
+export function inSight(layout: Layout, view: View, screen: Size): boolean {
+  for (const rect of layout.designs.values()) {
+    const left = view.x + rect.x * view.z
+    const top = view.y + rect.y * view.z
+    if (left + rect.width * view.z > 0 && left < screen.width && top + rect.height * view.z > 0 && top < screen.height) return true
+  }
+  return false
+}
+
 /** The designs on the canvas that are away. */
 export function awayOf(layout: Layout, view: View, screen: Size): Set<string> {
   const away = new Set<string>()

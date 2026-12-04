@@ -3,7 +3,7 @@
 // section's columns. A column with no design in a row leaves its place empty there, as wide as the
 // row's widest design, so rows of designs of the same width line their columns up.
 
-import type { Board, Design, Rect } from './types.ts'
+import type { Board, Design, Rect, Section } from './types.ts'
 
 /** Canvas px between the designs of a row. */
 export const FRAME_GAP = 120
@@ -38,14 +38,7 @@ export function heightOf(design: Design, heights: ReadonlyMap<string, number>): 
  * designs without a height measured.
  */
 export function layout(board: Board, heights: ReadonlyMap<string, number>, shown: (design: Design) => boolean = () => true): Layout {
-  const bySection = new Map<string, Design[]>()
-  for (const design of board.designs) {
-    if (!shown(design)) continue
-    const list = bySection.get(design.section)
-    if (list === undefined) bySection.set(design.section, [design])
-    else list.push(design)
-  }
-
+  const bySection = sectionsOf(board.designs.filter(shown))
   const designs = new Map<string, Rect>()
   const sections = new Map<string, Rect>()
   const rows = new Map<string, RowPlace[]>()
@@ -53,19 +46,7 @@ export function layout(board: Board, heights: ReadonlyMap<string, number>, shown
   for (const section of board.sections) {
     const own = bySection.get(section.id)
     if (own === undefined) continue
-
-    // The section's rows in its order, then any its designs name that it doesn't list.
-    const order = (section.rows ?? []).map((row) => row.id)
-    const byRow = new Map<string, Design[]>(order.map((id) => [id, []]))
-    const columns = new Map<string, number>()
-    for (const design of own) {
-      const row = design.row ?? ''
-      const list = byRow.get(row)
-      if (list === undefined) byRow.set(row, [design])
-      else list.push(design)
-      const column = design.column ?? design.id
-      if (!columns.has(column)) columns.set(column, columns.size)
-    }
+    const { byRow, columns } = gridOf(section, own)
 
     let y = top
     let width = 0
@@ -97,4 +78,50 @@ export function layout(board: Board, heights: ReadonlyMap<string, number>, shown
     top += height + SECTION_GAP
   }
   return { designs, sections, rows }
+}
+
+/**
+ * The board's designs in the order a person reads the canvas: its sections top to bottom, and in
+ * each, its rows top to bottom and their designs left to right.
+ */
+export function readingOrder(board: Board): string[] {
+  const bySection = sectionsOf(board.designs)
+  const order: string[] = []
+  for (const section of board.sections) {
+    const own = bySection.get(section.id)
+    if (own === undefined) continue
+    const { byRow, columns } = gridOf(section, own)
+    const column = (design: Design) => columns.get(design.column ?? design.id)!
+    for (const row of byRow.values()) order.push(...row.toSorted((a, b) => column(a) - column(b)).map((design) => design.id))
+  }
+  return order
+}
+
+/** Designs by their section's id, in order. */
+function sectionsOf(designs: readonly Design[]): Map<string, Design[]> {
+  const bySection = new Map<string, Design[]>()
+  for (const design of designs) {
+    const list = bySection.get(design.section)
+    if (list === undefined) bySection.set(design.section, [design])
+    else list.push(design)
+  }
+  return bySection
+}
+
+/**
+ * A section's designs by row, in its order of rows, then any its designs name that it doesn't list;
+ * and its columns, numbered in the order they first come.
+ */
+function gridOf(section: Section, own: readonly Design[]): { byRow: Map<string, Design[]>; columns: Map<string, number> } {
+  const byRow = new Map<string, Design[]>((section.rows ?? []).map((row) => [row.id, []]))
+  const columns = new Map<string, number>()
+  for (const design of own) {
+    const row = design.row ?? ''
+    const list = byRow.get(row)
+    if (list === undefined) byRow.set(row, [design])
+    else list.push(design)
+    const column = design.column ?? design.id
+    if (!columns.has(column)) columns.set(column, columns.size)
+  }
+  return { byRow, columns }
 }

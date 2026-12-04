@@ -12,10 +12,13 @@
 // board as it is, loads again the pages that used a file saved (a story's frame takes the change
 // itself, through Vite's hot reload), and asks for the pictures that are out of date.
 //
-// The size and theme filters are kept for the tab: a reload shows what they showed.
+// The list beside the canvas (list.ts) shows its designs by section, and finds them with its search.
+// The size and theme filters are kept for the tab, so a reload shows what they showed; the sections
+// hidden and folded, and whether the list shows, are kept for good.
 
 import { MAX_ZOOM, MIN_ZOOM } from '../core/camera.ts'
 import { keptFilters } from '../core/filters.ts'
+import { firstFound, listOf } from '../core/list.ts'
 import { designKey, pictureAsk, pictureParams, sameAsk, type KeptPicture, type PictureAsk } from '../core/pictures.ts'
 import {
   followsPage,
@@ -33,6 +36,7 @@ import {
 import type { Board, View } from '../core/types.ts'
 import { FilterMenus } from './filters.ts'
 import { wire } from './input.ts'
+import { ListPanel } from './list.ts'
 import { base64, filesOf } from './open.ts'
 import { drawDesign, forgetFiles } from './picture.ts'
 import { fetchBoard, keepPicture, listen, listPictures, wantPictures } from './server.ts'
@@ -65,6 +69,19 @@ async function start(): Promise<void> {
   const currentAsk = () => pictureAsk(dark.matches, devicePixelRatio)
   const storeKey = `melzin:${board.title}:view`
   const filtersKey = `melzin:${board.title}:filters`
+  const hiddenKey = `melzin:${board.title}:hidden`
+  const foldedKey = `melzin:${board.title}:folded`
+  const listKey = `melzin:${board.title}:list`
+  const names = (value: unknown) => (Array.isArray(value) ? value.filter((name): name is string => typeof name === 'string') : [])
+
+  // The list shows, unless it was hidden, or the screen is narrow
+  const app = byId('app')
+  const toggleList = byId('toggle-list')
+  const listShown = readStore(listKey)
+  if (listShown === false || (listShown === null && innerWidth < 720)) {
+    app.classList.add('is-collapsed')
+    toggleList.setAttribute('aria-pressed', 'false')
+  }
 
   let state: CanvasState = initialState(
     { width: viewport.clientWidth, height: viewport.clientHeight },
@@ -72,6 +89,8 @@ async function start(): Promise<void> {
       reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
       ask: currentAsk(),
       filters: keptFilters(readStore(filtersKey, () => sessionStorage)),
+      hidden: names(readStore(hiddenKey)),
+      folded: names(readStore(foldedKey)),
     },
   )
   const stage = new Stage(
@@ -102,6 +121,42 @@ async function start(): Promise<void> {
     },
     (kind, name, shown) => dispatch({ type: 'filter', kind, name, shown, now: performance.now() }),
   )
+  const search = byId('search') as HTMLInputElement
+  const list = new ListPanel(
+    {
+      title: byId('title'),
+      count: byId('count'),
+      search,
+      sectionsBar: byId('sections-bar'),
+      unfoldAll: byId('unfold-all') as HTMLButtonElement,
+      foldAll: byId('fold-all') as HTMLButtonElement,
+      showAll: byId('show-all') as HTMLButtonElement,
+      hideAll: byId('hide-all') as HTMLButtonElement,
+      noMatch: byId('no-match'),
+      list: byId('list'),
+      empty: byId('empty'),
+      emptyText: byId('empty-text'),
+      emptyShow: byId('empty-show') as HTMLButtonElement,
+    },
+    {
+      go: (id) => dispatch({ type: 'go', id, now: performance.now() }),
+      fold: (ids, folded) => dispatch({ type: 'fold', ids, folded, now: performance.now() }),
+      hide: (ids, hidden) => dispatch({ type: 'hide', ids, hidden, now: performance.now() }),
+      solo: (id) => dispatch({ type: 'solo', id, now: performance.now() }),
+      search: (text) => dispatch({ type: 'search', text, now: performance.now() }),
+      first: () => firstFound(state),
+    },
+  )
+
+  /** Shows or hides the list; what's on the canvas stays where it is on the screen. */
+  function showList(shown: boolean): void {
+    const before = viewport.getBoundingClientRect().left
+    app.classList.toggle('is-collapsed', !shown)
+    toggleList.setAttribute('aria-pressed', String(shown))
+    writeStore(listKey, shown)
+    dispatch({ type: 'pan', dx: before - viewport.getBoundingClientRect().left, dy: 0, now: performance.now() })
+  }
+  toggleList.addEventListener('click', () => showList(app.classList.contains('is-collapsed')))
 
   let frame = 0
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -140,14 +195,31 @@ async function start(): Promise<void> {
       after.selected !== before.selected ||
       after.moving !== before.moving ||
       after.board !== before.board ||
+      after.unfound !== before.unfound ||
       (after.press?.moved ?? false) !== (before.press?.moved ?? false)
     ) {
       stage.paint(overlay(after))
     }
+    if (
+      after.board !== before.board ||
+      after.layout !== before.layout ||
+      after.filters !== before.filters ||
+      after.hidden !== before.hidden ||
+      after.folded !== before.folded ||
+      after.searchFolded !== before.searchFolded ||
+      after.unfound !== before.unfound ||
+      after.query !== before.query ||
+      after.selected !== before.selected
+    ) {
+      list.render(listOf(after))
+    }
+    if (after.selected !== before.selected && after.selected !== null) list.reveal(after.selected)
+    if (after.hidden !== before.hidden) writeStore(hiddenKey, [...after.hidden])
+    if (after.folded !== before.folded) writeStore(foldedKey, [...after.folded])
     if (after.progress !== before.progress) stage.progress(after.progress)
     if (after.filters !== before.filters || after.board !== before.board) menus.render(after.board, after.filters)
-    if (after.filters !== before.filters) {
-      writeStore(filtersKey, after.filters, () => sessionStorage)
+    if (after.filters !== before.filters) writeStore(filtersKey, after.filters, () => sessionStorage)
+    if (after.filters !== before.filters || after.hidden !== before.hidden) {
       // The designs shown again may have pictures kept, or need theirs made
       queueMicrotask(() => void askPictures())
     }

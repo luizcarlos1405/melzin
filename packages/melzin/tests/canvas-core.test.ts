@@ -19,7 +19,8 @@ import {
 } from '../src/canvas/core/camera.ts'
 import { filtersOn, isShown, keptFilters, NO_FILTERS, optionsOf, toggled } from '../src/canvas/core/filters.ts'
 import { gridOf, labels, NAME_SPACE, TITLE_FONT, TITLE_MIN, TITLE_SPACE } from '../src/canvas/core/labels.ts'
-import { FRAME_GAP, layout, ROW_GAP, SECTION_GAP, START_HEIGHT } from '../src/canvas/core/layout.ts'
+import { FRAME_GAP, layout, readingOrder, ROW_GAP, SECTION_GAP, START_HEIGHT } from '../src/canvas/core/layout.ts'
+import { firstFound, listOf } from '../src/canvas/core/list.ts'
 import { KEEP_PAGES, keepPages, LOADING_AT_ONCE, loadingPage, pageLoaded, type Page } from '../src/canvas/core/pages.ts'
 import {
   designKey,
@@ -36,7 +37,8 @@ import {
   QUIET_MS,
   type Picture,
 } from '../src/canvas/core/pictures.ts'
-import { AWAY_MARGIN, distanceOf, isAway } from '../src/canvas/core/sight.ts'
+import { searchWords } from '../src/canvas/core/search.ts'
+import { AWAY_MARGIN, distanceOf, inSight, isAway } from '../src/canvas/core/sight.ts'
 import {
   DOUBLE_MS,
   followsPage,
@@ -164,6 +166,21 @@ describe('layout', () => {
     expect(placed.designs.get('overview')).toEqual({ x: 0, y: 0, width: 780, height: START_HEIGHT })
     const closed = layout(BOARD, new Map(), (shown) => shown.id !== 'about')
     expect(closed.designs.get('phone')!.x).toBe(1280 + FRAME_GAP)
+  })
+
+  test('designs in the order the canvas reads: sections down, their rows down, each row left to right', () => {
+    const story = (id: string, row: string) => design(`${id}:${row}`, 'stories', 390, { row, column: id })
+    const board: Board = {
+      title: 'Read',
+      sections: [
+        { id: 'stories', name: 'Stories', rows: [{ id: 'light' }, { id: 'dark' }] },
+        { id: 'kit', name: 'Kit' },
+      ],
+      // Not in that order: a row it doesn't list, and a section that comes later. Columns go in the
+      // order they first come: a's, then b's, whatever the row.
+      designs: [design('overview', 'kit', 780), story('a', 'dark'), story('b', 'light'), story('a', 'light'), story('c', 'sepia'), story('b', 'dark')],
+    }
+    expect(readingOrder(board)).toEqual(['a:light', 'b:light', 'a:dark', 'b:dark', 'c:sepia', 'overview'])
   })
 
   test("rows line their columns up, and a design a row doesn't have leaves its place empty", () => {
@@ -368,6 +385,16 @@ describe('sight', () => {
   test("a design's distance from the middle of the screen", () => {
     expect(distanceOf({ x: 600, y: 350, width: 200, height: 200 }, view, SCREEN)).toBe(0)
     expect(distanceOf({ x: 900, y: 350, width: 200, height: 200 }, view, SCREEN)).toBe(300)
+  })
+
+  test('something is in sight while a bit of a design is on the screen', () => {
+    const placed = layout(BOARD, new Map())
+    expect(inSight(placed, view, SCREEN)).toBe(true)
+    // Just past the right edge of the last design, and just short of it
+    const right = 2 * (1280 + FRAME_GAP) + 390
+    expect(inSight(placed, { x: -right, y: 0, z: 1 }, SCREEN)).toBe(false)
+    expect(inSight(placed, { x: -right + 1, y: 0, z: 1 }, SCREEN)).toBe(true)
+    expect(inSight(layout({ ...BOARD, designs: [] }, new Map()), view, SCREEN)).toBe(false)
   })
 })
 
@@ -801,5 +828,254 @@ describe('filters', () => {
     const next = update(state, { type: 'board', board: DARK, now: 2000 })
     expect(next.filters).toEqual(NO_FILTERS)
     expect(ids(next)).toEqual(['a:mobile:dark', 'a:desktop:dark', 'html'])
+  })
+})
+
+describe('the list', () => {
+  /** A story file's two stories at one size in both themes, then two HTML files. */
+  const story = (id: string, theme: 'light' | 'dark') =>
+    design(`${id}:mobile:${theme}`, 'stories', 390, { size: 'mobile', theme, row: `mobile:${theme}`, column: id, height: 600, name: `${id} · mobile · ${theme}` })
+  const LISTED: Board = {
+    title: 'Listed',
+    sections: [
+      { id: 'stories', name: 'Members', description: 'src/Members.stories.ts', rows: [{ id: 'mobile:light' }, { id: 'mobile:dark' }] },
+      { id: 'html', name: 'Screens' },
+    ],
+    designs: [
+      story('typical', 'light'),
+      story('typical', 'dark'),
+      story('empty', 'light'),
+      story('empty', 'dark'),
+      design('home', 'html', 1280, { height: 800, name: 'Home', description: 'The front page' }),
+      design('coffee', 'html', 1280, { height: 800, name: 'Café' }),
+    ],
+    sizes: [{ name: 'mobile', width: 390, height: 844 }],
+    themes: ['light', 'dark'],
+  }
+  const STORIES = ['typical:mobile:light', 'empty:mobile:light', 'typical:mobile:dark', 'empty:mobile:dark']
+  const listed = (state: CanvasState) => listOf(state).sections.map((section) => [section.id, section.items.map((item) => item.id)])
+  const search = (text: string, now: number): CanvasEvent => ({ type: 'search', text, now })
+  const hide = (ids: string[], hidden: boolean, now: number): CanvasEvent => ({ type: 'hide', ids, hidden, now })
+  const fitsAll = (state: CanvasState) => fitView(boundsOf(state.layout.designs.values())!, SCREEN, TITLE_SPACE)
+
+  test('it has each section with its designs, in the order the canvas reads, and their sizes', () => {
+    const state = opened(LISTED)
+    expect(state.order).toEqual([...STORIES, 'home', 'coffee'])
+    const list = listOf(state)
+    expect(list).toMatchObject({ title: 'Listed', grouped: true, count: '6', all: ['stories', 'html'], noMatch: false, empty: null })
+    expect(list.can).toEqual({ unfold: false, fold: true, show: false, hide: true })
+    expect(listed(state)).toEqual([
+      ['stories', STORIES],
+      ['html', ['home', 'coffee']],
+    ])
+    expect(list.sections[0]).toMatchObject({ name: 'Members', description: 'src/Members.stories.ts', hidden: false, folded: false, selected: false })
+    expect(list.sections[0]!.items[0]).toEqual({ id: 'typical:mobile:light', name: 'typical · mobile · light', size: '390 × 600', selected: false })
+    expect(list.sections[1]!.items[0]).toEqual({ id: 'home', name: 'Home', size: '1280 × 800', description: 'The front page', selected: false })
+    // The design selected, and its section
+    const selected = listOf(update(state, { type: 'select', id: 'home', fit: false, now: 500 }))
+    expect(selected.sections.map((section) => section.selected)).toEqual([false, true])
+    expect(selected.sections[1]!.items[0]!.selected).toBe(true)
+    // A design without a height: as tall as it starts, then as its page measured
+    const growing = opened()
+    expect(listOf(growing).sections[1]!.items[0]!.size).toBe(`780 × ${START_HEIGHT}`)
+    const measured = update(growing, { type: 'measured', id: 'overview', width: 780, height: 1234, fonts: true, now: 500 })
+    expect(listOf(measured).sections[1]!.items[0]!.size).toBe('780 × 1234')
+    // A board without a title, of one section, which can't be folded or hidden
+    const single = listOf(opened({ title: '', sections: [BOARD.sections[0]!], designs: BOARD.designs.slice(0, 3) }))
+    expect(single).toMatchObject({ title: 'Designs', grouped: false, count: '3' })
+    expect(single.can).toEqual({ unfold: false, fold: false, show: false, hide: false })
+  })
+
+  test('the filters leave their designs out of it, and it counts them', () => {
+    const state = update(opened(LISTED), { type: 'filter', kind: 'themes', name: 'dark', shown: false, now: 1000 })
+    expect(listed(state)).toEqual([
+      ['stories', ['typical:mobile:light', 'empty:mobile:light']],
+      ['html', ['home', 'coffee']],
+    ])
+    expect(listOf(state).count).toBe('4 of 6')
+  })
+
+  test('the search finds the designs with each of its words, whatever the case and the accents; the rest fade', () => {
+    expect(searchWords('  Café  MOBILE ')).toEqual(['cafe', 'mobile'])
+    expect(searchWords(' ')).toEqual([])
+    const state = opened(LISTED)
+    const dark = update(state, search('Typical DARK', 1000))
+    expect(dark.query).toEqual(['typical', 'dark'])
+    expect(listed(dark)).toEqual([['stories', ['typical:mobile:dark']]])
+    expect(listOf(dark).count).toBe('1 of 6')
+    // On the canvas, the designs it doesn't find stay where they are, faded
+    expect(dark.layout).toBe(state.layout)
+    expect([...overlay(dark).dimmed].sort()).toEqual(['coffee', 'empty:mobile:dark', 'empty:mobile:light', 'home', 'typical:mobile:light'])
+    expect(overlay(state).dimmed.size).toBe(0)
+    // The same words find the same
+    expect(update(dark, search(' typical   dark', 1100))).toBe(dark)
+    // By a name with an accent, a description, a section's name and its description (a story file)
+    expect(listed(update(state, search('CAFE', 1000)))).toEqual([['html', ['coffee']]])
+    expect(listed(update(state, search('front page', 1000)))).toEqual([['html', ['home']]])
+    expect(listed(update(state, search('screens', 1000)))).toEqual([['html', ['home', 'coffee']]])
+    expect(listed(update(state, search('members.stories', 1000)))).toEqual([['stories', STORIES]])
+    // Finding nothing
+    const none = update(state, search('zebra', 1000))
+    expect(listOf(none)).toMatchObject({ sections: [], noMatch: true, count: '0 of 6' })
+    expect(firstFound(none)).toBeNull()
+    // The search cleared, every design shows again
+    const cleared = update(dark, search('', 1200))
+    expect(cleared.unfound.size).toBe(0)
+    expect(listOf(cleared).count).toBe('6')
+  })
+
+  test('the first design the search finds is on the canvas, else in a hidden section', () => {
+    const state = opened(LISTED)
+    expect(firstFound(state)).toBe('typical:mobile:light')
+    expect(firstFound(update(state, search('dark', 1000)))).toBe('typical:mobile:dark')
+    const hidden = update(state, hide(['stories'], true, 1000))
+    expect(firstFound(hidden)).toBe('home')
+    expect(firstFound(update(hidden, search('empty', 1100)))).toBe('empty:mobile:light')
+    // Never one the filters hide
+    expect(firstFound(run(state, { type: 'filter', kind: 'themes', name: 'light', shown: false, now: 1000 }, search('typical', 1100)))).toBe('typical:mobile:dark')
+  })
+
+  test("a section hidden leaves the canvas, its designs listed faded; one selected isn't any more", () => {
+    const state = update(opened(LISTED), { type: 'select', id: 'empty:mobile:dark', fit: false, now: 500 })
+    const hidden = run(state, hide(['stories'], true, 1000), { type: 'tick', now: 1000 + SETTLE_MS })
+    expect(hidden.hidden).toEqual(new Set(['stories']))
+    expect([...hidden.layout.designs.keys()]).toEqual(['home', 'coffee'])
+    expect(hidden.selected).toBeNull()
+    expect([...hidden.pages.keys()].some((id) => STORIES.includes(id))).toBe(false)
+    expect(framesOf(hidden).has('typical:mobile:light')).toBe(false)
+    const list = listOf(hidden)
+    expect(list.sections.map((section) => [section.id, section.hidden])).toEqual([
+      ['stories', true],
+      ['html', false],
+    ])
+    expect(list.sections[0]!.items).toHaveLength(4)
+    expect(list).toMatchObject({ count: '2 of 6', empty: null, can: { show: true, hide: true } })
+    // Still fitting everything, as when it opened: it fits what's left
+    expect(hidden.autoFit).toBe('all')
+    expect(hidden.view).toEqual(fitsAll(hidden))
+    // Shown again
+    const shown = update(hidden, hide(['stories'], false, 2000))
+    expect(shown.hidden.size).toBe(0)
+    expect(shown.layout.designs.size).toBe(6)
+    expect(update(shown, hide(['stories'], false, 2100))).toBe(shown)
+  })
+
+  test('with nothing of the canvas in sight once a section is hidden, it glides to fit what is left; otherwise it stays', () => {
+    const state = opened(LISTED)
+    // Fitted to a page right of the stories, then its section hidden
+    const near = run(state, { type: 'select', id: 'coffee', fit: true, now: 500 }, { type: 'tick', now: 5000 })
+    const away = update(near, hide(['html'], true, 6000))
+    expect(away.glide?.to).toEqual(fitsAll(away))
+    // Zoomed in on the middle, where stories still are, the other section hidden
+    const zoomed = run(state, { type: 'zoom', factor: 1.25, now: 500 }, { type: 'tick', now: 5000 })
+    const stays = update(zoomed, hide(['html'], true, 6000))
+    expect(stays.glide).toBeNull()
+    expect(stays.view).toEqual(zoomed.view)
+  })
+
+  test("Alt + a section's eye shows it alone, and again shows them all; every section hidden, the canvas says so", () => {
+    const state = opened(LISTED)
+    const alone = update(state, { type: 'solo', id: 'html', now: 1000 })
+    expect(alone.hidden).toEqual(new Set(['stories']))
+    expect(update(alone, { type: 'solo', id: 'html', now: 1100 }).hidden).toEqual(new Set())
+    expect(update(alone, { type: 'solo', id: 'stories', now: 1100 }).hidden).toEqual(new Set(['html']))
+    expect(update(state, { type: 'solo', id: 'nowhere', now: 1000 })).toBe(state)
+    const none = update(state, hide(['stories', 'html'], true, 1000))
+    expect(none.layout.designs.size).toBe(0)
+    expect(listOf(none)).toMatchObject({ count: '0 of 6', empty: 'Every section is hidden.', can: { show: true, hide: false } })
+    // The filters show only designs of hidden sections
+    const SIZED: Board = {
+      title: 'Sized',
+      sections: [
+        { id: 'phones', name: 'Phones' },
+        { id: 'desks', name: 'Desks' },
+      ],
+      designs: [design('phone', 'phones', 390, { size: 'mobile', height: 844 }), design('desk', 'desks', 1280, { size: 'desktop', height: 800 })],
+      sizes: [
+        { name: 'mobile', width: 390, height: 844 },
+        { name: 'desktop', width: 1280, height: 800 },
+      ],
+    }
+    const left = run(opened(SIZED), hide(['phones'], true, 1000), { type: 'filter', kind: 'sizes', name: 'desktop', shown: false, now: 1100 })
+    expect(listOf(left).empty).toBe('The designs the filters show are all in hidden sections.')
+  })
+
+  test('a board of one section shows it, hidden or not', () => {
+    const ONE: Board = { ...LISTED, sections: [LISTED.sections[0]!], designs: LISTED.designs.filter((one) => one.section === 'stories') }
+    const state = run(initialState(SCREEN, { hidden: ['stories'] }), { type: 'board', board: ONE, now: 0 }, { type: 'open', view: null, now: 0 })
+    expect([...state.layout.designs.keys()]).toEqual(STORIES)
+    expect(listOf(state).sections[0]).toMatchObject({ hidden: false, folded: false })
+    // Another section comes: then it's hidden
+    expect([...update(state, { type: 'board', board: LISTED, now: 1000 }).layout.designs.keys()]).toEqual(['home', 'coffee'])
+  })
+
+  test('sections fold in the list only; a search opens them, and one folded while it runs stays folded until it ends', () => {
+    const state = opened(LISTED)
+    const folded = update(state, { type: 'fold', ids: ['stories'], folded: true, now: 1000 })
+    expect(folded.folded).toEqual(new Set(['stories']))
+    expect(folded.layout).toBe(state.layout)
+    expect(listOf(folded).sections.map((section) => section.folded)).toEqual([true, false])
+    expect(listOf(folded).can).toMatchObject({ unfold: true, fold: true })
+    expect(update(folded, { type: 'fold', ids: ['stories'], folded: true, now: 1100 })).toBe(folded)
+    // A folded section says it holds the design selected
+    expect(listOf(update(folded, { type: 'select', id: 'typical:mobile:dark', fit: false, now: 1100 })).sections[0]).toMatchObject({ folded: true, selected: true })
+    // Searching
+    const searching = update(folded, search('typical', 1200))
+    expect(listOf(searching).sections[0]!.folded).toBe(false)
+    const refolded = update(searching, { type: 'fold', ids: ['stories'], folded: true, now: 1300 })
+    expect(listOf(refolded).sections[0]!.folded).toBe(true)
+    expect(refolded.folded).toEqual(new Set(['stories']))
+    expect(listOf(update(refolded, search('typical dark', 1400))).sections[0]!.folded).toBe(true)
+    const unfolded = update(refolded, { type: 'fold', ids: ['stories'], folded: false, now: 1500 })
+    expect(unfolded.folded).toEqual(new Set(['stories'])) // as it was before the search
+    // The search over, as before it; searching again opens them again
+    const over = update(refolded, search('', 1600))
+    expect(listOf(over).sections.map((section) => section.folded)).toEqual([true, false])
+    expect(listOf(update(over, search('mobile', 1700))).sections[0]!.folded).toBe(false)
+  })
+
+  test('the canvas starts with the sections hidden and folded before', () => {
+    const state = run(initialState(SCREEN, { hidden: ['html'], folded: ['stories'] }), { type: 'board', board: LISTED, now: 0 }, { type: 'open', view: null, now: 0 })
+    expect([...state.layout.designs.keys()]).toEqual(STORIES)
+    expect(listOf(state).sections.map((section) => [section.id, section.hidden, section.folded])).toEqual([
+      ['stories', false, true],
+      ['html', true, false],
+    ])
+  })
+
+  test('going to a design shows its section, its size and its theme, selects it and fits it', () => {
+    const state = run(
+      opened(LISTED),
+      hide(['stories'], true, 1000),
+      { type: 'filter', kind: 'themes', name: 'dark', shown: false, now: 1100 },
+      { type: 'tick', now: 5000 },
+    )
+    expect(state.layout.designs.has('empty:mobile:dark')).toBe(false)
+    const went = update(state, { type: 'go', id: 'empty:mobile:dark', now: 6000 })
+    expect(went.hidden.size).toBe(0)
+    expect(went.filters).toEqual(NO_FILTERS)
+    expect(went.selected).toBe('empty:mobile:dark')
+    expect(went.autoFit).toBeNull()
+    expect(went.glide?.to).toEqual(fitView(went.layout.designs.get('empty:mobile:dark')!, SCREEN, NAME_SPACE))
+    // The rest stay as they were
+    const home = update(state, { type: 'go', id: 'home', now: 6000 })
+    expect(home.hidden).toEqual(new Set(['stories']))
+    expect(home.filters).toEqual({ sizes: [], themes: ['dark'] })
+    expect(home.selected).toBe('home')
+    const light = update(state, { type: 'go', id: 'typical:mobile:light', now: 6000 })
+    expect(light.hidden.size).toBe(0)
+    expect(light.filters).toEqual({ sizes: [], themes: ['dark'] })
+    // A design the board doesn't have
+    expect(update(state, { type: 'go', id: 'nowhere', now: 6000 })).toBe(state)
+  })
+
+  test('as the list comes or goes, the canvas moves with it, unless it fits what it fitted again', () => {
+    const state = opened(LISTED)
+    expect(update(state, { type: 'pan', dx: -272, dy: 0, now: 1000 })).toBe(state)
+    const zoomed = run(state, { type: 'zoom', factor: 1.25, now: 500 }, { type: 'tick', now: 5000 })
+    const panned = update(zoomed, { type: 'pan', dx: -272, dy: 0, now: 6000 })
+    expect(panned.view).toEqual({ ...zoomed.view, x: zoomed.view.x - 272 })
+    expect(panned.moving).toBe(true)
+    expect(update(zoomed, { type: 'pan', dx: 0, dy: 0, now: 6000 })).toBe(zoomed)
   })
 })
