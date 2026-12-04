@@ -62,7 +62,7 @@ export async function route(request: IncomingMessage, response: ServerResponse, 
   } catch (error) {
     if (signal.aborted) return // the asker went
     if (error instanceof NoBrowser) {
-      sendJson(response, 503, { error: `melzin shot needs Chrome, Chromium or Edge: ${error.message}` })
+      sendJson(response, 503, { error: `needs Chrome, Chromium or Edge: ${error.message}` })
       return
     }
     throw error

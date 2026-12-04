@@ -7,7 +7,7 @@
 // - the parts: the box cut to the frame, the scale for --max, a PNG's size, the request, the note
 // - a story, an element, --scale, --max, a fullscreen story, --size, --theme, --json
 // - what it can't shoot, and the exit codes; where a shot goes without -o
-// - a story that stopped with an error, and a Melzin started out of sight
+// - a story that stopped with an error, a Melzin with no browser to drive, and one started out of sight
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
@@ -185,6 +185,24 @@ describe.skipIf(BROWSER_PATH === undefined)('melzin shot', () => {
     expect(out).toStartWith(`src/Broken.stories.ts:MissingItems at mobile · light: ${path} (390 × `)
     expect(err).toBe("melzin shot: note: the story threw while rendering, and the shot shows its error: TypeError: Cannot read properties of undefined (reading 'length')")
     expect((await sizeOf(path))?.width).toBe(390)
+  })
+})
+
+describe('melzin shot on a Melzin with no browser to drive', () => {
+  let server: MelzinServer
+  beforeAll(async () => {
+    server = await serve('layout')
+  }, HOOK_TIMEOUT)
+  afterAll(async () => {
+    await server?.close()
+  }, HOOK_TIMEOUT)
+
+  test('says what it needs', async () => {
+    expect(await runCli(['shot', LIST, '--port', new URL(server.url).port], { cwd: LAYOUT })).toEqual({
+      code: 2,
+      out: '',
+      err: 'melzin shot: needs Chrome, Chromium or Edge: none was found (MELZIN_BROWSER names one, by its path or its command)',
+    })
   })
 })
 

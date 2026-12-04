@@ -14,7 +14,7 @@ import { CHECK_PATH } from '../routes/paths.ts'
 import { knownOf, resolveTargets, storyOf, type IndexJson, type Known, type Wanted } from './addresses.ts'
 import { listOption, parseCommand, portOption, SHARED, UsageError } from './args.ts'
 import { buildReport, exitCodeOf, formatCheck, type FrameOutcome } from './check-report.ts'
-import { getJson, HttpError, postLines } from './http.ts'
+import { getJson, postLines } from './http.ts'
 import { CommandError, withServer, type UsedServer } from './project.ts'
 import { list } from './text.ts'
 import { EXIT, exitCode, type Command, type CommandContext } from './types.ts'
@@ -134,24 +134,18 @@ async function check(
   const results = new Map<string, FrameOutcome>()
   const show = progressLine(context, designs.length, progress)
   let browser: string | null = null
-  try {
-    for await (const line of postLines<CheckLine>(new URL(CHECK_PATH, server.url), { designs: designs.map((design) => design.id) }, context.signal)) {
-      if (line.type === 'start') {
-        browser = line.browser
-        show(0)
-      } else if (line.type === 'design') {
-        results.set(line.id, { status: line.status, ms: line.ms, problems: line.problems })
-        show(results.size)
-      } else if (line.type === 'error') {
-        throw new CommandError(serverSays(line.error), 2)
-      } else if (line.type === 'end') {
-        return { browser, results }
-      }
+  for await (const line of postLines<CheckLine>(new URL(CHECK_PATH, server.url), { designs: designs.map((design) => design.id) }, context.signal)) {
+    if (line.type === 'start') {
+      browser = line.browser
+      show(0)
+    } else if (line.type === 'design') {
+      results.set(line.id, { status: line.status, ms: line.ms, problems: line.problems })
+      show(results.size)
+    } else if (line.type === 'error') {
+      throw new CommandError(line.error, 2)
+    } else if (line.type === 'end') {
+      return { browser, results }
     }
-  } catch (error) {
-    // The server's word, without its "melzin check" before: "needs Chrome, Chromium or Edge: …"
-    if (error instanceof HttpError) throw new CommandError(serverSays(error.message), 2)
-    throw error
   }
   throw new CommandError(`${server.url} stopped answering before the check's end`, 2)
 }
@@ -186,11 +180,6 @@ function nothingToCheck(args: readonly string[], wanted: Wanted, root: string): 
   }
   const one = args.length === 1
   return `nothing to check: ${list(args)} ${where === '' ? `${one ? 'has' : 'have'} no stories` : `${one ? 'shows' : 'show'} nothing ${where}`}`
-}
-
-/** The server's error, without the "melzin check" it starts with when it says what check needs. */
-function serverSays(message: string): string {
-  return message.replace(/^melzin check /, '')
 }
 
 /** The path with its links followed, as the server's root is; as it is when it can't be. */

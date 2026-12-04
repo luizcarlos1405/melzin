@@ -9,7 +9,8 @@
 // - the request, and mistakes in the arguments
 // - an outline, an element with styles, --depth, the selector after the story or with -s
 // - rows with problems: text cut off or spilling out, past the frame's edge, low contrast in a theme
-// - --json, what it can't inspect and the exit codes, and a story that stopped with an error
+// - --json, what it can't inspect and the exit codes, a story that stopped with an error, and a
+//   Melzin with no browser to drive
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { join } from 'node:path'
@@ -79,6 +80,24 @@ test('mistakes in the arguments are found before any Melzin is looked for', asyn
   for (const [argv, error] of mistakes) {
     expect(await runCli(['inspect', ...argv], { cwd: LAYOUT })).toEqual({ code: 2, out: '', err: `melzin inspect: ${error} (melzin inspect --help)` })
   }
+})
+
+describe('melzin inspect on a Melzin with no browser to drive', () => {
+  let server: MelzinServer
+  beforeAll(async () => {
+    server = await serve('layout')
+  }, HOOK_TIMEOUT)
+  afterAll(async () => {
+    await server?.close()
+  }, HOOK_TIMEOUT)
+
+  test('says what it needs', async () => {
+    expect(await runCli(['inspect', LIST, '--port', new URL(server.url).port], { cwd: LAYOUT })).toEqual({
+      code: 2,
+      out: '',
+      err: 'melzin inspect: needs Chrome, Chromium or Edge: none was found (MELZIN_BROWSER names one, by its path or its command)',
+    })
+  })
 })
 
 describe.skipIf(BROWSER_PATH === undefined)('melzin inspect', () => {

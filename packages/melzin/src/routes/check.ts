@@ -217,8 +217,9 @@ function withoutPlace(message: string, file: string | undefined): string {
   return text.slice(path.length).replace(/^(?:\?\S*?)?(?::\d+){0,2}:?\s+/, '')
 }
 
+/** What the server lacks, for the command to say after its name: "melzin check: needs Chrome, …". */
 function needs(error: NoBrowser): string {
-  return `melzin check needs Chrome, Chromium or Edge: ${error.message}`
+  return `needs Chrome, Chromium or Edge: ${error.message}`
 }
 
 function messageOf(error: unknown): string {
