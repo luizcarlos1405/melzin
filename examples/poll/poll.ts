@@ -52,7 +52,8 @@ function votesOf(counts: Counts, id: string): number {
 }
 
 function percent(votes: number, total: number): string {
-  return total === 0 ? '0%' : `${Math.round((votes / total) * 100)}%`
+  // Times 100 first: 23 / 40 * 100 comes out just under 57.5 in floating point, and would round down.
+  return total === 0 ? '0%' : `${Math.round((votes * 100) / total)}%`
 }
 
 function totalLabel(total: number): string {

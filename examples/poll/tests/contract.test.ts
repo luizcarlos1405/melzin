@@ -65,6 +65,9 @@ describe('toPollData', () => {
 
   test('shares are rounded to the nearest percent, half up', () => {
     expect(percents(toPollData(MEETUP_POLL, { pizza: 2, tacos: 1 }))).toEqual(['67%', '33%', '0%'])
+    // 57.5% and 42.5%, which floating point can land on either side of.
+    expect(percents(toPollData(MEETUP_POLL, { pizza: 23, tacos: 17 }))).toEqual(['58%', '43%', '0%'])
+    expect(percents(toPollData(MEETUP_POLL, { pizza: 1, tacos: 7 }))).toEqual(['13%', '88%', '0%'])
     expect(percents(toPollData(MEETUP_POLL, { pizza: 1, sushi: 199 }))).toEqual(['1%', '0%', '100%'])
     // A vote can be less than half a percent: its votes still show it.
     const data = toPollData(MEETUP_POLL, { pizza: 1, sushi: 999 })
