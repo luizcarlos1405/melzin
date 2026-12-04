@@ -108,9 +108,10 @@ export async function stylesheetsOf(environment: DevEnvironment, preview: string
   const files = new Set<string>()
   const problems: string[] = []
   const seen = new Set<string>()
-  const queue = [preview]
+  // Each module with its file, as the module that imports it knows it
+  const queue: { url: string; file?: string }[] = [{ url: preview }]
   while (queue.length > 0 && seen.size < MAX_MODULES) {
-    const url = queue.shift()!
+    const { url, file } = queue.shift()!
     if (seen.has(url)) continue
     seen.add(url)
     try {
@@ -128,11 +129,18 @@ export async function stylesheetsOf(environment: DevEnvironment, preview: string
       const module = await environment.moduleGraph.getModuleByUrl(url)
       if (module?.file) files.add(module.file)
       for (const imported of module?.importedModules ?? []) {
-        if (isCSSRequest(imported.url)) queue.push(imported.url)
-        else if (imported.file && !normalizePath(imported.file).includes('/node_modules/')) queue.push(imported.url)
+        const next = { url: imported.url, ...(imported.file ? { file: imported.file } : {}) }
+        if (isCSSRequest(imported.url)) queue.push(next)
+        else if (imported.file && !normalizePath(imported.file).includes('/node_modules/')) queue.push(next)
       }
     } catch (error) {
       problems.push(`${url}: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`)
+      // A stylesheet Vite can't compile is still one the preview loads: with no code, it's read as
+      // written, and a change to it is watched for
+      if (isCSSRequest(url)) {
+        if (file !== undefined) files.add(file)
+        stylesheets.push({ url, ...(file === undefined ? {} : { file }), code: null, imports: [] })
+      }
     }
   }
   return { stylesheets, files, problems }

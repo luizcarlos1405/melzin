@@ -14,7 +14,7 @@ import type { Catalog, CatalogView } from '../src/catalog/types.ts'
 import { COLUMNS } from '../src/commands/text.ts'
 import { VERSION } from '../src/package.ts'
 import { CATALOG_PATH } from '../src/routes/paths.ts'
-import type { MelzinServer } from '../src/server.ts'
+import { startServer, type MelzinServer } from '../src/server.ts'
 import { FIXTURES, HOOK_TIMEOUT, TEST_TIMEOUT, makeProject, runCli, serve } from './helpers.ts'
 
 setDefaultTimeout(TEST_TIMEOUT)
@@ -447,5 +447,26 @@ describe('on the catalog fixture', () => {
       out: '',
       err: 'melzin catalog: it takes no stories or files, and was given src/Inline.stories.ts (melzin catalog --help)',
     })
+  })
+})
+
+describe("a stylesheet Vite can't compile", () => {
+  test('is still a global style, read as written, and why Vite failed is a problem', async () => {
+    const root = await makeProject({
+      'melzin.preview.ts': "import './src/app.css'\n",
+      'src/app.css': '@import "tailwindcss";\n\n:root {\n  --ink: #1c1917;\n}\n\n.card {\n  color: var(--ink);\n}\n',
+    })
+    const server = await startServer({ root, port: 0, logLevel: 'silent', cacheDir: join(root, 'node_modules', '.cache', 'melzin'), browser: null })
+    try {
+      const catalog = (await (await fetch(new URL(CATALOG_PATH, server.url))).json()) as Catalog
+      expect(catalog.stylesheets).toEqual([
+        { file: 'src/app.css', variables: [{ where: ':root', name: '--ink', value: '#1c1917' }], classes: ['card'], keyframes: [], fonts: [], imports: ['tailwindcss'] },
+      ])
+      expect(catalog.problems).toEqual([{ file: 'melzin.preview.ts', message: expect.stringMatching(/^some of the CSS it loads couldn't be read: \/src\/app\.css: ./) }])
+      expect(formatCatalog(catalog)).toContain('\nGlobal styles (melzin.preview.ts loads them)\n  src/app.css\n    :root { --ink: #1c1917; }\n')
+    } finally {
+      await server.close()
+      await rm(root, { recursive: true, force: true })
+    }
   })
 })
