@@ -10,12 +10,12 @@
 // - a story that stopped with an error, a Melzin with no browser to drive, and one started out of sight
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
+import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
-import { tmpdir, userInfo } from 'node:os'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { clipToFrame, pngSize, shotScale } from '../src/canvas/core/shot.ts'
 import { stoppedBy } from '../src/commands/said.ts'
-import { shotPath } from '../src/commands/shot-path.ts'
 import { shotRequest } from '../src/routes/shot.ts'
 import type { MelzinServer } from '../src/server.ts'
 import { BROWSER_PATH, FIXTURES, HOOK_TIMEOUT, TEST_TIMEOUT, chromium, makeProject, runCli, serve } from './helpers.ts'
@@ -89,9 +89,9 @@ test("mistakes in the arguments are found before any Melzin is looked for", asyn
 describe.skipIf(BROWSER_PATH === undefined)('melzin shot', () => {
   let server: MelzinServer
   let port: string
-  /** The system's temporary files, for the shots: a folder of the test's own. */
+  /** Where -o puts the shots: a folder of the test's own. */
   let folder: string
-  const shoot = (...argv: string[]) => runCli(['shot', ...argv, '--port', port], { cwd: LAYOUT, env: { TMPDIR: folder } })
+  const shoot = (...argv: string[]) => runCli(['shot', ...argv, '--port', port], { cwd: LAYOUT })
 
   beforeAll(async () => {
     server = await serve('layout', { browser: chromium() })
@@ -171,11 +171,17 @@ describe.skipIf(BROWSER_PATH === undefined)('melzin shot', () => {
     expect(await shoot(LIST, '--size', 'phone')).toEqual({ code: 2, out: '', err: 'melzin shot: there\'s no size "phone": the sizes are mobile and desktop (melzin shot --help)' })
   })
 
-  test("without -o: in the user's folder of the system's temporary files, one for the project", async () => {
-    const path = shotPath({ tmp: folder, user: userInfo().username, project: 'layout', root: await realpath(LAYOUT), name: 'src-list--default', selector: '.option', size: 'mobile', theme: 'light' })
-    expect(path).toEndWith('src-list--default--option.mobile.light.png')
-    expect(await shoot(LIST, '-s', '.option')).toEqual({ code: 0, out: `${LIST} at mobile · light, .option (the first of 3 matches): ${path} (358 × 56)`, err: '' })
-    expect(await sizeOf(path)).toEqual({ width: 358, height: 56 })
+  test("without -o: in Melzin's cache in the project, named after what it shows", async () => {
+    // The fixture has no node_modules of its own: the shot makes it
+    const made = join(LAYOUT, 'node_modules')
+    const there = existsSync(made)
+    try {
+      const shown = 'node_modules/.cache/melzin/shots/src-list--default--option.mobile.light.png'
+      expect(await shoot(LIST, '-s', '.option')).toEqual({ code: 0, out: `${LIST} at mobile · light, .option (the first of 3 matches): ${shown} (358 × 56)`, err: '' })
+      expect(await sizeOf(join(await realpath(LAYOUT), shown))).toEqual({ width: 358, height: 56 })
+    } finally {
+      if (!there) await rm(made, { recursive: true, force: true })
+    }
   })
 
   test('a story that stopped with an error: the shot shows the error, and a note says so', async () => {

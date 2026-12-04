@@ -3,8 +3,7 @@
 // story, asks for the picture, saves it and says where, with its size.
 
 import { mkdir, writeFile } from 'node:fs/promises'
-import { tmpdir, userInfo } from 'node:os'
-import { basename, dirname, isAbsolute, relative, resolve } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { PageSaid } from '../canvas/core/inspector.ts'
 import type { Rect } from '../canvas/core/types.ts'
 import { SHOT_PATH } from '../routes/paths.ts'
@@ -13,15 +12,15 @@ import { parseCommand, portOption, SHARED, UsageError } from './args.ts'
 import { postJson } from './http.ts'
 import { CommandError, readKnown, withServer } from './project.ts'
 import { stoppedBy } from './said.ts'
-import { shotPath } from './shot-path.ts'
-import { EXIT, exitCode, type Command, type CommandContext } from './types.ts'
+import { shotName, shotsFolder } from './shot-path.ts'
+import { EXIT, exitCode, type Command } from './types.ts'
 
 const HELP = `Usage: melzin shot <story> [-s <selector>] [options]
 
 Saves a PNG of a story, or of one element in it, and prints where, with its size: for an AI agent to
 look at the design. The story renders afresh out of sight in headless Chrome, from the files as they
-are now. Without -o, the PNG goes in a folder of the system's temporary files, and a new shot of the
-same story replaces it.
+are now. Without -o, the PNG goes in the project's node_modules/.cache/melzin/shots, and a new shot of
+the same story replaces it.
 
 The image is the frame's size: the size's width, and as tall as the story (the size's height for a
 fullscreen story). An agent pays for an image by its area, so a part (-s) or a smaller image (--max)
@@ -104,7 +103,7 @@ export const command: Command = {
         const file = htmlFileOf(design)
         const path =
           output === undefined
-            ? shotPath({ tmp: tempFolder(context), user: userName(), project: basename(server.root), root: server.root, name: story?.id ?? file ?? design.id, selector, size: design.size, theme: design.theme })
+            ? join(shotsFolder(server.root), shotName({ name: story?.id ?? file ?? design.id, selector, size: design.size, theme: design.theme }))
             : resolve(context.cwd, output)
         await mkdir(dirname(path), { recursive: true })
         await writeFile(path, Buffer.from(shot.png, 'base64'))
@@ -161,19 +160,6 @@ function scaleOption(value: string | undefined): number | undefined {
 function errorOf(body: unknown): string | undefined {
   const error = body !== null && typeof body === 'object' ? (body as { error?: unknown }).error : undefined
   return typeof error === 'string' && error !== '' ? error : undefined
-}
-
-/** The system's temporary folder, as the command's environment says it. */
-function tempFolder(context: CommandContext): string {
-  return context.env.TMPDIR || context.env.TMP || context.env.TEMP || tmpdir()
-}
-
-function userName(): string {
-  try {
-    return userInfo().username
-  } catch {
-    return 'user' // no name: shared
-  }
 }
 
 /** A path from the cwd when it's inside it, else as it is. */

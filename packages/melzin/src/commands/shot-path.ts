@@ -1,20 +1,11 @@
-// Where `melzin shot` saves a PNG when it isn't told: in the system's temporary files, in a folder of
-// the user's and one for the project, named after the story, the selector, the size and the theme. A
-// new shot of the same replaces it, and two projects' shots of the same story don't meet. Pure: the
-// command passes the temporary folder and the user's name.
+// Where `melzin shot` saves a PNG when it isn't told: in Melzin's cache in the project, a folder only
+// the project's own people write in, named after the story, the selector, the size and the theme. A
+// new shot of the same replaces it. Pure.
 
-import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { slug } from './text.ts'
 
-export interface ShotPlace {
-  /** The system's temporary folder. */
-  tmp: string
-  user: string
-  /** The project's name: its root folder's. */
-  project: string
-  /** The project's root: absolute, a real path. */
-  root: string
+export interface ShotName {
   /** The story's id, or the HTML design's file. */
   name: string
   selector?: string | undefined
@@ -22,16 +13,20 @@ export interface ShotPlace {
   theme?: string | undefined
 }
 
-/** <tmp>/melzin-shots-<user>/<project>-<6 hex of the root's hash>/<story id or HTML file>[--<selector>].<size>[.<theme>].png */
-export function shotPath({ tmp, user, project, root, name, selector, size, theme }: ShotPlace): string {
-  const hash = createHash('sha1').update(root).digest('hex').slice(0, 6)
+/** The shots' folder in a project: <root>/node_modules/.cache/melzin/shots, by Melzin's other caches. */
+export function shotsFolder(root: string): string {
+  return join(root, 'node_modules', '.cache', 'melzin', 'shots')
+}
+
+/** <story id or HTML file>[--<selector>].<size>[.<theme>].png */
+export function shotName({ name, selector, size, theme }: ShotName): string {
   const parts = [
     fileName(name.replace(/\.html?$/i, '')) || 'design',
     selector === undefined ? '' : `--${slug(selector) || 'element'}`,
     size === undefined ? '' : `.${slug(size)}`,
     theme === undefined ? '' : `.${slug(theme)}`,
   ]
-  return join(tmp, `melzin-shots-${slug(user) || 'user'}`, `${slug(project) || 'project'}-${hash}`, `${parts.join('')}.png`)
+  return `${parts.join('')}.png`
 }
 
 /** A name for a file that keeps a story id's dashes: 'src-poll--as-designed' as it is, 'designs/Home' as 'designs-home'. */

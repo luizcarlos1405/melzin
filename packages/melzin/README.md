@@ -126,7 +126,7 @@ The story renders afresh out of sight, from the files as they are now:
 
 ```sh
 $ melzin shot src/Poll.stories.ts:AsDesigned
-src/Poll.stories.ts:AsDesigned at mobile: /tmp/melzin-shots-you/poll-3f2a1c/src-poll--as-designed.mobile.png (390 × 628)
+src/Poll.stories.ts:AsDesigned at mobile: node_modules/.cache/melzin/shots/src-poll--as-designed.mobile.png (390 × 628)
 $ melzin shot src/Poll.stories.ts:AsDesigned -s .option --scale 2 -o option.png
 src/Poll.stories.ts:AsDesigned at mobile, .option (the first of 3 matches): option.png (716 × 204)
 ```
@@ -135,10 +135,9 @@ A story is its file and its export, or a design's id from the canvas's address, 
 shot is at the story's first size and in its first theme, or at the ones `--size` and `--theme` name. It's as wide as
 the size and as tall as the story, or as tall as the size for a fullscreen story. `-s` shoots the first element a CSS
 selector matches. `--scale 2` makes the image sharper, and `--max 1000` keeps its longest side within 1000 px: an
-agent pays for an image by its area. Without `-o`, the PNG goes in the system's temporary files, in a folder for the
-project, and the next shot of the same replaces it. A story that stopped with an error gets its shot too, which shows
-the error, and a note says so. The shot exits with 1 when it can't shoot what was asked, like a selector that matches
-nothing.
+agent pays for an image by its area. Without `-o`, the PNG goes in the project's `node_modules/.cache/melzin/shots`,
+and the next shot of the same replaces it. A story that stopped with an error gets its shot too, which shows the error,
+and a note says so. The shot exits with 1 when it can't shoot what was asked, like a selector that matches nothing.
 
 ### melzin inspect
 
