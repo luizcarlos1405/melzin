@@ -4,10 +4,14 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
+    "dev": "bun server.ts",
+    "start": "NODE_ENV=production bun server.ts",
+    "canvas": "melzin",
     "test": "bun test",
     "typecheck": "svelte-check --tsconfig ./tsconfig.json"
   },
   "dependencies": {
+    "bun-plugin-svelte": "0.0.6",
     "melzin": "workspace:*",
     "svelte": "^5.59.2"
   },

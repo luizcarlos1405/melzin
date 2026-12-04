@@ -1,0 +1,173 @@
+// The API and the page's files, from the real server on a free port. Each test gets a fresh server,
+// with the production build, so the counts don't depend on the tests' order.
+
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { MEETUP_POLL, toPollData, type PollDefinition } from '../poll.ts'
+import { createPollServer } from '../server.ts'
+import type { PollData } from '../src/contract.ts'
+
+let server: Awaited<ReturnType<typeof createPollServer>>
+
+beforeEach(async () => {
+  server = await createPollServer({ port: 0, hostname: '127.0.0.1', development: false, counts: { pizza: 2, tacos: 1, sushi: 0 } })
+})
+
+afterEach(async () => {
+  await server.stop(true)
+})
+
+const url = (path: string, on = server) => new URL(path, on.url).href
+
+function vote(body: string, type: string | null = 'application/json', on = server): Promise<Response> {
+  return fetch(url('/api/poll/votes', on), { method: 'POST', headers: type === null ? {} : { 'Content-Type': type }, body })
+}
+
+async function shown(on = server): Promise<PollData> {
+  return (await (await fetch(url('/api/poll', on))).json()) as PollData
+}
+
+describe('poll API', () => {
+  test('GET /api/poll answers what the view shows, never cached', async () => {
+    const response = await fetch(url('/api/poll'))
+    expect(response.status).toBe(200)
+    expect(response.headers.get('content-type')).toContain('application/json')
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    expect(await response.json()).toEqual(toPollData(MEETUP_POLL, { pizza: 2, tacos: 1, sushi: 0 }))
+  })
+
+  test("POST /api/poll/votes takes the view's vote payload, counts it and answers what the view shows next", async () => {
+    const response = await vote(JSON.stringify({ optionId: 'sushi' }))
+    expect(response.status).toBe(200)
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    const body = (await response.json()) as PollData
+    expect(body.options.map((option) => [option.id, option.votes])).toEqual([
+      ['pizza', '2'],
+      ['tacos', '1'],
+      ['sushi', '1'],
+    ])
+    expect(body.totalLabel).toBe('4 votes')
+    expect(await shown()).toEqual(body)
+  })
+
+  test('a bad option is a 400 with an error, and changes nothing', async () => {
+    const before = await shown()
+    for (const body of [
+      JSON.stringify({ optionId: 'burgers' }),
+      JSON.stringify({ optionId: '__proto__' }),
+      JSON.stringify({ optionId: 'toString' }),
+      JSON.stringify({ optionId: 1 }),
+      JSON.stringify({ optionId: 'Pizza' }),
+      JSON.stringify({ option: 'pizza' }),
+      JSON.stringify({}),
+      JSON.stringify(null),
+      JSON.stringify(['pizza']),
+      'not json',
+      '',
+    ]) {
+      const response = await vote(body)
+      expect({ body, status: response.status }).toEqual({ body, status: 400 })
+      expect(response.headers.get('cache-control')).toBe('no-store')
+      expect(((await response.json()) as { error: unknown }).error).toBeString()
+    }
+    expect(await shown()).toEqual(before)
+  })
+
+  test('the error names the options the poll has', async () => {
+    expect(await (await vote(JSON.stringify({ optionId: 'burgers' }))).json()).toEqual({ error: 'optionId must be one of pizza, tacos, sushi' })
+  })
+
+  test('votes must be JSON: a cross-site form or a no-cors fetch would be text/plain or a form', async () => {
+    for (const type of ['text/plain', 'application/x-www-form-urlencoded', 'multipart/form-data', null]) {
+      const response = await vote('{"optionId":"pizza"}', type)
+      expect({ type, status: response.status }).toEqual({ type, status: 415 })
+    }
+    expect((await shown()).options[0]?.votes).toBe('2')
+    expect((await vote('{"optionId":"pizza"}', 'application/json; charset=utf-8')).status).toBe(200)
+  })
+
+  test('only POST counts votes, and only at /api/poll/votes', async () => {
+    expect((await fetch(url('/api/poll/votes'))).status).toBe(404)
+    expect((await fetch(url('/api/poll'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"optionId":"pizza"}' })).status).toBe(404)
+    expect((await shown()).totalLabel).toBe('3 votes')
+  })
+
+  test('another poll: its own options, in its order, whatever the starting counts name', async () => {
+    const poll: PollDefinition = {
+      question: 'Where to next?',
+      options: [
+        { id: 'beach', label: 'The beach', emoji: '🏖️' },
+        { id: 'hills', label: 'The hills', emoji: '⛰️' },
+      ],
+    }
+    const other = await createPollServer({ port: 0, hostname: '127.0.0.1', development: false, poll, counts: { hills: 3, pizza: 9 } })
+    try {
+      expect(await shown(other)).toEqual(toPollData(poll, { hills: 3 }))
+      expect(((await (await vote('{"optionId":"beach"}', 'application/json', other)).json()) as PollData).totalLabel).toBe('4 votes')
+      expect(await (await vote('{"optionId":"pizza"}', 'application/json', other)).json()).toEqual({ error: 'optionId must be one of beach, hills' })
+    } finally {
+      await other.stop(true)
+    }
+  })
+
+  test("a poll with two options that share an id doesn't start", async () => {
+    const poll: PollDefinition = { question: 'Lunch?', options: [...MEETUP_POLL.options, { id: 'pizza', label: 'Pizza again', emoji: '🍕' }] }
+    await expect(createPollServer({ port: 0, hostname: '127.0.0.1', development: false, poll })).rejects.toThrow('the id "pizza"')
+  })
+})
+
+describe('the page', () => {
+  test('/ serves the built page, which links its hashed script and stylesheet', async () => {
+    const response = await fetch(url('/'))
+    expect(response.status).toBe(200)
+    expect(response.headers.get('content-type')).toContain('text/html')
+    expect(response.headers.get('cache-control')).toBe('no-cache')
+    const html = await response.text()
+    expect(html).toContain('<div id="header"></div>')
+    expect(html).toContain('<div id="poll"></div>')
+    expect(html).not.toContain('main.svelte.ts')
+    expect(/<script type="module"[^>]* src="\/chunk-[a-z0-9]+\.js">/.test(html)).toBe(true)
+    expect(/<link rel="stylesheet"[^>]* href="\/chunk-[a-z0-9]+\.css">/.test(html)).toBe(true)
+  })
+
+  test("the page's files are served with their types, and kept for good, since their names change with them", async () => {
+    const html = await (await fetch(url('/'))).text()
+    const script = /src="(\/chunk-[a-z0-9]+\.js)"/.exec(html)?.[1] ?? ''
+    const styles = /href="(\/chunk-[a-z0-9]+\.css)"/.exec(html)?.[1] ?? ''
+    const js = await fetch(url(script))
+    expect(js.status).toBe(200)
+    expect(js.headers.get('content-type')).toContain('javascript')
+    expect(js.headers.get('cache-control')).toBe('public, max-age=31536000, immutable')
+    const css = await fetch(url(styles))
+    expect(css.status).toBe(200)
+    expect(css.headers.get('content-type')).toContain('text/css')
+    expect(css.headers.get('cache-control')).toBe('public, max-age=31536000, immutable')
+    // app.css, and each view's own <style>, scoped to it.
+    const text = await css.text()
+    expect(text).toContain('--brand-600:')
+    expect(text).toMatch(/\.poll\.svelte-[a-z0-9]+\s*\{/)
+    expect(text).toMatch(/\.bar\.svelte-[a-z0-9]+\s*\{/)
+  })
+
+  test("anything else is a 404: the sources, the HTML by its name, and a file that isn't there", async () => {
+    for (const path of ['/index.html', '/src/main.svelte.ts', '/src/Poll.svelte', '/src/app.css', '/server.ts', '/package.json', '/chunk-nothere.js', '/nope', '/favicon.ico']) {
+      expect({ path, status: (await fetch(url(path))).status }).toEqual({ path, status: 404 })
+    }
+  })
+
+  test('development serves source maps, and builds the page again on each load', async () => {
+    const dev = await createPollServer({ port: 0, hostname: '127.0.0.1', development: true })
+    try {
+      const html = await (await fetch(url('/', dev))).text()
+      const script = /src="(\/chunk-[a-z0-9]+\.js)"/.exec(html)?.[1] ?? ''
+      const js = await fetch(url(script, dev))
+      expect(js.headers.get('cache-control')).toBe('no-cache')
+      const map = /\/\/# sourceMappingURL=(\S+)\s*$/.exec(await js.text())?.[1]
+      expect(map).toBe(`${script}.map`)
+      expect((await fetch(url(`${script}.map`, dev))).status).toBe(200)
+      // Built again, from the same files: the same names.
+      expect(await (await fetch(url('/', dev))).text()).toBe(html)
+    } finally {
+      await dev.stop(true)
+    }
+  })
+})
