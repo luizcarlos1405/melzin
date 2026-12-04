@@ -9,6 +9,7 @@ import { existsSync } from 'node:fs'
 import { chromium, type Browser, type Page } from 'playwright-core'
 import { MEETUP_POLL } from '../poll.ts'
 import { createPollServer } from '../server.ts'
+import type { PollData } from '../src/contract.ts'
 
 /**
  * A Chromium-family browser to drive, found as melzin's own tests find one: MELZIN_TEST_BROWSER, else
@@ -252,6 +253,82 @@ for (const development of [true, false]) {
         for (const end = Date.now() + 300; Date.now() < end; await Bun.sleep(20)) expect(await rows(page)).toEqual(answer)
       } finally {
         release()
+        await page.unroute('**/api/poll')
+      }
+    }, TEST_TIMEOUT)
+
+    test('new options keep the rows they still have, by id, with the focus, and the mark follows its option', async () => {
+      // Each refresh's answer has the server's options changed on the way: moved, renamed, one added at
+      // the top, one removed (Sushi, the one voted for), then as they are. The move swaps the other two:
+      // moving the focused row itself takes it out of the document and back, which loses the focus
+      // whatever the keys.
+      type Options = PollData['options']
+      const pick = (options: Options, ids: string[]) => ids.map((id) => options.find((option) => option.id === id)!)
+      const renamed = (options: Options) => pick(options, ['tacos', 'pizza', 'sushi']).map((option) => (option.id === 'sushi' ? { ...option, label: 'Sushi rolls' } : option))
+      const nachos = { id: 'nachos', label: 'Nachos', emoji: '🧀', votes: '0', percent: '0%' }
+      const steps: { change: (options: Options) => Options; ids: string[]; rows: Row[]; status: string }[] = [
+        {
+          change: (options) => pick(options, ['tacos', 'pizza', 'sushi']),
+          ids: ['tacos', 'pizza', 'sushi'],
+          rows: [['Tacos', '2', '33%', false], ['Pizza', '2', '33%', false], ['Sushi', '2', '33%', true]],
+          status: 'Thanks for voting for Sushi!',
+        },
+        {
+          change: renamed,
+          ids: ['tacos', 'pizza', 'sushi'],
+          rows: [['Tacos', '2', '33%', false], ['Pizza', '2', '33%', false], ['Sushi rolls', '2', '33%', true]],
+          status: 'Thanks for voting for Sushi rolls!',
+        },
+        {
+          change: (options) => [nachos, ...renamed(options)],
+          ids: ['nachos', 'tacos', 'pizza', 'sushi'],
+          rows: [['Nachos', '0', '0%', false], ['Tacos', '2', '33%', false], ['Pizza', '2', '33%', false], ['Sushi rolls', '2', '33%', true]],
+          status: 'Thanks for voting for Sushi rolls!',
+        },
+        {
+          change: (options) => [nachos, ...pick(options, ['tacos', 'pizza'])],
+          ids: ['nachos', 'tacos', 'pizza'],
+          rows: [['Nachos', '0', '0%', false], ['Tacos', '2', '33%', false], ['Pizza', '2', '33%', false]],
+          status: 'Pick one.',
+        },
+        {
+          change: (options) => options,
+          ids: ['pizza', 'tacos', 'sushi'],
+          rows: [['Pizza', '2', '33%', false], ['Tacos', '2', '33%', false], ['Sushi', '2', '33%', true]],
+          status: 'Thanks for voting for Sushi!',
+        },
+      ]
+      let change = (options: Options) => options
+      await page.route('**/api/poll', async (route) => {
+        const response = await route.fetch()
+        const data = (await response.json()) as PollData
+        await route.fulfill({ response, json: { ...data, options: change(data.options) } })
+      })
+      // Each row's element is tagged with the id it shows, so after the next answer a row that kept its
+      // element still has its own id, and a new element has none.
+      const tag = (ids: string[]) => page.evaluate((ids) => document.querySelectorAll('li').forEach((row, index) => Object.assign(row, { shows: ids[index] })), ids)
+      const tags = () => page.evaluate(() => [...document.querySelectorAll('li')].map((row) => (row as Element & { shows?: string }).shows ?? null))
+      // The row whose Vote button has the focus, by its tag, or null when no row has it.
+      const focused = () => page.evaluate(() => (document.activeElement?.closest('li') as (Element & { shows?: string }) | null | undefined)?.shows ?? null)
+      try {
+        let ids = ['pizza', 'tacos', 'sushi']
+        await tag(ids)
+        await page.getByRole('button', { name: 'Vote for Sushi' }).focus()
+        for (const step of steps) {
+          change = step.change
+          await page.clock.runFor(3000)
+          await until(() => rows(page), step.rows)
+          const before = ids
+          expect({ tags: await tags(), focused: await focused(), status: await page.getByRole('status').textContent() }).toEqual({
+            tags: step.ids.map((id) => (before.includes(id) ? id : null)),
+            // On Sushi's button while its row is there; once the row has gone, on no row's button.
+            focused: before.includes('sushi') && step.ids.includes('sushi') ? 'sushi' : null,
+            status: expect.stringContaining(step.status),
+          })
+          ids = step.ids
+          await tag(ids)
+        }
+      } finally {
         await page.unroute('**/api/poll')
       }
     }, TEST_TIMEOUT)

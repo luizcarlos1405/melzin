@@ -69,10 +69,11 @@ tests/                  contract.test.ts, contract-types.ts, api.test.ts and pag
 - **The host** ([decision 4](../../docs/decisions/004-isolation-instead-of-purity.md)). `src/main.svelte.ts` mounts
   Header, and Poll with a `$state` props object: `mount(Poll, { target, props })`. Each vote's answer and each
   refresh, every 3 seconds, change that object, and the view updates in place. Its rows are keyed by id, so each
-  keeps its element, its button and the focus. The host marks a vote as yours, with `votedId`, only once the server
-  has counted it, so a vote that fails never shows as yours, and the mark stays on its option through new counts.
-  Answers are numbered when they're asked for, so a slow refresh never overwrites a newer vote's answer. Each
-  `onvote` payload goes to the API as it is. If the poll can't load, the page says so.
+  keeps its element and its button through new counts and changed options, and the focus unless the row itself
+  moves. The host marks a vote as yours, with `votedId`, only once the server has counted it, so a vote that fails
+  never shows as yours, and the mark follows its option. Answers are numbered when they're asked for, so a slow
+  refresh never overwrites a newer vote's answer. Each `onvote` payload goes to the API as it is. If the poll can't
+  load, the page says so.
 - **One set of files, two builders**
   ([decision 7](../../docs/decisions/007-plain-svelte-and-its-own-vite-server.md)). Bun's bundler builds the app's
   page with its Svelte plugin, and Melzin's own Vite server builds the canvas, from the same component files and
