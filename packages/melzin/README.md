@@ -144,7 +144,40 @@ it exits with 2 when none runs for the project, or no canvas is open in a browse
 
 ### melzin catalog
 
-Lists what the views share: the global styles, the views with their props, the icons. Not built yet.
+Prints what the views share, so an agent learns the project in a few lines instead of reading every file:
+
+- the sizes and themes the stories show at;
+- the global styles: the stylesheets the preview file loads, with their variables, classes, `@keyframes` and fonts.
+  A numbered scale, like `--brand-50` to `--brand-950`, takes one line;
+- each view a story file names as its `component`, with its stage
+  ([decision 3](../../docs/decisions/003-design-in-three-stages.md)), its props, snippets and callbacks (their types,
+  defaults and the first sentence of their docs), the types they use, and its stories;
+- the icons: what the views import from icon packages (Lucide, Tabler, Phosphor, Iconify, unplugin-icons,
+  svelte-hero-icons), every file in the `icons` folders they import from, and the views that draw an inline `<svg>`.
+
+```
+$ npx melzin catalog
+melzin-example-poll: 12 stories of 2 views. Paths are from the project's root.
+…
+Views (the components the stories show; a component with no stories isn't listed)
+  src/Header.svelte · exploration (stage 1) · 1 story in src/Header.stories.ts: AsDesigned
+  src/Poll.svelte · contracts (stage 3) · 11 stories in src/Poll.stories.ts: AsDesigned, Empty,
+      OneOption, NoVotesYet, CloseRace, Landslide, ManyVotes, LongQuestion, LongLabels,
+      UnbrokenLabel, AfterVoting
+    question: string
+    options: readonly PollOption[]  The choices, in the poll's order.
+    totalLabel: string  Like "12 votes", or "No votes yet".
+    votedId?: string  The option the reader's vote went to, by its id,
+      once the host has it: after the server counted the vote, never before.
+    onvote(vote: { optionId: string })  One vote for an option.
+    interface PollOption { id: string; label: string; emoji: string; votes: string;
+      percent: string }
+```
+
+It reads the files as they're written, with the project's own Svelte, and runs nothing in them. A view is found
+through the story file's import, resolved as the frames resolve it: the config's aliases, `$lib`, a folder's
+`index.ts`. What it can't read, such as a props' type imported from another file, it says on a `not read:` line
+rather than guess. `--json` prints all of it, every doc whole.
 
 ## Stories
 
