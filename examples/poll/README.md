@@ -68,8 +68,8 @@ tests/                  contract.test.ts, contract-types.ts, api.test.ts and pag
   ([decision 12](../../docs/decisions/012-functional-core-imperative-shell.md)). `poll.ts` decides, with plain
   functions on plain data: the adapter, counting a vote, reading a vote request, and refusing a poll with two
   options that share an id, since the view keys its rows by id and Svelte checks that only in development builds.
-  `server.ts` only keeps the counts and serves. So the rules are tested in milliseconds, and the server and the
-  page get a few tests each against the real thing.
+  `server.ts` only keeps the counts, and how many votes it has counted, and serves. So the rules are tested in
+  milliseconds, and the server and the page get a few tests each against the real thing.
 - **The host** ([decision 4](../../docs/decisions/004-isolation-instead-of-purity.md)). `src/main.svelte.ts` mounts
   Header, and Poll with a `$state` props object: `mount(Poll, { target, props })`. Each vote's answer and each
   refresh, every 3 seconds, change that object, and the view updates in place. Its rows are keyed by id, so each

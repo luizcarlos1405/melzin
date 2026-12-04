@@ -108,18 +108,18 @@ export async function createPollServer(options: PollServerOptions = {}) {
     return answer()
   }
 
-  // Bun answers a HEAD without the body.
   return Bun.serve({
     port: options.port ?? 3000,
     hostname: options.hostname ?? 'localhost',
     development,
+    // A HEAD gets what a GET would, and Bun sends it without the body.
     routes: {
       '/': methods({ GET: load, HEAD: load }),
       '/api/poll': methods({ GET: answer, HEAD: answer }),
       '/api/poll/votes': methods({ POST: vote }),
     },
-    // The page's files, whose names change with their content, so a browser can keep them for good.
-    // Anything else is a 404.
+    // The page's files, to GET and HEAD, whose names change with their content, so a browser can keep
+    // them for good. Any other path is a 404.
     fetch: (request) => {
       const found = page.files.get(new URL(request.url).pathname)
       if (found === undefined) return new Response('Not found', { status: 404, headers: NO_STORE })
