@@ -2,8 +2,9 @@
 // renders afresh in Melzin's server, out of sight in headless Chrome (routes/shot.ts): this names the
 // story, asks for the picture, saves it and says where, with its size.
 
+import { statSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { PageSaid } from '../canvas/core/inspector.ts'
 import type { Rect } from '../canvas/core/types.ts'
 import { SHOT_PATH } from '../routes/paths.ts'
@@ -20,7 +21,8 @@ const HELP = `Usage: melzin shot <story> [-s <selector>] [options]
 Saves a PNG of a story, or of one element in it, and prints where, with its size: for an AI agent to
 look at the design. The story renders afresh out of sight in headless Chrome, from the files as they
 are now. Without -o, the PNG goes in the project's node_modules/.cache/melzin/shots, and a new shot of
-the same story replaces it.
+the same story replaces it. -o names a .png file, or a folder for it to go in by that name: one that's
+there, or a new one that ends with /.
 
 The image is the frame's size: the size's width, and as tall as the story (the size's height for a
 fullscreen story). An agent pays for an image by its area, so a part (-s) or a smaller image (--max)
@@ -30,7 +32,7 @@ A story is its file and export: src/Poll.stories.ts:AsDesigned. Its id works too
 design's id from the canvas's address, which names the size and theme. An HTML design is its file.
 
 Exits with 1 when it can't take the shot as asked (no such story, no element matches), 2 when it
-can't reach Melzin or a browser.
+can't reach Melzin or a browser, or can't save the PNG.
 
 Options:
   -s, --selector <css>  only this element: the first one the selector matches
@@ -38,7 +40,7 @@ Options:
       --theme <name>    in this theme (default: the first)
       --max <px>        the image's longest side at most this many px (like --max 1000)
       --scale <n>       image px per CSS px (default 1; 2 for a sharper look at a detail)
-  -o, --output <file>   where to save the PNG
+  -o, --output <path>   where to save the PNG: a .png file, or a folder
       --port <n>        the running Melzin's port (default: found on 4321 to 4340)
       --config <file>   the config, for a Melzin started for the shot
       --json            where it went and its size, as JSON
@@ -81,8 +83,8 @@ export const command: Command = {
       }
       if (positionals.length !== 1) throw new UsageError(positionals.length === 0 ? 'name a story to shoot, like src/Poll.stories.ts:AsDesigned' : `name one story, not ${positionals.length}`)
       if (values.selector !== undefined && values.selector.trim() === '') throw new UsageError('--selector needs a CSS selector')
-      if (values.output !== undefined && values.output.trim() === '') throw new UsageError('--output needs a file')
-      const { selector, output } = values
+      const { selector } = values
+      const output = outputOption(values.output, context.cwd)
       const max = maxOption(values.max)
       const scale = scaleOption(values.scale)
       const port = portOption(values.port)
@@ -101,12 +103,9 @@ export const command: Command = {
 
         const story = storyOf(design, known)
         const file = htmlFileOf(design)
-        const path =
-          output === undefined
-            ? join(shotsFolder(server.root), shotName({ name: story?.id ?? file ?? design.id, selector, size: design.size, theme: design.theme }))
-            : resolve(context.cwd, output)
-        await mkdir(dirname(path), { recursive: true })
-        await writeFile(path, Buffer.from(shot.png, 'base64'))
+        const named = shotName({ name: story?.id ?? file ?? design.id, selector, size: design.size, theme: design.theme })
+        const path = output === undefined ? join(shotsFolder(server.root), named) : output.folder ? join(output.path, named) : output.path
+        await save(path, Buffer.from(shot.png, 'base64'), context.cwd)
 
         const stopped = stoppedBy(shot.said)
         if (stopped !== undefined) context.err(`melzin shot: note: ${stopped.what}, and the shot shows its error${stopped.error === undefined ? '' : `: ${stopped.error}`}`)
@@ -136,6 +135,44 @@ export const command: Command = {
         return EXIT.ok
       })
     }),
+}
+
+/**
+ * Where -o says to save the PNG: a .png file, or a folder for it, one that's there or a new one that
+ * ends with a slash.
+ */
+function outputOption(value: string | undefined, cwd: string): { path: string; folder: boolean } | undefined {
+  if (value === undefined) return undefined
+  if (value.trim() === '') throw new UsageError('--output needs a .png file or a folder')
+  const path = resolve(cwd, value)
+  if (/[\\/]$/.test(value) || isFolder(path)) return { path, folder: true }
+  if (extname(path).toLowerCase() !== '.png') throw new UsageError(`--output must be a .png file or a folder, and '${value}' is neither (a new folder ends with /)`)
+  return { path, folder: false }
+}
+
+function isFolder(path: string): boolean {
+  try {
+    return statSync(path).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Saves the PNG, and its folder when it isn't there. What goes wrong is a line, with the file it
+ * happened to when that's another: "couldn't save shots/a.png: file already exists (shots)".
+ */
+async function save(path: string, png: Buffer, cwd: string): Promise<void> {
+  try {
+    await mkdir(dirname(path), { recursive: true })
+    await writeFile(path, png)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    // Node's "EACCES: permission denied, open '/a.png'", in its few words
+    const why = /^[A-Z]+: ([^,\n]+)/.exec(message)?.[1] ?? message.split('\n')[0]
+    const at = (error as { path?: unknown }).path
+    throw new CommandError(`couldn't save ${shownPath(path, cwd)}: ${why}${typeof at === 'string' && resolve(cwd, at) !== path ? ` (${shownPath(resolve(cwd, at), cwd)})` : ''}`, 2)
+  }
 }
 
 /** --max's value: a whole number of px above 0. */

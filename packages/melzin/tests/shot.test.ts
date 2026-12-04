@@ -6,12 +6,12 @@
 // Covered here:
 // - the parts: the box cut to the frame, the scale for --max, a PNG's size, the request, the note
 // - a story, an element, --scale, --max, a fullscreen story, --size, --theme, --json
-// - what it can't shoot, and the exit codes; where a shot goes without -o
+// - what it can't shoot, and the exit codes; where a shot goes without -o, and in a folder -o names
 // - a story that stopped with an error, a Melzin with no browser to drive, and one started out of sight
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync } from 'node:fs'
-import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { clipToFrame, pngSize, shotScale } from '../src/canvas/core/shot.ts'
@@ -80,6 +80,9 @@ test("mistakes in the arguments are found before any Melzin is looked for", asyn
     [[LIST, '--scale', 'big'], "--scale must be a number above 0 and at most 4, like 2, and 'big' isn't one"],
     [[LIST, '--max', '0'], "--max must be a whole number of px, like 1000, and '0' isn't one"],
     [[LIST, '--max', '99.5'], "--max must be a whole number of px, like 1000, and '99.5' isn't one"],
+    [[LIST, '-o', ' '], '--output needs a .png file or a folder'],
+    [[LIST, '-o', 'list.jpg'], "--output must be a .png file or a folder, and 'list.jpg' is neither (a new folder ends with /)"],
+    [[LIST, '-o', 'shots'], "--output must be a .png file or a folder, and 'shots' is neither (a new folder ends with /)"],
   ]
   for (const [argv, error] of mistakes) {
     expect(await runCli(['shot', ...argv], { cwd: LAYOUT })).toEqual({ code: 2, out: '', err: `melzin shot: ${error} (melzin shot --help)` })
@@ -107,6 +110,22 @@ describe.skipIf(BROWSER_PATH === undefined)('melzin shot', () => {
     const path = join(folder, 'list.png')
     expect(await shoot(LIST, '-o', path)).toEqual({ code: 0, out: `${LIST} at mobile · light: ${path} (390 × 272)`, err: '' })
     expect(await sizeOf(path)).toEqual({ width: 390, height: 272 })
+  })
+
+  test("-o names a folder for the shot, by the name it has without -o; a file it can't save is a line", async () => {
+    const named = 'src-list--default.mobile.light.png'
+    expect(await shoot(LIST, '-o', folder)).toEqual({ code: 0, out: `${LIST} at mobile · light: ${join(folder, named)} (390 × 272)`, err: '' })
+    expect(await sizeOf(join(folder, named))).toEqual({ width: 390, height: 272 })
+    // A new one ends with a slash
+    const made = join(folder, 'made')
+    expect(await shoot(LIST, '-o', `${made}/`)).toEqual({ code: 0, out: `${LIST} at mobile · light: ${join(made, named)} (390 × 272)`, err: '' })
+    expect(await sizeOf(join(made, named))).toEqual({ width: 390, height: 272 })
+    // In a folder where a file is: why, in a line
+    await writeFile(join(folder, 'plain'), '')
+    const { code, out, err } = await shoot(LIST, '-o', join(folder, 'plain', 'list.png'))
+    expect({ code, out }).toEqual({ code: 2, out: '' })
+    expect(err).toStartWith(`melzin shot: couldn't save ${join(folder, 'plain', 'list.png')}: `)
+    expect(err).not.toContain('\n')
   })
 
   test('one element: the first the selector matches, sharper at --scale', async () => {
