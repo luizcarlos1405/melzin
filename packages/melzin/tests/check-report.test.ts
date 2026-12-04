@@ -1,0 +1,219 @@
+// check's report (commands/check-report.ts): the frames' problems merged by story, where each was
+// found, the order, the text and the JSON, the exit code, and --quiet. No server: the results are
+// written as the check route answers them.
+
+import { describe, expect, test } from 'bun:test'
+import type { Problem } from '../src/canvas/core/checks.ts'
+import type { Design } from '../src/canvas/core/types.ts'
+import type { IndexStory, Known } from '../src/commands/addresses.ts'
+import { buildReport, describeProblem, exitCodeOf, formatCheck, mergeFrames, whereText, type FrameOutcome, type ReportInput, type Where } from '../src/commands/check-report.ts'
+
+const SIZES = ['mobile', 'desktop']
+const THEMES = ['light', 'dark']
+
+function story(file: string, name: string): IndexStory {
+  const id = `${file.replace(/\.stories\.ts$/, '').replace(/\W+/g, '-').toLowerCase()}--${name.toLowerCase()}`
+  return { id, file, story: name, name, title: file, url: `/__melzin/frame?file=${encodeURIComponent(file)}&story=${name}` }
+}
+
+/** A story's designs, at every size in every theme, as the board makes them. */
+function designsOf(entry: IndexStory, sizes = SIZES, themes = THEMES): Design[] {
+  return sizes.flatMap((size) =>
+    themes.map((theme) => ({ id: `${entry.id}:${size}:${theme}`, url: `${entry.url}&theme=${theme}`, name: entry.name, section: entry.file, width: 390, column: entry.id, size, theme, scheme: theme as 'light' | 'dark' })),
+  )
+}
+
+const BROKEN = story('src/Broken.stories.ts', 'MissingProps')
+const FINE = story('src/Fine.stories.ts', 'Default')
+const NOISY = story('src/Noisy.stories.ts', 'Default')
+const FAINT = story('src/Faint.stories.ts', 'Default')
+const HOME: Design = { id: 'home', url: '/designs/home.html', name: 'home', section: 'designs', width: 1280 }
+const STORIES = [BROKEN, FINE, NOISY, FAINT]
+const DESIGNS = [...STORIES.flatMap((entry) => designsOf(entry)), HOME]
+const KNOWN: Known = { root: '/home/someone/app', stories: STORIES, designs: DESIGNS, storyFiles: [...STORIES.map((entry) => entry.file), 'src/NoDefault.stories.ts'].sort() }
+
+const THREW: Problem = { level: 'error', kind: 'story', while: 'rendering', message: "TypeError: Cannot read properties of undefined (reading 'length')", source: 'src/List.svelte' }
+const NOISE: Problem = { level: 'error', kind: 'console', message: 'No icon for Pizza in the dark theme' }
+const FAINT_TEXT: Problem = { level: 'note', kind: 'contrast', ratio: 2.8, needs: 4.5, color: '#6b6b6b', background: '#222222', selector: '.hint', text: 'Results show after you vote' }
+
+/** What the route answered for each design: problems by design id, the rest fine. */
+function results(problems: Record<string, Problem[]>): Map<string, FrameOutcome> {
+  return new Map(DESIGNS.map((design) => [design.id, { status: design.size === undefined ? null : 'ready', ms: 100, problems: problems[design.id] ?? [] }]))
+}
+
+function input(more: Partial<ReportInput> = {}): ReportInput {
+  return {
+    version: '0.2.0',
+    root: KNOWN.root,
+    server: { url: 'http://127.0.0.1:39211/', own: true },
+    browser: 'Chrome 142',
+    known: KNOWN,
+    checked: DESIGNS,
+    results: results({
+      ...Object.fromEntries(designsOf(BROKEN).map((design) => [design.id, [THREW]])),
+      [`${NOISY.id}:mobile:dark`]: [NOISE],
+      [`${NOISY.id}:desktop:dark`]: [NOISE],
+      [`${FAINT.id}:desktop:dark`]: [FAINT_TEXT],
+    }),
+    fileProblems: [{ file: 'src/NoDefault.stories.ts', message: 'it has no default export: export default { component: YourComponent }' }],
+    ...more,
+  }
+}
+
+describe('whereText', () => {
+  const all: Where[] = SIZES.flatMap((size) => THEMES.map((theme) => ({ size, theme })))
+  const at = (...frames: string[]) => frames.map((frame) => ({ size: frame.split(' · ')[0]!, theme: frame.split(' · ')[1]! }))
+
+  test('nothing for every frame; the sizes when in every theme; the themes when at every size', () => {
+    expect(whereText(all, all)).toBe('')
+    expect(whereText(all, at('mobile · light', 'mobile · dark'))).toBe('mobile')
+    expect(whereText(all, at('mobile · dark', 'desktop · dark'))).toBe('dark')
+  })
+
+  test('some sizes in some themes, or each frame', () => {
+    const three = ['mobile', 'tablet', 'desktop'].flatMap((size) => THEMES.map((theme) => ({ size, theme })))
+    expect(whereText(three, at('mobile · dark', 'tablet · dark'))).toBe('mobile, tablet · dark')
+    expect(whereText(three, at('mobile · light', 'mobile · dark', 'tablet · light', 'tablet · dark'))).toBe('mobile, tablet')
+    expect(whereText(all, at('mobile · dark'))).toBe('mobile · dark')
+    expect(whereText(all, at('mobile · dark', 'desktop · light'))).toBe('mobile · dark, desktop · light')
+  })
+
+  test('without themes, the sizes', () => {
+    const sizes = ['mobile', 'tablet', 'desktop'].map((size) => ({ size, theme: null }))
+    expect(whereText(sizes, [{ size: 'tablet', theme: null }])).toBe('tablet')
+    expect(whereText(sizes, sizes)).toBe('')
+  })
+})
+
+describe('mergeFrames', () => {
+  const frame = (size: string, theme: string, problems: Problem[]) => ({ design: `a:${size}:${theme}`, size, theme, status: 'ready', ms: 1, problems })
+
+  test("the same problem in several frames once, with where; the most times a frame had it; in the report's order", () => {
+    const merged = mergeFrames([
+      frame('mobile', 'light', [NOISE, FAINT_TEXT]),
+      frame('mobile', 'dark', [{ ...NOISE, count: 3 }, THREW]),
+      // The same, its fields in another order
+      frame('desktop', 'dark', [{ message: NOISE.message, kind: 'console', level: 'error' } as Problem]),
+    ])
+    expect(merged).toEqual([
+      { ...THREW, at: [{ size: 'mobile', theme: 'dark' }] },
+      { ...NOISE, count: 3, at: [{ size: 'mobile', theme: 'light' }, { size: 'mobile', theme: 'dark' }, { size: 'desktop', theme: 'dark' }] },
+      { ...FAINT_TEXT, at: [{ size: 'mobile', theme: 'light' }] },
+    ])
+  })
+})
+
+describe('describeProblem', () => {
+  test.each<[Problem, string]>([
+    [{ level: 'error', kind: 'file', message: 'it has no default export' }, 'it has no default export'],
+    [{ level: 'error', kind: 'blank' }, 'the page shows nothing'],
+    [{ level: 'error', kind: 'timeout', seconds: 10 }, 'still loading after 10 s, checked as it was'],
+    [{ level: 'error', kind: 'check', message: 'the browser stopped' }, "couldn't check it: the browser stopped"],
+    [{ level: 'error', kind: 'module', file: 'src/Typo.svelte', line: 4, column: 3, message: 'Unexpected token' }, "didn't load: src/Typo.svelte:4:3: Unexpected token"],
+    [{ level: 'error', kind: 'module', file: 'src/a.ts', message: 'Expected ";"' }, `didn't load: src/a.ts: Expected ";"`],
+    [{ level: 'error', kind: 'story', while: 'loading', message: 'Error: nope' }, "didn't load: Error: nope"],
+    [THREW, "threw while rendering: TypeError: Cannot read properties of undefined (reading 'length') (in src/List.svelte)"],
+    [{ level: 'error', kind: 'story', while: 'playing', message: 'Unable to find a button\nwith the name Vote', source: 'src/Poll.stories.ts' }, 'play failed: Unable to find a button (in src/Poll.stories.ts)\nwith the name Vote'],
+    [{ level: 'error', kind: 'script', message: 'Error: boom', source: 'src/List.svelte', count: 2 }, 'Error: boom (in src/List.svelte) (2 times)'],
+    [{ level: 'error', kind: 'console', message: 'oops' }, 'console.error: oops'],
+    [{ level: 'error', kind: 'element', tag: 'my-widget' }, "<my-widget> isn't defined: nothing registered it with customElements.define"],
+    [{ level: 'error', kind: 'missing', path: '/logo.png', type: 'image' }, 'missing file: /logo.png (image)'],
+    [{ level: 'error', kind: 'icon', path: '/icons.svg', id: 'star' }, 'missing icon: /icons.svg#star (<use>)'],
+    [{ level: 'error', kind: 'icon', id: 'star', count: 2 }, 'missing icon: #star, in the page (<use>) (2 times)'],
+    [{ level: 'error', kind: 'load', url: 'https://fonts.example/inter.woff2', type: 'font', failure: 'net::ERR_NAME_NOT_RESOLVED' }, "couldn't load https://fonts.example/inter.woff2 (font): net::ERR_NAME_NOT_RESOLVED"],
+    [{ level: 'error', kind: 'font', family: 'Inter' }, 'font "Inter" didn\'t load'],
+    [{ level: 'layout', kind: 'beyond', frame: 390, elements: [{ selector: '.row', right: 412 }], more: 2 }, 'cut at the right edge (the frame is 390 px wide): .row reaches 412, and 2 more'],
+    [{ level: 'layout', kind: 'cut', selector: '.label', overflow: 'hidden', text: 'Pepperoni with extra…', count: 3 }, 'text cut off by .label (overflow: hidden): "Pepperoni with extra…" and 2 more'],
+    [{ level: 'layout', kind: 'cut', more: 1 }, 'and 1 more box cut text off'],
+    [{ level: 'layout', kind: 'spill', selector: '.tile', text: 'Supercalifragilistic…' }, 'text spills out of .tile: "Supercalifragilistic…"'],
+    [{ level: 'layout', kind: 'spill', more: 4 }, 'and 4 more boxes with text spilling out'],
+    [{ level: 'note', kind: 'below', bottom: 1203, frame: 844 }, 'content goes on below the frame, down to 1203 px (the frame is 844 px tall)'],
+    [FAINT_TEXT, 'contrast 2.8:1, needs 4.5 (#6b6b6b on #222222): .hint "Results show after you vote"'],
+    [{ level: 'note', kind: 'contrast', unmeasured: true, selector: '.hero h1', text: 'Vote' }, 'contrast not measured over an image: .hero h1 "Vote"'],
+    [{ level: 'note', kind: 'contrast', more: 2 }, 'and 2 more pairs of colors with low contrast'],
+  ])('%j', (problem, text) => {
+    expect(describeProblem(problem)).toBe(text)
+  })
+
+  test('a kind it doesn\'t know: its message, or its fields', () => {
+    expect(describeProblem({ level: 'error', kind: 'isolation', message: 'Poll.svelte imports the store' } as unknown as Problem)).toBe('Poll.svelte imports the store')
+    expect(describeProblem({ level: 'layout', kind: 'drift', pixels: 12 } as unknown as Problem)).toBe('drift: {"pixels":12}')
+  })
+})
+
+describe('the report', () => {
+  test('every story checked, with its frames and its problems merged; the HTML designs; the files', () => {
+    const report = buildReport(input())
+    expect(report.summary).toEqual({ stories: 4, designs: 1, frames: 16, failing: 2, noted: 1, files: 1 })
+    expect(report.stories.map((entry) => entry.story)).toEqual(['src/Broken.stories.ts:MissingProps', 'src/Fine.stories.ts:Default', 'src/Noisy.stories.ts:Default', 'src/Faint.stories.ts:Default'])
+    expect(report.stories[0]).toMatchObject({ file: 'src/Broken.stories.ts', export: 'MissingProps', id: BROKEN.id, name: 'MissingProps', title: 'src/Broken.stories.ts' })
+    expect(report.stories[0]!.frames[0]).toEqual({ design: `${BROKEN.id}:mobile:light`, size: 'mobile', theme: 'light', status: 'ready', ms: 100 })
+    expect(report.stories[0]!.problems).toEqual([{ ...THREW, at: designsOf(BROKEN).map(({ size, theme }) => ({ size: size!, theme: theme! })) }])
+    expect(report.stories[1]!.problems).toEqual([])
+    expect(report.designs).toEqual([{ file: 'designs/home.html', design: 'home', name: 'home', status: null, ms: 100, problems: [] }])
+    expect(report.files).toEqual([{ file: 'src/NoDefault.stories.ts', problems: [{ level: 'error', kind: 'file', message: 'it has no default export: export default { component: YourComponent }' }] }])
+    // As --json prints it
+    expect(JSON.parse(JSON.stringify(report))).toEqual(report)
+    expect(exitCodeOf(report)).toBe(1)
+  })
+
+  test('as text: what was checked and found, then each story, HTML design and file with problems', () => {
+    expect(formatCheck(buildReport(input()))).toBe(
+      [
+        'Checked 4 stories (16 frames: mobile, desktop · light, dark) and 1 HTML design, in headless',
+        'Chrome 142, on a Melzin started for the check: 2 stories and 1 file with problems, 1 with notes.',
+        '',
+        'src/Broken.stories.ts:MissingProps',
+        "  error  threw while rendering: TypeError: Cannot read properties of undefined (reading 'length') (in src/List.svelte)",
+        '',
+        'src/Noisy.stories.ts:Default',
+        '  error  [dark] console.error: No icon for Pizza in the dark theme',
+        '',
+        'src/Faint.stories.ts:Default',
+        '  note   [desktop · dark] contrast 2.8:1, needs 4.5 (#6b6b6b on #222222): .hint "Results show after you vote"',
+        '',
+        'src/NoDefault.stories.ts',
+        '  error  it has no default export: export default { component: YourComponent }',
+      ].join('\n'),
+    )
+  })
+
+  test("a message's other lines go under its text", () => {
+    const typo: Problem = { level: 'error', kind: 'module', file: 'src/Typo.svelte', line: 6, column: 1, message: 'Unexpected block closing tag\nhttps://svelte.dev/e/block_unexpected_close' }
+    const text = formatCheck(buildReport(input({ checked: designsOf(FINE), results: results(Object.fromEntries(designsOf(FINE).map((design) => [design.id, [typo]]))), fileProblems: [] })))
+    expect(text.split('\n').slice(-3)).toEqual([
+      'src/Fine.stories.ts:Default',
+      "  error  didn't load: src/Typo.svelte:6:1: Unexpected block closing tag",
+      '         https://svelte.dev/e/block_unexpected_close',
+    ])
+  })
+
+  test('nothing wrong: one line, and exit 0; notes alone pass too', () => {
+    const fine = buildReport(input({ checked: designsOf(FINE), results: results({}), fileProblems: [], server: { url: 'http://localhost:4321/', own: false } }))
+    expect(formatCheck(fine)).toBe('Checked 1 story (4 frames: mobile, desktop · light, dark), in headless Chrome 142, on the Melzin at\nhttp://localhost:4321/: no problems found.')
+    expect(exitCodeOf(fine)).toBe(0)
+    const noted = buildReport(input({ checked: [...designsOf(FAINT), HOME], fileProblems: [] }))
+    expect(formatCheck(noted).split('\n')[1]).toBe('on a Melzin started for the check: no problems found, 1 with notes.')
+    expect(exitCodeOf(noted)).toBe(0)
+  })
+
+  test('--quiet leaves the notes out of the text and the JSON', () => {
+    const quiet = buildReport(input(), { quiet: true })
+    expect(quiet.stories.find((entry) => entry.id === FAINT.id)!.problems).toEqual([])
+    expect(quiet.summary.noted).toBe(0)
+    expect(formatCheck(quiet)).not.toContain('contrast')
+  })
+
+  test("a file's problems fail the check, and an HTML design's are listed under its file", () => {
+    const files = buildReport(input({ checked: [], results: new Map(), browser: null }))
+    expect(formatCheck(files)).toBe(
+      'Checked 0 stories, on a Melzin started for the check: 1 file with problems.\n\nsrc/NoDefault.stories.ts\n  error  it has no default export: export default { component: YourComponent }',
+    )
+    expect(exitCodeOf(files)).toBe(1)
+    const missing: Problem = { level: 'error', kind: 'missing', path: '/logo.png', type: 'image' }
+    const html = buildReport(input({ checked: [HOME], results: results({ home: [missing] }), fileProblems: [] }))
+    expect(formatCheck(html)).toBe(
+      'Checked 1 HTML design, in headless Chrome 142, on a Melzin started for the check: 1 HTML design with\nproblems.\n\ndesigns/home.html\n  error  missing file: /logo.png (image)',
+    )
+  })
+})
