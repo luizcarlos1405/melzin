@@ -25,7 +25,7 @@ export type Command =
   | 'search'
   | 'list'
   | 'help'
-  /** Closes the shortcuts, else deselects, else clears the search. */
+  /** Closes the shortcuts, else drops the element picked, else deselects, else clears the search. */
   | 'escape'
 
 export interface Key {

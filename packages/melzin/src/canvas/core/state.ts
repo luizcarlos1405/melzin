@@ -27,6 +27,7 @@ import { steppedTo, type Direction } from './keys.ts'
 import { linkedDesign } from './links.ts'
 import { foldedNow, hiddenOn } from './list.ts'
 import { keepPages, loadingPage, pageChanged, pageLoaded, pageRebuilding, pagesReloading, type Page } from './pages.ts'
+import { keptPick, pagePoint, pickedOverlay, showsPage, withPicked, type PageElement, type Picked, type Picking } from './pick.ts'
 import {
   designKey,
   isFresh,
@@ -148,6 +149,12 @@ export interface CanvasState {
   /** The person prefers less motion: views change without gliding. */
   reducedMotion: boolean
   selected: string | null
+  /** The element picked in the design selected, by a click inside it (see pick.ts). */
+  picked: Picked | null
+  /** A click asked for the element at a point of the selected design's page: the shell answers with `picked`. */
+  picking: Picking | null
+  /** What was picked before the last click that picked, and when that click was: a double click puts it back. */
+  beforePick: { time: number; picked: Picked | null } | null
   hover: string | null
   /** The pointers down on the canvas, where they are. */
   pointers: ReadonlyMap<number, Point>
@@ -215,6 +222,13 @@ export type CanvasEvent =
   | { type: 'step'; direction: Direction; now: number }
   /** An image of a design is to be made (see Exporting), or has been: null. */
   | { type: 'export'; id: string | null; now: number }
+  /**
+   * The element the shell found in a design's page, at the point a click asked for (`picking`), or
+   * again by its selector once the page has loaded or built itself again: null for none, or gone.
+   */
+  | { type: 'picked'; id: string; element: PageElement | null; now: number }
+  /** Drops the element picked. */
+  | { type: 'unpick'; now: number }
   /** Moves the canvas by screen px at once, as the list comes or goes beside it: what's on screen stays put. */
   | { type: 'pan'; dx: number; dy: number; now: number }
   /**
@@ -300,6 +314,9 @@ export function initialState(
     autoFit: null,
     reducedMotion,
     selected: null,
+    picked: null,
+    picking: null,
+    beforePick: null,
     hover: null,
     pointers: new Map(),
     press: null,
@@ -312,7 +329,8 @@ export function initialState(
 }
 
 export function update(state: CanvasState, event: CanvasEvent): CanvasState {
-  return refresh(step(state, event), event.now)
+  // A pick lasts while its design is selected, whatever event changed the selection
+  return refresh(keptPick(step(state, event)), event.now)
 }
 
 function step(state: CanvasState, event: CanvasEvent): CanvasState {
@@ -349,7 +367,7 @@ function step(state: CanvasState, event: CanvasEvent): CanvasState {
       return state.pointers.size === 0 && state.hover !== null ? { ...state, hover: null } : state
     case 'dblclick': {
       const id = hit(state, event.point)
-      return id === null ? state : select({ ...state, autoFit: null }, id, true, now)
+      return id === null ? state : select({ ...undoPick(state, now), autoFit: null }, id, true, now)
     }
     case 'gesturestart':
       return { ...state, gestureZoom: state.view.z }
@@ -416,6 +434,10 @@ function step(state: CanvasState, event: CanvasEvent): CanvasState {
       if (event.id === null) return state.exporting === null ? state : withPages({ ...state, exporting: null }, now)
       if (!state.layout.designs.has(event.id)) return state
       return withPages({ ...state, exporting: { id: event.id, since: now, ready: false } }, now)
+    case 'picked':
+      return withPicked(state, event.id, event.element)
+    case 'unpick':
+      return state.picked === null && state.picking === null ? state : { ...state, picked: null, picking: null }
     case 'pan':
       // While it fits what it fitted, the canvas fits it again in its new size instead
       if (state.autoFit !== null || (event.dx === 0 && event.dy === 0)) return state
@@ -521,6 +543,8 @@ export interface Overlay {
   selection: Rect | null
   /** The selected design's size, under it. */
   size: (Point & { text: string }) | null
+  /** The element picked in it, while its page shows, and its selector, shown above it. */
+  picked: (Rect & { name: string }) | null
   /** The designs well off screen, which aren't drawn. */
   away: ReadonlySet<string>
   /** The designs the search doesn't find, which fade. */
@@ -564,6 +588,7 @@ export function overlay(state: CanvasState): Overlay {
       selection === null || state.selected === null
         ? null
         : { x: selection.x + selection.width / 2, y: selection.y + selection.height + 8, text: sizeText(state, state.selected) },
+    picked: pickedOverlay(state),
     away,
     dimmed: state.unfound,
     actions,
@@ -610,9 +635,7 @@ export function framesOf(state: CanvasState): ReadonlyMap<string, FrameLook> {
   const looks = new Map<string, FrameLook>()
   for (const id of state.layout.designs.keys()) {
     const picture = state.pictured.get(id)
-    const page = state.pages.get(id)
-    const live = page !== undefined && page.shown && (!state.zoomedOut || state.failed.has(id))
-    looks.set(id, { picture: picture?.url ?? null, pictureShown: picture !== undefined && !live, pageDrawn: drawsPage(state, id) })
+    looks.set(id, { picture: picture?.url ?? null, pictureShown: picture !== undefined && !showsPage(state, id), pageDrawn: drawsPage(state, id) })
   }
   return looks
 }
@@ -921,9 +944,26 @@ function pointerUp(state: CanvasState, pointer: number, point: Point, cancel: bo
   if (press.moved || press.pan || cancel) return released
   const id = hit(released, point)
   if (press.touch && id !== null && id === released.lastTap.id && now - released.lastTap.time < DOUBLE_MS) {
-    return select({ ...released, lastTap: { time: 0, id: null } }, id, true, now)
+    return select(undoPick({ ...released, lastTap: { time: 0, id: null } }, now), id, true, now)
   }
-  return select({ ...released, lastTap: { time: now, id } }, id, false, now)
+  const tapped = { ...released, lastTap: { time: now, id } }
+  // A click inside the design selected, while its page shows, picks the element under the pointer
+  const at = id !== null && id === released.selected ? pagePoint(tapped, id, point) : null
+  if (id === null || at === null) return select(tapped, id, false, now)
+  // The clicks of a double click both pick: what was picked before them is kept, for it to put back
+  const before = tapped.beforePick !== null && now - tapped.beforePick.time < DOUBLE_MS ? tapped.beforePick.picked : tapped.picked
+  return { ...tapped, picking: { id, point: at }, beforePick: { time: now, picked: before } }
+}
+
+/**
+ * A double click, or a double tap, fits a design rather than picks: what its clicks picked goes back
+ * to what was picked before them, if that was in the design selected.
+ */
+function undoPick(state: CanvasState, now: number): CanvasState {
+  const { beforePick } = state
+  if (beforePick === null || now - beforePick.time > DOUBLE_MS * 2) return state
+  const picked = beforePick.picked?.id === state.selected ? beforePick.picked : null
+  return { ...state, picked, picking: null, beforePick: null }
 }
 
 function measured(state: CanvasState, id: string, width: number, height: number, fonts: boolean, now: number): CanvasState {
