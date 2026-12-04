@@ -1,69 +1,74 @@
+<script lang="ts">
+  interface PollOption {
+    /** What a vote for it sends back, like "pizza". Unique in the poll: the rows are keyed by it. */
+    id: string
+    /** Like "Pizza". */
+    label: string
+    /** One emoji for its tile, like "🍕". */
+    emoji: string
+    /** Its votes, formatted for the reader, like "1,284,031". */
+    votes: string
+    /** Its share of all votes, like "42%". */
+    percent: string
+  }
+
+  interface Props {
+    question: string
+    /**
+     * The choices, in the poll's order. Never sort them by votes: a row would move away from the
+     * pointer that's about to vote on it.
+     */
+    options: readonly PollOption[]
+    /** Like "12 votes", or "No votes yet". */
+    totalLabel: string
+  }
+
+  let { question, options, totalLabel }: Props = $props()
+</script>
+
 <main class="page">
   <section class="poll">
     <div class="head">
       <p class="pill"><span class="pill-dot"></span>Quick poll</p>
-      <h1 class="question">What should we eat at the next team meetup?</h1>
-      <p class="hint">Pick one. You can vote as often as you like; it's a demo.</p>
+      <h1 class="question">{question}</h1>
+      {#if options.length > 0}
+        <p class="hint">Pick one. You can vote as often as you like; it's a demo.</p>
+      {/if}
     </div>
 
-    <!-- The rows keep the poll's order and are never sorted by votes, so a row doesn't move away from
-         the pointer that's about to vote on it. -->
-    <ul class="options">
-      <li class="option">
-        <span class="emoji" aria-hidden="true">🍕</span>
-        <div class="text">
-          <p class="label">Pizza</p>
-          <p class="votes">
-            <svg class="icon" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-              <path d="M10 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm-7 8a7 7 0 1 1 14 0H3Z" />
-            </svg>
-            <span class="sr-only">Votes:</span>
-            <span class="count">12</span>
-          </p>
-        </div>
-        <div class="side">
-          <p class="percent">48%</p>
-          <button type="button" class="vote">Vote<span class="sr-only"> for Pizza</span></button>
-        </div>
-      </li>
-      <li class="option">
-        <span class="emoji" aria-hidden="true">🌮</span>
-        <div class="text">
-          <p class="label">Tacos</p>
-          <p class="votes">
-            <svg class="icon" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-              <path d="M10 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm-7 8a7 7 0 1 1 14 0H3Z" />
-            </svg>
-            <span class="sr-only">Votes:</span>
-            <span class="count">9</span>
-          </p>
-        </div>
-        <div class="side">
-          <p class="percent">36%</p>
-          <button type="button" class="vote">Vote<span class="sr-only"> for Tacos</span></button>
-        </div>
-      </li>
-      <li class="option">
-        <span class="emoji" aria-hidden="true">🍣</span>
-        <div class="text">
-          <p class="label">Sushi</p>
-          <p class="votes">
-            <svg class="icon" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-              <path d="M10 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm-7 8a7 7 0 1 1 14 0H3Z" />
-            </svg>
-            <span class="sr-only">Votes:</span>
-            <span class="count">4</span>
-          </p>
-        </div>
-        <div class="side">
-          <p class="percent">16%</p>
-          <button type="button" class="vote">Vote<span class="sr-only"> for Sushi</span></button>
-        </div>
-      </li>
-    </ul>
+    {#if options.length === 0}
+      <div class="empty">
+        <span class="emoji" aria-hidden="true">🗳️</span>
+        <p class="empty-title">No options yet</p>
+        <p class="empty-text">The choices show up here as soon as the poll has some.</p>
+      </div>
+    {:else}
+      <!-- Keyed by id, so new counts keep each row and its button, and the focus with it. -->
+      <ul class="options">
+        {#each options as option (option.id)}
+          <li class="option">
+            <span class="emoji" aria-hidden="true">{option.emoji}</span>
+            <div class="text">
+              <p class="label">{option.label}</p>
+              <p class="votes">
+                <svg class="icon" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                  <path d="M10 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm-7 8a7 7 0 1 1 14 0H3Z" />
+                </svg>
+                <span class="sr-only">Votes:</span>
+                <span class="count">{option.votes}</span>
+              </p>
+            </div>
+            <div class="side">
+              <p class="percent">{option.percent}</p>
+              <button type="button" class="vote">Vote<span class="sr-only"> for {option.label}</span></button>
+            </div>
+          </li>
+        {/each}
+      </ul>
+    {/if}
 
     <div class="foot">
-      <p class="total">25 votes</p>
+      <p class="total">{totalLabel}</p>
       <p class="live"><span class="live-dot"></span>Live results</p>
     </div>
   </section>
@@ -200,6 +205,33 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
+  }
+
+  .empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 2.5rem 1.5rem;
+    text-align: center;
+  }
+
+  .empty .emoji {
+    margin-bottom: 0.5rem;
+  }
+
+  .empty-title {
+    margin: 0;
+    color: var(--stone-900);
+    font-weight: 600;
+  }
+
+  .empty-text {
+    margin: 0;
+    color: var(--stone-500);
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    text-wrap: balance;
   }
 
   /* On a phone the share sits above the button, so a long label keeps most of the row: side by
