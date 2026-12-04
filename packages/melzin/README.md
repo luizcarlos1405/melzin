@@ -121,11 +121,44 @@ that ([Type-checking views](#type-checking-views)).
 
 ### melzin shot
 
-Saves a PNG of a story, or of one element in it. Not built yet.
+Saves a PNG of a story, or of one element in it, for an AI agent to look at, and prints where it went and its size.
+The story renders afresh out of sight, from the files as they are now:
+
+```sh
+$ melzin shot src/Poll.stories.ts:AsDesigned
+src/Poll.stories.ts:AsDesigned at mobile: /tmp/melzin-shots-you/poll-3f2a1c/src-poll--as-designed.mobile.png (390 × 628)
+$ melzin shot src/Poll.stories.ts:AsDesigned -s .option --scale 2 -o option.png
+src/Poll.stories.ts:AsDesigned at mobile, .option (the first of 3 matches): option.png (716 × 204)
+```
+
+A story is its file and its export, or a design's id from the canvas's address, and an HTML design is its file. The
+shot is at the story's first size and in its first theme, or at the ones `--size` and `--theme` name. It's as wide as
+the size and as tall as the story, or as tall as the size for a fullscreen story. `-s` shoots the first element a CSS
+selector matches. `--scale 2` makes the image sharper, and `--max 1000` keeps its longest side within 1000 px: an
+agent pays for an image by its area. Without `-o`, the PNG goes in the system's temporary files, in a folder for the
+project, and the next shot of the same replaces it. A story that stopped with an error gets its shot too, which shows
+the error, and a note says so. The shot exits with 1 when it can't shoot what was asked, like a selector that matches
+nothing.
 
 ### melzin inspect
 
-Prints a story's elements: their selectors, boxes, text and styles. Not built yet.
+Prints a story's elements as text, one row each, for an AI agent to read sizes, positions and gaps as numbers. A row
+has the selector that finds the element (`melzin shot -s` takes it), its box as `x,y width×height` in CSS px, the
+start of its text, the computed styles `--styles` asks for, and after a `!`, what `melzin check` finds wrong with it:
+
+```sh
+$ melzin inspect src/Poll.stories.ts:AsDesigned .option --styles gap,font-size --depth 1
+src/Poll.stories.ts:AsDesigned at mobile (390 × 628): .option (the first of 3 matches)
+li.option:nth-child(1)  16,235 358×102  "🍕 Pizza Votes: 12 48% Vote for Pizza"  gap: 12px; font-size: 16px
+  li.option:nth-child(1) .emoji  40,266 40×40  "🍕"  gap: normal; font-size: 20px
+  li.option:nth-child(1) .text  92,263 183×46  "Pizza Votes: 12"  gap: normal; font-size: 16px
+  li.option:nth-child(1) .side  287,251 63×70  "48% Vote for Pizza"  gap: 6px; font-size: 16px
+```
+
+With a selector, after the story or with `-s`, it prints the first element the selector matches and what's in it, 3
+levels deep or as deep as `--depth` says. Without one, it prints the story's outline: its landmarks, headings, lists,
+tables, forms and buttons. It prints at most 60 rows, then says how many more. It takes `--size` and `--theme` as
+shot does, and `--json` gives the rows as JSON.
 
 ### melzin state
 
