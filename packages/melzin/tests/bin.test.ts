@@ -7,8 +7,10 @@ import { existsSync, realpathSync, statSync } from 'node:fs'
 import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { Catalog } from '../src/catalog/types.ts'
 import { COMMANDS, HELP } from '../src/cli.ts'
 import { VERSION } from '../src/package.ts'
+import { makeProject } from './helpers.ts'
 
 const PACKAGE = join(import.meta.dir, '..')
 const BIN = join(PACKAGE, 'bin', 'melzin.js')
@@ -41,6 +43,30 @@ describe('the bin', () => {
       await rm(root, { recursive: true, force: true })
     }
   })
+
+  // A child's stdout is a socket, which takes far more at once than a pipe: the shell puts a pipe in
+  // between, as `melzin catalog --json | cat` does
+  test.skipIf(process.platform === 'win32').each(RUNTIMES)(
+    'writes all it has to say through a pipe, past the 64 KB a pipe takes at once, on %s',
+    async (_name, runtime) => {
+      const piped = (command: string, args: string[], cwd: string) =>
+        spawnSync('sh', ['-c', `"$@" ${command} | cat`, 'sh', runtime, BIN, ...args], { cwd, encoding: 'utf8', timeout: 60_000 }).stdout
+      // A catalog of 1500 variables on stdout, from a Melzin started out of sight
+      const variables = Array.from({ length: 1500 }, (_, index) => `  --tone-${index}: #${index.toString(16).padStart(6, '0')};`)
+      const root = await makeProject({ 'melzin.preview.ts': "import './src/app.css'\n", 'src/app.css': `:root {\n${variables.join('\n')}\n}\n` })
+      try {
+        const catalog = piped('2>/dev/null', ['catalog', '--json'], root)
+        expect(catalog.length).toBeGreaterThan(64 * 1024)
+        expect((JSON.parse(catalog) as Catalog).stylesheets[0]?.variables).toHaveLength(1500)
+      } finally {
+        await rm(root, { recursive: true, force: true })
+      }
+      // And an error of 70 KB on stderr
+      const name = 'x'.repeat(70 * 1024)
+      expect(piped('2>&1 >/dev/null', [name], PACKAGE)).toBe(`melzin: there's no command '${name}'. The commands are check, shot, inspect, state and catalog (melzin --help).\n`)
+    },
+    60_000,
+  )
 
   test.each(RUNTIMES)('runs the built CLI, and each command, on %s', (_name, runtime) => {
     expect(run(runtime, [BIN, '--version'])).toEqual({ code: 0, out: `${VERSION}\n`, err: '' })

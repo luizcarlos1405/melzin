@@ -46,7 +46,27 @@ export interface Output {
   err: (text: string) => void
 }
 
-const CONSOLE: Output = { out: (text) => console.log(text), err: (text) => console.error(text) }
+/** stdout and stderr, written as streams, so that `flush` can tell when they're out. */
+const CONSOLE: Output = { out: (text) => void process.stdout.write(`${text}\n`), err: (text) => void process.stderr.write(`${text}\n`) }
+
+/**
+ * Resolves once stdout and stderr have written all they were given, for the bin to exit then:
+ * process.exit drops what a pipe hasn't taken yet, past its first 64 KB. Ending a stream waits for
+ * that, in Node and in Bun. (Bun's console.log writes apart from process.stdout, and nothing waits
+ * for it, so CONSOLE doesn't use it.)
+ */
+export async function flush(): Promise<void> {
+  await Promise.all(
+    [process.stdout, process.stderr].map(
+      (stream) =>
+        new Promise<void>((resolve) => {
+          if (stream.destroyed) return resolve() // closed: what's left can't go out anyway
+          stream.once('error', () => resolve())
+          stream.end(() => resolve())
+        }),
+    ),
+  )
+}
 
 /**
  * Runs `melzin` with these arguments and resolves to its exit code. With no command, it serves: 0
