@@ -1,0 +1,159 @@
+// `melzin check` on a fixture with broken stories (tests/fixtures/checks): a story that throws while
+// rendering, one whose component doesn't compile, a play function that fails, a console.error in the
+// dark theme, a missing image, and a story file with no default export, beside a story with nothing
+// wrong and an HTML design. Through the real bin on a Melzin started out of sight, as CI runs it, and
+// in this process on a running Melzin found with --port.
+
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
+import { spawnSync } from 'node:child_process'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { CheckLine } from '../src/routes/check.ts'
+import type { CheckReport } from '../src/commands/check-report.ts'
+import { CHECK_PATH } from '../src/routes/paths.ts'
+import { startServer, type MelzinServer } from '../src/server.ts'
+import { BROWSER_PATH, FIXTURES, HOOK_TIMEOUT, TEST_TIMEOUT, chromium, runCli } from './helpers.ts'
+
+setDefaultTimeout(TEST_TIMEOUT)
+
+const FIXTURE = join(FIXTURES, 'checks')
+const BIN = join(import.meta.dir, '..', 'bin', 'melzin.js')
+/** The bin runs on Node, as an installed melzin does, or on Bun without it. */
+const RUNTIME = Bun.which('node') ?? process.execPath
+/** A cold Melzin optimizes Vite's dependencies first: CI's first check is the slowest. */
+const BIN_TIMEOUT = 120_000
+
+/** The stories with problems, each with its problem, as the report prints them. */
+const BROKEN = [
+  "src/Broken.stories.ts:MissingProps\n  error  threw while rendering: TypeError: Cannot read properties of undefined (reading 'length') (in src/List.svelte)",
+  "src/Typo.stories.ts:Default\n  error  didn't load: src/Typo.svelte:6:1: Unexpected block closing tag\n         https://svelte.dev/e/block_unexpected_close",
+  'src/Noisy.stories.ts:Default\n  error  [dark] console.error: No icon for Pizza in the dark theme',
+  'src/Picture.stories.ts:MissingImage\n  error  missing file: /missing.png (image)',
+  'src/NoDefault.stories.ts\n  error  it has no default export: export default { component: YourComponent }',
+]
+
+describe.skipIf(BROWSER_PATH === undefined)('melzin check', () => {
+  test(
+    'fails on broken stories, naming each story and the cause, through the bin on a Melzin started out of sight',
+    () => {
+      const child = spawnSync(RUNTIME, [BIN, 'check'], { cwd: FIXTURE, encoding: 'utf8', timeout: BIN_TIMEOUT, env: { ...process.env, MELZIN_BROWSER: BROWSER_PATH } })
+      expect({ code: child.status, err: child.stderr }).toEqual({ code: 1, err: '' })
+      const out = child.stdout
+      expect(out).toStartWith('Checked 8 stories (32 frames: mobile, desktop · light, dark) and 1 HTML design, in headless')
+      expect(out).toContain('on a Melzin started for the check: 6 stories and 1 file with problems')
+      for (const story of BROKEN) expect(out).toContain(`\n\n${story}\n`)
+      expect(out).toMatch(/\n\nsrc\/Vote\.stories\.ts:FailingPlay\n {2}error {2}play failed: .*"Unvote".* \(in src\/Vote\.stories\.ts\)\n/)
+      // What's fine isn't listed
+      expect(out).not.toContain('src/Fine.stories.ts')
+      expect(out).not.toContain('Vote.stories.ts:Voted')
+      expect(out).not.toContain('designs/home.html')
+    },
+    BIN_TIMEOUT + 10_000,
+  )
+
+  test("says it can't check without a browser to drive", async () => {
+    const { code, out, err } = await runCli(['check', 'src/Fine.stories.ts'], { cwd: FIXTURE, env: { MELZIN_BROWSER: 'none' } })
+    expect({ code, out }).toEqual({ code: 2, out: '' })
+    expect(err).toStartWith('melzin check: needs Chrome, Chromium or Edge: ')
+  })
+
+  describe('on a running Melzin', () => {
+    let server: MelzinServer
+    let cacheDir: string
+    let port: string
+    const check = (...args: string[]) => runCli(['check', ...args, '--port', port], { cwd: FIXTURE })
+    const json = async (...args: string[]) => {
+      const { code, out, err } = await check(...args, '--json')
+      expect(err).toBe('')
+      return { code, report: JSON.parse(out) as CheckReport }
+    }
+
+    beforeAll(async () => {
+      cacheDir = await mkdtemp(join(tmpdir(), 'melzin-check-'))
+      server = await startServer({ root: FIXTURE, port: 0, logLevel: 'silent', cacheDir, browser: chromium() })
+      port = new URL(server.url).port
+    }, HOOK_TIMEOUT)
+    afterAll(async () => {
+      await server?.close()
+      if (cacheDir !== undefined) await rm(cacheDir, { recursive: true, force: true })
+    }, HOOK_TIMEOUT)
+
+    test('--json: the report, with every story and HTML design checked', async () => {
+      const { code, report } = await json()
+      expect(code).toBe(1)
+      expect(report.summary).toMatchObject({ stories: 8, designs: 1, frames: 32, failing: 6, files: 1 })
+      // Found where it answered: on 127.0.0.1 or ::1
+      expect(report.server).toEqual({ url: expect.stringMatching(new RegExp(`^http://\\S+:${port}/$`)), own: false })
+      expect(report.browser).toMatch(/^Chromium \d+$/)
+      expect(report.root).toBe(server.config.root)
+      const typo = report.stories.find((story) => story.story === 'src/Typo.stories.ts:Default')!
+      expect(typo.frames.map((frame) => frame.status)).toEqual(['error', 'error', 'error', 'error'])
+      expect(typo.problems).toEqual([
+        expect.objectContaining({ level: 'error', kind: 'module', file: 'src/Typo.svelte', line: 6, column: 1, message: 'Unexpected block closing tag\nhttps://svelte.dev/e/block_unexpected_close' }),
+      ])
+      expect(typo.problems[0]!.at).toHaveLength(4)
+      const play = report.stories.find((story) => story.story === 'src/Vote.stories.ts:FailingPlay')!
+      expect(play.problems).toEqual([expect.objectContaining({ kind: 'story', while: 'playing', source: 'src/Vote.stories.ts' })])
+      expect(report.stories.find((story) => story.story === 'src/Fine.stories.ts:Default')!.problems).toEqual([])
+      expect(report.designs).toEqual([{ file: 'designs/home.html', design: 'home', name: 'Home', status: null, ms: expect.any(Number), problems: [] }])
+    })
+
+    test('a story, a file, a folder or an HTML design narrows it', async () => {
+      const fine = await check('src/Fine.stories.ts')
+      expect(fine.code).toBe(0)
+      expect(fine.out.replace(/\s+/g, ' ')).toMatch(new RegExp(`^Checked 1 story \\(4 frames: mobile, desktop · light, dark\\), in headless Chromium \\d+, on the Melzin at http://\\S+:${port}/: no problems found\\.$`))
+      expect((await json('src/Broken.stories.ts:MissingProps')).report.summary).toMatchObject({ stories: 1, frames: 4, failing: 1, files: 0 })
+      expect((await json('src')).report.summary).toMatchObject({ stories: 8, designs: 0, files: 1 })
+      expect((await json('designs/home')).report.summary).toMatchObject({ stories: 0, designs: 1, failing: 0 })
+    })
+
+    test('--size and --theme narrow it to those frames', async () => {
+      const { code, out } = await check('src/Noisy.stories.ts', '--size', 'mobile', '--theme', 'dark')
+      expect(code).toBe(1)
+      // In every frame checked: no bracket
+      expect(out).toContain('(1 frame: mobile · dark)')
+      expect(out).toContain('\n  error  console.error: No icon for Pizza in the dark theme')
+      expect((await check('src/Noisy.stories.ts', '--theme', 'light')).code).toBe(0)
+    })
+
+    test("a name it doesn't know, a size it doesn't know: it can't check as asked", async () => {
+      expect(await check('src/Fne.stories.ts')).toEqual({ code: 2, out: '', err: "melzin check: there's no story file or folder src/Fne.stories.ts. Did you mean src/Fine.stories.ts?" })
+      expect(await check('--size', 'tablet')).toEqual({ code: 2, out: '', err: 'melzin check: there\'s no size "tablet": the sizes are mobile and desktop' })
+    })
+
+    test("on a terminal, it says how far it's got on stderr", async () => {
+      const { code, err } = await runCli(['check', 'src/Fine.stories.ts', '--port', port], { cwd: FIXTURE, tty: true })
+      expect(code).toBe(0)
+      expect(err).toStartWith('checking 0/4 frames\n')
+      expect(err).toEndWith('checking 4/4 frames')
+    })
+
+    test('the route answers a line for each design as it is done, between a start and an end', async () => {
+      const ask = (body: unknown) => fetch(new URL(CHECK_PATH, server.url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      expect((await ask({})).status).toBe(400)
+      const unknown = await ask({ designs: ['nope'] })
+      expect(unknown.status).toBe(404)
+      expect(await unknown.json()).toMatchObject({ unknown: ['nope'] })
+
+      const answer = await ask({ designs: ['src-fine--default:mobile:light', 'src-picture--missing-image:desktop:dark'] })
+      expect(answer.headers.get('content-type')).toStartWith('application/x-ndjson')
+      const lines = (await answer.text())
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line) as CheckLine)
+      expect(lines[0]).toMatchObject({ type: 'start', designs: 2 })
+      expect(lines.at(-1)).toMatchObject({ type: 'end' })
+      expect(lines.slice(1, -1).sort((a, b) => ((a as { id: string }).id < (b as { id: string }).id ? -1 : 1))).toEqual([
+        { type: 'design', id: 'src-fine--default:mobile:light', status: 'ready', ms: expect.any(Number), problems: [] },
+        {
+          type: 'design',
+          id: 'src-picture--missing-image:desktop:dark',
+          status: 'ready',
+          ms: expect.any(Number),
+          problems: [{ level: 'error', kind: 'missing', path: '/missing.png', type: 'image' }],
+        },
+      ])
+    })
+  })
+})

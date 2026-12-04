@@ -1,0 +1,6 @@
+{
+  "name": "fixture-checks",
+  "private": true,
+  "type": "module",
+  "description": "Stories that pass melzin check and stories that break it, each a different way, for its tests"
+}

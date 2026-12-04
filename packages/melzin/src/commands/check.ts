@@ -1,8 +1,23 @@
 // `melzin check`: renders every story out of sight, at each size and in each theme, and says what's
-// wrong, for an AI agent or CI. Not built yet: anything but --help says so, and exits with 2.
+// wrong, for an AI agent or CI. It asks the Melzin running for the project (or one it starts out of
+// sight) what it shows, has it check the designs named (routes/check.ts: each loads in a tab of the
+// server's headless browser), and reports what it found (check-report.ts).
 
-import { parseCommand, SHARED } from './args.ts'
-import { EXIT, exitCode, type Command } from './types.ts'
+import { realpathSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { BOARD_PATH } from '../canvas/paths.ts'
+import type { Board, Design } from '../canvas/core/types.ts'
+import { INDEX_JSON_PATH } from '../html.ts'
+import { VERSION } from '../package.ts'
+import type { CheckLine } from '../routes/check.ts'
+import { CHECK_PATH } from '../routes/paths.ts'
+import { knownOf, resolveTargets, type IndexJson, type Known, type Wanted } from './addresses.ts'
+import { listOption, parseCommand, portOption, SHARED, UsageError } from './args.ts'
+import { buildReport, exitCodeOf, formatCheck, type FrameOutcome } from './check-report.ts'
+import { getJson, HttpError, postLines } from './http.ts'
+import { CommandError, withServer, type UsedServer } from './project.ts'
+import { list } from './text.ts'
+import { EXIT, exitCode, type Command, type CommandContext } from './types.ts'
 
 const HELP = `Usage: melzin check [stories, files or folders…] [options]
 
@@ -39,18 +54,149 @@ const OPTIONS = {
   quiet: { type: 'boolean' },
 } as const
 
+/** How often the progress line can change, at most. */
+const PROGRESS_MS = 100
+
 export const command: Command = {
   name: 'check',
   summary: "renders every story out of sight and says what's wrong: script errors, missing files, broken layout",
   help: HELP,
   run: (argv, context) =>
     exitCode('check', context, async () => {
-      const { values } = parseCommand(argv, OPTIONS)
+      const { values, positionals } = parseCommand(argv, OPTIONS)
       if (values.help) {
         context.out(HELP)
         return EXIT.ok
       }
-      context.err('melzin check: not built yet')
-      return EXIT.failed
+      const port = portOption(values.port)
+      const sizes = namesOption(values.size, '--size', 'mobile,desktop')
+      const themes = namesOption(values.theme, '--theme', 'dark')
+      const wanted: Wanted = { ...(sizes === undefined ? {} : { sizes }), ...(themes === undefined ? {} : { themes }) }
+      const json = values.json === true
+      const options = { ...(values.config === undefined ? {} : { config: values.config }), ...(port === undefined ? {} : { port }), start: true, browser: true }
+
+      return withServer(context, options, async (server) => {
+        const shown = await readShown(server, context.signal)
+        const resolution = resolveTargets(positionals, shown.known, realPath(context.cwd), wanted)
+        if ('error' in resolution) throw new CommandError(resolution.error, resolution.exit)
+        // The problems of the story files named, and of the preview, which every story loads
+        const files = new Set(resolution.files)
+        const fileProblems = shown.problems.filter((problem) => files.has(problem.file) || problem.file === shown.preview)
+        if (resolution.designs.length === 0 && fileProblems.length === 0) throw new CommandError(nothingToCheck(positionals, wanted, server.root), 2)
+
+        const checked = resolution.designs.length === 0 ? { browser: null, results: new Map() } : await check(server, resolution.designs, context, context.tty && !json)
+        const report = buildReport(
+          {
+            version: VERSION,
+            root: server.root,
+            server: { url: server.url, own: server.own },
+            browser: checked.browser,
+            known: shown.known,
+            checked: resolution.designs,
+            results: checked.results,
+            fileProblems,
+          },
+          { quiet: values.quiet === true },
+        )
+        context.out(json ? JSON.stringify(report, null, 2) : formatCheck(report))
+        return exitCodeOf(report)
+      })
     }),
+}
+
+/** What the server shows, and what's wrong in its story files and preview file, by their messages. */
+interface Shown {
+  known: Known
+  problems: readonly { file: string; message: string }[]
+  /** The preview file, from the root; null for none. */
+  preview: string | null
+}
+
+async function readShown(server: UsedServer, signal: AbortSignal): Promise<Shown> {
+  const [index, board] = await Promise.all([
+    getJson<IndexJson & { problems?: { file: string; message: string }[] }>(new URL(INDEX_JSON_PATH, server.url), signal),
+    getJson<Board>(new URL(BOARD_PATH, server.url), signal),
+  ])
+  for (const answer of [index, board]) {
+    if (answer.status !== 200) throw new CommandError(`${server.url} answered ${answer.status} when asked for what it shows`, 2)
+  }
+  return { known: knownOf(server.root, index.body, board.body), problems: index.body.problems ?? [], preview: index.body.preview ?? null }
+}
+
+/** Has the server check the designs, and gathers what it found in each, as it comes. */
+async function check(
+  server: UsedServer,
+  designs: readonly Design[],
+  context: CommandContext,
+  progress: boolean,
+): Promise<{ browser: string | null; results: Map<string, FrameOutcome> }> {
+  const results = new Map<string, FrameOutcome>()
+  const show = progressLine(context, designs.length, progress)
+  let browser: string | null = null
+  try {
+    for await (const line of postLines<CheckLine>(new URL(CHECK_PATH, server.url), { designs: designs.map((design) => design.id) }, context.signal)) {
+      if (line.type === 'start') {
+        browser = line.browser
+        show(0)
+      } else if (line.type === 'design') {
+        results.set(line.id, { status: line.status, ms: line.ms, problems: line.problems })
+        show(results.size)
+      } else if (line.type === 'error') {
+        throw new CommandError(serverSays(line.error), 2)
+      } else if (line.type === 'end') {
+        return { browser, results }
+      }
+    }
+  } catch (error) {
+    // The server's word, without its "melzin check" before: "needs Chrome, Chromium or Edge: …"
+    if (error instanceof HttpError) throw new CommandError(serverSays(error.message), 2)
+    throw error
+  }
+  throw new CommandError(`${server.url} stopped answering before the check's end`, 2)
+}
+
+/** On stderr, when it's a terminal: "checking 12/36 frames", in place. */
+function progressLine(context: CommandContext, total: number, on: boolean): (done: number) => void {
+  if (!on) return () => {}
+  let shown = false
+  let last = 0
+  return (done) => {
+    const now = performance.now()
+    if (shown && done < total && now - last < PROGRESS_MS) return
+    last = now
+    // Up a line and clear it: the line before is the last progress
+    context.err(`${shown ? '\x1b[1A\x1b[2K' : ''}checking ${done}/${total} frames`)
+    shown = true
+  }
+}
+
+/** --size's or --theme's names; a usage error when it names none. */
+function namesOption(value: string | undefined, option: string, example: string): string[] | undefined {
+  const names = listOption(value)
+  if (names !== undefined && names.length === 0) throw new UsageError(`${option} takes names, like ${option} ${example}`)
+  return names
+}
+
+/** Why there's nothing to check: no stories and no HTML designs, or none of those named at the sizes and themes asked. */
+function nothingToCheck(args: readonly string[], wanted: Wanted, root: string): string {
+  const where = [...(wanted.sizes === undefined ? [] : [`at ${list(wanted.sizes, 'or')}`]), ...(wanted.themes === undefined ? [] : [`in ${list(wanted.themes, 'or')}`])].join(' ')
+  if (args.length === 0) {
+    return where === '' ? `nothing to check: there are no stories in ${root}, and no HTML designs` : `nothing to check: no story shows ${where}, and there are no HTML designs`
+  }
+  const one = args.length === 1
+  return `nothing to check: ${list(args)} ${where === '' ? `${one ? 'has' : 'have'} no stories` : `${one ? 'shows' : 'show'} nothing ${where}`}`
+}
+
+/** The server's error, without the "melzin check" it starts with when it says what check needs. */
+function serverSays(message: string): string {
+  return message.replace(/^melzin check /, '')
+}
+
+/** The path with its links followed, as the server's root is; as it is when it can't be. */
+function realPath(path: string): string {
+  try {
+    return realpathSync(path)
+  } catch {
+    return resolve(path)
+  }
 }
