@@ -243,6 +243,33 @@ describe('the props', () => {
     ])
   })
 
+  test('typed by a cast rather than on the left: $props() as Props, or satisfies Props, through ! too', async () => {
+    for (const init of ['$props() as Props', '$props() satisfies Props', '($props()!) as unknown as Props']) {
+      const view = await read(`<script lang="ts">
+  interface Props {
+    /** Its title. */
+    title: string
+    count?: number
+    onpick: (id: string) => void
+  }
+  let { title, count = 0, onpick } = ${init}
+</script>`)
+      expect([view.props, view.callbacks, view.unread, view.stage]).toEqual([
+        [
+          { name: 'title', type: 'string', optional: false, doc: 'Its title.' },
+          { name: 'count', type: 'number', optional: true, default: '0' },
+        ],
+        [{ name: 'onpick', type: '(id: string) => void', optional: false }],
+        [],
+        3,
+      ])
+    }
+    const untyped = await read(`<script lang="ts">
+  let props = $props()!
+</script>`)
+    expect([untyped.unread, untyped.stage]).toEqual([["it takes its props as one object, props, with no type, so the analyzer can't name them"], 2])
+  })
+
   test("in JavaScript: a JSDoc @type, or a @typedef with @property lines; a type that isn't TypeScript's is said", async () => {
     const typedef = await read(`<script>
   /**

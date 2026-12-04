@@ -4,11 +4,12 @@
 // nodes, so types are read as they're written, with no TypeScript compiler, and nothing in the view
 // runs. It's the only module in src/ that loads svelte/compiler (decision 11).
 //
-// Props are read from `let { … }: Props = $props()`, where Props is an interface, a type alias or a
-// type written in place; in JavaScript, from a JSDoc @type on that line, or a @typedef with
-// @property lines; and from the legacy `export let`. Defaults and $bindable() come from the
-// destructuring, and docs from the JSDoc comment just before each member. What it can't read, such
-// as a props type imported from another file, it says in `unread` rather than guess.
+// Props are read from `let { … }: Props = $props()` or `$props() as Props` (or `satisfies Props`),
+// where Props is an interface, a type alias or a type written in place; in JavaScript, from a JSDoc
+// @type on that line, or a @typedef with @property lines; and from the legacy `export let`. Defaults
+// and $bindable() come from the destructuring, and docs from the JSDoc comment just before each
+// member. What it can't read, such as a props type imported from another file, it says in `unread`
+// rather than guess.
 
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -299,15 +300,30 @@ function propsOf(body: Node[], reading: Reading): PropsRead {
   return read
 }
 
+/** What can wrap `$props()`: `as`, `satisfies`, `<Props>` and `!`, and parentheses. */
+const CASTS = ['TSAsExpression', 'TSSatisfiesExpression', 'TSTypeAssertion', 'TSNonNullExpression', 'ParenthesizedExpression']
+
+/** `$props()`, or `$props()` cast: `$props() as Props`, `$props() satisfies Props`. */
 function isPropsCall(node: Node | null | undefined): boolean {
-  return node?.type === 'CallExpression' && node.callee?.type === 'Identifier' && node.callee.name === '$props'
+  let call = node
+  while (call !== null && call !== undefined && CASTS.includes(call.type)) call = call.expression
+  return call?.type === 'CallExpression' && call.callee?.type === 'Identifier' && call.callee.name === '$props'
 }
 
-/** `let { a, b = 1, ...rest }: Props = $props()`, or `let props: Props = $props()`. */
+/** The type a cast gives `$props()`, the outermost: Props in `$props() as unknown as Props`. */
+function castType(node: Node): Node | undefined {
+  for (let cast: Node | undefined = node; cast !== undefined && CASTS.includes(cast.type); cast = cast.expression) {
+    if (cast.typeAnnotation) return cast.typeAnnotation
+  }
+  return undefined
+}
+
+/** `let { a, b = 1, ...rest }: Props = $props()`, or `let props: Props = $props()`, or the type in a cast. */
 function runesProps(statement: Node, declarator: Node, reading: Reading, read: PropsRead): void {
   const pattern: Node = declarator.id
   let type: TypeNode | undefined
-  if (pattern.typeAnnotation?.typeAnnotation) type = { node: pattern.typeAnnotation.typeAnnotation, source: reading.source }
+  const annotation: Node | undefined = pattern.typeAnnotation?.typeAnnotation ?? castType(declarator.init)
+  if (annotation !== undefined) type = { node: annotation, source: reading.source }
   else {
     const typeTag = jsdocTags(jsdocBefore(statement.start, reading)?.value ?? '').find((tag) => tag.name === 'type')
     const [written] = braced(typeTag?.text ?? '')
