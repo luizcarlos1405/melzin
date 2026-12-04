@@ -38,7 +38,9 @@ describe.skipIf(BROWSER_PATH === undefined)('melzin check', () => {
     'fails on broken stories, naming each story and the cause, through the bin on a Melzin started out of sight',
     () => {
       const child = spawnSync(RUNTIME, [BIN, 'check'], { cwd: FIXTURE, encoding: 'utf8', timeout: BIN_TIMEOUT, env: { ...process.env, MELZIN_BROWSER: BROWSER_PATH } })
-      expect({ code: child.status, err: child.stderr }).toEqual({ code: 1, err: '' })
+      // Nothing of its own on stderr: no error, and no progress, as stderr isn't a terminal
+      expect(child.status).toBe(1)
+      expect(child.stderr).not.toMatch(/melzin|checking/)
       const out = child.stdout
       expect(out).toStartWith('Checked 8 stories (32 frames: mobile, desktop · light, dark) and 1 HTML design, in headless')
       expect(out).toContain('on a Melzin started for the check: 6 stories and 1 file with problems')

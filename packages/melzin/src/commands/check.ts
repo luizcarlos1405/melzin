@@ -11,7 +11,7 @@ import { INDEX_JSON_PATH } from '../html.ts'
 import { VERSION } from '../package.ts'
 import type { CheckLine } from '../routes/check.ts'
 import { CHECK_PATH } from '../routes/paths.ts'
-import { knownOf, resolveTargets, type IndexJson, type Known, type Wanted } from './addresses.ts'
+import { knownOf, resolveTargets, storyOf, type IndexJson, type Known, type Wanted } from './addresses.ts'
 import { listOption, parseCommand, portOption, SHARED, UsageError } from './args.ts'
 import { buildReport, exitCodeOf, formatCheck, type FrameOutcome } from './check-report.ts'
 import { getJson, HttpError, postLines } from './http.ts'
@@ -81,7 +81,8 @@ export const command: Command = {
         if ('error' in resolution) throw new CommandError(resolution.error, resolution.exit)
         // The problems of the story files named, and of the preview, which every story loads
         const files = new Set(resolution.files)
-        const fileProblems = shown.problems.filter((problem) => files.has(problem.file) || problem.file === shown.preview)
+        const stories = resolution.designs.some((design) => storyOf(design, shown.known) !== undefined)
+        const fileProblems = shown.problems.filter((problem) => files.has(problem.file) || (stories && problem.file === shown.preview))
         if (resolution.designs.length === 0 && fileProblems.length === 0) throw new CommandError(nothingToCheck(positionals, wanted, server.root), 2)
 
         const checked = resolution.designs.length === 0 ? { browser: null, results: new Map() } : await check(server, resolution.designs, context, context.tty && !json)
