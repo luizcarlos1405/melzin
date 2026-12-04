@@ -1,0 +1,126 @@
+// Contrast as WCAG 2 measures it, and what can be behind a text: the math of the page checks' notes on
+// faint text (canvas/core/contrast.ts), with no page. The page reads the colors and boxes; this
+// decides.
+
+import { describe, expect, test } from 'bun:test'
+import {
+  colorsBehind,
+  contrastRatio,
+  hex,
+  imagesBehind,
+  layersOf,
+  luminance,
+  needs,
+  over,
+  rgbOf,
+  shownRatio,
+  worstContrast,
+  type Rgba,
+} from '../src/canvas/core/contrast.ts'
+
+const BLACK: Rgba = [0, 0, 0, 1]
+const WHITE: Rgba = [255, 255, 255, 1]
+const NONE: Rgba = [0, 0, 0, 0]
+const gray = (value: number): Rgba => [value, value, value, 1]
+
+describe('ratios', () => {
+  test('from 1:1, the same color, to 21:1, black on white, either way round', () => {
+    expect([luminance(BLACK), luminance(WHITE)]).toEqual([0, 1])
+    expect(contrastRatio(BLACK, WHITE)).toBe(21)
+    expect(contrastRatio(WHITE, BLACK)).toBe(21)
+    expect(contrastRatio(gray(0x80), gray(0x80))).toBe(1)
+  })
+
+  test('#767676 is the lightest gray that passes AA on white', () => {
+    expect(contrastRatio(gray(0x76), WHITE)).toBeCloseTo(4.54, 2)
+    expect(contrastRatio(gray(0x77), WHITE)).toBeLessThan(4.5)
+  })
+
+  test('are shown floored to one decimal, never rounded up to what they need', () => {
+    expect(shownRatio(contrastRatio(gray(0x77), WHITE))).toBe(4.4)
+    expect(shownRatio(4.47)).toBe(4.4)
+    expect(shownRatio(4.5)).toBe(4.5)
+    expect(shownRatio(21)).toBe(21)
+    expect(shownRatio(2.6479)).toBe(2.6)
+  })
+})
+
+test('the large-text rule: 3 for 24 px, or 18.66 px and bold; 4.5 for the rest', () => {
+  expect(needs('24px', '400')).toBe(3)
+  expect(needs('32px', '300')).toBe(3)
+  expect(needs('18.66px', '700')).toBe(3)
+  expect(needs('20px', '900')).toBe(3)
+  expect(needs('23.9px', '400')).toBe(4.5)
+  expect(needs('18.66px', '600')).toBe(4.5)
+  expect(needs('18px', '700')).toBe(4.5)
+  expect(needs('16px', '400')).toBe(4.5)
+  expect(needs('', '')).toBe(4.5)
+})
+
+describe('compositing', () => {
+  test('a color with alpha over another shows a mix of both', () => {
+    expect(over([0, 0, 0, 0.5], WHITE)).toEqual([127.5, 127.5, 127.5, 1])
+    expect(over([255, 0, 0, 0.25], [0, 0, 255, 1])).toEqual([63.75, 0, 191.25, 1])
+    expect(over(WHITE, BLACK)).toEqual(WHITE)
+    expect(over(NONE, gray(0x22))).toEqual(gray(0x22))
+    expect(over(NONE, NONE)).toEqual(NONE)
+  })
+
+  test("what's behind a text: each box's color over the backdrop, from the bottom up", () => {
+    // A white page, a card of half-black over it, and a quarter-white over that
+    expect(colorsBehind(WHITE, [{ color: [0, 0, 0, 0.5], stops: [] }, { color: [255, 255, 255, 0.25], stops: [] }])).toEqual([[159.375, 159.375, 159.375, 1]])
+    // A transparent box changes nothing
+    expect(colorsBehind(gray(0x22), [{ color: NONE, stops: [] }])).toEqual([gray(0x22)])
+  })
+
+  test("a gradient may put any of its stops behind the text, so each is one more color it can be", () => {
+    const behind = colorsBehind(WHITE, [{ color: NONE, stops: [BLACK, [0, 0, 0, 0.5], BLACK] }])
+    expect(behind.map(hex)).toEqual(['#000000', '#808080'])
+    // Black text on it: the worst is on black
+    expect(worstContrast(BLACK, 1, behind)).toEqual({ ratio: 1, color: '#000000', background: '#000000' })
+  })
+
+  test('text faded by the boxes around it is mixed with what is behind it', () => {
+    const faded = worstContrast(BLACK, 0.5, [WHITE])
+    expect(faded.color).toBe('#808080')
+    expect(faded.background).toBe('#ffffff')
+    expect(shownRatio(faded.ratio)).toBe(3.9)
+    expect(worstContrast(gray(0x63), 1, [gray(0x22)])).toEqual({ ratio: expect.closeTo(2.65, 2), color: '#636363', background: '#222222' })
+  })
+})
+
+describe('colors as computed styles give them', () => {
+  test("rgb() and rgba(), in either syntax; any other is the page's to paint", () => {
+    expect(rgbOf('rgb(255, 0, 0)')).toEqual([255, 0, 0, 1])
+    expect(rgbOf('rgba(0, 0, 0, 0.5)')).toEqual([0, 0, 0, 0.5])
+    expect(rgbOf('rgb(0 128 255 / 25%)')).toEqual([0, 128, 255, 0.25])
+    expect(rgbOf('rgba(0, 0, 0, 0)')).toEqual(NONE)
+    expect(rgbOf('oklch(0.5 0 0)')).toBeUndefined()
+    expect(rgbOf('color(display-p3 1 0 0)')).toBeUndefined()
+    expect(hex([254.6, 0.4, 16, 1])).toBe('#ff0010')
+  })
+
+  test('lists split at their top-level commas', () => {
+    expect(layersOf('linear-gradient(rgb(0, 0, 0), rgba(0, 0, 0, 0.5)), url("a.png"), none')).toEqual([
+      'linear-gradient(rgb(0, 0, 0), rgba(0, 0, 0, 0.5))',
+      'url("a.png")',
+      'none',
+    ])
+    expect(layersOf('auto')).toEqual(['auto'])
+  })
+
+  test("a background's pictures and gradients count only when they cover the box", () => {
+    const box = { width: 200, height: 40 }
+    const image = (backgroundImage: string, backgroundSize = 'auto', backgroundRepeat = 'repeat') => imagesBehind({ backgroundImage, backgroundSize, backgroundRepeat }, box)
+    expect(image('none')).toEqual({ picture: false, stops: [] })
+    expect(image('url("photo.jpg")', 'cover', 'no-repeat')).toEqual({ picture: true, stops: [] })
+    expect(image('linear-gradient(rgb(255, 255, 255), oklch(0.2 0 0))')).toEqual({ picture: false, stops: ['rgb(255, 255, 255)', 'oklch(0.2 0 0)'] })
+    // A select's arrow, an icon: beside the text, not behind it
+    expect(image('url("arrow.svg")', '16px 16px', 'no-repeat')).toEqual({ picture: false, stops: [] })
+    expect(image('linear-gradient(rgb(0, 0, 0), rgb(0, 0, 0))', '100% 2px', 'no-repeat')).toEqual({ picture: false, stops: [] })
+    // A texture in a data: URL leaves the color under it as it is
+    expect(image('url("data:image/png;base64,AAAA")')).toEqual({ picture: false, stops: [] })
+    // Each layer with its own size and repeat
+    expect(image('url("icon.svg"), linear-gradient(#000000, #ffffff)', '16px, auto', 'no-repeat, repeat')).toEqual({ picture: false, stops: ['#000000', '#ffffff'] })
+  })
+})
