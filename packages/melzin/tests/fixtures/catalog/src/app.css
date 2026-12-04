@@ -1,0 +1,25 @@
+@import './tokens.css';
+
+:root {
+  --space: 8px;
+  --ink: #1c1917;
+}
+
+[data-theme='dark'] {
+  --ink: #fafaf9;
+}
+
+.visually-hidden {
+  position: absolute;
+}
+
+@keyframes pop {
+  50% {
+    scale: 1.1;
+  }
+}
+
+@font-face {
+  font-family: 'Brand Sans';
+  src: local('Brand Sans');
+}

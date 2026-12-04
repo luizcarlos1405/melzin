@@ -1,0 +1,6 @@
+{
+  "name": "fixture-catalog",
+  "private": true,
+  "type": "module",
+  "description": "Views in the forms the catalog reads, with global styles and icons, for Melzin's tests"
+}
