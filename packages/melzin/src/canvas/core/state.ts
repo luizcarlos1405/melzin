@@ -22,6 +22,7 @@ import {
 import { filtersOn, isShown, NO_FILTERS, showing, toggled, type FilterKind, type Filters } from './filters.ts'
 import { gridOf, labels, NAME_SPACE, TITLE_SPACE, type Name, type Title } from './labels.ts'
 import { heightOf, layout, readingOrder, type Layout } from './layout.ts'
+import { linkedDesign } from './links.ts'
 import { foldedNow, hiddenOn } from './list.ts'
 import { keepPages, pageChanged, pageLoaded, pageRebuilding, pagesReloading, type Page } from './pages.ts'
 import {
@@ -184,6 +185,11 @@ export type CanvasEvent =
   | { type: 'search'; text: string; now: number }
   /** Goes to a design: shows it when a hidden section or the filters keep it off the canvas, selects it and fits it. */
   | { type: 'go'; id: string; now: number }
+  /**
+   * The address names a design (see links.ts): the canvas goes to it. `open`: it opens on it, fitted
+   * at once rather than gliding there, and keeps fitting it as pages are measured.
+   */
+  | { type: 'link'; name: string; open: boolean; now: number }
   /** Moves the canvas by screen px at once, as the list comes or goes beside it: what's on screen stays put. */
   | { type: 'pan'; dx: number; dy: number; now: number }
   /**
@@ -367,6 +373,12 @@ function step(state: CanvasState, event: CanvasEvent): CanvasState {
     }
     case 'go':
       return withPages(goTo(state, event.id, now), now)
+    case 'link': {
+      const id = linkedDesign(state, event.name)
+      if (id === null) return state
+      const went = goTo(state, id, now)
+      return withPages(event.open ? refit({ ...went, glide: null, autoFit: id }, now) : went, now)
+    }
     case 'pan':
       // While it fits what it fitted, the canvas fits it again in its new size instead
       if (state.autoFit !== null || (event.dx === 0 && event.dy === 0)) return state

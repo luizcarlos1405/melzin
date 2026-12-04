@@ -20,6 +20,7 @@ import {
 import { filtersOn, isShown, keptFilters, NO_FILTERS, optionsOf, toggled } from '../src/canvas/core/filters.ts'
 import { gridOf, labels, NAME_SPACE, TITLE_FONT, TITLE_MIN, TITLE_SPACE } from '../src/canvas/core/labels.ts'
 import { FRAME_GAP, layout, readingOrder, ROW_GAP, SECTION_GAP, START_HEIGHT } from '../src/canvas/core/layout.ts'
+import { linkedDesign, linkFilters, linkOf } from '../src/canvas/core/links.ts'
 import { firstFound, listOf } from '../src/canvas/core/list.ts'
 import { KEEP_PAGES, keepPages, LOADING_AT_ONCE, loadingPage, pageLoaded, type Page } from '../src/canvas/core/pages.ts'
 import {
@@ -1077,5 +1078,110 @@ describe('the list', () => {
     expect(panned.view).toEqual({ ...zoomed.view, x: zoomed.view.x - 272 })
     expect(panned.moving).toBe(true)
     expect(update(zoomed, { type: 'pan', dx: 0, dy: 0, now: 6000 })).toBe(zoomed)
+  })
+})
+
+describe('links', () => {
+  /** A story at two sizes in both themes, then HTML designs in a folder, one that grows. */
+  const story = (size: string, width: number, theme: 'light' | 'dark') =>
+    design(`poll--typical:${size}:${theme}`, 'stories', width, {
+      url: `/__melzin/frame?file=src/Poll.stories.ts&story=Typical&theme=${theme}`,
+      size,
+      theme,
+      row: `${size}:${theme}`,
+      column: 'poll--typical',
+      height: 600,
+    })
+  const LINKED: Board = {
+    title: 'Linked',
+    sections: [
+      { id: 'stories', name: 'Poll', rows: ['mobile:light', 'mobile:dark', 'desktop:light', 'desktop:dark'].map((id) => ({ id })) },
+      { id: 'html', name: 'Screens' },
+    ],
+    designs: [
+      story('mobile', 390, 'light'),
+      story('mobile', 390, 'dark'),
+      story('desktop', 1280, 'light'),
+      story('desktop', 1280, 'dark'),
+      design('screens-home', 'html', 1280, { url: '/design/01-screens/home.html' }),
+      design('screens-cafe', 'html', 1280, { url: encodeURI('/design/01-screens/café menu.html'), height: 800 }),
+    ],
+    sizes: [
+      { name: 'mobile', width: 390, height: 844 },
+      { name: 'desktop', width: 1280, height: 800 },
+    ],
+    themes: ['light', 'dark'],
+  }
+  const filter = (kind: 'sizes' | 'themes', name: string, shown: boolean, now: number): CanvasEvent => ({ type: 'filter', kind, name, shown, now })
+  const select = (id: string, now: number): CanvasEvent => ({ type: 'select', id, fit: false, now })
+
+  test('a link names a design by its id, a story by its id, or an HTML design by its file', () => {
+    const state = opened(LINKED)
+    expect(linkedDesign(state, 'poll--typical:desktop:dark')).toBe('poll--typical:desktop:dark')
+    // A story: its first design, or the first the filters show
+    expect(linkedDesign(state, 'poll--typical')).toBe('poll--typical:mobile:light')
+    expect(linkedDesign(update(state, filter('themes', 'light', false, 1000)), 'poll--typical')).toBe('poll--typical:mobile:dark')
+    // A file: from the project's folder or the end of its path, with or without .html
+    for (const name of ['design/01-screens/home.html', '/design/01-screens/home', '01-screens/home', 'home.html', 'home']) {
+      expect(linkedDesign(state, name)).toBe('screens-home')
+    }
+    expect(linkedDesign(state, 'café menu')).toBe('screens-cafe')
+    // Not the end of a file's name, nor a story's frame
+    expect(linkedDesign(state, 'me')).toBeNull()
+    expect(linkedDesign(state, 'frame')).toBeNull()
+    expect(linkedDesign(state, '')).toBeNull()
+  })
+
+  test('the address follows the design selected, and the sizes and themes shown when some are hidden', () => {
+    const state = opened(LINKED)
+    expect(linkOf(state)).toBe('')
+    const selected = update(state, select('poll--typical:mobile:dark', 500))
+    expect(linkOf(selected)).toBe('#poll--typical:mobile:dark')
+    expect(linkOf(update(state, select('screens-cafe', 500)))).toBe('#screens-cafe')
+    const filtered = run(selected, filter('themes', 'light', false, 1000), filter('sizes', 'desktop', false, 1100))
+    expect(linkOf(filtered)).toBe('?sizes=mobile&themes=dark#poll--typical:mobile:dark')
+    // Names the board doesn't have don't count
+    expect(linkOf(run(initialState(SCREEN, { filters: { sizes: ['watch'], themes: [] } }), { type: 'board', board: LINKED, now: 0 }))).toBe('')
+  })
+
+  test("a link's query says which sizes and which themes show; a kind it doesn't list shows them all", () => {
+    expect(linkFilters(LINKED, { sizes: 'mobile', themes: null })).toEqual({ sizes: ['desktop'], themes: [] })
+    expect(linkFilters(LINKED, { sizes: 'desktop, mobile', themes: 'dark' })).toEqual({ sizes: [], themes: ['light'] })
+    // None the board has: the canvas's own filters apply
+    expect(linkFilters(LINKED, { sizes: 'watch', themes: '' })).toBeNull()
+    expect(linkFilters(LINKED, { sizes: null, themes: null })).toBeNull()
+    // What the address says, the canvas opened on it says again
+    const filters = linkFilters(LINKED, { sizes: 'mobile', themes: 'dark' })!
+    const state = run(initialState(SCREEN, { filters }), { type: 'board', board: LINKED, now: 0 }, { type: 'open', view: null, now: 0 })
+    expect([...state.layout.designs.keys()]).toEqual(['poll--typical:mobile:dark', 'screens-home', 'screens-cafe'])
+    expect(linkOf(state)).toBe('?sizes=mobile&themes=dark')
+  })
+
+  test('opened on a link, the canvas shows its design, fitted at once, and keeps fitting it; a link followed later glides there', () => {
+    const start = run(
+      initialState(SCREEN, { hidden: ['html'], filters: { sizes: [], themes: ['dark'] } }),
+      { type: 'open', view: null, now: 0 },
+      { type: 'board', board: LINKED, now: 0 },
+    )
+    expect(start.layout.designs.has('screens-home')).toBe(false)
+    const fits = (state: CanvasState, id: string) => fitView(state.layout.designs.get(id)!, SCREEN, NAME_SPACE)
+    const open = update(start, { type: 'link', name: 'home', open: true, now: 0 })
+    expect(open.hidden.size).toBe(0)
+    expect(open.selected).toBe('screens-home')
+    expect(open.glide).toBeNull()
+    expect(open.autoFit).toBe('screens-home')
+    expect(open.view).toEqual(fits(open, 'screens-home'))
+    // Its page measured, it's fitted again
+    const measured = update(open, { type: 'measured', id: 'screens-home', width: 1280, height: 2400, fonts: true, now: 300 })
+    expect(measured.layout.designs.get('screens-home')!.height).toBe(2400)
+    expect(measured.view).toEqual(fits(measured, 'screens-home'))
+    // A link that names nothing
+    expect(update(measured, { type: 'link', name: 'nowhere', open: false, now: 1000 })).toBe(measured)
+    // Followed later, to a design the filters hide
+    const later = update(measured, { type: 'link', name: 'poll--typical:desktop:dark', open: false, now: 1000 })
+    expect(later.filters).toEqual(NO_FILTERS)
+    expect(later.selected).toBe('poll--typical:desktop:dark')
+    expect(later.autoFit).toBeNull()
+    expect(later.glide?.to).toEqual(fits(later, 'poll--typical:desktop:dark'))
   })
 })

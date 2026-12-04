@@ -438,5 +438,37 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas', () => {
       await out(0)
       expect(await large.locator('#size').textContent()).toStartWith('768 × ')
     })
+
+    test('the address links to what the canvas shows: the design selected, and the sizes and themes shown', async () => {
+      const board = await openStories(large)
+      const idOf = (name: string) => board.designs.find((design) => design.name === name)!.id
+      const selected = (name: string) => large.waitForFunction((name) => document.querySelector('#list .item[aria-current="true"] .name')?.textContent === name, name)
+      const address = () => large.evaluate(() => location.search + location.hash)
+      // Opened on a link: its design selected and fitted, with the sizes and themes it says
+      await large.goto(`${server.url}?sizes=tablet&themes=dark#${idOf('Missing Props · tablet · dark')}`)
+      await selected('Missing Props · tablet · dark')
+      await large.waitForFunction((count) => document.querySelectorAll('.frame:not(.is-out)').length === count, stories - 1)
+      const box = (await large.locator('iframe[title="Missing Props · tablet · dark"]').boundingBox())!
+      const viewport = (await large.locator('#viewport').boundingBox())!
+      expect(box.x).toBeGreaterThan(viewport.x)
+      expect(box.x + box.width).toBeLessThan(viewport.x + viewport.width)
+      expect(box.width).toBeGreaterThan(viewport.width / 3)
+      expect(await address()).toBe(`?sizes=tablet&themes=dark#${idOf('Missing Props · tablet · dark')}`)
+      // It follows the selection and the filters
+      await large.locator('#list .item', { hasText: 'As Designed · tablet · dark' }).click()
+      await selected('As Designed · tablet · dark')
+      expect(await address()).toBe(`?sizes=tablet&themes=dark#${idOf('As Designed · tablet · dark')}`)
+      await large.locator('#sizes').click()
+      await large.locator('#sizes-menu input[value="mobile"]').check()
+      await large.keyboard.press('Escape')
+      expect(await address()).toBe(`?sizes=mobile,tablet&themes=dark#${idOf('As Designed · tablet · dark')}`)
+      // A hash changed by hand goes to what it names: a story, by its first design shown
+      const story = board.designs.find((design) => design.name === 'From Preview · mobile · dark')!
+      await large.evaluate((hash) => {
+        location.hash = hash
+      }, story.column!)
+      await selected('From Preview · mobile · dark')
+      expect(await address()).toBe(`?sizes=mobile,tablet&themes=dark#${story.id}`)
+    })
   })
 })

@@ -15,9 +15,13 @@
 // The list beside the canvas (list.ts) shows its designs by section, and finds them with its search.
 // The size and theme filters are kept for the tab, so a reload shows what they showed; the sections
 // hidden and folded, and whether the list shows, are kept for good.
+//
+// The address follows the design selected and the filters (see core/links.ts), so it links to what
+// the canvas shows: opened, it shows that, and a hash changed by hand goes to the design it names.
 
 import { MAX_ZOOM, MIN_ZOOM } from '../core/camera.ts'
 import { keptFilters } from '../core/filters.ts'
+import { linkFilters, linkOf } from '../core/links.ts'
 import { firstFound, listOf } from '../core/list.ts'
 import { designKey, pictureAsk, pictureParams, sameAsk, type KeptPicture, type PictureAsk } from '../core/pictures.ts'
 import {
@@ -83,12 +87,17 @@ async function start(): Promise<void> {
     toggleList.setAttribute('aria-pressed', 'false')
   }
 
+  // A link's filters, else the tab's
+  const query = new URLSearchParams(location.search)
+  const linked = linkFilters(board, { sizes: query.get('sizes'), themes: query.get('themes') })
+  if (linked !== null) writeStore(filtersKey, linked, () => sessionStorage)
+
   let state: CanvasState = initialState(
     { width: viewport.clientWidth, height: viewport.clientHeight },
     {
       reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
       ask: currentAsk(),
-      filters: keptFilters(readStore(filtersKey, () => sessionStorage)),
+      filters: linked ?? keptFilters(readStore(filtersKey, () => sessionStorage)),
       hidden: names(readStore(hiddenKey)),
       folded: names(readStore(foldedKey)),
     },
@@ -219,6 +228,10 @@ async function start(): Promise<void> {
     if (after.progress !== before.progress) stage.progress(after.progress)
     if (after.filters !== before.filters || after.board !== before.board) menus.render(after.board, after.filters)
     if (after.filters !== before.filters) writeStore(filtersKey, after.filters, () => sessionStorage)
+    if (after.selected !== before.selected || after.filters !== before.filters || after.board !== before.board) {
+      const link = linkOf(after)
+      if (location.search + location.hash !== link) history.replaceState(history.state, '', location.pathname + link)
+    }
     if (after.filters !== before.filters || after.hidden !== before.hidden) {
       // The designs shown again may have pictures kept, or need theirs made
       queueMicrotask(() => void askPictures())
@@ -383,9 +396,16 @@ async function start(): Promise<void> {
 
   // Before the first paint, so the stage starts from what the core says rather than from nothing.
   // The canvas opens on its view before the designs come, so no page loads for a view it won't show.
+  // A link to a design opens on it, else on the view of last time.
   stage.paint(overlay(state))
-  dispatch({ type: 'open', view: savedView(readStore(storeKey)), now: performance.now() })
+  const link = hashName()
+  dispatch({ type: 'open', view: link === '' ? savedView(readStore(storeKey)) : null, now: performance.now() })
   dispatch({ type: 'board', board, now: performance.now() })
+  if (link !== '') dispatch({ type: 'link', name: link, open: true, now: performance.now() })
+  addEventListener('hashchange', () => {
+    const name = hashName()
+    if (name !== '') dispatch({ type: 'link', name, open: false, now: performance.now() })
+  })
   wire(
     { viewport, zoomIn: byId('zoom-in'), zoomOut: byId('zoom-out'), zoom: byId('zoom'), fitAll: byId('fit-all') },
     dispatch,
@@ -430,6 +450,16 @@ function uses(iframe: HTMLIFrameElement, paths: ReadonlySet<string>): boolean {
     return win !== null && filesOf(win).some((url) => paths.has(decodeURIComponent(new URL(url).pathname)))
   } catch {
     return true // another site's page
+  }
+}
+
+/** What the address's hash names, decoded, without `#`. */
+function hashName(): string {
+  const name = location.hash.slice(1)
+  try {
+    return decodeURIComponent(name)
+  } catch {
+    return name
   }
 }
 
