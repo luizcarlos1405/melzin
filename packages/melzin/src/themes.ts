@@ -5,7 +5,8 @@
 // and dark come together: CSS that only says how dark looks is light without it.
 //
 // The server reads that CSS through Vite, compiled as the frames get it (Sass, PostCSS, Tailwind…),
-// so it knows every design before a frame loads.
+// so it knows every design before a frame loads. The catalog lists the same stylesheets
+// (stylesheetsOf), and reads their files as they're written.
 
 import { isCSSRequest, normalizePath, type DevEnvironment } from 'vite'
 
@@ -64,6 +65,46 @@ export async function findThemes(environment: DevEnvironment, preview: string, a
   const values: string[] = []
   let scheme = false
   const sources: string[] = []
+  const loaded = await stylesheetsOf(environment, preview)
+  for (const stylesheet of loaded.stylesheets) {
+    if (stylesheet.code === null) continue
+    const found = themesInCss(stylesheet.code, attribute)
+    if (found.values.length > 0 || found.scheme) sources.push(stylesheet.file ?? stylesheet.url)
+    values.push(...found.values)
+    scheme ||= found.scheme
+  }
+  const found: FoundThemes = { values: inOrder(values, scheme), sources, files: loaded.files }
+  if (loaded.problems.length > 0) found.problem = loaded.problems.join('; ')
+  return found
+}
+
+export interface LoadedStylesheet {
+  /** Its URL on the server. */
+  url: string
+  /** Its file, absolute, when it has one. */
+  file?: string
+  /** Its CSS as a frame gets it: compiled (Sass, PostCSS, Tailwind…), its @imports inlined; null when Vite has none. */
+  code: string | null
+  /** The files it @imports, absolute, in order. */
+  imports: string[]
+}
+
+export interface PreviewStylesheets {
+  /** In the order they're found: the preview's own first. */
+  stylesheets: LoadedStylesheet[]
+  /** Every file read for them: a change to one can change them. */
+  files: Set<string>
+  /** What couldn't be read, a line each. */
+  problems: string[]
+}
+
+/**
+ * The stylesheets the preview file loads: the ones it imports, and the ones the project's modules it
+ * imports do (not a package's modules), through Vite's client environment, as the frames get them.
+ * `preview` is its URL on the server.
+ */
+export async function stylesheetsOf(environment: DevEnvironment, preview: string): Promise<PreviewStylesheets> {
+  const stylesheets: LoadedStylesheet[] = []
   const files = new Set<string>()
   const problems: string[] = []
   const seen = new Set<string>()
@@ -78,12 +119,9 @@ export async function findThemes(environment: DevEnvironment, preview: string, a
         const result = await environment.transformRequest(direct(url))
         const module = await environment.moduleGraph.getModuleByUrl(direct(url))
         if (module?.file) files.add(module.file)
-        for (const imported of module?.importedModules ?? []) if (imported.file) files.add(imported.file) // its @imports
-        if (result === null) continue
-        const found = themesInCss(result.code, attribute)
-        if (found.values.length > 0 || found.scheme) sources.push(module?.file ?? url)
-        values.push(...found.values)
-        scheme ||= found.scheme
+        const imports = [...(module?.importedModules ?? [])].flatMap((imported) => (imported.file ? [imported.file] : []))
+        for (const file of imports) files.add(file)
+        stylesheets.push({ url, ...(module?.file ? { file: module.file } : {}), code: result?.code ?? null, imports })
         continue
       }
       await environment.transformRequest(url) // so the modules it imports are known
@@ -97,9 +135,7 @@ export async function findThemes(environment: DevEnvironment, preview: string, a
       problems.push(`${url}: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`)
     }
   }
-  const found: FoundThemes = { values: inOrder(values, scheme), sources, files }
-  if (problems.length > 0) found.problem = problems.join('; ')
-  return found
+  return { stylesheets, files, problems }
 }
 
 /** A stylesheet's URL with `direct` first in its query, as Vite asks for the stylesheet of a <link>. */
