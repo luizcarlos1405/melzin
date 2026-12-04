@@ -20,6 +20,8 @@ export interface FrameState {
   story?: { id: string; file: string; story: string; name: string; title: string }
   /** The first error, which the frame shows. */
   error?: string
+  /** Where the frame was when that error stopped it: a failed load can't be told from a failed render by `status` alone. */
+  failedWhile?: 'loading' | 'rendering' | 'playing'
   /** Every error the frame saw, including those after it was ready. */
   errors: string[]
   events: FrameEvent[]

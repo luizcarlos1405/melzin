@@ -114,6 +114,7 @@ async function renderStory(options: FrameOptions): Promise<void> {
   for (const shown of document.querySelectorAll('melzin-error')) shown.remove()
   frame.status = 'loading'
   frame.error = undefined
+  frame.failedWhile = undefined
   frame.errors = []
   frame.events = []
   document.documentElement.setAttribute(STATUS_ATTRIBUTE, 'loading')
@@ -131,6 +132,7 @@ async function renderStory(options: FrameOptions): Promise<void> {
       console.error(`[melzin] ${message}`)
       return
     }
+    frame.failedWhile = frame.status
     frame.error = message
     setStatus('error')
     showError(message)
