@@ -89,8 +89,9 @@ handles `onfollow`.
 ## How it works
 
 This is the plan the rebuild follows. So far, the `melzin` command renders each story in a frame of its own, from
-the project's own files, and shows them on a canvas at each size and in each theme, updated as files are saved
-([packages/melzin](packages/melzin/README.md)). The rest of the canvas and the checks come next.
+the project's own files, and shows them on a canvas at each size and in each theme, updated as files are saved,
+with htmlboard's list, search, links and keys ([packages/melzin](packages/melzin/README.md)). The rest of the canvas
+and the checks come next.
 
 1. **Explore.** Write designs as static `.svelte` files, with alternatives in `explore/`. The canvas shows them side
    by side.

@@ -513,5 +513,58 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas', () => {
       await large.keyboard.press('r')
       await large.locator('#toast.is-on', { hasText: 'Designs reloaded' }).waitFor()
     })
+
+    test('a design copied and saved as an image, from the buttons over it or with C and S', async () => {
+      const board = await openStories(large)
+      const name = 'From Preview · desktop · light'
+      const design = board.designs.find((each) => each.name === name)!
+      const toast = (text: string) => large.locator('#toast.is-on', { hasText: text }).waitFor()
+      await large.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: server.url })
+      await large.locator('#list .item', { hasText: name }).click()
+      await large.waitForTimeout(600)
+      // The buttons show over the design under the pointer, at its top right corner
+      const frame = (await large.locator(`iframe[title="${name}"]`).boundingBox())!
+      await large.mouse.move(frame.x + frame.width / 2, frame.y + frame.height / 2)
+      const actions = (await large.locator('#actions').boundingBox())!
+      expect(actions.x + actions.width).toBeCloseTo(frame.x + frame.width, -1)
+      expect(actions.y + actions.height).toBeLessThan(frame.y)
+      // Copied: a PNG of the whole page, at the screen's density
+      await large.locator('#copy-image').click()
+      await toast(`Copied ${name} (1280 × `)
+      const copied = await large.evaluate(async () => {
+        const [item] = await navigator.clipboard.read()
+        const blob = await item!.getType('image/png')
+        const image = await createImageBitmap(blob)
+        return [blob.type, image.width, image.height]
+      })
+      expect(copied).toEqual(['image/png', 1280, Math.round(frame.height / (frame.width / 1280))])
+      // Saved in the folder chosen, never over an image there. Here the folder is the page's private
+      // one, which headless Chromium can't keep for the next save: it's chosen again.
+      await large.evaluate(() => {
+        const showDirectoryPicker = async () => {
+          const folder = await navigator.storage.getDirectory()
+          return { name: 'images', getFileHandle: (name: string, options?: FileSystemGetFileOptions) => folder.getFileHandle(name, options) }
+        }
+        Object.assign(window, { showDirectoryPicker })
+      })
+      const file = `${design.id.replaceAll(':', '-')}.png`
+      await large.keyboard.press('s')
+      await toast(`Saved ${file} in images`)
+      await large.keyboard.press('s')
+      await toast(`Saved ${file.replace('.png', '-2.png')} in images`)
+      const saved = await large.evaluate(async () => {
+        const folder = (await navigator.storage.getDirectory()) as unknown as { keys(): AsyncIterable<string> }
+        const names: string[] = []
+        for await (const each of folder.keys()) names.push(each)
+        return names.sort()
+      })
+      expect(saved).toEqual([file, file.replace('.png', '-2.png')].sort())
+      // Where a page can't write in a folder, downloaded
+      await large.evaluate(() => {
+        delete (window as { showDirectoryPicker?: unknown }).showDirectoryPicker
+      })
+      const [downloaded] = await Promise.all([large.waitForEvent('download'), large.keyboard.press('s')])
+      expect(downloaded.suggestedFilename()).toBe(file)
+    })
   })
 })

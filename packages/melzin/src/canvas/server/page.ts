@@ -25,6 +25,8 @@ const ICONS = {
   open: '<path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
   reload: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8M21 3v5h-5M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16M8 16H3v5"/>',
   help: '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3M12 17h.01"/>',
+  copy: '<rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
+  save: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>',
 }
 
 /** The shortcuts the help lists: what to press, and what it does. */
@@ -39,6 +41,7 @@ const SHORTCUTS: [keys: string, does: string][] = [
   ['<kbd>←</kbd> <kbd>→</kbd>', 'Previous, next design'],
   ['<kbd>↑</kbd> <kbd>↓</kbd>', 'The design above, below'],
   ['<kbd>Enter</kbd>', 'Open the design on its own'],
+  ['<kbd>C</kbd> <kbd>S</kbd>', 'Copy, save the design as an image'],
   ['<kbd>/</kbd>', 'Search'],
   ['<kbd>R</kbd>', 'Reload the designs'],
   ['<kbd>\\</kbd>', 'Show or hide the list'],
@@ -89,6 +92,10 @@ export function canvasHtml(): string {
     <div class="outline outline--hover" id="hover" hidden></div>
     <div class="outline outline--selected" id="selection" hidden></div>
     <div class="size" id="size" hidden></div>
+  </div>
+  <div class="actions" id="actions" role="toolbar" aria-label="The design" hidden>
+    <button class="mini" id="copy-image" type="button" title="Copy as an image (C)" aria-label="Copy as an image">${icon('copy')}</button>
+    <button class="mini" id="save-image" type="button" title="Save as an image (S); Shift + click: choose the folder" aria-label="Save as an image">${icon('save')}</button>
   </div>
   <div class="toolbar" role="toolbar" aria-label="View">
     <button class="tool" id="toggle-list" type="button" title="Show or hide the list (\\)" aria-label="Show or hide the list" aria-pressed="true">${icon('list')}</button>

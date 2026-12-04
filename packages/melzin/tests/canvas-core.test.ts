@@ -13,6 +13,7 @@ import {
   pinchView,
   startPinch,
   toCanvas,
+  toScreen,
   TOOLBAR_SPACE,
   wheelView,
   zoomAt,
@@ -42,7 +43,9 @@ import {
 import { searchWords } from '../src/canvas/core/search.ts'
 import { AWAY_MARGIN, distanceOf, inSight, isAway } from '../src/canvas/core/sight.ts'
 import {
+  ACTIONS_SIZE,
   DOUBLE_MS,
+  EXPORT_WAIT_MS,
   followsPage,
   framesOf,
   hit,
@@ -1220,6 +1223,7 @@ describe('keys', () => {
     expect([key('-', 'Minus'), key('_', 'Minus', true), key('-', 'NumpadSubtract')]).toEqual(['zoom-out', 'zoom-out', 'zoom-out'])
     expect(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].map((name) => key(name, name))).toEqual(['previous', 'next', 'up', 'down'])
     expect(key('Enter', 'Enter')).toBe('open')
+    expect([key('c', 'KeyC'), key('s', 'KeyS'), key('S', 'KeyS', true)]).toEqual(['copy', 'save', 'save-elsewhere'])
     expect(key('R', 'KeyR', true)).toBe('reload')
     expect(key('/', 'Slash')).toBe('search')
     expect(key('?', 'Slash', true)).toBe('help')
@@ -1272,5 +1276,67 @@ describe('keys', () => {
     expect(stepped.glide?.to).toEqual(fitView(stepped.layout.designs.get('a:mobile:light')!, SCREEN, NAME_SPACE))
     const top = run(stepped, { type: 'tick', now: 5000 })
     expect(update(top, { type: 'step', direction: 'up', now: 6000 })).toBe(top)
+  })
+})
+
+describe('a design as an image', () => {
+  const at = (state: CanvasState, id: string) => {
+    const box = toScreen(state.view, state.layout.designs.get(id)!)
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+  }
+  const hover = (state: CanvasState, id: string, now: number) => update(state, { type: 'pointermove', pointer: 1, point: at(state, id), hover: true, now })
+
+  test('its page loads at once, wherever it is, even while the canvas moves, and is drawn until the image is made', () => {
+    const state = run(initialState(SCREEN), { type: 'open', view: { x: 0, y: 0, z: 1 }, now: 0 }, { type: 'board', board: BOARD, now: 0 }, { type: 'tick', now: SETTLE_MS })
+    expect(overlay(state).away.has('overview')).toBe(true)
+    expect([...state.pages.values()].filter((page) => !page.loaded)).toHaveLength(LOADING_AT_ONCE)
+    const moving = update(state, { type: 'wheel', x: 700, y: 450, dx: 0, dy: 10, mode: 0, zoom: false, shift: false, now: 900 })
+    const asked = update(moving, { type: 'export', id: 'overview', now: 1000 })
+    expect(asked.exporting).toEqual({ id: 'overview', since: 1000, ready: false })
+    expect(asked.pages.has('overview')).toBe(true)
+    expect(overlay(asked).away.has('overview')).toBe(false)
+    // Ready once it could be pictured: drawn a moment, and built
+    expect(asked.pages.get('overview')!.drawnSince).toBe(1000)
+    const loaded = update(asked, { type: 'page-loaded', id: 'overview', building: false, now: 1100 })
+    expect(framesOf(loaded).get('overview')!.pageDrawn).toBe(true)
+    expect(update(loaded, { type: 'tick', now: 1399 }).exporting!.ready).toBe(false)
+    const ready = update(loaded, { type: 'tick', now: 1400 })
+    expect(ready.exporting!.ready).toBe(true)
+    // Made: away again
+    const made = update(ready, { type: 'export', id: null, now: 1500 })
+    expect(made.exporting).toBeNull()
+    expect(overlay(made).away.has('overview')).toBe(true)
+  })
+
+  test(`a page that doesn't load is drawn as it is after ${EXPORT_WAIT_MS / 1000} s; a design that leaves the canvas has none`, () => {
+    const state = opened()
+    const waiting = update(state, { type: 'export', id: 'home', now: 1000 })
+    expect(nextTick(waiting)).toBeLessThanOrEqual(1000 + EXPORT_WAIT_MS)
+    expect(update(waiting, { type: 'tick', now: 1000 + EXPORT_WAIT_MS - 1 }).exporting!.ready).toBe(false)
+    expect(update(waiting, { type: 'tick', now: 1000 + EXPORT_WAIT_MS }).exporting!.ready).toBe(true)
+    expect(update(waiting, { type: 'hide', ids: ['screens'], hidden: true, now: 1100 }).exporting).toBeNull()
+    expect(update(state, { type: 'export', id: 'nowhere', now: 1000 })).toBe(state)
+  })
+
+  test('the buttons that copy and save go over the top right corner of the design under the pointer, its name making room', () => {
+    const state = opened()
+    expect(overlay(state).actions).toBeNull()
+    const hovered = hover(state, 'about', 500)
+    const box = toScreen(hovered.view, hovered.layout.designs.get('about')!)
+    const { actions, names } = overlay(hovered)
+    expect(actions).toEqual({ id: 'about', x: box.x + box.width - ACTIONS_SIZE.width, y: box.y - ACTIONS_SIZE.height - 4, below: false, busy: false })
+    const name = names.find((each) => each.id === 'about')!
+    expect(name.width).toBe(actions!.x - name.x - 8)
+    // No room above it: inside its top; a design too short for that too: below it
+    const top = run(initialState(SCREEN), { type: 'open', view: { x: 0, y: 10, z: 0.5 }, now: 0 }, { type: 'board', board: BOARD, now: 0 })
+    expect(overlay(hover(top, 'home', 500)).actions).toMatchObject({ y: 16, below: false })
+    const far = run(initialState(SCREEN), { type: 'open', view: { x: 0, y: 10, z: 0.03 }, now: 0 }, { type: 'board', board: BOARD, now: 0 })
+    expect(overlay(hover(far, 'home', 500)).actions).toMatchObject({ y: 10 + 820 * 0.03 + 4, below: true })
+    // Busy while an image is made; gone while a drag moves the canvas
+    expect(overlay(update(hovered, { type: 'export', id: 'about', now: 600 })).actions!.busy).toBe(true)
+    // On a screen without hover, over the design selected
+    const touch = run(initialState(SCREEN, { hoverless: true }), { type: 'board', board: BOARD, now: 0 }, { type: 'open', view: null, now: 0 })
+    expect(overlay(touch).actions).toBeNull()
+    expect(overlay(update(touch, { type: 'select', id: 'phone', fit: false, now: 500 })).actions!.id).toBe('phone')
   })
 })

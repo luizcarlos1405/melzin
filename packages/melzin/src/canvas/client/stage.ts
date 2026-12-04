@@ -34,6 +34,8 @@ export interface StageElements {
   hover: HTMLElement
   selection: HTMLElement
   size: HTMLElement
+  /** The buttons over a design that copy and save it. */
+  actions: HTMLElement
   zoom: HTMLElement
   /** Says how far the pictures made out of sight have got. */
   picturesNote: HTMLElement
@@ -266,6 +268,14 @@ export class Stage {
     if (overlay.size !== null) {
       this.#write.text(size, overlay.size.text)
       this.#write.style(size, 'transform', `translate(${overlay.size.x}px, ${overlay.size.y}px) translateX(-50%)`)
+    }
+    const { actions } = this.#elements
+    this.#write.hidden(actions, overlay.actions === null)
+    if (overlay.actions !== null) {
+      this.#write.style(actions, 'transform', `translate(${Math.round(overlay.actions.x)}px, ${Math.round(overlay.actions.y)}px)`)
+      this.#write.toggle(actions, 'is-below', overlay.actions.below)
+      if (overlay.actions.busy) actions.setAttribute('aria-busy', 'true')
+      else actions.removeAttribute('aria-busy')
     }
   }
 

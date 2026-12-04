@@ -6,6 +6,7 @@
 import {
   actualSize,
   boundsOf,
+  clamp,
   fitView,
   GLIDE_MS,
   glideAt,
@@ -25,7 +26,7 @@ import { heightOf, layout, readingOrder, type Layout } from './layout.ts'
 import { steppedTo, type Direction } from './keys.ts'
 import { linkedDesign } from './links.ts'
 import { foldedNow, hiddenOn } from './list.ts'
-import { keepPages, pageChanged, pageLoaded, pageRebuilding, pagesReloading, type Page } from './pages.ts'
+import { keepPages, loadingPage, pageChanged, pageLoaded, pageRebuilding, pagesReloading, type Page } from './pages.ts'
 import {
   designKey,
   isFresh,
@@ -50,6 +51,10 @@ export const SETTLE_MS = 200
 export const DRAG_SLOP = 4
 /** Two taps this close together are a double tap. */
 export const DOUBLE_MS = 350
+/** The most an image of a design waits for its page to load and build before it's drawn as it is. */
+export const EXPORT_WAIT_MS = 15_000
+/** Screen px: the buttons over a design that copy and save it as an image (see Overlay.actions). */
+export const ACTIONS_SIZE: Size = { width: 56, height: 30 }
 
 /** One pointer down on the canvas: a click, or a drag that pans. */
 interface Press extends Point {
@@ -152,6 +157,21 @@ export interface CanvasState {
   gestureZoom: number
   /** The last tap, for a touch screen's double tap. */
   lastTap: { time: number; id: string | null }
+  /** A screen without hover, like a phone's: the buttons over a design are the selected one's. */
+  hoverless: boolean
+  /** The design an image is being made of, to copy or save it (see Exporting). */
+  exporting: Exporting | null
+}
+
+/**
+ * An image being made of a design: its page loads first, whatever the zoom, and is drawn wherever it
+ * is, until the image has been made. It's `ready` once the page has loaded, been drawn and built
+ * itself, as for a picture, or EXPORT_WAIT_MS after it was asked for.
+ */
+export interface Exporting {
+  id: string
+  since: number
+  ready: boolean
 }
 
 export type CanvasEvent =
@@ -193,6 +213,8 @@ export type CanvasEvent =
   | { type: 'link'; name: string; open: boolean; now: number }
   /** An arrow key: selects the design it goes to (see keys.ts) and fits it. */
   | { type: 'step'; direction: Direction; now: number }
+  /** An image of a design is to be made (see Exporting), or has been: null. */
+  | { type: 'export'; id: string | null; now: number }
   /** Moves the canvas by screen px at once, as the list comes or goes beside it: what's on screen stays put. */
   | { type: 'pan'; dx: number; dy: number; now: number }
   /**
@@ -237,11 +259,13 @@ export interface Options {
   /** The sections hidden from the canvas, and those folded in the list, by id. Default: none. */
   hidden?: Iterable<string>
   folded?: Iterable<string>
+  /** The screen has no hover, like a phone's. */
+  hoverless?: boolean
 }
 
 export function initialState(
   screen: Size,
-  { reducedMotion = false, ask = pictureAsk(false, 1), filters = NO_FILTERS, hidden = [], folded = [] }: Options = {},
+  { reducedMotion = false, ask = pictureAsk(false, 1), filters = NO_FILTERS, hidden = [], folded = [], hoverless = false }: Options = {},
 ): CanvasState {
   return {
     board: EMPTY,
@@ -282,6 +306,8 @@ export function initialState(
     pinch: null,
     gestureZoom: 1,
     lastTap: { time: 0, id: null },
+    hoverless,
+    exporting: null,
   }
 }
 
@@ -386,6 +412,10 @@ function step(state: CanvasState, event: CanvasEvent): CanvasState {
       const id = steppedTo(state, event.direction)
       return id === null ? state : withPages(select({ ...state, autoFit: null }, id, true, now), now)
     }
+    case 'export':
+      if (event.id === null) return state.exporting === null ? state : withPages({ ...state, exporting: null }, now)
+      if (!state.layout.designs.has(event.id)) return state
+      return withPages({ ...state, exporting: { id: event.id, since: now, ready: false } }, now)
     case 'pan':
       // While it fits what it fitted, the canvas fits it again in its new size instead
       if (state.autoFit !== null || (event.dx === 0 && event.dy === 0)) return state
@@ -454,6 +484,7 @@ export function nextTick(state: CanvasState): 'frame' | number | null {
     if (shown !== null && !page.shown) at = Math.min(at, shown)
   }
   if (makesPictures(state)) for (const candidate of toPicture(state)) at = Math.min(at, candidate.at)
+  if (state.exporting !== null && !state.exporting.ready) at = Math.min(at, exportReadyAt(state, state.exporting))
   return at === Infinity ? null : at
 }
 
@@ -494,6 +525,12 @@ export interface Overlay {
   away: ReadonlySet<string>
   /** The designs the search doesn't find, which fade. */
   dimmed: ReadonlySet<string>
+  /**
+   * The buttons that copy and save a design as an image, ACTIONS_SIZE big: over the top right corner
+   * of the design under the pointer (on a screen without hover, of the one selected). They go above
+   * it, its name making room, or when there's no room there, inside its top, else below it.
+   */
+  actions: (Point & { id: string; below: boolean; busy: boolean }) | null
 }
 
 export function overlay(state: CanvasState): Overlay {
@@ -504,6 +541,9 @@ export function overlay(state: CanvasState): Overlay {
     return place === undefined ? null : toScreen(view, place)
   }
   const selection = outline(state.selected)
+  const actions = actionsOf(state)
+  const away = awayOf(state.layout, view, state.screen)
+  if (state.exporting !== null) away.delete(state.exporting.id) // drawn, for its image
   return {
     transform: `translate(${view.x}px, ${view.y}px) scale(${view.z})`,
     moving: state.moving,
@@ -511,18 +551,48 @@ export function overlay(state: CanvasState): Overlay {
     grid: gridOf(view),
     zoom: Math.round(view.z * 100),
     titles,
-    names: names.map((name) =>
-      name.id === state.selected ? { ...name, mark: 'selected' as const } : name.id === state.hover ? { ...name, mark: 'hover' as const } : name,
-    ),
+    names: names.map((name) => {
+      // Where the buttons cover the end of its name, the name makes room
+      const covered = actions !== null && actions.id === name.id && actions.y < name.y + NAME_SPACE && actions.y + ACTIONS_SIZE.height > name.y
+      const width = covered ? Math.max(0, Math.min(name.width, actions.x - name.x - 8)) : name.width
+      const shown = width === name.width ? name : { ...name, width }
+      return name.id === state.selected ? { ...shown, mark: 'selected' as const } : name.id === state.hover ? { ...shown, mark: 'hover' as const } : shown
+    }),
     hover: state.hover === state.selected ? null : outline(state.hover),
     selection,
     size:
       selection === null || state.selected === null
         ? null
         : { x: selection.x + selection.width / 2, y: selection.y + selection.height + 8, text: sizeText(state, state.selected) },
-    away: awayOf(state.layout, view, state.screen),
+    away,
     dimmed: state.unfound,
+    actions,
   }
+}
+
+/** The design the buttons that copy and save are over: the one under the pointer, else on a screen without hover the one selected. */
+export function actionsFor(state: CanvasState): string | null {
+  return state.hover ?? (state.hoverless ? state.selected : null)
+}
+
+/** Where the buttons over a design go (see Overlay.actions), or null when there's no design for them. */
+function actionsOf(state: CanvasState): Overlay['actions'] {
+  const id = actionsFor(state)
+  const place = id === null || state.press?.moved === true ? undefined : state.layout.designs.get(id)
+  if (id === null || place === undefined) return null
+  const box = toScreen(state.view, place)
+  const { width, height } = ACTIONS_SIZE
+  const x = clamp(box.x + box.width - width, 6, state.screen.width - width - 6)
+  let y = box.y - height - 4
+  let below = false
+  if (y < 6) {
+    y = Math.max(6, box.y + 6)
+    if (y + height > box.y + box.height - 6) {
+      y = box.y + box.height + 4
+      below = true
+    }
+  }
+  return { id, x, y, below, busy: state.exporting !== null }
 }
 
 /** What a design's frame shows: its page, its picture over it, or its picture instead of it. */
@@ -609,6 +679,9 @@ function tick(state: CanvasState, now: number): CanvasState {
  * the filters hide unload.
  */
 function withPages(state: CanvasState, now: number): CanvasState {
+  // The page of the design an image is being made of loads now, even while the canvas moves
+  const exporting = state.exporting?.id
+  if (exporting !== undefined && !state.pages.has(exporting)) return withPages({ ...state, pages: new Map(state.pages).set(exporting, loadingPage(now)) }, now)
   if (state.moving || state.glide !== null) return state
   const { view, screen } = state
   const needed = [...state.layout.designs]
@@ -625,6 +698,7 @@ function withPages(state: CanvasState, now: number): CanvasState {
  * picture of it can be made out of sight, or the canvas makes them and its picture is out of date.
  */
 function needsPage(state: CanvasState, id: string, rect: Rect): boolean {
+  if (id === state.exporting?.id) return true
   if (isAway(rect, state.view, state.screen)) return false
   if (!state.zoomedOut || state.failed.has(id)) return true
   return state.maker === 'canvas' && !freshOf(state, id) && !comingOf(state, id)
@@ -649,7 +723,7 @@ function comingOf(state: CanvasState, id: string): boolean {
  */
 function drawsPage(state: CanvasState, id: string): boolean {
   if (!state.pages.has(id)) return false
-  if (!state.zoomedOut || state.failed.has(id)) return true
+  if (!state.zoomedOut || state.failed.has(id) || id === state.exporting?.id) return true
   return state.maker === 'canvas' && !freshOf(state, id) && !comingOf(state, id)
 }
 
@@ -666,7 +740,7 @@ function refresh(state: CanvasState, now: number): CanvasState {
   let pages: Map<string, Page> | null = null
   for (const [id, page] of state.pages) {
     const rect = state.layout.designs.get(id)
-    const drawn = rect !== undefined && !isAway(rect, state.view, state.screen) && drawsPage(state, id)
+    const drawn = rect !== undefined && (id === state.exporting?.id || !isAway(rect, state.view, state.screen)) && drawsPage(state, id)
     let next = page
     if (drawn !== (page.drawnSince !== null)) next = { ...next, drawnSince: drawn ? now : null }
     const at = shownAt(next)
@@ -674,7 +748,10 @@ function refresh(state: CanvasState, now: number): CanvasState {
     if (shown !== next.shown) next = { ...next, shown }
     if (next !== page) (pages ??= new Map(state.pages)).set(id, next)
   }
-  const next = pages === null ? state : { ...state, pages }
+  let next = pages === null ? state : { ...state, pages }
+  const { exporting } = next
+  if (exporting !== null && !next.layout.designs.has(exporting.id)) next = { ...next, exporting: null } // gone from the canvas
+  else if (exporting !== null && !exporting.ready && now >= exportReadyAt(next, exporting)) next = { ...next, exporting: { ...exporting, ready: true } }
   if (!makesPictures(next)) return next
   const ready = toPicture(next)
     .filter((candidate) => candidate.at <= now)
@@ -775,6 +852,13 @@ function pictureMade(state: CanvasState, made: Extract<CanvasEvent, { type: 'pic
   failed.delete(made.id)
   const picture: Picture = { url: made.url, width: made.width, height: made.height, ...state.ask, fresh: true, load: made.load }
   return { ...state, picturing, failed, pictured: new Map(state.pictured).set(made.id, picture) }
+}
+
+/** When an image being made can be drawn: once its page could be pictured, or EXPORT_WAIT_MS after it was asked for. */
+function exportReadyAt(state: CanvasState, exporting: Exporting): number {
+  const page = state.pages.get(exporting.id)
+  const at = page === undefined ? null : pictureReadyAt(page)
+  return Math.min(at ?? Number.POSITIVE_INFINITY, exporting.since + EXPORT_WAIT_MS)
 }
 
 /** The view that fits 'all' (every design on the canvas) or a design, or null when there's nothing to fit. */

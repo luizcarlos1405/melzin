@@ -20,6 +20,9 @@
 // the canvas shows: opened, it shows that, and a hash changed by hand goes to the design it names.
 //
 // Keys (keys.ts) do what the toolbar's buttons do, and more: ? lists them.
+//
+// A design is copied or saved as an image (image.ts) from the buttons over it, or with C and S: the
+// core loads its page first, and says once it's ready to draw (state.exporting).
 
 import { MAX_ZOOM, MIN_ZOOM, ZOOM_STEP } from '../core/camera.ts'
 import { keptFilters } from '../core/filters.ts'
@@ -27,6 +30,7 @@ import { linkFilters, linkOf } from '../core/links.ts'
 import { firstFound, listOf } from '../core/list.ts'
 import { designKey, pictureAsk, pictureParams, sameAsk, type KeptPicture, type PictureAsk } from '../core/pictures.ts'
 import {
+  actionsFor,
   followsPage,
   framesOf,
   initialState,
@@ -39,8 +43,9 @@ import {
   type CanvasState,
   type Picturing,
 } from '../core/state.ts'
-import type { Board, View } from '../core/types.ts'
+import type { Board, Design, View } from '../core/types.ts'
 import { FilterMenus } from './filters.ts'
+import { copiesImages, copyPng, download, imageName, pngOf, saveFolder, savesInFolders, writePng, type Png } from './image.ts'
 import { wire } from './input.ts'
 import { listenKeys } from './keys.ts'
 import { ListPanel } from './list.ts'
@@ -103,6 +108,7 @@ async function start(): Promise<void> {
       filters: linked ?? keptFilters(readStore(filtersKey, () => sessionStorage)),
       hidden: names(readStore(hiddenKey)),
       folded: names(readStore(foldedKey)),
+      hoverless: matchMedia('(hover: none)').matches,
     },
   )
   const stage = new Stage(
@@ -113,6 +119,7 @@ async function start(): Promise<void> {
       hover: byId('hover'),
       selection: byId('selection'),
       size: byId('size'),
+      actions: byId('actions'),
       zoom: byId('zoom'),
       picturesNote: byId('pictures-note'),
     },
@@ -207,6 +214,101 @@ async function start(): Promise<void> {
   }
   byId('reload').addEventListener('click', () => void reloadAll())
 
+  // ---------------------------------------------------------------- a design as an image
+
+  const folderKey = `melzin:${board.title}:save-folder`
+  /** The image being made: one at a time. */
+  let imaging = false
+  /** The image waiting for its design's page, until the core says it's ready. */
+  let job: { id: string; resolve(png: Png): void; reject(error: unknown): void } | null = null
+  const reason = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
+  /** The design to make an image of, unless one is being made. */
+  function imaged(id: string | null): Design | null {
+    const design = id === null ? undefined : state.designs.get(id)
+    if (design === undefined) toast('Select a design first')
+    if (design === undefined || imaging) return null
+    imaging = true
+    return design
+  }
+
+  /** A design as a PNG, once the core has its page ready. */
+  function imageOf(id: string): Promise<Png> {
+    return new Promise((resolve, reject) => {
+      job = { id, resolve, reject }
+      dispatch({ type: 'export', id, now: performance.now() })
+      if (state.exporting?.id === id) return
+      // It left the canvas, while a folder was chosen say
+      job = null
+      reject(new Error("it's no longer on the canvas"))
+    })
+  }
+
+  async function drawImage(made: NonNullable<typeof job>): Promise<void> {
+    try {
+      const iframe = stage.page(made.id)
+      const rect = state.layout.designs.get(made.id)
+      if (iframe === null || rect === undefined) throw new Error('its page is gone')
+      made.resolve(await pngOf(iframe, rect.width, rect.height))
+    } catch (error) {
+      made.reject(error)
+    } finally {
+      dispatch({ type: 'export', id: null, now: performance.now() })
+    }
+  }
+
+  function copyImage(id: string | null): void {
+    if (!copiesImages()) {
+      toast("This browser can't copy images: save it instead (S)")
+      return
+    }
+    const design = imaged(id)
+    if (design === null) return
+    toast(`Copying ${design.name}…`)
+    const png = imageOf(design.id)
+    png.catch(() => {}) // said below
+    void (async () => {
+      try {
+        const { width, height } = await copyPng(png)
+        toast(`Copied ${design.name} (${width} × ${height})`)
+      } catch (error) {
+        // Why the image couldn't be made, else why the clipboard didn't take it
+        toast(`Couldn't copy ${design.name}: ${reason(await png.then(() => error, (drawing: unknown) => drawing))}`)
+      } finally {
+        imaging = false
+      }
+    })()
+  }
+
+  function saveImage(id: string | null, choose: boolean): void {
+    const design = imaged(id)
+    if (design === null) return
+    const name = imageName(design.id)
+    void (async () => {
+      try {
+        if (!savesInFolders()) {
+          download((await imageOf(design.id)).blob, name)
+          toast(`Downloaded ${name}`)
+          return
+        }
+        // The folder first, while the key or the click still allows asking for it
+        const folder = await saveFolder(folderKey, choose)
+        toast(`Saving ${design.name}…`)
+        const file = await writePng(folder, name, await imageOf(design.id))
+        toast(`Saved ${file} in ${folder.name || 'the folder'}`)
+      } catch (error) {
+        const named = error instanceof DOMException ? error.name : ''
+        if (named === 'NotFoundError') toast(`Couldn't save ${design.name}: its folder is gone (Shift + S chooses another)`)
+        else if (named !== 'AbortError') toast(`Couldn't save ${design.name}: ${reason(error)}`) // not a picker cancelled
+      } finally {
+        imaging = false
+      }
+    })()
+  }
+
+  byId('copy-image').addEventListener('click', () => copyImage(actionsFor(state)))
+  byId('save-image').addEventListener('click', (event) => saveImage(actionsFor(state), event.shiftKey))
+
   listenKeys((command) => {
     const now = performance.now()
     switch (command) {
@@ -237,6 +339,13 @@ async function start(): Promise<void> {
         window.open(design.url, '_blank', 'noopener')
         return true
       }
+      case 'copy':
+        copyImage(state.selected ?? state.hover)
+        return true
+      case 'save':
+      case 'save-elsewhere':
+        saveImage(state.selected ?? state.hover, command === 'save-elsewhere')
+        return true
       case 'reload':
         void reloadAll()
         return true
@@ -289,7 +398,8 @@ async function start(): Promise<void> {
       after.failed !== before.failed ||
       after.ask !== before.ask ||
       after.layout !== before.layout ||
-      after.board !== before.board
+      after.board !== before.board ||
+      after.exporting !== before.exporting
     ) {
       stage.frames(framesOf(after))
     }
@@ -302,9 +412,21 @@ async function start(): Promise<void> {
       after.moving !== before.moving ||
       after.board !== before.board ||
       after.unfound !== before.unfound ||
+      after.exporting !== before.exporting ||
       (after.press?.moved ?? false) !== (before.press?.moved ?? false)
     ) {
       stage.paint(overlay(after))
+    }
+    if (after.exporting !== before.exporting && job !== null) {
+      // The image's page is ready to draw, or its design has gone
+      const waiting = job
+      if (after.exporting?.id !== waiting.id) {
+        job = null
+        waiting.reject(new Error("it's no longer on the canvas"))
+      } else if (after.exporting.ready) {
+        job = null
+        void drawImage(waiting)
+      }
     }
     if (
       after.board !== before.board ||

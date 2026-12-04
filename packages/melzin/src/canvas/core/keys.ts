@@ -16,6 +16,11 @@ export type Command =
   | Direction
   /** Opens the design selected on its own, in a new tab. */
   | 'open'
+  /** Copies the design selected, else the one under the pointer, as an image. */
+  | 'copy'
+  /** Saves it as an image, in the folder chosen before, or in one to choose. */
+  | 'save'
+  | 'save-elsewhere'
   | 'reload'
   | 'search'
   | 'list'
@@ -43,6 +48,8 @@ export function commandOf({ key, code, shift }: Key): Command | null {
   if (key === 'ArrowUp') return 'up'
   if (key === 'ArrowDown') return 'down'
   if (key === 'Enter') return 'open'
+  if (key === 'c' || key === 'C') return 'copy'
+  if (key === 's' || key === 'S') return shift ? 'save-elsewhere' : 'save'
   if (key === 'r' || key === 'R') return 'reload'
   if (key === '/') return 'search'
   if (key === '\\' || key === '[' || key === ']') return 'list'
