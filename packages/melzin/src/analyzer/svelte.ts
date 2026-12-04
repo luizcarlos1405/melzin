@@ -460,7 +460,8 @@ function membersOf(type: TypeNode, reading: Reading, depth = 0): Read {
       return read
     }
     case 'TSTypeReference': {
-      const name = node.typeName?.type === 'Identifier' && node.typeArguments === undefined ? (node.typeName.name as string) : undefined
+      // A generic one, like Props<T>, too: its members' types are read as written, T and all
+      const name = node.typeName?.type === 'Identifier' ? (node.typeName.name as string) : undefined
       const declared = name === undefined ? undefined : reading.declared.get(name)
       if (declared === undefined) return { members: [], extends: [], ok: false }
       reading.merged.add(declared.name)
@@ -478,9 +479,9 @@ function membersOfDeclared(declared: Declared, reading: Reading, depth: number):
     return { members: declared.members ?? [], extends: [], ok: declared.text === undefined }
   }
   const read = membersIn(declared.node.body.body, declared.source, reading)
-  // What it extends: an interface or alias of the view's own, read; anything else, named
+  // What it extends: an interface or alias of the view's own, read, generic or not; anything else, named
   for (const heritage of (declared.node.extends ?? []) as Node[]) {
-    const name = heritage.expression?.type === 'Identifier' && heritage.typeParameters === undefined ? (heritage.expression.name as string) : undefined
+    const name = heritage.expression?.type === 'Identifier' ? (heritage.expression.name as string) : undefined
     const base = name === undefined ? undefined : reading.declared.get(name)
     const each = base === undefined ? undefined : membersOfDeclared(base, reading, depth + 1)
     if (base !== undefined && each?.ok) {

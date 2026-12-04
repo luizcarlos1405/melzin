@@ -224,6 +224,49 @@ describe('the props', () => {
     expect([joined.extends, joined.rest, joined.types]).toEqual([['HTMLAttributes<HTMLDivElement>', '[key: string]: unknown'], 'attributes', []])
   })
 
+  test('of a generic interface or alias of the view, their types as written', async () => {
+    const view = await read(`<script lang="ts" generics="T">
+  interface Props<T> {
+    items: T[]
+    selected?: T
+    onselect?: (item: T) => void
+  }
+  let { items, selected, onselect }: Props<T> = $props()
+</script>`)
+    expect(view.props).toEqual([
+      { name: 'items', type: 'T[]', optional: false },
+      { name: 'selected', type: 'T', optional: true },
+    ])
+    expect(view.callbacks).toEqual([{ name: 'onselect', type: '(item: T) => void', optional: true }])
+    expect([view.generics, view.extends, view.types, view.unread, view.stage]).toEqual(['T', [], [], [], 3])
+
+    const nested = await read(`<script lang="ts" generics="T extends { id: string }">
+  interface Base<T> {
+    /** The one picked. */
+    picked?: T
+  }
+  interface List<T> extends Base<T> { items: T[] }
+  type Props<T> = List<T> & { title: string }
+  let { items, picked, title }: Props<T> = $props()
+</script>`)
+    expect(nested.props).toEqual([
+      { name: 'picked', type: 'T', optional: true, doc: 'The one picked.' },
+      { name: 'items', type: 'T[]', optional: false },
+      { name: 'title', type: 'string', optional: false },
+    ])
+    expect([nested.extends, nested.types, nested.unread]).toEqual([[], [], []])
+
+    // One it can't read says what it is
+    const mapped = await read(`<script lang="ts" generics="T">
+  interface Base<T> { picked: T }
+  type Props<T> = Partial<Base<T>>
+  let { picked }: Props<T> = $props()
+</script>`)
+    expect(mapped.unread).toEqual([
+      "the props' type, Props<T>, is Partial<Base<T>>, which isn't an interface or an object's type of the view's own, so the analyzer doesn't list it prop by prop",
+    ])
+  })
+
   test('typed in place, each type on one line with its comments dropped, quoted and renamed names too', async () => {
     const view = await read(`<script lang="ts">
   let { rows, 'aria-label': label, class: className = '' }: {
