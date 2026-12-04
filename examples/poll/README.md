@@ -8,18 +8,21 @@ workspace of its own, and depends on melzin as a project would (`"melzin": "work
 ## Run it
 
 From the repository's root, run `bun install`, `bun run build`, which builds melzin, and `bun install` again, which
-links melzin's command now that it exists. After a later build, run `bun install` again too, or `npx melzin` says
+links melzin's command now that it exists. After a later build, run `bun install` again too, or `bun run canvas` says
 permission denied. Then, from `examples/poll/`:
 
 | Command | What it does |
 |---|---|
 | `bun run dev` | the app on http://localhost:3000 (`PORT` overrides), on this machine only, built for development, and again on each reload |
 | `bun run start` | the same with `NODE_ENV=production`: the production build, made once |
-| `bun run canvas` | Melzin's canvas on http://localhost:4321, with every story of both views; `npx melzin` does the same |
+| `bun run canvas` | Melzin's canvas on http://localhost:4321, or the next free port, with every story of both views; `bun run canvas --port 4400` picks the port |
 | `bun test` | the contract, API and page tests, and every story on Melzin's own server; the page and story tests drive Chrome or Chromium, from the `PATH` or `MELZIN_TEST_BROWSER`, and are skipped without one, except in CI |
 | `bun run typecheck` | svelte-check over every TypeScript and Svelte file of the example, stories, host and tests included, failing on any error or warning |
 
-Open the app in two tabs and vote in one: the other picks up the new counts within 3 seconds. Votes live in memory,
+Use `bun run canvas` rather than `npx melzin` or `bunx melzin`: npx needs Node, and when the local melzin isn't
+linked, both can fetch npm's melzin 0.1, the old directive version, which has no command.
+
+Open the app in two tabs and vote in one: the other picks up the new counts in about 3 seconds. Votes live in memory,
 so restarting the server resets the poll.
 
 ## Files

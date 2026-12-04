@@ -9,8 +9,10 @@ is planned in the issues, starting at [#2](https://github.com/luizcarlos1405/mel
 
 ## How it works
 
-This is the plan the rebuild follows. So far, each story renders in a frame of its own, on Melzin's own Vite server
-([packages/melzin](../packages/melzin/README.md)). The rest isn't built yet.
+This is the plan the rebuild follows. So far, Melzin's own Vite server renders every story in a frame of its own, and
+the canvas shows them at each size and in each theme ([packages/melzin](../packages/melzin/README.md)).
+[A poll](../examples/poll/README.md) goes through the three stages into a small app. Alternatives in `explore/`,
+baselines and `melzin check` aren't built yet.
 
 1. **Explore.** A design starts as a `.svelte` file with only HTML and `<style>`. Alternatives live in `explore/`,
    and the canvas shows them side by side.
