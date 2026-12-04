@@ -69,6 +69,14 @@ export interface ViewInfo {
   stage: Stage
 }
 
+/** An icon package made for the views' framework. */
+export interface IconPackage {
+  /** The name views import it by: '@lucide/svelte'. */
+  name: string
+  /** Names it exports that draw no icon of their own, like an Icon that takes the icon as a prop. */
+  helpers?: readonly string[]
+}
+
 /** What the analyzer says when it can't read the view at all: it isn't one it reads, or it doesn't parse. */
 export interface ViewProblem {
   problem: string

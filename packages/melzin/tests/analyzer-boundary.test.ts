@@ -1,7 +1,8 @@
 // Only the analyzer knows Svelte's compiler (decision 11): src/analyzer/svelte.ts is the one module in
 // src/ that loads svelte/compiler, and the analyzer's index loads it only when a view is read. The
 // renderer compiles views through vite-plugin-svelte, and the catalog reads them through the
-// analyzer's index, knowing no Svelte.
+// analyzer's index, knowing no Svelte: the analyzer says which files are views, and which icon
+// packages are made for them.
 
 import { describe, expect, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -67,5 +68,12 @@ describe("Svelte's compiler", () => {
           .map((each) => `${source.file} → ${each.to}`),
       )
     expect(crossed).toEqual([])
+  })
+
+  test("nor does it name Svelte: what's a view, and the icon packages for its views, come from the analyzer", () => {
+    const catalog = sources.filter((source) => source.file.startsWith('catalog/') || ['routes/catalog.ts', 'commands/catalog.ts'].includes(source.file))
+    expect(catalog.map((source) => source.file)).toEqual(expect.arrayContaining(['catalog/build.ts', 'catalog/icons.ts', 'routes/catalog.ts', 'commands/catalog.ts']))
+    const naming = catalog.flatMap((source) => source.text.split('\n').filter((line) => /svelte/i.test(line)).map((line) => `${source.file}: ${line.trim()}`))
+    expect(naming).toEqual([])
   })
 })

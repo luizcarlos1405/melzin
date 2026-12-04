@@ -7,7 +7,7 @@ import { readFile } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { glob } from 'tinyglobby'
 import { normalizePath, parseSync, type ViteDevServer } from 'vite'
-import { analyzeView } from '../analyzer/index.ts'
+import { analyzeView, isView, VIEW_EXTENSIONS } from '../analyzer/index.ts'
 import { STAGES } from '../analyzer/types.ts'
 import { VERSION } from '../package.ts'
 import type { RoutesContext } from '../routes/index.ts'
@@ -21,6 +21,8 @@ import type { Catalog, CatalogView, Stylesheet } from './types.ts'
 const MOST_ICON_FILES = 500
 /** The modules a component's import is followed through at most, to the file it's written in. */
 const MOST_HOPS = 4
+/** The files an icons folder lists, by extension: views', images and modules. */
+const ICON_FILES = [...new Set([...VIEW_EXTENSIONS.map((extension) => extension.slice(1)), 'svg', 'js', 'ts', 'jsx', 'tsx'])]
 
 export async function buildCatalog(context: RoutesContext): Promise<Catalog> {
   const vite = context.vite()
@@ -104,8 +106,8 @@ async function findViews(context: RoutesContext, vite: ViteDevServer, paths: Pat
       problems.push({ file: storyFile.file, message: `${component.name} comes from ${component.specifier}, which doesn't resolve to a file` })
       continue
     }
-    if (!path.endsWith('.svelte')) {
-      const message = `${component.name} comes from ${component.specifier}, which leads to ${paths.show(path)}, not a .svelte file, so the catalog can't read its view`
+    if (!isView(path)) {
+      const message = `${component.name} comes from ${component.specifier}, which leads to ${paths.show(path)}, not a ${VIEW_EXTENSIONS.join(' or ')} file, so the catalog can't read its view`
       problems.push({ file: storyFile.file, message })
       continue
     }
@@ -214,7 +216,7 @@ async function iconImports(vite: ViteDevServer, view: string, imports: ViewImpor
 
 /** The icons in an icons folder (from the root): its components, images and modules, not its index. */
 async function iconFiles(paths: Paths, folder: string): Promise<string[]> {
-  const files = await glob(['**/*.{svelte,svg,js,ts,jsx,tsx}'], {
+  const files = await glob([`**/*.{${ICON_FILES.join(',')}}`], {
     cwd: join(paths.root, folder),
     ignore: ['**/node_modules/**', '**/index.*', '**/*.d.ts', '**/*.stories.*', '**/*.test.*', '**/*.spec.*'],
     onlyFiles: true,

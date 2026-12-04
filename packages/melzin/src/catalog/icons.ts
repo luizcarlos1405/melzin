@@ -1,16 +1,16 @@
 // The icons the views use, so an agent reuses them rather than adds look-alikes: what they import
 // from icon packages, every icon in the project's own icons folders they import from, and which views
-// draw <svg> in their markup. Pure: the catalog resolves the imports and lists the folders.
+// draw <svg> in their markup. The analyzer, which knows the views' framework, names the icon packages
+// made for it. Pure: the catalog resolves the imports and lists the folders.
 
+import { ICON_PACKAGES, VIEW_EXTENSIONS } from '../analyzer/index.ts'
 import type { ImportInfo, ViewInfo } from '../analyzer/types.ts'
 import type { Icons } from './types.ts'
 
-/** Icon packages, by the name views import them by. */
-export const ICON_PACKAGES: readonly string[] = ['@lucide/svelte', 'lucide-svelte', '@tabler/icons-svelte', 'phosphor-svelte', '@iconify/svelte', 'svelte-hero-icons']
-/** unplugin-icons' imports, one per icon: `~icons/<set>/<name>`. */
+/** unplugin-icons' imports, one per icon, whatever the framework: `~icons/<set>/<name>`. */
 const ICONS_PREFIX = '~icons/'
-/** Names a package exports that draw no icon of their own: svelte-hero-icons' Icon takes the icon as a prop. */
-const HELPERS: Readonly<Record<string, readonly string[]>> = { 'svelte-hero-icons': ['Icon'] }
+/** What an icon's file ends with: a view's extension, an image's or a module's. */
+const ICON_EXTENSIONS: readonly string[] = [...VIEW_EXTENSIONS, '.svg', '.js', '.ts', '.mjs']
 
 export interface ViewImports {
   /** The view's file, from the root. */
@@ -61,11 +61,12 @@ export function iconSet(entry: ImportInfo): { package: string; icons: string[] }
     const [set, ...name] = specifier.slice(ICONS_PREFIX.length).split('/')
     return set ? { package: `${ICONS_PREFIX}${set}`, icons: name.length > 0 ? [stripExtension(name.join('/'))] : valueNames(entry) } : undefined
   }
-  const name = ICON_PACKAGES.find((each) => specifier === each || specifier.startsWith(`${each}/`))
-  if (name === undefined) return undefined
+  const known = ICON_PACKAGES.find((each) => specifier === each.name || specifier.startsWith(`${each.name}/`))
+  if (known === undefined) return undefined
   // One icon a file, like @lucide/svelte/icons/heart: the file names it
-  if (specifier !== name) return { package: name, icons: [stripExtension(specifier.slice(specifier.lastIndexOf('/') + 1))] }
-  return { package: name, icons: valueNames(entry).filter((icon) => !(HELPERS[name] ?? []).includes(icon)) }
+  if (specifier !== known.name) return { package: known.name, icons: [stripExtension(specifier.slice(specifier.lastIndexOf('/') + 1))] }
+  // Not what draws no icon of its own, like an Icon that takes the icon as a prop
+  return { package: known.name, icons: valueNames(entry).filter((icon) => !(known.helpers ?? []).includes(icon)) }
 }
 
 /** The nearest folder named icons that a file (from the root) is in; undefined for none, or one in a package. */
@@ -99,7 +100,9 @@ function isIndex(file: string): boolean {
 }
 
 function stripExtension(name: string): string {
-  return name.replace(/\?.*$/, '').replace(/\.(svelte|svg|js|ts|mjs)$/, '')
+  const file = name.replace(/\?.*$/, '')
+  const extension = ICON_EXTENSIONS.find((each) => file.endsWith(each))
+  return extension === undefined ? file : file.slice(0, -extension.length)
 }
 
 function byName(a: string, b: string): number {
