@@ -176,8 +176,9 @@ search: "long" · hidden: tablet
 ```
 
 A click inside the design selected picks the element under the pointer. Its selector finds it alone in its page, so
-it goes straight into `melzin shot -s`. With several tabs open, the one used last answers. It never starts a Melzin:
-it exits with 2 when none runs for the project, or no canvas is open in a browser.
+it goes straight into `melzin shot -s`. With several tabs open, the one used last answers, even when two Melzins run
+for the project. It never starts a Melzin: it exits with 2 when none runs for the project, or no canvas is open in a
+browser.
 
 ### melzin catalog
 

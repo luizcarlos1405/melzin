@@ -6,7 +6,7 @@
 //   /__melzin/events           what the server tells it, as it happens: the pictures made, files
 //                              saved and the board changed
 //   /__melzin/state            what it shows: each canvas tells it (POST ?tab=…), and a GET says the
-//                              tab used last's, for `melzin state` (see tabs.ts)
+//                              tab used last's, and when it was used, for `melzin state` (see tabs.ts)
 //   /__melzin/maker            the page the browser out of sight makes pictures in
 //   /__melzin/pictures…        the pictures of the designs, and /__melzin/images/… their images (see makers.ts)
 

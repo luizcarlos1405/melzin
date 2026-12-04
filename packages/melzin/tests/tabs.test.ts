@@ -1,6 +1,6 @@
 // What each canvas open in a browser shows, as the server keeps it for `melzin state`: a tab is open
-// while its events are, the one used last answers, and a report is kept to the shape of one. And the
-// route a canvas tells it at, and a command reads it from.
+// while its events are, the one used last answers, saying when it was used, and a report is kept to
+// the shape of one. And the route a canvas tells it at, and a command reads it from.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -12,7 +12,7 @@ import type { StateReport } from '../src/canvas/core/pick.ts'
 import type { Board } from '../src/canvas/core/types.ts'
 import { EVENTS_PATH, STATE_PATH } from '../src/canvas/paths.ts'
 import { canvasRoutes } from '../src/canvas/server/routes.ts'
-import { reportOf, tabOf, tabs } from '../src/canvas/server/tabs.ts'
+import { reportOf, tabOf, tabs, usedLast } from '../src/canvas/server/tabs.ts'
 import { eventually } from './helpers.ts'
 
 const NOTHING: StateReport = { selected: null, element: null, search: '', hidden: { sizes: [], themes: [], sections: [] } }
@@ -47,7 +47,7 @@ describe('the tabs open', () => {
     const end = shown.connect('a')
     expect(shown.current()).toEqual({ open: 1, state: null })
     expect(shown.report('a', HOME, 2, true)).toBe(true)
-    expect(shown.current()).toEqual({ open: 1, state: HOME })
+    expect(shown.current()).toEqual({ open: 1, state: HOME, usedAt: 2, toldAt: 2 })
     end()
     expect(shown.current()).toEqual({ open: 0, state: null })
     // Open again, it tells again: what it said before is gone
@@ -58,21 +58,34 @@ describe('the tabs open', () => {
     reopened()
   })
 
-  test('the tab used last answers: the last to tell with the focus, else the last to tell', () => {
+  test('the tab used last answers, with when it was used: the last to tell with the focus, else the last to tell', () => {
     const shown = tabs()
     shown.connect('a')
     shown.connect('b')
     shown.connect('c') // open, and silent
     shown.report('a', HOME, 1, false)
     shown.report('b', POLL, 2, false)
-    expect(shown.current()).toEqual({ open: 3, state: POLL })
+    expect(shown.current()).toEqual({ open: 3, state: POLL, usedAt: null, toldAt: 2 })
     shown.report('a', HOME, 3, true)
-    expect(shown.current().state).toBe(HOME)
+    expect(shown.current()).toEqual({ open: 3, state: HOME, usedAt: 3, toldAt: 3 })
     // A save re-renders b's story in the background: b tells what changed, and a is still in use
     shown.report('b', POLL, 4, false)
     expect(shown.current().state).toBe(HOME)
-    shown.report('b', NOTHING, 5, true)
-    expect(shown.current().state).toBe(NOTHING)
+    // a tells in the background too: it was used at 3 still
+    shown.report('a', HOME, 5, false)
+    expect(shown.current()).toEqual({ open: 3, state: HOME, usedAt: 3, toldAt: 5 })
+    shown.report('b', NOTHING, 6, true)
+    expect(shown.current()).toEqual({ open: 3, state: NOTHING, usedAt: 6, toldAt: 6 })
+  })
+
+  test("and so does the canvas used last of several Melzins', as each says when its tab was used", () => {
+    const told = (name: string, usedAt: number | null, toldAt: number) => ({ name, usedAt, toldAt })
+    expect(usedLast([])).toBeUndefined()
+    expect(usedLast([told('a', null, 1), told('b', null, 2)])?.name).toBe('b')
+    expect(usedLast([told('a', 3, 3), told('b', null, 9)])?.name).toBe('a')
+    expect(usedLast([told('a', 3, 9), told('b', 4, 4)])?.name).toBe('b')
+    // At once, the first
+    expect(usedLast([told('a', 3, 3), told('b', 3, 3)])?.name).toBe('a')
   })
 })
 
@@ -164,7 +177,9 @@ describe('the route', () => {
     const told = await tell('a', HOME, true)
     expect([told.status, told.headers.get('cache-control'), await told.text()]).toEqual([204, 'no-store', ''])
     expect((await tell('b', POLL)).status).toBe(204)
-    expect(await current()).toEqual({ open: 2, state: HOME })
+    const used = await current()
+    expect(used).toEqual({ open: 2, state: HOME, usedAt: expect.any(Number), toldAt: used.usedAt })
+    expect(Math.abs(used.usedAt - Date.now())).toBeLessThan(10_000)
     // Neither a report it can't read nor one without its tab is taken
     for (const [tab, body] of [
       ['a', 'not JSON'],
@@ -176,12 +191,12 @@ describe('the route', () => {
     }
     // Nor one too large to be one
     await tell('a', { ...POLL, search: 'x'.repeat(70 * 1024) }, true).catch(() => null)
-    expect(await current()).toEqual({ open: 2, state: HOME })
+    expect(await current()).toEqual(used)
     const head = await fetch(url + STATE_PATH, { method: 'HEAD' })
     expect([head.status, head.headers.get('content-type'), await head.text()]).toEqual([200, 'application/json; charset=utf-8', ''])
     // Its events closed, a tab is forgotten
     stopA()
-    await eventually(async () => expect(await current()).toEqual({ open: 1, state: POLL }))
+    await eventually(async () => expect(await current()).toEqual({ open: 1, state: POLL, usedAt: null, toldAt: expect.any(Number) }))
     stopB()
     await eventually(async () => expect(await current()).toEqual({ open: 0, state: null }))
   })

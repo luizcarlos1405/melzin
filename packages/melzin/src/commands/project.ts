@@ -3,7 +3,8 @@
 // 127.0.0.1 and ::1, for /__melzin/health.json, and uses the server whose root holds the cwd (the
 // deepest), with the config asked for, of its own version. When none runs, check, shot, inspect and
 // catalog start one in this process, on 127.0.0.1 and a free port, silent, and stop it after, so an
-// agent or CI never has to start anything. state never starts one.
+// agent or CI never has to start anything. state never starts one, and asks every one running for
+// the project, as the canvas used last can be any one's.
 
 import { existsSync, realpathSync } from 'node:fs'
 import { dirname, join, posix, resolve, win32 } from 'node:path'
@@ -27,6 +28,7 @@ const PORTS = 20
 const HOSTS = ['127.0.0.1', '[::1]']
 /** How long a port has to answer; a closed one refuses at once. */
 const HEALTH_MS = 1000
+const NONE_RUNNING = 'no Melzin is running for this project: start it with melzin'
 
 export interface Want {
   /** Where the command runs: absolute, a real path. */
@@ -36,14 +38,21 @@ export interface Want {
   version: string
 }
 
-export type Choice = { found: { url: string; health: Health } } | { mismatch: { url: string; health: Health } } | { none: true }
+/** A Melzin that answered: where, and which. */
+export interface Answer {
+  url: string
+  health: Health
+}
+
+export type Choice = { found: Answer[] } | { mismatch: Answer } | { none: true }
 
 /**
- * The server to use, of those that answered: one whose root holds the cwd, the deepest root first,
- * with the config asked for, of the same version. A server of another version for the project is a
- * mismatch. On Windows, paths are compared without their letter case, as its files are found.
+ * The servers for the project, of those that answered, in their order: those whose root holds the
+ * cwd, the deepest root, with the config asked for, of the same version, each once (one can answer on
+ * 127.0.0.1 and ::1). A server of another version for the project is a mismatch. On Windows, paths
+ * are compared without their letter case, as its files are found.
  */
-export function chooseServer(answers: readonly { url: string; health: Health }[], want: Want, platform: NodeJS.Platform = process.platform): Choice {
+export function chooseServers(answers: readonly Answer[], want: Want, platform: NodeJS.Platform = process.platform): Choice {
   const paths = platform === 'win32' ? win32 : posix
   const holds = (root: string) => {
     const from = paths.relative(root, want.cwd) // without case on Windows
@@ -54,8 +63,11 @@ export function chooseServer(answers: readonly { url: string; health: Health }[]
   if (candidates.length === 0) return { none: true }
   const deepest = Math.max(...candidates.map(({ health }) => health.root.length))
   const atDeepest = candidates.filter(({ health }) => health.root.length === deepest)
-  const same = atDeepest.find(({ health }) => health.melzin === want.version)
-  return same === undefined ? { mismatch: atDeepest[0]! } : { found: same }
+  const same = atDeepest.filter(({ health }) => health.melzin === want.version)
+  if (same.length === 0) return { mismatch: atDeepest[0]! }
+  // A server is its process and its port, whichever address it answered on
+  const server = ({ url, health }: Answer) => `${health.pid}:${new URL(url).port}`
+  return { found: same.filter((answer, index) => same.findIndex((other) => server(other) === server(answer)) === index) }
 }
 
 export interface UsedServer {
@@ -76,42 +88,36 @@ export function projectRoot(cwd: string): string {
   }
 }
 
-/** The Melzins that answer on the ports, all asked at once, and the one to use. */
-export async function findServer(want: Want & { port?: number; signal: AbortSignal }): Promise<Choice> {
+/** The Melzins that answer on the ports, all asked at once, and those for the project. */
+export async function findServers(want: Want & { port?: number; signal: AbortSignal }): Promise<Choice> {
   const ports = want.port === undefined ? Array.from({ length: PORTS }, (_, index) => DEFAULT_PORT + index) : [want.port]
   const urls = ports.flatMap((port) => HOSTS.map((host) => `http://${host}:${port}/`))
   const answers = await Promise.all(urls.map((url) => askHealth(url, want.signal)))
   want.signal.throwIfAborted()
-  return chooseServer(
+  return chooseServers(
     answers.filter((answer) => answer !== null),
     want,
   )
 }
 
 /**
- * Runs `use` with the Melzin running for the project, or with one started out of sight when `start`
- * is set, and closes it after (on abort too). It throws a CommandError (exit 2) when it can't: a
- * Melzin of another version runs for the project; --port was given and nothing answers there for it;
- * none runs and `start` isn't set; or the one it started couldn't start. `browser`: the one started
- * gets a browser to drive (found, as MELZIN_BROWSER says), or none.
+ * Runs `use` with the Melzin running for the project (the first found), or with one started out of
+ * sight when `start` is set, and closes it after (on abort too). It throws a CommandError (exit 2)
+ * when it can't: a Melzin of another version runs for the project; --port was given and nothing
+ * answers there for it; none runs and `start` isn't set; or the one it started couldn't start.
+ * `browser`: the one started gets a browser to drive (found, as MELZIN_BROWSER says), or none.
  */
 export async function withServer<T>(
   context: CommandContext,
   options: { config?: string; port?: number; start: boolean; browser: boolean },
   use: (server: UsedServer) => Promise<T>,
 ): Promise<T> {
-  const cwd = realPath(context.cwd)
-  const config = options.config === undefined ? undefined : realPath(resolve(cwd, options.config))
-  const want: Want = { cwd, version: VERSION, ...(config === undefined ? {} : { config }) }
-  const choice = await findServer({ ...want, ...(options.port === undefined ? {} : { port: options.port }), signal: context.signal })
-  if ('found' in choice) return use({ url: choice.found.url, root: choice.found.health.root, own: false })
-  if ('mismatch' in choice) {
-    const { url, health } = choice.mismatch
-    throw new CommandError(`the Melzin running for this project at ${url} is ${health.melzin}, and this is ${VERSION}: restart it`, 2)
-  }
-  if (options.port !== undefined) throw new CommandError(`nothing answers as Melzin for this project on port ${options.port}`, 2)
-  if (!options.start) throw new CommandError('no Melzin is running for this project: start it with melzin', 2)
+  const want = wantOf(context, options.config)
+  const [running] = await runningFor(want, options.port, context.signal)
+  if (running !== undefined) return use(running)
+  if (!options.start) throw new CommandError(NONE_RUNNING, 2)
 
+  const { cwd, config } = want
   const root = projectRoot(cwd)
   const { startServer } = await import('../server.ts')
   let server: Awaited<ReturnType<typeof startServer>>
@@ -135,6 +141,16 @@ export async function withServer<T>(
   }
 }
 
+/**
+ * Every Melzin running for the project, each once, in the order found; a CommandError (exit 2) when
+ * none runs, or as withServer says.
+ */
+export async function runningServers(context: CommandContext, options: { port?: number }): Promise<UsedServer[]> {
+  const running = await runningFor(wantOf(context), options.port, context.signal)
+  if (running.length === 0) throw new CommandError(NONE_RUNNING, 2)
+  return running
+}
+
 /** What the server knows: its stories (index.json) and designs (board.json). */
 export async function readKnown(server: UsedServer, signal: AbortSignal): Promise<Known> {
   const [index, board] = await Promise.all([
@@ -147,7 +163,28 @@ export async function readKnown(server: UsedServer, signal: AbortSignal): Promis
   return knownOf(server.root, index.body, board.body)
 }
 
-async function askHealth(url: string, signal: AbortSignal): Promise<{ url: string; health: Health } | null> {
+/** What a command asks for: the cwd, and the config file named, as real paths. */
+function wantOf(context: CommandContext, config?: string): Want {
+  const cwd = realPath(context.cwd)
+  return { cwd, version: VERSION, ...(config === undefined ? {} : { config: realPath(resolve(cwd, config)) }) }
+}
+
+/**
+ * The Melzins running for the project, none when none runs; a CommandError (exit 2) when one of
+ * another version runs for it, or nothing answers for it on the port asked for.
+ */
+async function runningFor(want: Want, port: number | undefined, signal: AbortSignal): Promise<UsedServer[]> {
+  const choice = await findServers({ ...want, ...(port === undefined ? {} : { port }), signal })
+  if ('found' in choice) return choice.found.map(({ url, health }) => ({ url, root: health.root, own: false }))
+  if ('mismatch' in choice) {
+    const { url, health } = choice.mismatch
+    throw new CommandError(`the Melzin running for this project at ${url} is ${health.melzin}, and this is ${VERSION}: restart it`, 2)
+  }
+  if (port !== undefined) throw new CommandError(`nothing answers as Melzin for this project on port ${port}`, 2)
+  return []
+}
+
+async function askHealth(url: string, signal: AbortSignal): Promise<Answer | null> {
   try {
     const response = await fetch(new URL(HEALTH_PATH, url), { signal: AbortSignal.any([signal, AbortSignal.timeout(HEALTH_MS)]) })
     if (!response.ok) return null

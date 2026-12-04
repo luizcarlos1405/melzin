@@ -1,17 +1,19 @@
 // `melzin state`: says what the canvas open in a browser shows, for an AI agent to know what the
 // person means by "this": the story selected, at its size and theme, the element picked in it, the
-// search, and the sizes, themes and files hidden. Each canvas tells the server what it shows (see
-// canvas/server/tabs.ts), and with several open, the one used last answers. It never starts a
-// server: only a canvas the person has open can say what they're looking at.
+// search, and the sizes, themes and files hidden. Each canvas tells its server what it shows (see
+// canvas/server/tabs.ts), and with several open, the one used last answers, whichever of the
+// Melzins running for the project it's on. It never starts a server: only a canvas the person has
+// open can say what they're looking at.
 
 import type { StateReport } from '../canvas/core/pick.ts'
 import type { Board, Design } from '../canvas/core/types.ts'
 import { BOARD_PATH, STATE_PATH } from '../canvas/paths.ts'
+import { usedLast, type Current } from '../canvas/server/tabs.ts'
 import { INDEX_JSON_PATH } from '../html.ts'
 import { addressOf, htmlFileOf, knownOf, storyOf, type IndexJson, type Known } from './addresses.ts'
 import { parseCommand, portOption, SHARED, UsageError } from './args.ts'
 import { getJson } from './http.ts'
-import { withServer, type UsedServer } from './project.ts'
+import { runningServers, type UsedServer } from './project.ts'
 import { list } from './text.ts'
 import { CommandError, EXIT, exitCode, type Command } from './types.ts'
 
@@ -20,12 +22,13 @@ const HELP = `Usage: melzin state [options]
 Prints what the canvas shows in the browser: the story selected, with its size and theme; the
 element picked in it (a click inside the selected design picks the element under the pointer); the
 search; and the sizes, themes and files hidden. It's for an AI agent to know what the person means
-by "this" or "the selected one". With several tabs open, it reads the one used last.
+by "this" or "the selected one". With several tabs open, it reads the one used last, on any of the
+Melzins running for the project.
 
 Exits with 2 when no Melzin is running for the project, or no canvas is open in a browser.
 
 Options:
-      --port <n>  the running Melzin's port (default: found on 4321 to 4340)
+      --port <n>  the running Melzin's port (default: all found on 4321 to 4340)
       --json      as JSON
   -h, --help      print this help`
 
@@ -39,7 +42,7 @@ const OPTIONS = {
 export interface StateResult {
   /** Where the Melzin whose canvas this is runs. */
   url: string
-  /** The tabs that have the canvas open: the one used last answers. */
+  /** The tabs that have the canvas open, on all the Melzins for the project: the one used last answers. */
   open: number
   /**
    * The design selected: its story (src/Poll.stories.ts:AsDesigned), or null for an HTML design; its
@@ -63,12 +66,6 @@ export interface StateResult {
   hidden: { sizes: string[]; themes: string[]; sections: string[] }
 }
 
-/** What GET /__melzin/state answers. */
-interface Shown {
-  open: number
-  state: StateReport | null
-}
-
 export const command: Command = {
   name: 'state',
   summary: 'says what the canvas shows: the story selected and the element picked in it',
@@ -82,26 +79,43 @@ export const command: Command = {
       }
       if (positionals.length > 0) throw new UsageError(`it takes no arguments, and got '${positionals[0]}'`)
       const port = portOption(values.port)
-      const result = await withServer(context, { ...(port === undefined ? {} : { port }), start: false, browser: false }, (server) => readState(server, context.signal))
+      const servers = await runningServers(context, port === undefined ? {} : { port })
+      const result = await readState(servers, context.signal)
       context.out(values.json ? JSON.stringify(result, null, 2) : formatState(result))
       return EXIT.ok
     }),
 }
 
-/** What the canvas open shows, with its story named: an error (exit 2) when no canvas is open, or none has said yet. */
-async function readState(server: UsedServer, signal: AbortSignal): Promise<StateResult> {
-  const [shown, index, board] = await Promise.all([
-    getJson<Shown>(new URL(STATE_PATH, server.url), signal),
+/**
+ * What the canvas used last shows, of those open on the Melzins running for the project, with its
+ * story named: an error (exit 2) when no canvas is open, or none has said yet.
+ */
+async function readState(servers: readonly UsedServer[], signal: AbortSignal): Promise<StateResult> {
+  const answers = await Promise.all(servers.map((server) => askState(server, signal)))
+  const open = answers.reduce((sum, { shown }) => sum + shown.open, 0)
+  if (open === 0) throw new CommandError(`Melzin runs at ${list(servers.map((server) => server.url))}, but no canvas is open: open it in a browser`, 2)
+  const told = answers.flatMap(({ server, shown }) => (shown.state === null ? [] : [{ server, state: shown.state, usedAt: shown.usedAt, toldAt: shown.toldAt }]))
+  const last = usedLast(told)
+  if (last === undefined) {
+    const at = answers.filter(({ shown }) => shown.open > 0).map(({ server }) => server.url)
+    throw new CommandError(`Melzin runs at ${list(at)}, but the canvas open hasn't said what it shows yet: try again in a moment`, 2)
+  }
+  const { server, state } = last
+  const [index, board] = await Promise.all([
     getJson<IndexJson>(new URL(INDEX_JSON_PATH, server.url), signal),
     getJson<Board>(new URL(BOARD_PATH, server.url), signal),
   ])
-  for (const answer of [shown, index, board]) {
+  for (const answer of [index, board]) {
     if (answer.status !== 200) throw new CommandError(`${server.url} answered ${answer.status} when asked what the canvas shows`, 2)
   }
-  const { open, state } = shown.body
-  if (open === 0) throw new CommandError(`Melzin runs at ${server.url}, but no canvas is open: open it in a browser`, 2)
-  if (state === null) throw new CommandError(`Melzin runs at ${server.url}, but the canvas open hasn't said what it shows yet: try again in a moment`, 2)
   return stateResult(server.url, open, state, knownOf(server.root, index.body, board.body), board.body)
+}
+
+/** What a Melzin's canvases show: the tabs open, and the report of the one used last, with when it was used. */
+async function askState(server: UsedServer, signal: AbortSignal): Promise<{ server: UsedServer; shown: Current }> {
+  const shown = await getJson<Current>(new URL(STATE_PATH, server.url), signal)
+  if (shown.status !== 200) throw new CommandError(`${server.url} answered ${shown.status} when asked what the canvas shows`, 2)
+  return { server, shown: shown.body }
 }
 
 /** The report of the tab used last, with its story and files named from what the server knows. */

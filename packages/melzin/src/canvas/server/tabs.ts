@@ -5,7 +5,8 @@
 //
 // With several tabs open, the one used last answers: the one that told last while it had the focus.
 // A tab in the background still tells what changes in it (a save re-renders its story), so its report
-// stays true, but that doesn't make it the one in use.
+// stays true, but that doesn't make it the one in use. The answer says when it was used, so that
+// `melzin state` can pick the same way among the Melzins running for a project.
 
 import type { StateReport } from '../core/pick.ts'
 
@@ -25,15 +26,21 @@ export interface Tabs {
    */
   report(tab: string, state: StateReport, now: number, used: boolean): boolean
   /** The open tabs, and the report of the one used last: of those that told, the last with the focus, else the last. */
-  current(): { open: number; state: StateReport | null }
+  current(): Current
 }
 
-interface Tab {
+/** When a tab was used: when it last told with the focus (null: never), and when it last told, as Date.now() says. */
+export interface Used {
+  usedAt: number | null
+  toldAt: number
+}
+
+/** What GET /__melzin/state answers: the tabs open, and the report of the one used last, with when it was used. */
+export type Current = { open: number } & ({ state: null } | ({ state: StateReport } & Used))
+
+interface Tab extends Used {
   streams: number
   state: StateReport | null
-  /** When it told last, and when it last told with the focus. */
-  at: number
-  usedAt: number | null
 }
 
 export function tabs(): Tabs {
@@ -41,7 +48,7 @@ export function tabs(): Tabs {
   return {
     connect(name) {
       let tab = open.get(name)
-      if (tab === undefined) open.set(name, (tab = { streams: 0, state: null, at: 0, usedAt: null }))
+      if (tab === undefined) open.set(name, (tab = { streams: 0, state: null, usedAt: null, toldAt: 0 }))
       tab.streams++
       let ended = false
       return () => {
@@ -54,25 +61,25 @@ export function tabs(): Tabs {
       const tab = open.get(name)
       if (tab === undefined) return false
       tab.state = state
-      tab.at = now
+      tab.toldAt = now
       if (used) tab.usedAt = now
       return true
     },
     current() {
-      let last: Tab | null = null
-      for (const tab of open.values()) {
-        if (tab.state === null) continue
-        if (last === null || usedLater(tab, last)) last = tab
-      }
-      return { open: open.size, state: last?.state ?? null }
+      const told = [...open.values()].flatMap(({ state, usedAt, toldAt }) => (state === null ? [] : [{ state, usedAt, toldAt }]))
+      return { open: open.size, ...(usedLast(told) ?? { state: null }) }
     },
   }
 }
 
-/** Whether tab `a` was used after `b`: it told with the focus later, else it told later. */
-function usedLater(a: Tab, b: Tab): boolean {
+/** The one used last: the last to tell with the focus, else the last to tell; undefined for none. */
+export function usedLast<T extends Used>(told: readonly T[]): T | undefined {
+  return told.reduce<T | undefined>((last, each) => (last === undefined || usedLater(each, last) ? each : last), undefined)
+}
+
+function usedLater(a: Used, b: Used): boolean {
   if (a.usedAt !== b.usedAt) return b.usedAt === null || (a.usedAt !== null && a.usedAt > b.usedAt)
-  return a.at > b.at
+  return a.toldAt > b.toldAt
 }
 
 /** A tab's name from a request's address (`?tab=<id>`), or null when it has none that can be one. */

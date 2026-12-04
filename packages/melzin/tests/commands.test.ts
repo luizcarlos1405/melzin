@@ -14,7 +14,7 @@ import { COMMANDS } from '../src/cli.ts'
 import { addressOf, frameName, htmlFileOf, knownOf, resolveTargets, storyOf, suggestions, type IndexStory, type Known } from '../src/commands/addresses.ts'
 import { listOption, parseCommand, portOption, SHARED } from '../src/commands/args.ts'
 import { getJson, HttpError, postJson, postLines, Unreachable } from '../src/commands/http.ts'
-import { chooseServer, findServer, projectRoot, readKnown, withServer, type Health } from '../src/commands/project.ts'
+import { chooseServers, findServers, projectRoot, readKnown, withServer, type Health } from '../src/commands/project.ts'
 import { count, cut, list, slug, wrap } from '../src/commands/text.ts'
 import { CommandError, exitCode, UsageError, type CommandContext } from '../src/commands/types.ts'
 import { frameUrl } from '../src/html.ts'
@@ -290,31 +290,42 @@ describe('choosing a server', () => {
   const want = { cwd: '/home/someone/app/src', version: VERSION }
 
   test('its root holds the cwd, and the deepest wins', () => {
-    expect(chooseServer([], want)).toEqual({ none: true })
-    expect(chooseServer([at(4321, health('/home/someone')), at(4322, health('/home/someone/app'))], want)).toEqual({ found: at(4322, health('/home/someone/app')) })
-    expect(chooseServer([at(4321, health('/home/someone/app/src'))], want)).toEqual({ found: at(4321, health('/home/someone/app/src')) })
-    expect(chooseServer([at(4321, health('/'))], want)).toEqual({ found: at(4321, health('/')) })
-    expect(chooseServer([at(4321, health('/home/someone/app/src/forms')), at(4322, health('/home/someone/ap'))], want)).toEqual({ none: true })
+    expect(chooseServers([], want)).toEqual({ none: true })
+    expect(chooseServers([at(4321, health('/home/someone')), at(4322, health('/home/someone/app'))], want)).toEqual({ found: [at(4322, health('/home/someone/app'))] })
+    expect(chooseServers([at(4321, health('/home/someone/app/src'))], want)).toEqual({ found: [at(4321, health('/home/someone/app/src'))] })
+    expect(chooseServers([at(4321, health('/'))], want)).toEqual({ found: [at(4321, health('/'))] })
+    expect(chooseServers([at(4321, health('/home/someone/app/src/forms')), at(4322, health('/home/someone/ap'))], want)).toEqual({ none: true })
+  })
+
+  test('every one for the project, each once, in their order: one can answer on 127.0.0.1 and ::1', () => {
+    const app = health('/home/someone/app')
+    const again = { url: 'http://[::1]:4321/', health: app }
+    const other = health('/home/someone/app', { pid: 2 })
+    expect(chooseServers([at(4321, app), again, at(4322, other), at(4323, health('/home/someone'))], want)).toEqual({ found: [at(4321, app), at(4322, other)] })
+    // One process can run two, each on its port
+    expect(chooseServers([at(4321, app), at(4322, app)], want)).toEqual({ found: [at(4321, app), at(4322, app)] })
+    // Not one of another version
+    expect(chooseServers([at(4321, health('/home/someone/app', { melzin: '0.1.0' })), at(4322, other)], want)).toEqual({ found: [at(4322, other)] })
   })
 
   test('with the config asked for, and of the same version', () => {
     const config = '/home/someone/app/melzin.config.ts'
-    expect(chooseServer([at(4321, health('/home/someone/app', { config }))], { ...want, config })).toEqual({ found: at(4321, health('/home/someone/app', { config })) })
-    expect(chooseServer([at(4321, health('/home/someone/app'))], { ...want, config })).toEqual({ none: true })
-    expect(chooseServer([at(4321, health('/home/someone/app', { melzin: '0.1.0' }))], want)).toEqual({ mismatch: at(4321, health('/home/someone/app', { melzin: '0.1.0' })) })
-    expect(chooseServer([at(4321, health('/home/someone/app', { melzin: '0.1.0' })), at(4322, health('/home/someone/app'))], want)).toEqual({ found: at(4322, health('/home/someone/app')) })
+    expect(chooseServers([at(4321, health('/home/someone/app', { config }))], { ...want, config })).toEqual({ found: [at(4321, health('/home/someone/app', { config }))] })
+    expect(chooseServers([at(4321, health('/home/someone/app'))], { ...want, config })).toEqual({ none: true })
+    expect(chooseServers([at(4321, health('/home/someone/app', { melzin: '0.1.0' }))], want)).toEqual({ mismatch: at(4321, health('/home/someone/app', { melzin: '0.1.0' })) })
+    expect(chooseServers([at(4321, health('/home/someone/app', { melzin: '0.1.0' })), at(4322, health('/home/someone/app'))], want)).toEqual({ found: [at(4322, health('/home/someone/app'))] })
     // Another version at a shallower root doesn't count against the one for the cwd
-    expect(chooseServer([at(4321, health('/home/someone', { melzin: '0.1.0' })), at(4322, health('/home/someone/app'))], want)).toEqual({ found: at(4322, health('/home/someone/app')) })
+    expect(chooseServers([at(4321, health('/home/someone', { melzin: '0.1.0' })), at(4322, health('/home/someone/app'))], want)).toEqual({ found: [at(4322, health('/home/someone/app'))] })
   })
 
   test('on Windows, whose paths ignore letter case, without it', () => {
     const windows = { cwd: 'C:\\Users\\Ana\\Shop\\src', version: VERSION }
     const shop = at(4321, health('c:\\users\\ana\\shop', { config: 'c:\\users\\ana\\shop\\melzin.config.ts' }))
-    expect(chooseServer([shop], windows, 'win32')).toEqual({ found: shop })
-    expect(chooseServer([shop], { ...windows, config: 'C:\\Users\\Ana\\Shop\\melzin.config.ts' }, 'win32')).toEqual({ found: shop })
-    expect(chooseServer([at(4321, health('C:\\Users\\Ana\\Shopping')), at(4322, health('D:\\Users\\Ana\\Shop'))], windows, 'win32')).toEqual({ none: true })
+    expect(chooseServers([shop], windows, 'win32')).toEqual({ found: [shop] })
+    expect(chooseServers([shop], { ...windows, config: 'C:\\Users\\Ana\\Shop\\melzin.config.ts' }, 'win32')).toEqual({ found: [shop] })
+    expect(chooseServers([at(4321, health('C:\\Users\\Ana\\Shopping')), at(4322, health('D:\\Users\\Ana\\Shop'))], windows, 'win32')).toEqual({ none: true })
     // Elsewhere, it counts
-    expect(chooseServer([at(4321, health('/home/someone/App'))], want, 'linux')).toEqual({ none: true })
+    expect(chooseServers([at(4321, health('/home/someone/App'))], want, 'linux')).toEqual({ none: true })
   })
 
   test("the project's root: the nearest folder up with a config or a package.json", async () => {
@@ -492,17 +503,19 @@ describe('a Melzin for the commands', () => {
 
   test('is found from below its root, on its port, and is what it knows', async () => {
     const want = { cwd: join(root, 'src'), version: VERSION, port, signal: new AbortController().signal }
-    const choice = await findServer(want)
+    const choice = await findServers(want)
     if (!('found' in choice)) throw new Error(`not found: ${JSON.stringify(choice)}`)
-    expect(choice.found.health.root).toBe(root)
-    expect(choice.found.url).toMatch(new RegExp(`^http://(127\\.0\\.0\\.1|\\[::1\\]):${port}/$`))
-    expect(await findServer({ ...want, version: '0.0.1' })).toMatchObject({ mismatch: { health: { melzin: VERSION } } })
-    expect(await findServer({ ...want, config: join(root, 'other.config.js') })).toEqual({ none: true })
-    expect(await findServer({ ...want, cwd: other })).toEqual({ none: true })
+    expect(choice.found).toHaveLength(1)
+    const [found] = choice.found
+    expect(found!.health.root).toBe(root)
+    expect(found!.url).toMatch(new RegExp(`^http://(127\\.0\\.0\\.1|\\[::1\\]):${port}/$`))
+    expect(await findServers({ ...want, version: '0.0.1' })).toMatchObject({ mismatch: { health: { melzin: VERSION } } })
+    expect(await findServers({ ...want, config: join(root, 'other.config.js') })).toEqual({ none: true })
+    expect(await findServers({ ...want, cwd: other })).toEqual({ none: true })
 
     const { context } = contextFor(join(root, 'src'))
     const used = await withServer(context, { port, start: false, browser: false }, async (each) => each)
-    expect(used).toEqual({ url: choice.found.url, root, own: false })
+    expect(used).toEqual({ url: found!.url, root, own: false })
     const known = await readKnown(used, context.signal)
     expect(known.stories.map(addressOf)).toEqual(['src/Note.stories.js:Typical'])
     expect(known.storyFiles).toEqual(['src/Note.stories.js'])

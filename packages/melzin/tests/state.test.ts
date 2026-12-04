@@ -1,7 +1,8 @@
 // `melzin state`: what the canvas open in a browser shows, for an agent to know what the person means
 // by "this". The whole way in a browser: the canvas opened on a story, an element in it clicked, then
 // the command, as text and as JSON, run here and as installed. And how it names and prints what the
-// canvas told, and why it can't when no Melzin or no canvas is open: it never starts one.
+// canvas told, which canvas of two Melzins for the project it reads, and why it can't when no Melzin
+// or no canvas is open: it never starts one.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { execFile } from 'node:child_process'
@@ -14,9 +15,10 @@ import { promisify } from 'node:util'
 import type { Browser, Page } from 'playwright-core'
 import type { StateReport } from '../src/canvas/core/pick.ts'
 import type { Board } from '../src/canvas/core/types.ts'
-import { BOARD_PATH } from '../src/canvas/paths.ts'
+import { BOARD_PATH, EVENTS_PATH, STATE_PATH } from '../src/canvas/paths.ts'
 import { knownOf, type IndexJson } from '../src/commands/addresses.ts'
 import { formatState, stateResult, type StateResult } from '../src/commands/state.ts'
+import { DEFAULT_PORT } from '../src/package.ts'
 import { startServer, type MelzinServer } from '../src/server.ts'
 import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, eventually, launchBrowser, makeProject, runCli } from './helpers.ts'
 
@@ -96,6 +98,75 @@ describe('what it says', () => {
     const gone = { ...dark, id: 'src-clock--old:mobile', url: '/__melzin/frame?file=src%2FClock.stories.ts&story=Old' }
     expect(stateResult(AT, 1, { ...NOTHING, selected: gone }, KNOWN, BOARD).selected).toMatchObject({ story: null, file: null, design: 'src-clock--old:mobile' })
     expect(formatState(stateResult(AT, 1, { ...NOTHING, selected: gone }, KNOWN, BOARD))).toBe('selected: src-clock--old:mobile (390 × 300)')
+  })
+})
+
+describe('with two Melzins running for the project', () => {
+  // As when `melzin` runs twice for it: each lands on a port of its own, from 4321 on, where state looks
+  let root: string
+  const servers: MelzinServer[] = []
+  const tabs: AbortController[] = []
+
+  beforeAll(async () => {
+    root = await makeProject({ 'melzin.config.js': 'export default {}\n' })
+    for (const name of ['first', 'second']) {
+      servers.push(await startServer({ root, port: DEFAULT_PORT, host: '127.0.0.1', logLevel: 'silent', cacheDir: join(root, 'node_modules', '.cache', name), browser: null }))
+    }
+  }, HOOK_TIMEOUT)
+  afterAll(async () => {
+    for (const tab of tabs) tab.abort()
+    for (const server of servers) await server.close()
+    if (root !== undefined) await rm(root, { recursive: true, force: true })
+  }, HOOK_TIMEOUT)
+
+  /** A canvas open on a Melzin, as a browser's tab is: it can tell what it shows, with the focus or not, until it closes. */
+  async function open(server: MelzinServer, name: string) {
+    const closed = new AbortController()
+    tabs.push(closed)
+    const events = await fetch(new URL(`${EVENTS_PATH}?tab=${name}`, server.url), { signal: closed.signal })
+    await events.body!.getReader().read() // connected
+    return {
+      async tell(search: string, used: boolean) {
+        const report: StateReport = { ...NOTHING, search }
+        const told = await fetch(new URL(`${STATE_PATH}?tab=${name}${used ? '&used' : ''}`, server.url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(report) })
+        expect(told.status).toBe(204)
+      },
+      close: () => closed.abort(),
+    }
+  }
+  const state = (...args: string[]) => runCli(['state', ...args], { cwd: root })
+  const used = (search: string, open: number) => `selected: nothing\nsearch: "${search}"${open > 1 ? `\n(${open} tabs have the canvas open: this is the one used last)` : ''}`
+
+  test('answers with the canvas used last, whichever Melzin it is on', async () => {
+    const [first, second] = servers as [MelzinServer, MelzinServer]
+    for (const server of servers) expect(Number(new URL(server.url).port)).toBeWithin(DEFAULT_PORT, DEFAULT_PORT + 20)
+    expect(Number(new URL(first.url).port)).toBeLessThan(Number(new URL(second.url).port))
+    expect(await state()).toEqual({ code: 2, out: '', err: `melzin state: Melzin runs at ${first.url} and ${second.url}, but no canvas is open: open it in a browser` })
+
+    // The second's canvas is the one open
+    const onSecond = await open(second, 'on-second')
+    await onSecond.tell('on the second', true)
+    const json = await state('--json')
+    expect(json).toMatchObject({ code: 0, err: '' })
+    expect(JSON.parse(json.out)).toEqual({ url: second.url, open: 1, selected: null, element: null, search: 'on the second', hidden: { sizes: [], themes: [], sections: [] } })
+
+    // The first's, in the background, isn't the one in use; with the focus, it is
+    const onFirst = await open(first, 'on-first')
+    await onFirst.tell('on the first', false)
+    expect(await state()).toEqual({ code: 0, out: used('on the second', 2), err: '' })
+    await onFirst.tell('on the first', true)
+    expect(await state()).toEqual({ code: 0, out: used('on the first', 2), err: '' })
+    // --port asks that one alone
+    expect(await state('--port', new URL(second.url).port)).toEqual({ code: 0, out: used('on the second', 1), err: '' })
+
+    // Closed, a tab is forgotten; one that hasn't told yet can't say
+    onFirst.close()
+    await eventually(async () => expect(await state()).toEqual({ code: 0, out: used('on the second', 1), err: '' }))
+    await open(first, 'silent')
+    onSecond.close()
+    await eventually(async () =>
+      expect(await state()).toEqual({ code: 2, out: '', err: `melzin state: Melzin runs at ${first.url}, but the canvas open hasn't said what it shows yet: try again in a moment` }),
+    )
   })
 })
 
