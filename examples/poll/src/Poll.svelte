@@ -91,8 +91,10 @@
             </div>
             <div class="side">
               <p class="percent">{option.percent}</p>
+              <!-- Svelte drops the whitespace a tag starts with, so the space before "for" is an
+                   expression: the name stays "Vote for Pizza" whatever the build. -->
               <button type="button" class="vote" onclick={() => vote(option.id)}>
-                Vote<span class="sr-only"> for {option.label}</span>
+                Vote<span class="sr-only">{' '}for {option.label}</span>
               </button>
             </div>
           </li>
