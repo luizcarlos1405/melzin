@@ -3,7 +3,7 @@
 
 import { describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { existsSync, realpathSync, statSync } from 'node:fs'
+import { realpathSync, statSync } from 'node:fs'
 import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -85,9 +85,10 @@ describe('the bin', () => {
     }
   })
 
-  // The examples are in the workspace, and their install links melzin's bin
+  // The examples are in the workspace, and their install links melzin's bin: a link missing fails,
+  // as that's what this is here to catch
   const linked = join(PACKAGE, '..', '..', 'examples', 'poll', 'node_modules', '.bin', 'melzin')
-  test.skipIf(!existsSync(linked) || NODE === null)("is what the workspace's install links", () => {
+  test.skipIf(NODE === null)("is what the workspace's install links", () => {
     expect(realpathSync(linked)).toBe(realpathSync(BIN))
     const child = spawnSync(linked, ['--version'], { encoding: 'utf8', timeout: 30_000 })
     expect({ code: child.status, out: child.stdout, err: child.stderr }).toEqual({ code: 0, out: `${VERSION}\n`, err: '' })
