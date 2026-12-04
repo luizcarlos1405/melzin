@@ -36,7 +36,9 @@ const imports = files(CANVAS).map((file) => {
 
 describe('the canvas', () => {
   test('has files to check', () => {
-    expect(imports.map((file) => file.from)).toEqual(expect.arrayContaining(['core/state.ts', 'client/canvas.ts', 'server/routes.ts']))
+    expect(imports.map((file) => file.from)).toEqual(
+      expect.arrayContaining(['core/state.ts', 'core/checks.ts', 'core/inspector.ts', 'client/canvas.ts', 'client/inspector.ts', 'client/elements.ts', 'server/routes.ts', 'server/pages.ts']),
+    )
   })
 
   test('imports nothing outside src/canvas but Node built-ins', () => {

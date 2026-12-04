@@ -1,0 +1,68 @@
+// The inspector: a script the server's pages (server/pages.ts) add to a design's page to measure it
+// from inside, framework-free. client/inspector.ts is it, built as one script; this is what it
+// offers, on window.__melzinInspector, and what its functions take and give, by value.
+
+import type { InPageProblem } from './checks.ts'
+import type { Rect } from './types.ts'
+
+/** Where the inspector is in the page: window.__melzinInspector. */
+export const INSPECTOR_GLOBAL = '__melzinInspector'
+
+export interface Inspector {
+  /** Until the page has built itself: it says it's done, if it says, then its fonts, quiet content and images. */
+  settle(): Promise<void>
+  /** The page's height, as the canvas measures it. */
+  contentHeight(): number
+  /** What a Melzin frame says about itself on window.__melzin; null for any other page. */
+  said(): PageSaid | null
+  /** htmlboard's page checks. */
+  check(options: CheckOptions): InPageProblem[]
+  /** Rows of elements. */
+  inspect(options: InspectOptions): Inspection | { error: 'selector'; matches: 0 }
+  /** The box to shoot, after finishing animations and hiding the caret. */
+  shootBox(options: { selector?: string }): Promise<{ box: Rect; matches: number } | { error: 'selector' | 'empty'; matches: number }>
+}
+
+/** What a Melzin frame says about itself, read by its shape: the canvas doesn't import the frame's types. */
+export interface PageSaid {
+  status: 'loading' | 'rendering' | 'playing' | 'ready' | 'error'
+  error?: string
+  errors: string[]
+  /** Where the frame was when it failed. */
+  failedWhile?: 'loading' | 'rendering' | 'playing'
+  story?: { id: string; file: string; story: string }
+}
+
+export interface CheckOptions {
+  /** The frame has a height of its own: content below it is a note. */
+  fixedHeight: boolean
+  /** Elements listed for each problem; the rest are counted. Default 5. */
+  most?: number
+}
+
+export interface InspectOptions {
+  selector?: string
+  styles?: string[]
+  depth?: number
+  most?: number
+}
+
+export interface InspectRow {
+  depth: number
+  selector: string
+  x: number
+  y: number
+  width: number
+  height: number
+  text?: string
+  styles?: Record<string, string>
+  problems?: string[]
+}
+
+export interface Inspection {
+  kind: 'element' | 'outline' | 'levels'
+  selector?: string
+  matches?: number
+  rows: InspectRow[]
+  more: number
+}
