@@ -1,6 +1,6 @@
 // What check makes of what the browser saw of a page and what the page says of itself
-// (canvas/core/checks.ts), and of Vite's reason for a module that didn't load (routes/check.ts). No
-// browser: the facts are written as the server's pages gather them.
+// (canvas/core/checks.ts), of Vite's reason for a module that didn't load, and of a page that doesn't
+// answer (routes/check.ts). No browser: the facts are written as the server's pages gather them.
 
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
@@ -8,7 +8,9 @@ import { join } from 'node:path'
 import { factsProblems, moduleQuery, shownUrl, sourceOf, trimMessage, type PageFacts, type Problem } from '../src/canvas/core/checks.ts'
 import { INSPECTOR_GLOBAL, type Inspector, type PageSaid } from '../src/canvas/core/inspector.ts'
 import type { FrameState } from '../src/frame-state.ts'
-import { moduleProblem, withCauses } from '../src/routes/check.ts'
+import { TimeUp } from '../src/canvas/server/pages.ts'
+import { moduleProblem, route, withCauses, type CheckLine } from '../src/routes/check.ts'
+import { askRoute } from './helpers.ts'
 
 const ORIGIN = 'http://127.0.0.1:4321/'
 const ROOT = '/home/someone/app'
@@ -236,6 +238,14 @@ describe("a module that didn't load", () => {
     expect(withCauses(problems, [cause, { ...cause }])).toEqual([problem, problems[2]!, problems[3]!])
     expect(withCauses(problems, [])).toEqual(problems)
   })
+})
+
+test("a page that doesn't answer: the frame's line says what it was asked, and why that may be", async () => {
+  const late = "the page didn't answer in 15 s when asked for its status (is a script in it stuck in a loop?)"
+  const design = { id: 'd', url: '/d.html', name: 'd', section: 'designs', width: 390 }
+  const { status, body } = await askRoute(route, { designs: ['d'] }, [design], () => Promise.reject(new TimeUp(late)))
+  expect(status).toBe(200)
+  expect((body as CheckLine[]).find((line) => line.type === 'design')).toEqual({ type: 'design', id: 'd', status: null, ms: 0, problems: [{ level: 'error', kind: 'check', message: late }] })
 })
 
 describe('what said() reads is what a frame says (frame-state.ts)', () => {

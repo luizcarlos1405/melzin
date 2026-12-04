@@ -103,7 +103,8 @@ src/Noisy.stories.ts:Default
 - **Errors:** a story that doesn't load (with Vite's reason: the file, line and error), throws while rendering (with
   the first of the project's files in its stack) or fails its `play`; errors after that, and `console.error`; files
   that aren't there, and requests that failed; fonts that didn't load, icons that aren't in their sprite, custom
-  elements nothing defines, and a page that shows nothing.
+  elements nothing defines, a page that shows nothing, and one that stops answering, like one whose script is stuck
+  in a loop.
 - **Layout:** content cut at the frame's right edge, and text cut off or spilling out of its box.
 - **Notes,** which don't fail the check: content below a fullscreen story's frame, and text too close in color to its
   background (WCAG AA). `--quiet` leaves them out.

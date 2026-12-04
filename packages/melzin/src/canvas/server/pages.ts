@@ -24,7 +24,7 @@ const IDLE_MS = 60_000
 const OPEN_MS = 30_000
 /** A new browser's first page has this many times as long to load. */
 const FIRST_TIMES = 3
-/** How long a call into the page has to answer, but for settle, which has what's left of the load's time. */
+/** How long a call into the page, or a picture of it, has to answer, but for settle, which has what's left of the load's time. */
 const CALL_MS = 15_000
 /** How long a page that didn't load in time has to say its height. */
 const LATE_MS = 2000
@@ -49,6 +49,8 @@ export interface PagesOptions {
   tabs?: number
   /** How long the browser stays open with no page to load. Default: a minute. */
   idleMs?: number
+  /** How long a call into a page, or a picture of it, has to answer once it has loaded. Default: 15 s. */
+  callMs?: number
 }
 
 export interface OpenOptions {
@@ -89,9 +91,22 @@ export class NoBrowser extends Error {
   override name = 'NoBrowser'
 }
 
-/** The time a page had to load ran out: it's checked as it is. */
-class TimeUp extends Error {
+/**
+ * A page didn't answer in time. While it loads, that's caught, and the page is checked as it is;
+ * after, a call into it or a picture of it throws this, saying what the page was asked.
+ */
+export class TimeUp extends Error {
   override name = 'TimeUp'
+}
+
+/** What each of the inspector's functions asks of a page, for when it doesn't answer. */
+const ASKED: Readonly<Record<keyof Inspector, string>> = {
+  settle: 'to settle',
+  contentHeight: 'for its height',
+  said: 'for its status',
+  check: "what's wrong in it",
+  inspect: 'for its elements',
+  shootBox: 'for the box to shoot',
 }
 
 /** The browser open now. */
@@ -112,6 +127,7 @@ interface Waiter {
 export function openPages(options: PagesOptions): Pages {
   const tabs = Math.max(1, Math.floor(options.tabs ?? PICTURE_MAKERS))
   const idleMs = options.idleMs ?? IDLE_MS
+  const callMs = options.callMs ?? CALL_MS
   let found: FoundBrowser | null | undefined = options.browser
   let current: Browsing | null = null
   let opening: Promise<Browsing> | null = null
@@ -247,6 +263,7 @@ export function openPages(options: PagesOptions): Pages {
           url: new URL(design.url, options.origin()).href,
           scheme: openOptions.scheme ?? 'light',
           timeoutMs,
+          callMs,
           grow: openOptions.grow ?? true,
           signal,
           inspector: script,
@@ -289,6 +306,7 @@ interface TabOptions {
   url: string
   scheme: 'light' | 'dark'
   timeoutMs: number
+  callMs: number
   grow: boolean
   signal: AbortSignal | undefined
   inspector: string
@@ -414,14 +432,14 @@ async function openTab(cdp: Cdp, design: Design, options: TabOptions): Promise<{
       }
     })
 
-    /** The promise's value, unless the time runs out first (TimeUp) or the check stops. */
-    const step = <T>(promise: Promise<T>, until?: number): Promise<T> => {
+    /** The promise's value, unless the time runs out first (TimeUp, saying `late`) or the check stops. */
+    const step = <T>(promise: Promise<T>, until?: number, late = ''): Promise<T> => {
       const racers: Promise<T>[] = [promise]
       const cleanup: (() => void)[] = []
       if (until !== undefined) {
         racers.push(
           new Promise<never>((_, reject) => {
-            const timer = setTimeout(() => reject(new TimeUp()), Math.max(0, until - performance.now()))
+            const timer = setTimeout(() => reject(new TimeUp(late)), Math.max(0, until - performance.now()))
             cleanup.push(() => clearTimeout(timer))
           }),
         )
@@ -449,8 +467,8 @@ async function openTab(cdp: Cdp, design: Design, options: TabOptions): Promise<{
       }
     }
 
-    const evaluate = async (expression: string, deadline: number): Promise<unknown> => {
-      const answer = await step(send<Evaluated>('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }), deadline)
+    const evaluate = async (expression: string, deadline: number, late?: string): Promise<unknown> => {
+      const answer = await step(send<Evaluated>('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }), deadline, late)
       if (answer.exceptionDetails !== undefined) {
         const { exception, text } = answer.exceptionDetails
         throw new Error(exception?.description ?? (exception?.value === undefined ? text : String(exception.value)) ?? 'the page threw')
@@ -459,13 +477,13 @@ async function openTab(cdp: Cdp, design: Design, options: TabOptions): Promise<{
     }
 
     const missing = `${INSPECTOR_GLOBAL} is missing`
-    const call = async <K extends keyof Inspector>(name: K, args: unknown[], deadline: number): Promise<Awaited<ReturnType<Inspector[K]>>> => {
+    const call = async <K extends keyof Inspector>(name: K, args: unknown[], deadline: number, late?: string): Promise<Awaited<ReturnType<Inspector[K]>>> => {
       const expression = `(() => { const inspector = globalThis[${JSON.stringify(INSPECTOR_GLOBAL)}]; return inspector === undefined ? ${JSON.stringify(missing)} : inspector[${JSON.stringify(name)}](...${JSON.stringify(args)}) })()`
-      let value = await evaluate(expression, deadline)
+      let value = await evaluate(expression, deadline, late)
       if (value === missing) {
         // A page loaded anew: the inspector goes in again
-        await evaluate(options.inspector, deadline)
-        value = await evaluate(expression, deadline)
+        await evaluate(options.inspector, deadline, late)
+        value = await evaluate(expression, deadline, late)
         if (value === missing) throw new Error("the inspector couldn't be added to the page")
       }
       return value as Awaited<ReturnType<Inspector[K]>>
@@ -552,11 +570,12 @@ async function openTab(cdp: Cdp, design: Design, options: TabOptions): Promise<{
       get height() {
         return height
       },
-      call: (name, ...args) => call(name, args, performance.now() + CALL_MS),
+      call: (name, ...args) => call(name, args, performance.now() + options.callMs, noAnswer(ASKED[name], options.callMs)),
       async screenshot(clip, scale) {
         const { data } = await step(
           send<{ data: string }>('Page.captureScreenshot', { format: 'png', clip: { ...clip, scale }, captureBeyondViewport: true, fromSurface: true }),
-          performance.now() + CALL_MS,
+          performance.now() + options.callMs,
+          noAnswer('for its picture', options.callMs),
         )
         return Buffer.from(data, 'base64')
       },
@@ -566,6 +585,11 @@ async function openTab(cdp: Cdp, design: Design, options: TabOptions): Promise<{
     await close()
     throw error
   }
+}
+
+/** A page that didn't answer in time, and the likely cause: "the page didn't answer in 15 s when asked for its status (…)". */
+function noAnswer(asked: string, ms: number): string {
+  return `the page didn't answer in ${Math.round(ms / 100) / 10} s when asked ${asked} (is a script in it stuck in a loop?)`
 }
 
 /** An exception, as the page would print it: its message with V8's stack, or what was thrown. */

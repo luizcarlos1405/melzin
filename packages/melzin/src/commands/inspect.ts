@@ -25,7 +25,7 @@ story's outline: its landmarks, headings, lists, tables, forms and buttons. At m
 how many more.
 
 Exits with 1 when it can't inspect as asked (no such story, no element matches), 2 when it can't
-reach Melzin or a browser.
+reach Melzin, a browser or the story's page.
 
 Options:
   -s, --selector <css>  that element and what's in it (or give it after the story)

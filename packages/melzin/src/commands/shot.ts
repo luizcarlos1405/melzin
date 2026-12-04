@@ -32,7 +32,7 @@ A story is its file and export: src/Poll.stories.ts:AsDesigned. Its id works too
 design's id from the canvas's address, which names the size and theme. An HTML design is its file.
 
 Exits with 1 when it can't take the shot as asked (no such story, no element matches), 2 when it
-can't reach Melzin or a browser, or can't save the PNG.
+can't reach Melzin, a browser or the story's page, or can't save the PNG.
 
 Options:
   -s, --selector <css>  only this element: the first one the selector matches

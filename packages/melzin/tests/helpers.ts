@@ -3,12 +3,17 @@
 
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, realpath, symlink, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { chromium as playwrightChromium, type Browser, type Page } from 'playwright-core'
+import type { Design } from '../src/canvas/core/types.ts'
 import type { FoundBrowser } from '../src/canvas/server/browser.ts'
+import type { Pages } from '../src/canvas/server/pages.ts'
 import { runCommand } from '../src/cli.ts'
 import type { FrameState } from '../src/frame-state.ts'
+import type { RouteModule, RoutesContext } from '../src/routes/index.ts'
 import { startServer, type MelzinServer, type ServerOptions } from '../src/server.ts'
 
 export const FIXTURES = join(import.meta.dir, 'fixtures')
@@ -143,4 +148,28 @@ export async function runCli(
     tty: options.tty ?? false,
   })
   return { code, out: out.join('\n'), err: err.join('\n') }
+}
+
+/**
+ * What one of the commands' routes answers to a POST of `body`, on a server of its own, with a board of
+ * these designs and a pool of pages that does `use`: its JSON, or its lines of JSON. An error it throws
+ * answers 500, as on Melzin's server. No browser and no Vite: what a route makes of what the pages do.
+ */
+export async function askRoute(route: RouteModule['route'], body: unknown, designs: Design[], use: Pages['use']): Promise<{ status: number; body: unknown }> {
+  const context = { board: () => ({ designs }), origin: () => 'http://127.0.0.1:4321/', root: '/app' } as unknown as RoutesContext
+  const pages: Pages = { tabs: 1, browser: async () => 'Chromium 1', use, close: async () => {} }
+  const server = createServer((request, response) => {
+    route(request, response, context, { pages: () => pages }).catch((error: unknown) => {
+      response.writeHead(500, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }))
+    })
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  try {
+    const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`, { method: 'POST', body: JSON.stringify(body) })
+    const text = await response.text()
+    const lines = response.headers.get('Content-Type')?.startsWith('application/x-ndjson') === true
+    return { status: response.status, body: lines ? text.trim().split('\n').map((line) => JSON.parse(line) as unknown) : (JSON.parse(text) as unknown) }
+  } finally {
+    server.close()
+  }
 }

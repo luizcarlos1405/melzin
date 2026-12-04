@@ -6,7 +6,7 @@
 //
 // Covered here:
 // - the text: what was inspected, a row each, indented by its depth, nothing, and how many more
-// - the request, and mistakes in the arguments
+// - the request, the answer for a page that doesn't answer, and mistakes in the arguments
 // - an outline, an element with styles, --depth, the selector after the story or with -s
 // - rows with problems: text cut off or spilling out, past the frame's edge, low contrast in a theme
 // - --json, what it can't inspect and the exit codes, a story that stopped with an error, and a
@@ -15,9 +15,10 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { join } from 'node:path'
 import { formatInspection } from '../src/commands/inspect.ts'
-import { inspectRequest } from '../src/routes/inspect.ts'
+import { TimeUp } from '../src/canvas/server/pages.ts'
+import { inspectRequest, route } from '../src/routes/inspect.ts'
 import type { MelzinServer } from '../src/server.ts'
-import { BROWSER_PATH, FIXTURES, HOOK_TIMEOUT, TEST_TIMEOUT, chromium, runCli, serve } from './helpers.ts'
+import { BROWSER_PATH, FIXTURES, HOOK_TIMEOUT, TEST_TIMEOUT, askRoute, chromium, runCli, serve } from './helpers.ts'
 
 setDefaultTimeout(TEST_TIMEOUT)
 
@@ -55,6 +56,12 @@ describe('the text', () => {
         'and 12 more (a selector, or a smaller --depth, lists fewer)',
       ].join('\n'),
     )
+  })
+
+  test("a page that doesn't answer is an error that says what it was asked", async () => {
+    const late = "the page didn't answer in 15 s when asked for its elements (is a script in it stuck in a loop?)"
+    const design = { id: 'd', url: '/d.html', name: 'd', section: 'designs', width: 390 }
+    expect(await askRoute(route, { design: 'd' }, [design], () => Promise.reject(new TimeUp(late)))).toEqual({ status: 504, body: { error: late, reason: 'timeout' } })
   })
 
   test('a request names a design, and a selector, styles and a depth that make sense', () => {

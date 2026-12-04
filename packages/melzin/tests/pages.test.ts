@@ -9,7 +9,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Design } from '../src/canvas/core/types.ts'
-import { NoBrowser, openPages, type Pages } from '../src/canvas/server/pages.ts'
+import { NoBrowser, openPages, TimeUp, type Pages } from '../src/canvas/server/pages.ts'
 import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, chromium, eventually } from './helpers.ts'
 
 setDefaultTimeout(TEST_TIMEOUT)
@@ -30,6 +30,8 @@ const PAGES: Record<string, string> = {
     }, 300)
   </script></body></html>`,
   '/stuck.html': '<html data-melzin-status="loading"><body><p>Still loading</p></body></html>',
+  // Never answers: its script never ends
+  '/hung.html': '<body><p>Hung</p><script>for (;;) {}</script></body>',
   // Loads once more by itself, as Vite does once it has optimized the dependencies
   '/reload.html': `<body><script>
     if (!sessionStorage.getItem('again')) { sessionStorage.setItem('again', '1'); console.error('before the reload'); setTimeout(() => location.reload(), 50) }
@@ -123,6 +125,18 @@ describe.skipIf(BROWSER_PATH === undefined)('in headless Chromium', () => {
     expect(stuck.finished).toBe(false)
     expect(stuck.ms).toBeGreaterThanOrEqual(600)
     expect(stuck.said).toBeNull()
+  })
+
+  test('a page that stops answering says what it was asked and why that may be, and the next page loads', async () => {
+    const short = openPages({ browser: chromium(), origin: () => origin, inspector, callMs: 500 })
+    try {
+      const error = await short.use(design('/hung.html'), { timeoutMs: 300 }, (page) => page.call('said')).catch((error: unknown) => error)
+      expect(error).toBeInstanceOf(TimeUp)
+      expect((error as Error).message).toBe("the page didn't answer in 0.5 s when asked for its status (is a script in it stuck in a loop?)")
+      expect(await short.use(design('/tall.html'), {}, async (page) => page.height)).toBe(500)
+    } finally {
+      await short.close()
+    }
   })
 
   test('a page that loads again by itself settles again, with what it said before gone', async () => {

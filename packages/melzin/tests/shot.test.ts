@@ -4,7 +4,8 @@
 // layout fixture's sizes are mobile (390 × 844) and desktop (1280 × 800), in light and dark.
 //
 // Covered here:
-// - the parts: the box cut to the frame, the scale for --max, a PNG's size, the request, the note
+// - the parts: the box cut to the frame, the scale for --max, a PNG's size, the request, the note, and
+//   the answer for a page that doesn't answer
 // - a story, an element, --scale, --max, a fullscreen story, --size, --theme, --json
 // - what it can't shoot, and the exit codes; where a shot goes without -o, and in a folder -o names
 // - a story that stopped with an error, a Melzin with no browser to drive, and one started out of sight
@@ -16,9 +17,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { clipToFrame, pngSize, shotScale } from '../src/canvas/core/shot.ts'
 import { stoppedBy } from '../src/commands/said.ts'
-import { shotRequest } from '../src/routes/shot.ts'
+import { TimeUp } from '../src/canvas/server/pages.ts'
+import { route, shotRequest } from '../src/routes/shot.ts'
 import type { MelzinServer } from '../src/server.ts'
-import { BROWSER_PATH, FIXTURES, HOOK_TIMEOUT, TEST_TIMEOUT, chromium, makeProject, runCli, serve } from './helpers.ts'
+import { BROWSER_PATH, FIXTURES, HOOK_TIMEOUT, TEST_TIMEOUT, askRoute, chromium, makeProject, runCli, serve } from './helpers.ts'
 
 setDefaultTimeout(TEST_TIMEOUT)
 
@@ -59,6 +61,12 @@ describe('the parts of a shot', () => {
     expect(() => shotRequest({ design: 'd', selector: ' ' })).toThrow('selector must be a CSS selector')
     for (const scale of [0, -1, '2', Number.POSITIVE_INFINITY]) expect(() => shotRequest({ design: 'd', scale })).toThrow('scale must be a number above 0')
     for (const max of [0, -10, '100']) expect(() => shotRequest({ design: 'd', max })).toThrow('max must be a number above 0')
+  })
+
+  test("a page that doesn't answer is an error that says what it was asked", async () => {
+    const late = "the page didn't answer in 15 s when asked for the box to shoot (is a script in it stuck in a loop?)"
+    const design = { id: 'd', url: '/d.html', name: 'd', section: 'designs', width: 390 }
+    expect(await askRoute(route, { design: 'd' }, [design], () => Promise.reject(new TimeUp(late)))).toEqual({ status: 504, body: { error: late, reason: 'timeout' } })
   })
 
   test('a story that stopped says why, with the first line of its error', () => {

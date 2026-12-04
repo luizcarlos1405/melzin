@@ -7,10 +7,11 @@
 //   400 a body it can't read
 //   404 no such design on the canvas, or no element matches: `reason` says which
 //   503 no browser it can drive
+//   504 the page didn't answer in time: `error` says what it was asked
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { InspectOptions } from '../canvas/core/inspector.ts'
-import { NoBrowser } from '../canvas/server/pages.ts'
+import { NoBrowser, TimeUp } from '../canvas/server/pages.ts'
 import { closed, readJson, sendJson } from './http.ts'
 import type { RoutesContext, Shared } from './index.ts'
 
@@ -49,6 +50,10 @@ export async function route(request: IncomingMessage, response: ServerResponse, 
     if (signal.aborted) return // the asker went
     if (error instanceof NoBrowser) {
       sendJson(response, 503, { error: `needs Chrome, Chromium or Edge: ${error.message}` })
+      return
+    }
+    if (error instanceof TimeUp) {
+      sendJson(response, 504, { error: error.message, reason: 'timeout' })
       return
     }
     throw error
