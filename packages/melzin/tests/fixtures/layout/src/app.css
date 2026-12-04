@@ -1,0 +1,28 @@
+/* The fixture's global styles: a light look, and a dark one in [data-theme="dark"], so Melzin finds
+   two themes, light and dark. Boxes are sized in px, so they're the same whatever the font. The faint
+   text is faint only in the dark theme, and written in oklch(), which the page has to turn into sRGB
+   to measure. */
+:root {
+  --paper: #ffffff;
+  --ink: #1a1a1a;
+  --card: #f2f2f2;
+  --faint: #595959;
+}
+
+[data-theme='dark'] {
+  --paper: #222222;
+  --ink: #f2f2f2;
+  --card: #333333;
+  --faint: oklch(0.5 0 0);
+}
+
+html,
+body {
+  margin: 0;
+}
+
+body {
+  background: var(--paper);
+  color: var(--ink);
+  font: 16px/24px sans-serif;
+}

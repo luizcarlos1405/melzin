@@ -15,12 +15,12 @@ export interface Inspector {
   contentHeight(): number
   /** What a Melzin frame says about itself on window.__melzin; null for any other page. */
   said(): PageSaid | null
-  /** htmlboard's page checks. */
-  check(options: CheckOptions): InPageProblem[]
+  /** htmlboard's page checks. It reads the files the page's icons are drawn from, so it's async. */
+  check(options: CheckOptions): Promise<InPageProblem[]>
   /** Rows of elements. */
-  inspect(options: InspectOptions): Inspection | { error: 'selector'; matches: 0 }
+  inspect(options: InspectOptions): Inspection | { error: 'selector'; matches: 0; invalid?: boolean }
   /** The box to shoot, after finishing animations and hiding the caret. */
-  shootBox(options: { selector?: string }): Promise<{ box: Rect; matches: number } | { error: 'selector' | 'empty'; matches: number }>
+  shootBox(options: { selector?: string }): Promise<{ box: Rect; matches: number } | { error: 'selector' | 'empty'; matches: number; invalid?: boolean }>
 }
 
 /** What a Melzin frame says about itself, read by its shape: the canvas doesn't import the frame's types. */

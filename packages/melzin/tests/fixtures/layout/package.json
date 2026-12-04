@@ -1,0 +1,6 @@
+{
+  "name": "fixture-layout",
+  "private": true,
+  "type": "module",
+  "description": "Stories whose layout the page checks find wrong, and a list with known boxes, for Melzin's tests"
+}
