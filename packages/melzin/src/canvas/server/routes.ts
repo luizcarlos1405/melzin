@@ -3,7 +3,8 @@
 //   /                          the canvas
 //   /__melzin/board.json       what it shows: its sections and designs
 //   /__melzin/canvas/…         its scripts and stylesheet
-//   /__melzin/events           what the server tells it, as it happens
+//   /__melzin/events           what the server tells it, as it happens: the pictures made, files
+//                              saved and the board changed
 //   /__melzin/maker            the page the browser out of sight makes pictures in
 //   /__melzin/pictures…        the pictures of the designs, and /__melzin/images/… their images (see makers.ts)
 
@@ -37,11 +38,18 @@ export interface CanvasOptions {
 export interface CanvasRoutes {
   /** Serves the canvas's requests; returns false for every other one. */
   handle(request: IncomingMessage, response: ServerResponse): boolean
-  /** Files changed: pictures that couldn't be made are tried again. */
-  filesChanged(): void
+  /**
+   * Files were saved, added or removed (their addresses, like `/src/app.css`), and the server has
+   * taken them in; none when only what the board is made of changed. The canvases hear of them
+   * together, and of the board when it changed. Pictures that couldn't be made are tried again.
+   */
+  changed(files: readonly string[]): void
   /** Ends the canvases' connections, keeps the pictures and quits the browser out of sight. */
   close(): Promise<void>
 }
+
+/** Changes this close together reach the canvases as one. */
+const CHANGES_MS = 50
 
 const TYPES: Record<string, string> = {
   '.js': 'text/javascript; charset=utf-8',
@@ -52,6 +60,24 @@ const TYPES: Record<string, string> = {
 export function canvasRoutes(options: CanvasOptions): CanvasRoutes {
   const { board, clientDir } = options
   const events = eventStream()
+  /**
+   * The board the canvases were last told of, from when the first asked for it: one that fetched it
+   * since may hear of a change it has already, but none misses one.
+   */
+  let told: string | null = null
+  const saved = new Set<string>()
+  let changes: ReturnType<typeof setTimeout> | undefined
+  // The canvases fetch the board again when it changed, and see what the files changed
+  const tell = () => {
+    changes = undefined
+    const now = JSON.stringify(board())
+    if (told !== null && now !== told) {
+      told = now
+      events.send('board', {})
+    }
+    if (saved.size > 0) events.send('files', { files: [...saved] })
+    saved.clear()
+  }
   const makers = pictureMakers({
     designs: () => board().designs,
     root: options.root,
@@ -71,7 +97,9 @@ export function canvasRoutes(options: CanvasOptions): CanvasRoutes {
         return true
       }
       if (pathname === BOARD_PATH) {
-        send(request, response, 200, 'application/json; charset=utf-8', JSON.stringify(board()))
+        const json = JSON.stringify(board())
+        told ??= json
+        send(request, response, 200, 'application/json; charset=utf-8', json)
         return true
       }
       if (pathname === EVENTS_PATH) {
@@ -95,8 +123,14 @@ export function canvasRoutes(options: CanvasOptions): CanvasRoutes {
       send(request, response, 200, type, body)
       return true
     },
-    filesChanged: () => makers.filesChanged(),
+    changed(files) {
+      if (files.length > 0) makers.filesChanged()
+      for (const file of files) saved.add(file)
+      clearTimeout(changes)
+      changes = setTimeout(tell, CHANGES_MS)
+    },
     async close() {
+      clearTimeout(changes)
       await makers.close()
       events.close()
     },

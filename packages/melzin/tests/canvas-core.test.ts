@@ -17,7 +17,7 @@ import {
   wheelView,
   zoomAt,
 } from '../src/canvas/core/camera.ts'
-import { isShown, keptFilters, NO_FILTERS, optionsOf, toggled } from '../src/canvas/core/filters.ts'
+import { filtersOn, isShown, keptFilters, NO_FILTERS, optionsOf, toggled } from '../src/canvas/core/filters.ts'
 import { gridOf, labels, NAME_SPACE, TITLE_FONT, TITLE_MIN, TITLE_SPACE } from '../src/canvas/core/labels.ts'
 import { FRAME_GAP, layout, ROW_GAP, SECTION_GAP, START_HEIGHT } from '../src/canvas/core/layout.ts'
 import { KEEP_PAGES, keepPages, LOADING_AT_ONCE, loadingPage, pageLoaded, type Page } from '../src/canvas/core/pages.ts'
@@ -425,6 +425,30 @@ describe('pages', () => {
     const next = update(state, { type: 'board', board: { ...BOARD, designs: moved }, now: 400 })
     expect(next.pages.get('home')?.loaded).toBe(false)
   })
+
+  test('a page loads again when files it used are saved, and shows its picture until it has and has been drawn', () => {
+    const ASK = pictureAsk(false, 1)
+    const state = run(
+      initialState(SCREEN),
+      { type: 'open', view: { x: 0, y: 0, z: 1 }, now: 0 },
+      { type: 'board', board: BOARD, now: 0 },
+      { type: 'tick', now: SETTLE_MS },
+      { type: 'pictures', ask: ASK, maker: 'server', kept: {}, progress: { done: 0, total: 0 }, now: SETTLE_MS },
+      { type: 'picture', ask: ASK, key: designKey(BOARD.designs[0]!), picture: { url: '/a.webp', height: 820, fresh: true }, now: 300 },
+      { type: 'page-loaded', id: 'home', building: false, now: 300 },
+      { type: 'page-loaded', id: 'about', building: false, now: 300 },
+      { type: 'tick', now: 300 + DRAWN_MS },
+    )
+    expect(framesOf(state).get('home')).toEqual({ picture: '/a.webp', pictureShown: false, pageDrawn: true })
+    const reloading = update(state, { type: 'reload', ids: ['home'], now: 1000 })
+    expect(reloading.pages.get('home')).toMatchObject({ loaded: false, shown: false })
+    expect(reloading.pages.get('about')).toMatchObject({ loaded: true, shown: true, load: state.pages.get('about')!.load })
+    expect(framesOf(reloading).get('home')).toEqual({ picture: '/a.webp', pictureShown: true, pageDrawn: true })
+    // A page still loading, and a design without a page, have nothing to load again
+    expect(update(reloading, { type: 'reload', ids: ['home', 'overview'], now: 1100 })).toBe(reloading)
+    const loaded = run(reloading, { type: 'page-loaded', id: 'home', building: false, now: 1200 }, { type: 'tick', now: 1200 + DRAWN_MS })
+    expect(framesOf(loaded).get('home')).toEqual({ picture: '/a.webp', pictureShown: false, pageDrawn: true })
+  })
 })
 
 describe('pictures', () => {
@@ -634,6 +658,46 @@ describe('pictures', () => {
     expect(nextTick(state)).toBe(300 + LOAD_MS)
     expect(update(state, { type: 'tick', now: 300 + LOAD_MS }).picturing.has('phone')).toBe(true)
   })
+
+  /** Zoomed out, the canvas has pictured the phone's page, and still has it. */
+  const phonePictured = () => {
+    const state = run(zoomedOut('canvas'), { type: 'page-loaded', id: 'phone', building: false, now: 300 }, { type: 'tick', now: 300 + QUIET_MS })
+    const taking = state.picturing.get('phone')!
+    return update(state, { type: 'picture-made', id: 'phone', ask: ASK, url: 'blob:phone', ...taking, now: 1300 })
+  }
+
+  test('a page that builds itself again, as a story does when its files are saved, is a new load: the canvas pictures it again', () => {
+    const state = phonePictured()
+    const load = state.pages.get('phone')!.load
+    expect(followsPage(state, 'phone')).toBe(false)
+    const rebuilding = update(state, { type: 'page-changed', id: 'phone', building: true, now: 2000 })
+    expect(rebuilding.pages.get('phone')!.load).toBeGreaterThan(load)
+    expect(followsPage(rebuilding, 'phone')).toBe(true)
+    expect(framesOf(rebuilding).get('phone')).toEqual({ picture: 'blob:phone', pictureShown: true, pageDrawn: true })
+    // Still building, it's the same load; once built, it's pictured again
+    const still = update(rebuilding, { type: 'page-changed', id: 'phone', building: true, now: 2100 })
+    expect(still.pages.get('phone')!.load).toBe(rebuilding.pages.get('phone')!.load)
+    const built = run(still, { type: 'page-changed', id: 'phone', building: false, now: 2200 }, { type: 'tick', now: 2200 + QUIET_MS })
+    expect(built.picturing.get('phone')?.load).toBe(rebuilding.pages.get('phone')!.load)
+  })
+
+  test("a picture the canvas made of a page it no longer has is out of date once the server's of it is", () => {
+    const state = phonePictured()
+    const list = (fresh: boolean): CanvasEvent => ({
+      type: 'pictures',
+      ask: ASK,
+      maker: 'canvas',
+      kept: { [designKey(phone)]: kept('/phone.webp', 844, fresh) },
+      progress: { done: 0, total: 0 },
+      now: 1400,
+    })
+    // With its page, the canvas knows whether it's still of the page as it is
+    expect(update(state, list(false)).pictured.get('phone')!.fresh).toBe(true)
+    // Without (the canvas keeps only the pages seen last), the server knows whether a file it used changed
+    const gone: CanvasState = { ...state, pages: new Map([...state.pages].filter(([id]) => id !== 'phone')) }
+    expect(update(gone, list(true)).pictured.get('phone')!.fresh).toBe(true)
+    expect(update(gone, list(false)).pictured.get('phone')!.fresh).toBe(false)
+  })
 })
 
 describe('filters', () => {
@@ -725,5 +789,17 @@ describe('filters', () => {
     expect(update(state, { type: 'select', id: 'a:mobile:light', fit: false, now: 10 }).selected).toBeNull()
     const selected = update(state, { type: 'select', id: 'a:desktop:dark', fit: false, now: 10 })
     expect(update(selected, filter('themes', 'dark', false, 20)).selected).toBeNull()
+  })
+
+  test('on a new board, filters that would hide every size or every theme it has hide none of them', () => {
+    const filters = { sizes: ['mobile'], themes: ['dark', 'sepia'] }
+    expect(filtersOn(filters, THEMED)).toBe(filters)
+    expect(filtersOn(filters, { ...THEMED, themes: ['dark'] })).toEqual({ sizes: ['mobile'], themes: [] })
+    // Dark hidden, then the app keeps only its dark theme
+    const DARK: Board = { ...THEMED, designs: THEMED.designs.filter((one) => one.theme !== 'light'), themes: ['dark'] }
+    const state = update(opened(THEMED), filter('themes', 'dark', false, 1000))
+    const next = update(state, { type: 'board', board: DARK, now: 2000 })
+    expect(next.filters).toEqual(NO_FILTERS)
+    expect(ids(next)).toEqual(['a:mobile:dark', 'a:desktop:dark', 'html'])
   })
 })

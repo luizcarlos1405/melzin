@@ -180,6 +180,17 @@ export class Stage {
     return this.#frames.get(id)?.iframe ?? null
   }
 
+  /** Loads a design's page again in its frame, as it is now; the frame says when it has loaded. */
+  reload(id: string): void {
+    const frame = this.#frames.get(id)
+    if (frame === undefined || frame.iframe === null) return
+    try {
+      frame.iframe.contentWindow!.location.reload()
+    } catch {
+      frame.iframe.src = frame.design.url // another site's page
+    }
+  }
+
   /** Says how far the pictures made out of sight have got, until they're all made. */
   progress({ done, total }: Progress): void {
     const making = total > 0 && done < total

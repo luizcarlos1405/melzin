@@ -1,10 +1,13 @@
 // What a save changes while Melzin runs: a story's frames render it again in place, through Vite's hot
-// reload, and only the frames that use what changed.
+// reload, and only the frames that use what changed; the canvas shows the board as it is, loads again
+// the HTML designs' pages that used a file saved, and makes their pictures again.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Browser, Page } from 'playwright-core'
+import type { Board } from '../src/canvas/core/types.ts'
+import { BOARD_PATH, EVENTS_PATH } from '../src/canvas/paths.ts'
 import { startServer, type MelzinServer } from '../src/server.ts'
 import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, eventually, launchBrowser, makeProject, openFrame, readFrame } from './helpers.ts'
 
@@ -146,5 +149,139 @@ describe.skipIf(BROWSER_PATH === undefined)("a story, with the app's own Vite co
     await writeFile(join(root, 'src', 'Note.svelte'), NOTE('{text}! {clicks}'))
     await eventually(async () => expect(await page.evaluate(() => 'marker' in window)).toBe(false))
     await eventually(async () => expect(await readFrame(page)).toMatchObject({ status: 'ready', text: 'First! 1' }))
+  })
+})
+
+describe.skipIf(BROWSER_PATH === undefined)('the canvas, as files are saved', () => {
+  let root: string
+  let server: MelzinServer
+  let browser: Browser
+  let canvas: Page
+
+  beforeAll(async () => {
+    root = await makeProject(PROJECT)
+    server = await serveProject(root)
+    browser = await launchBrowser()
+    canvas = await browser.newPage({ viewport: { width: 1600, height: 1000 } })
+    await canvas.goto(server.url)
+    // Every page loaded, and the stories ready
+    await canvas.waitForFunction(() => {
+      const iframes = [...document.querySelectorAll('iframe')]
+      return (
+        iframes.length === 5 &&
+        iframes.every((iframe) => iframe.contentDocument?.readyState === 'complete' && !['loading', 'rendering', 'playing'].includes(iframe.contentDocument.documentElement.dataset.melzinStatus ?? ''))
+      )
+    })
+    await mark()
+  }, HOOK_TIMEOUT)
+  afterAll(async () => {
+    await browser?.close()
+    await server?.close()
+    if (root !== undefined) await rm(root, { recursive: true, force: true })
+  }, HOOK_TIMEOUT)
+
+  /** Marks the canvas and each page in it: a mark is gone once its page loads again. */
+  const mark = () =>
+    canvas.evaluate(() => {
+      Object.assign(window, { marker: true })
+      for (const iframe of document.querySelectorAll('iframe')) Object.assign(iframe.contentWindow!, { marker: true })
+    })
+  /** The pages loaded again since they were marked, by their design's name; the canvas's own as "canvas". */
+  const loadedAgain = () =>
+    canvas.evaluate(() => [
+      ...('marker' in window ? [] : ['canvas']),
+      ...[...document.querySelectorAll('iframe')].filter((iframe) => !('marker' in iframe.contentWindow!)).map((iframe) => iframe.title),
+    ])
+  const textOf = (name: string) => canvas.frameLocator(`iframe[title="${name}"]`).locator('body').innerText()
+  const colorOf = (name: string) => canvas.frameLocator(`iframe[title="${name}"]`).locator('p').evaluate((p) => getComputedStyle(p).color)
+
+  test("a story saved shows in its frames, and no page loads again, the canvas's nor the others'", async () => {
+    await writeFile(join(root, 'src', 'Note.stories.js'), NOTE_STORIES('Second'))
+    await eventually(async () => expect([await textOf('Typical'), await textOf('Clicked')]).toEqual(['Second 0', 'Second 1']))
+    expect(await loadedAgain()).toEqual([])
+  })
+
+  test("an HTML design's page loads again when a file it used is saved, and no other page does", async () => {
+    await writeFile(join(root, 'design', 'styles.css'), 'p { color: rgb(0, 0, 255) }\n')
+    await eventually(async () => expect(await colorOf('Home')).toBe('rgb(0, 0, 255)'))
+    expect(await loadedAgain()).toEqual(['Home'])
+    await mark()
+    await writeFile(join(root, 'design', 'about.html'), PROJECT['design/about.html'].replace('<p>About</p>', '<p>About us</p>'))
+    await eventually(async () => expect(await textOf('About')).toBe('About us'))
+    expect(await loadedAgain()).toEqual(['About'])
+    await mark()
+  })
+
+  test('a story file added shows on the canvas, an HTML design renamed shows its name, and a file removed takes its designs away', async () => {
+    const names = () => canvas.evaluate(() => [...document.querySelectorAll('.label')].map((label) => label.textContent).toSorted())
+    await writeFile(join(root, 'src', 'Second.stories.js'), "import Other from './Other.svelte'\nexport default { component: Other }\nexport const Hello = {}\n")
+    await eventually(async () => expect(await names()).toEqual(['About', 'Clicked', 'Hello', 'Home', 'Plain', 'Typical']))
+    await writeFile(join(root, 'design', 'home.html'), PROJECT['design/home.html'].replace('<title>Home</title>', '<title>Welcome</title>'))
+    await eventually(async () => expect(await names()).toEqual(['About', 'Clicked', 'Hello', 'Plain', 'Typical', 'Welcome']))
+    await rm(join(root, 'src', 'Second.stories.js'))
+    await eventually(async () => expect(await names()).toEqual(['About', 'Clicked', 'Plain', 'Typical', 'Welcome']))
+    expect(await loadedAgain()).not.toContain('canvas')
+  })
+
+  test('zoomed out, the picture of a design whose files were saved is made again', async () => {
+    const board = (await (await fetch(new URL(BOARD_PATH, server.url))).json()) as Board
+    const typical = canvas.locator(`.frame[data-id=${JSON.stringify(board.designs.find((design) => design.name === 'Typical')!.id)}]`)
+    while (Number.parseInt((await canvas.locator('#zoom').textContent()) ?? '', 10) >= 25) await canvas.locator('#zoom-out').click()
+    await canvas.waitForFunction(() => [...document.querySelectorAll('.frame')].every((frame) => frame.classList.contains('is-picture')), null, { timeout: 20_000 })
+    const before = await typical.locator('.picture').getAttribute('src')
+    await writeFile(join(root, 'src', 'Note.svelte'), NOTE('{text}, again {clicks}'))
+    await eventually(async () => expect(await typical.locator('.picture').getAttribute('src')).not.toBe(before), 20_000)
+    expect(await typical.evaluate((frame) => frame.classList.contains('is-picture'))).toBe(true)
+  })
+})
+
+describe('what the server tells the canvases', () => {
+  let root: string
+  let server: MelzinServer
+
+  beforeAll(async () => {
+    root = await makeProject(PROJECT)
+    server = await serveProject(root)
+  }, HOOK_TIMEOUT)
+  afterAll(async () => {
+    await server?.close()
+    if (root !== undefined) await rm(root, { recursive: true, force: true })
+  }, HOOK_TIMEOUT)
+
+  test('each file saved, with the files saved with it; and the board, when it changed', async () => {
+    await fetch(new URL(BOARD_PATH, server.url)) // a canvas has it
+    const abort = new AbortController()
+    const response = await fetch(new URL(EVENTS_PATH, server.url), { signal: abort.signal })
+    const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader()
+    let text = ''
+    /** The board's and the files' events told so far. */
+    const heard: string[] = []
+    const listening = (async () => {
+      for (;;) {
+        const { done, value } = await reader.read().catch(() => ({ done: true, value: undefined }))
+        if (done) return
+        text += value
+        let end: number
+        while ((end = text.indexOf('\n\n')) >= 0) {
+          const message = text.slice(0, end)
+          text = text.slice(end + 2)
+          const event = /^event: (.*)$/m.exec(message)?.[1]
+          const data = JSON.parse(/^data: (.*)$/m.exec(message)?.[1] ?? 'null') as { files?: string[] }
+          if (event === 'board') heard.push('board')
+          if (event === 'files') heard.push(`files: ${data.files?.toSorted().join(', ')}`)
+        }
+      }
+    })()
+    try {
+      await writeFile(join(root, 'src', 'app.css'), 'body { margin: 1px }\n')
+      await eventually(async () => expect(heard).toEqual(['files: /src/app.css']))
+      heard.length = 0
+      await writeFile(join(root, 'src', 'More.stories.js'), "import Other from './Other.svelte'\nexport default { component: Other }\nexport const More = {}\n")
+      await writeFile(join(root, 'src', 'Other.svelte'), '<p class="other">Another</p>\n')
+      await eventually(async () => expect(heard).toEqual(['board', 'files: /src/More.stories.js, /src/Other.svelte']))
+    } finally {
+      abort.abort()
+      await listening
+    }
   })
 })

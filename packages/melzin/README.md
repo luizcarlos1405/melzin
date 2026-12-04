@@ -8,7 +8,8 @@ later, Bun or SvelteKit.
 
 > Melzin is being rebuilt on Svelte 5. The canvas is being built now
 > ([#6](https://github.com/luizcarlos1405/melzin/issues/6)): it shows every story at each size and in each theme,
-> and live updates come next. The plan is in [#2](https://github.com/luizcarlos1405/melzin/issues/2).
+> and follows saves. The list of designs, search, shortcuts and copying pictures come next. The plan is in
+> [#2](https://github.com/luizcarlos1405/melzin/issues/2).
 
 ## Install and run
 
@@ -42,6 +43,11 @@ downloaded, and the browser quits a minute after the last picture. The pictures 
 `node_modules/.cache/melzin/pictures`, so they show at once on the next visit, and a picture is made again only once
 a file its page used has changed. `MELZIN_BROWSER` names another browser (a path or a command), or
 `MELZIN_BROWSER=none` turns this off: the canvas then makes the pictures itself.
+
+A save shows on the canvas without reloading it. A story renders again in place, `play` and all, in the frames whose
+story uses a module that changed: a component, the story file or the preview file. A stylesheet changes in place,
+without rendering the stories again. An HTML design's page loads again when a file it used is saved. Story files and
+HTML designs added, renamed or removed show as they are, and the pictures of what changed are made again.
 
 ## Stories
 
@@ -194,8 +200,9 @@ and `:root.dark`. A list names the themes instead, used as given: `themes: ['dar
 `{ attribute: 'class', values: ['dark'] }`. `themes: false` shows each story once, in no theme.
 
 **The app's own Vite config** isn't loaded by default, since a SvelteKit or Meteor config brings plugins that need
-their framework. `viteConfig: true` loads it under Melzin's, with its Svelte plugin instead of Melzin's. `vite`
-adds what the stories need, such as Tailwind's plugin: `vite: { plugins: [tailwindcss()] }`.
+their framework. `viteConfig: true` loads it under Melzin's, with its Svelte plugin instead of Melzin's. That one
+usually swaps a saved component in place, which a story can't render again with, so a frame that uses one loads
+again instead. `vite` adds what the stories need, such as Tailwind's plugin: `vite: { plugins: [tailwindcss()] }`.
 
 ## License
 

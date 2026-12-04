@@ -38,6 +38,11 @@ export interface Design {
    * prefers-color-scheme and light-dark() follow. Without one, the system's.
    */
   scheme?: 'light' | 'dark'
+  /**
+   * Its page takes the changes to its files itself, as Melzin's frames do through Vite's hot reload:
+   * the canvas doesn't load it again when they're saved.
+   */
+  updatesItself?: boolean
   description?: string
 }
 

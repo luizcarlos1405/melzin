@@ -161,6 +161,7 @@ describe('storyDesigns', () => {
       size: 'mobile',
       theme: 'light',
       scheme: 'light',
+      updatesItself: true,
     })
     // A page fills each size's height; the rest are as tall as they render
     const page = designs.find((design) => design.id === 'src-members--page:desktop:dark')!

@@ -1,4 +1,5 @@
-// What the canvas asks Melzin's server, and what it hears from it.
+// What the canvas asks Melzin's server, and what it hears from it: the pictures made, the files
+// saved and the board changed.
 
 import type { KeptPicture, PictureAsk, Progress } from '../core/pictures.ts'
 import type { Board } from '../core/types.ts'
@@ -79,6 +80,10 @@ export interface PictureEvent {
 export interface ServerEvents {
   /** Connected, or connected again after the server was gone. */
   connected(again: boolean): void
+  /** The board changed: what the canvas shows is to fetch again. */
+  board(): void
+  /** Files were saved, added or removed: their addresses, like `/src/app.css`. */
+  files(files: string[]): void
   picture(event: PictureEvent): void
   /** How far the pictures have got; `maker` false: no browser could make them after all. */
   pictures(event: Progress & { maker?: boolean }): void
@@ -101,6 +106,11 @@ export function listen(events: ServerEvents): EventSource {
     events.connected(lost)
     lost = false
   })
+  source.addEventListener('board', () => events.board())
+  source.addEventListener(
+    'files',
+    parsed<{ files?: unknown }>(({ files }) => events.files(Array.isArray(files) ? files.filter((file): file is string => typeof file === 'string') : [])),
+  )
   source.addEventListener('picture', parsed(events.picture))
   source.addEventListener('pictures', parsed(events.pictures))
   source.addEventListener('error', () => {

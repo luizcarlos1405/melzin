@@ -8,6 +8,10 @@
 // the screen first; the server tells of each one made. With no such browser, the canvas makes them
 // itself, of the pages the core says, and sends them to the server to keep.
 //
+// Saves: the server says when files are saved and when the board changes. The canvas then shows the
+// board as it is, loads again the pages that used a file saved (a story's frame takes the change
+// itself, through Vite's hot reload), and asks for the pictures that are out of date.
+//
 // The size and theme filters are kept for the tab: a reload shows what they showed.
 
 import { MAX_ZOOM, MIN_ZOOM } from '../core/camera.ts'
@@ -219,6 +223,50 @@ async function start(): Promise<void> {
     if ((await wantPictures(ask, wanted)) === false) dispatch({ type: 'maker', maker: 'canvas', now: performance.now() })
   }
 
+  // ---------------------------------------------------------------- saves
+
+  /** The board shown, as the server gave it, to tell a new one from the same. */
+  let shownBoard = JSON.stringify(board)
+  /** The fetches of the board so far, so one that comes back after a newer one is dropped. */
+  let fetches = 0
+
+  /** Shows the board as it is now, if it changed: designs added, gone, renamed or resized. */
+  async function refreshBoard(): Promise<void> {
+    const fetch = ++fetches
+    let next: Board
+    try {
+      next = await fetchBoard()
+    } catch {
+      return // the server is gone: fetched again once it's back
+    }
+    const json = JSON.stringify(next)
+    if (fetch !== fetches || json === shownBoard) return
+    shownBoard = json
+    dispatch({ type: 'board', board: next, now: performance.now() })
+    void askPictures() // of the new designs, and of the ones of another size
+  }
+
+  /**
+   * Files were saved (their addresses; null: any, as the server was gone): the pages that used one
+   * load again, but for those that take the change themselves, and the pictures out of date are
+   * made again.
+   */
+  function saved(files: readonly string[] | null): void {
+    forgetFiles() // the pictures the canvas makes read them afresh
+    const paths = files === null ? null : new Set(files)
+    const ids: string[] = []
+    for (const id of state.pages.keys()) {
+      const iframe = stage.page(id)
+      if (iframe === null || state.designs.get(id)?.updatesItself) continue
+      if (paths === null || uses(iframe, paths)) ids.push(id)
+    }
+    if (ids.length > 0) {
+      dispatch({ type: 'reload', ids, now: performance.now() })
+      for (const id of ids) stage.reload(id)
+    }
+    void askPictures()
+  }
+
   // ---------------------------------------------------------------- pictures made by the canvas
 
   /** Makes a picture of a page the core says, sharp up to PICTURE_ZOOM at the screen's density. */
@@ -273,7 +321,16 @@ async function start(): Promise<void> {
 
   listen({
     connected(again) {
-      if (again) void askPictures() // files may have changed while the server was gone
+      if (!again) return
+      // Files may have changed while the server was gone
+      void refreshBoard()
+      saved(null)
+    },
+    board() {
+      void refreshBoard()
+    },
+    files(files) {
+      saved(files)
     },
     picture(event) {
       const ask = pictureParams(event)
@@ -292,6 +349,16 @@ async function start(): Promise<void> {
     dispatch({ type: 'ask', ask: currentAsk(), now: performance.now() })
     void askPictures()
   })
+}
+
+/** Whether a page loaded one of the files (their addresses), its own among them; true when it can't tell. */
+function uses(iframe: HTMLIFrameElement, paths: ReadonlySet<string>): boolean {
+  try {
+    const win = iframe.contentWindow
+    return win !== null && filesOf(win).some((url) => paths.has(decodeURIComponent(new URL(url).pathname)))
+  } catch {
+    return true // another site's page
+  }
 }
 
 /** A view saved last time, if it's one. */

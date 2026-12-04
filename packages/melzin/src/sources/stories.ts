@@ -72,6 +72,8 @@ export function storyDesigns(files: readonly StoryFile[], settings: StorySetting
             row: rowOf(size.name, theme),
             column: story.id,
             size: size.name,
+            // Vite's hot reload renders it again when its modules are saved (client/frame.ts)
+            updatesItself: true,
           }
           if (fullscreen) design.height = size.height
           else design.startHeight = START_HEIGHT

@@ -19,10 +19,10 @@ import {
   type Pinch,
   type Wheel,
 } from './camera.ts'
-import { isShown, NO_FILTERS, toggled, type FilterKind, type Filters } from './filters.ts'
+import { filtersOn, isShown, NO_FILTERS, toggled, type FilterKind, type Filters } from './filters.ts'
 import { gridOf, labels, NAME_SPACE, TITLE_SPACE, type Name, type Title } from './labels.ts'
 import { heightOf, layout, type Layout } from './layout.ts'
-import { keepPages, pageChanged, pageLoaded, type Page } from './pages.ts'
+import { keepPages, pageChanged, pageLoaded, pageRebuilding, pagesReloading, type Page } from './pages.ts'
 import {
   designKey,
   isFresh,
@@ -169,6 +169,8 @@ export type CanvasEvent =
   | { type: 'page-loaded'; id: string; building: boolean; now: number }
   /** A loaded page's content changed, or it said whether it's still building. */
   | { type: 'page-changed'; id: string; building: boolean; now: number }
+  /** Pages load again, as files they used were saved (see pagesReloading). */
+  | { type: 'reload'; ids: readonly string[]; now: number }
   /** The system's mode or the screen's density changed: the pictures shown are of another. */
   | { type: 'ask'; ask: PictureAsk; now: number }
   /** The server's answer to which pictures it keeps (`kept`, by design key), and whether it makes them. */
@@ -301,8 +303,17 @@ function step(state: CanvasState, event: CanvasEvent): CanvasState {
       return pages === state.pages ? state : withPages({ ...state, pages, loads: load }, now)
     }
     case 'page-changed': {
+      const page = state.pages.get(event.id)
+      if (page?.loaded && !page.building && event.building) {
+        const load = state.loads + 1
+        return withPages({ ...state, pages: pageRebuilding(state.pages, event.id, load, now), loads: load }, now)
+      }
       const pages = pageChanged(state.pages, event.id, event.building, now)
       return pages === state.pages ? state : { ...state, pages }
+    }
+    case 'reload': {
+      const pages = pagesReloading(state.pages, event.ids)
+      return pages === state.pages ? state : withPages({ ...state, pages }, now)
     }
     case 'ask':
       return sameAsk(event.ask, state.ask) ? state : withPages({ ...state, ask: event.ask, coming: new Map() }, now)
@@ -599,7 +610,8 @@ function toPicture(state: CanvasState): { id: string; load: number; rect: Rect; 
  * The server's list of the pictures it keeps: a design shows its picture once its image has
  * decoded (a `picture` event), and until then one up to date is on its way; one it already shows is
  * up to date or not as the server says, and one the server doesn't keep any more is out of date,
- * unless the canvas made it.
+ * unless the canvas made it. One the canvas made of a page no longer loaded is out of date when the
+ * server's of it is: the canvas sent it to the server, which knows when the files it used change.
  */
 function listed(state: CanvasState, maker: 'server' | 'canvas', kept: Readonly<Record<string, KeptPicture>>, progress: Progress): CanvasState {
   let pictured: Map<string, Picture> | null = null
@@ -612,6 +624,7 @@ function listed(state: CanvasState, maker: 'server' | 'canvas', kept: Readonly<R
       if (picture === undefined) continue
       let fresh = picture.fresh
       if (found !== undefined && found.url === picture.url) fresh = found.fresh
+      else if (found !== undefined && !found.fresh && picture.load !== undefined && !state.pages.has(id)) fresh = false
       else if (found === undefined && picture.load === undefined) fresh = false
       if (fresh !== picture.fresh) (pictured ??= new Map(state.pictured)).set(id, { ...picture, fresh })
     }
@@ -744,6 +757,7 @@ function measured(state: CanvasState, id: string, width: number, height: number,
 
 function withBoard(state: CanvasState, board: Board, now: number): CanvasState {
   const designs = new Map(board.designs.map((design) => [design.id, design]))
+  const filters = filtersOn(state.filters, board)
   // A design keeps its page's height while it has none of its own and keeps its width.
   const heights = new Map(
     [...state.heights].filter(([id]) => {
@@ -751,7 +765,7 @@ function withBoard(state: CanvasState, board: Board, now: number): CanvasState {
       return design !== undefined && design.height === undefined && design.width === state.designs.get(id)?.width
     }),
   )
-  const keep = (id: string | null) => (id !== null && designs.has(id) && isShown(state.filters, designs.get(id)!) ? id : null)
+  const keep = (id: string | null) => (id !== null && designs.has(id) && isShown(filters, designs.get(id)!) ? id : null)
   // A design whose address changed loads its page again.
   const pages = new Map(state.pages)
   for (const [id, page] of pages) {
@@ -784,7 +798,8 @@ function withBoard(state: CanvasState, board: Board, now: number): CanvasState {
       board,
       designs,
       heights,
-      layout: placed(board, heights, state.filters),
+      filters,
+      layout: placed(board, heights, filters),
       pages,
       keys,
       pictured,

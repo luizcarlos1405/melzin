@@ -38,6 +38,16 @@ export function toggled(filters: Filters, board: Board, kind: FilterKind, name: 
   return { ...filters, [kind]: next }
 }
 
+/** The filters on a board: what would hide every size, or every theme, the board has hides none. */
+export function filtersOn(filters: Filters, board: Board): Filters {
+  let next = filters
+  for (const kind of ['sizes', 'themes'] as const) {
+    const options = optionsOf(board, kind)
+    if (next[kind].length > 0 && options.length > 0 && options.every((option) => next[kind].includes(option))) next = { ...next, [kind]: [] }
+  }
+  return next
+}
+
 /** Filters kept from before (as JSON gave them back), or none. */
 export function keptFilters(value: unknown): Filters {
   if (value === null || typeof value !== 'object') return NO_FILTERS

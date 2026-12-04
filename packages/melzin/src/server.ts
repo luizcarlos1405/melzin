@@ -177,8 +177,10 @@ export async function startServer(options: ServerOptions = {}): Promise<MelzinSe
   }
   const server = vite
   // Once it listens, as Vite's dependencies are then ready for the frames: what the themes need
-  // compiled, the frames get from Vite's cache.
+  // compiled, the frames get from Vite's cache. A canvas that was quicker, left open as Melzin
+  // started again, hears of the board in its themes.
   await findStoryThemes(state, server)
+  canvas.changed([])
   return {
     url,
     config,
@@ -308,10 +310,17 @@ async function flatPlugins(option: PluginOption): Promise<Plugin[]> {
 function melzinPlugin(state: State, canvas: CanvasRoutes): Plugin {
   let vite: ViteDevServer
   let themesTimer: ReturnType<typeof setTimeout> | undefined
-  // After Vite has seen the change too, so the CSS is read as it is now
+  // After Vite has seen the change too, so the CSS is read as it is now; then the canvases see the
+  // stories in the themes found
   const findAgain = () => {
     clearTimeout(themesTimer)
-    themesTimer = setTimeout(() => void findStoryThemes(state, vite).catch((error) => vite.config.logger.error(String(error))), THEMES_MS)
+    themesTimer = setTimeout(
+      () =>
+        void findStoryThemes(state, vite)
+          .catch((error) => vite.config.logger.error(String(error)))
+          .finally(() => canvas.changed([])),
+      THEMES_MS,
+    )
   }
   return {
     name: 'melzin',
@@ -331,12 +340,14 @@ function melzinPlugin(state: State, canvas: CanvasRoutes): Plugin {
         if (canvas.handle(request, response) || serveHtmlFolders(state.config.root, state.config.html, request, response)) return
         route(state, vite, request, response).then((handled) => handled || next(), next)
       })
+      // The stories and the themes as they are now; then the canvases hear of the file, and of the
+      // board if it changed. A frame takes the change itself, through Vite's hot reload.
       const changed = (removed: boolean) => (path: string) => {
-        canvas.filesChanged() // pictures that couldn't be made are tried again
         if (state.themeFiles.has(normalizePath(path))) findAgain()
         void fileChanged(state, vite, path, removed)
           .then((previewChanged) => previewChanged && findAgain())
           .catch((error) => vite.config.logger.error(String(error)))
+          .finally(() => canvas.changed(addressesOf(state.config, path)))
       }
       server.watcher.on('add', changed(false))
       server.watcher.on('change', changed(false))
@@ -412,6 +423,16 @@ function frameModule(state: State, file: string): string {
     `if (import.meta.hot) import.meta.hot.accept();`,
     '',
   ].join('\n')
+}
+
+/** The addresses a page asks for a file at: from the root, and from `/` for a file of the public folder. */
+function addressesOf(config: ResolvedConfig, path: string): string[] {
+  const addresses = [specifier(config.root, path)]
+  if (config.publicDir !== false) {
+    const inPublic = relative(config.publicDir, path)
+    if (inPublic !== '' && !inPublic.startsWith('..') && !isAbsolute(inPublic)) addresses.push(`/${inPublic.split(sep).join('/')}`)
+  }
+  return addresses
 }
 
 /** How the frame module imports a file: from the root when it's inside, through /@fs/ when it isn't. */
