@@ -78,7 +78,44 @@ well, 1 for problems found, 2 when it couldn't run. `melzin <command> --help` sa
 
 ### melzin check
 
-Renders every story out of sight and says what's wrong: script errors, missing files, broken layout. Not built yet.
+Renders every story out of sight and says what's wrong: script errors, missing files, broken layout. Each story loads
+at each size and in each theme, in a tab of headless Chrome, Chromium or Edge, and each HTML design loads too. It
+lists the stories with problems, by their file and export:
+
+```
+$ melzin check
+Checked 8 stories (32 frames: mobile, desktop · light, dark) and 1 HTML design, in headless
+Chrome 142, on a Melzin started for the check: 3 stories with problems.
+
+src/Broken.stories.ts:MissingProps
+  error  threw while rendering: TypeError: Cannot read properties of undefined (reading 'length') (in src/List.svelte)
+
+src/Typo.stories.ts:Default
+  error  didn't load: src/Typo.svelte:6:1: Unexpected block closing tag
+         https://svelte.dev/e/block_unexpected_close
+
+src/Noisy.stories.ts:Default
+  error  [dark] console.error: No icon for Pizza in the dark theme
+```
+
+- **Errors:** a story that doesn't load (with Vite's reason: the file, line and error), throws while rendering (with
+  the first of the project's files in its stack) or fails its `play`; errors after that, and `console.error`; files
+  that aren't there, and requests that failed; fonts that didn't load, icons that aren't in their sprite, custom
+  elements nothing defines, and a page that shows nothing.
+- **Layout:** content cut at the frame's right edge, and text cut off or spilling out of its box.
+- **Notes,** which don't fail the check: content below a fullscreen story's frame, and text too close in color to its
+  background (WCAG AA). `--quiet` leaves them out.
+
+A bracket says which frames had the problem, when not all of them: `[dark]`, `[mobile]`, `[mobile · dark]`.
+
+Name what to check, or it checks everything: a story (`src/Poll.stories.ts:AsDesigned`), a story file, a folder, or
+an HTML design's file. `--size mobile,desktop` and `--theme dark` narrow it to those frames, and `--json` prints the
+report as JSON. It exits with 1 when it finds problems, and with 2 when it can't check: a name it doesn't know, no
+browser to drive (`MELZIN_BROWSER` names one), or nothing to check.
+
+It uses the Melzin running for the project, or starts one out of sight, so CI needs only a `check` script that runs
+`melzin check`, as the [poll](../../examples/poll/package.json)'s does. It doesn't type-check: svelte-check does
+that ([Type-checking views](#type-checking-views)).
 
 ### melzin shot
 
