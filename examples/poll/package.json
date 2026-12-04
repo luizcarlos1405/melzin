@@ -1,0 +1,10 @@
+{
+  "name": "melzin-example-poll",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "melzin": "workspace:*",
+    "svelte": "^5.59.2"
+  }
+}

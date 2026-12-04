@@ -1,0 +1,54 @@
+/* The poll app's global styles: its colors and font, and a few base rules. The app's page and
+   melzin.preview.ts both load this file, so a story looks on the canvas as it does in the app. Each
+   view styles itself in its own <style>, with these properties. */
+
+:root {
+  /* A warm tomato scale for the brand. */
+  --brand-50: oklch(0.975 0.016 45);
+  --brand-100: oklch(0.948 0.038 45);
+  --brand-200: oklch(0.898 0.078 43);
+  --brand-300: oklch(0.832 0.122 41);
+  --brand-400: oklch(0.746 0.165 38);
+  --brand-500: oklch(0.677 0.189 36);
+  --brand-600: oklch(0.606 0.196 33);
+  --brand-700: oklch(0.52 0.175 32);
+  --brand-800: oklch(0.443 0.145 32);
+  --brand-900: oklch(0.384 0.118 33);
+  --brand-950: oklch(0.262 0.08 33);
+
+  /* Warm grays for text, lines and quiet backgrounds: Tailwind's stone, which the views used. */
+  --stone-50: oklch(0.985 0.001 106.423);
+  --stone-100: oklch(0.97 0.001 106.424);
+  --stone-200: oklch(0.923 0.003 48.717);
+  --stone-300: oklch(0.869 0.005 56.366);
+  --stone-400: oklch(0.709 0.01 56.259);
+  --stone-500: oklch(0.553 0.013 58.071);
+  --stone-600: oklch(0.444 0.011 73.639);
+  --stone-700: oklch(0.374 0.01 67.558);
+  --stone-800: oklch(0.268 0.007 34.298);
+  --stone-900: oklch(0.216 0.006 56.043);
+
+  /* The green of "live". */
+  --live: oklch(0.696 0.17 162.48);
+
+  /* The page's background and its default text color. */
+  --page: oklch(0.975 0.008 70);
+  --ink: oklch(0.216 0.006 56);
+
+  --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+*,
+::before,
+::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background-color: var(--page);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
