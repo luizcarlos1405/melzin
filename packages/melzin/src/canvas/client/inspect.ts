@@ -1,9 +1,10 @@
 // A design's elements as rows, for `melzin inspect`, measured in its page by the inspector: an element
 // and what's in it, a few levels deep; or, without a selector, the page's outline: its landmarks,
-// headings, lists, tables, forms and buttons. Each row names its element with a selector that finds
-// it and nothing else (elements.ts), gives its box, a bit of its text and the computed styles asked
-// for, and says what the check finds wrong with it. The page is brought to rest first (rest.ts), so
-// the boxes are where its animations end. Ported from htmlboard's client/inspect.js.
+// headings, lists, tables, forms and buttons, in the whole body. Each row names its element with a
+// selector that finds it and nothing else (elements.ts), gives its box, a bit of its text and the
+// computed styles asked for, and says what the check finds wrong with it. The page is brought to rest
+// first (rest.ts), so the boxes are where its animations end. Ported from htmlboard's
+// client/inspect.js.
 
 import { shownRatio } from '../core/contrast.ts'
 import type { Inspection, InspectOptions, InspectRow } from '../core/inspector.ts'
@@ -18,8 +19,8 @@ const DEPTH = 3
 /** Levels below the root, for a page with no outline to speak of. */
 const TOP = 2
 /**
- * Where a Melzin frame renders its story (html.ts): the outline starts there, past what the frame
- * adds. Named here, as open.ts names the status attribute, since the canvas doesn't import the frame.
+ * Where a Melzin frame renders its story (html.ts): a box of the frame's, which the first levels pass
+ * through. Named here, as open.ts names the status attribute, since the canvas doesn't import the frame.
  */
 const ROOT_ID = 'melzin-root'
 const OUTLINE = [
@@ -63,12 +64,13 @@ export async function inspectPage(
     matches = found.length
     elements = levels(win, first, Number.isInteger(depth) && depth >= 0 ? depth : DEPTH)
   } else {
-    const root = doc.getElementById(ROOT_ID) ?? doc.body ?? doc.documentElement
+    // The whole body, not only the story's root: a dialog or a menu the story portals out of it shows too
+    const root = doc.body ?? doc.documentElement
     kind = 'outline'
     elements = outline(root)
     if (elements.length < 3) {
       kind = 'levels'
-      elements = levels(win, root, TOP)
+      elements = levels(win, root, TOP, true)
         .slice(1)
         .map(([el, level]) => [el, level - 1])
     }
@@ -85,13 +87,20 @@ export async function inspectPage(
 /** It shows: it isn't a tag that never does, and it has a box. */
 const shown = (el: Element) => !NOT_SHOWN.has(el.localName) && el.getClientRects().length > 0
 
-/** An element and what's in it that shows, `depth` levels down. A box that's only its children (display: contents) is passed through. */
-function levels(win: Window, root: Element, depth: number): [Element, number][] {
+/**
+ * An element and what's in it that shows, `depth` levels down. A box that's only its children
+ * (display: contents) is passed through. `page`: the page's first levels, which leave the tools' boxes
+ * out and pass through the frame's root.
+ */
+function levels(win: Window, root: Element, depth: number, page = false): [Element, number][] {
   const found: [Element, number][] = [[root, 0]]
   const visit = (el: Element, level: number) => {
     if (level > depth) return
     for (const child of el.children) {
-      if (shown(child)) {
+      if (page && TOOLS_ELEMENTS.has(child.localName)) continue
+      if (page && child.id === ROOT_ID) {
+        visit(child, level)
+      } else if (shown(child)) {
         found.push([child, level])
         visit(child, level + 1)
       } else if (!NOT_SHOWN.has(child.localName) && win.getComputedStyle(child).display === 'contents') {

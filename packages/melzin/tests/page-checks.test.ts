@@ -280,6 +280,33 @@ describe.skipIf(BROWSER_PATH === undefined)('the page checks', () => {
       expect(after).toEqual({ running: 0, opacity: '1', caret: 'rgba(0, 0, 0, 0)' })
     })
 
+    test("inspect's outline is of the whole body: what a story portals out of its root shows, Melzin's own boxes don't", async () => {
+      // A frame's root, as Melzin's frames have it (html.ts), and its error box
+      const frame = (portaled: string) => `<body style="margin: 0; font: 16px/24px sans-serif">
+        <div id="melzin-root"><main class="page"><h1 class="title">Settings</h1></main></div>
+        ${portaled}
+        <melzin-error>This story couldn't render</melzin-error>
+      </body>`
+      const dialog = '<div class="modal" role="dialog" aria-label="Saved"><p>Saved</p><button type="button">Close</button></div>'
+      const outline = await inPage({ '/': frame(dialog) }, (page) => call(page, 'inspect', {}))
+      expect(outline).toMatchObject({ kind: 'outline', more: 0 })
+      expect('rows' in outline ? outline.rows.map((row) => [row.depth, row.selector]) : outline).toEqual([
+        [0, 'main.page'],
+        [1, 'h1.title'],
+        [0, '.modal'],
+        [1, 'button'],
+      ])
+      // With too little to outline, the first levels: the root's, and the body's beside it
+      const levels = await inPage({ '/': frame('<div class="toast"><p>Saved</p></div>') }, (page) => call(page, 'inspect', {}))
+      expect(levels).toMatchObject({ kind: 'levels', more: 0 })
+      expect('rows' in levels ? levels.rows.map((row) => [row.depth, row.selector]) : levels).toEqual([
+        [0, 'main.page'],
+        [1, 'h1.title'],
+        [0, '.toast'],
+        [1, 'p'],
+      ])
+    })
+
     test('check and inspect measure the page at rest too, where its animations end', async () => {
       const page = `<style>
           @keyframes slide { from { transform: translateX(300px) } }

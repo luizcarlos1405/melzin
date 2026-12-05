@@ -160,9 +160,9 @@ li.option:nth-child(1)  16,235 358×102  "🍕 Pizza Votes: 12 48% Vote for Pizz
 
 With a selector, after the story or with `-s`, it prints the first element the selector matches and what's in it, 3
 levels deep or as deep as `--depth` says. Without one, it prints the story's outline: its landmarks, headings, lists,
-tables, forms and buttons. It prints at most 60 rows, then says how many more. It takes `--size` and `--theme` as
-shot does, and `--json` gives the rows as JSON. As shot does, it notes a story that stopped with an error or isn't
-done in time.
+tables, forms and buttons, a dialog it adds to the page's body too. It prints at most 60 rows, then says how many
+more. It takes `--size` and `--theme` as shot does, and `--json` gives the rows as JSON. As shot does, it notes a
+story that stopped with an error or isn't done in time.
 
 ### melzin state
 

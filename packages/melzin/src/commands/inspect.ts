@@ -21,8 +21,8 @@ styles asked for, and what melzin check finds wrong with it (text cut off or spi
 past the frame's edge, low contrast).
 
 With a selector, it prints that element and what's in it, 3 levels deep. Without one, it prints the
-story's outline: its landmarks, headings, lists, tables, forms and buttons. At most 60 rows, then
-how many more.
+story's outline: its landmarks, headings, lists, tables, forms and buttons, a dialog it adds to the
+page's body too. At most 60 rows, then how many more.
 
 Exits with 1 when it can't inspect as asked (no such story, no element matches), 2 when it can't
 reach Melzin, a browser or the story's page.
