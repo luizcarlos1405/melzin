@@ -21,6 +21,7 @@ import { NoBrowser, TimeUp } from '../canvas/server/pages.ts'
 import { frameSays } from './causes.ts'
 import { closed, readJson, sendJson } from './http.ts'
 import type { RoutesContext, Shared } from './index.ts'
+import { servedOf } from './served.ts'
 
 /** What a shot asks for. */
 export interface ShotRequest {
@@ -38,7 +39,8 @@ export async function route(request: IncomingMessage, response: ServerResponse, 
     sendJson(response, 400, { error: error instanceof Error ? error.message : String(error) })
     return
   }
-  const design = context.board().designs.find((each) => each.id === asked.design)
+  const board = context.board()
+  const design = board.designs.find((each) => each.id === asked.design)
   if (design === undefined) {
     sendJson(response, 404, { error: `there's no design ${asked.design} on the canvas`, reason: 'design' })
     return
@@ -47,7 +49,7 @@ export async function route(request: IncomingMessage, response: ServerResponse, 
   try {
     const { status, body } = await shared.pages().use(design, { scheme: design.scheme ?? 'light', signal }, async (page) => {
       const about = await frameSays(page, context)
-      const found = await page.call('shootBox', asked.selector === undefined ? {} : { selector: asked.selector })
+      const found = await page.call('shootBox', { ...(asked.selector === undefined ? {} : { selector: asked.selector }), ...servedOf(board) })
       const selector = asked.selector ?? ''
       if ('error' in found) {
         if (found.error === 'empty') return { status: 422, body: { error: `the first element ${selector} matches has no size: is it hidden?`, reason: 'empty', ...about } }

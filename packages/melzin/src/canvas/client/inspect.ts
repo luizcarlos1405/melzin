@@ -9,7 +9,7 @@
 import { shownRatio } from '../core/contrast.ts'
 import type { Inspection, InspectOptions, InspectRow } from '../core/inspector.ts'
 import { layoutProblems, lowContrast, measurer } from './checks.ts'
-import { selectorOf, textOf } from './elements.ts'
+import { generatedPattern, selectorOf, textOf } from './elements.ts'
 import { toRest } from './rest.ts'
 
 /** Rows at most; the rest are counted. */
@@ -39,15 +39,17 @@ const OUTLINE = [
   'button, [role="button"]',
 ].join(', ')
 const NOT_SHOWN = new Set(['script', 'style', 'noscript', 'template', 'link', 'meta', 'title', 'base', 'br', 'wbr'])
-/** Melzin's error box and Vite's overlay: the tools', not the design's. */
-const TOOLS_ELEMENTS = new Set(['melzin-error', 'vite-error-overlay'])
+/** Melzin's error box: the frame's, not the design's, as the server's own elements (`overlays`) aren't. */
+const FRAME_ELEMENTS = ['melzin-error']
 
 export async function inspectPage(
   win: Window,
   doc: Document,
-  { selector, styles = [], depth = DEPTH, most = MOST }: InspectOptions,
+  { selector, styles = [], depth = DEPTH, most = MOST, generatedClasses, overlays = [] }: InspectOptions,
 ): Promise<Inspection | { error: 'selector'; matches: 0; invalid?: boolean }> {
   await toRest(win, doc)
+  const tools = new Set([...FRAME_ELEMENTS, ...overlays])
+  const generated = generatedPattern(generatedClasses)
   let kind: Inspection['kind']
   let elements: [Element, number][]
   let matches: number | undefined
@@ -67,10 +69,10 @@ export async function inspectPage(
     // The whole body, not only the story's root: a dialog or a menu the story portals out of it shows too
     const root = doc.body ?? doc.documentElement
     kind = 'outline'
-    elements = outline(root)
+    elements = outline(root, tools)
     if (elements.length < 3) {
       kind = 'levels'
-      elements = levels(win, root, TOP, true)
+      elements = levels(win, root, TOP, tools)
         .slice(1)
         .map(([el, level]) => [el, level - 1])
     }
@@ -79,7 +81,7 @@ export async function inspectPage(
   return {
     kind,
     ...(selector === undefined ? {} : { selector, matches }),
-    rows: elements.slice(0, most).map(([el, level]) => row(win, el, level, marks, styles)),
+    rows: elements.slice(0, most).map(([el, level]) => row(win, el, level, marks, styles, generated)),
     more: Math.max(0, elements.length - most),
   }
 }
@@ -89,15 +91,16 @@ const shown = (el: Element) => !NOT_SHOWN.has(el.localName) && el.getClientRects
 
 /**
  * An element and what's in it that shows, `depth` levels down. A box that's only its children
- * (display: contents) is passed through. `page`: the page's first levels, which leave the tools' boxes
- * out and pass through the frame's root.
+ * (display: contents) is passed through. `tools`: for the page's first levels, the tags of the tools'
+ * boxes, which are left out; the frame's root is passed through there too.
  */
-function levels(win: Window, root: Element, depth: number, page = false): [Element, number][] {
+function levels(win: Window, root: Element, depth: number, tools?: ReadonlySet<string>): [Element, number][] {
+  const page = tools !== undefined
   const found: [Element, number][] = [[root, 0]]
   const visit = (el: Element, level: number) => {
     if (level > depth) return
     for (const child of el.children) {
-      if (page && TOOLS_ELEMENTS.has(child.localName)) continue
+      if (tools?.has(child.localName) === true) continue
       if (page && child.id === ROOT_ID) {
         visit(child, level)
       } else if (shown(child)) {
@@ -112,9 +115,12 @@ function levels(win: Window, root: Element, depth: number, page = false): [Eleme
   return found
 }
 
-/** The landmarks, headings, lists, tables, forms, buttons and custom elements in `root` that show, each as deep as those around it. */
-function outline(root: Element): [Element, number][] {
-  const marked = [...root.querySelectorAll('*')].filter((el) => (el.matches(OUTLINE) || (el.localName.includes('-') && !TOOLS_ELEMENTS.has(el.localName))) && shown(el))
+/**
+ * The landmarks, headings, lists, tables, forms, buttons and custom elements in `root` that show, each
+ * as deep as those around it. The tools' custom elements (`tools`) aren't the design's.
+ */
+function outline(root: Element, tools: ReadonlySet<string>): [Element, number][] {
+  const marked = [...root.querySelectorAll('*')].filter((el) => (el.matches(OUTLINE) || (el.localName.includes('-') && !tools.has(el.localName))) && shown(el))
   const inside = new Set(marked)
   return marked.map((el) => {
     let level = 0
@@ -138,11 +144,11 @@ function problemsByElement(win: Window, doc: Document): Map<Element, string[]> {
   return marks
 }
 
-function row(win: Window, el: Element, depth: number, marks: ReadonlyMap<Element, string[]>, styles: readonly string[]): InspectRow {
+function row(win: Window, el: Element, depth: number, marks: ReadonlyMap<Element, string[]>, styles: readonly string[], generated: RegExp | undefined): InspectRow {
   const box = el.getBoundingClientRect()
   const found: InspectRow = {
     depth,
-    selector: selectorOf(el),
+    selector: selectorOf(el, generated),
     x: Math.round(box.left + win.scrollX),
     y: Math.round(box.top + win.scrollY),
     width: Math.round(box.width),

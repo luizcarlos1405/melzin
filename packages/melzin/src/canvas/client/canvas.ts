@@ -50,7 +50,7 @@ import {
   type Picturing,
 } from '../core/state.ts'
 import type { Board, Design, View } from '../core/types.ts'
-import { selectorOf, textOf } from './elements.ts'
+import { generatedPattern, selectorOf, textOf } from './elements.ts'
 import { FilterMenus } from './filters.ts'
 import { copiesImages, copyPng, download, imageName, pngOf, saveFolder, savesInFolders, writePng, type Png } from './image.ts'
 import { wire } from './input.ts'
@@ -691,7 +691,7 @@ async function start(): Promise<void> {
   function answerPick({ id, point }: Picking): void {
     const doc = documentOf(id)
     const found = doc?.elementFromPoint(point.x, point.y) ?? null
-    const element = found === null || found === doc?.documentElement || found === doc?.body ? null : described(found)
+    const element = found === null || found === doc?.documentElement || found === doc?.body ? null : described(found, generatedPattern(state.board.generatedClasses))
     dispatch({ type: 'picked', id, element, now: performance.now() })
   }
 
@@ -706,7 +706,7 @@ async function start(): Promise<void> {
     } catch {
       // not a selector that page can read
     }
-    dispatch({ type: 'picked', id, element: found === null ? null : described(found), now: performance.now() })
+    dispatch({ type: 'picked', id, element: found === null ? null : described(found, generatedPattern(state.board.generatedClasses)), now: performance.now() })
   }
 
   /** The report the server was last told, as JSON, and whether to tell it again whatever it is. */
@@ -798,10 +798,13 @@ function uses(iframe: HTMLIFrameElement, paths: ReadonlySet<string>): boolean {
   }
 }
 
-/** An element of a page as the canvas names it: a selector that finds it alone, a bit of its text, and its box in the page's px. */
-function described(el: Element): PageElement {
+/**
+ * An element of a page as the canvas names it: a selector that finds it alone, without the classes
+ * the build makes up (`generated`, the board's), a bit of its text, and its box in the page's px.
+ */
+function described(el: Element, generated: RegExp | undefined): PageElement {
   const { x, y, width, height } = el.getBoundingClientRect()
-  return { selector: selectorOf(el), text: textOf(el), box: { x, y, width, height } }
+  return { selector: selectorOf(el, generated), text: textOf(el), box: { x, y, width, height } }
 }
 
 /** What the address's hash names, decoded, without `#`. */

@@ -1,6 +1,7 @@
 // The inspector: a script the server's pages (server/pages.ts) add to a design's page to measure it
 // from inside, framework-free. client/inspector.ts is it, built as one script; this is what it
-// offers, on window.__melzinInspector, and what its functions take and give, by value.
+// offers, on window.__melzinInspector, and what its functions take and give, by value. What it needs
+// to know of a framework or a server comes with each call (Served).
 
 import type { InPageProblem } from './checks.ts'
 import type { Rect } from './types.ts'
@@ -20,7 +21,18 @@ export interface Inspector {
   /** Rows of elements, once the page is at rest. */
   inspect(options: InspectOptions): Promise<Inspection | { error: 'selector'; matches: 0; invalid?: boolean }>
   /** The box to shoot, once the page is at rest and its caret hidden. */
-  shootBox(options: { selector?: string }): Promise<{ box: Rect; matches: number } | { error: 'selector' | 'empty'; matches: number; invalid?: boolean }>
+  shootBox(options: ShootOptions): Promise<{ box: Rect; matches: number } | { error: 'selector' | 'empty'; matches: number; invalid?: boolean }>
+}
+
+/**
+ * What the server side knows of the pages it serves, and tells the inspector with each call, since
+ * the canvas knows no framework and no server.
+ */
+export interface Served {
+  /** Class names the pages' build makes up, as a RegExp's source, like Svelte's scoping class: selectors leave them out. */
+  generatedClasses?: string
+  /** Tags of the elements the server adds to its pages, like Vite's error overlay: they go before the page is measured. */
+  overlays?: string[]
 }
 
 /** What a Melzin frame says about itself, read by its shape: the canvas doesn't import the frame's types. */
@@ -33,18 +45,22 @@ export interface PageSaid {
   story?: { id: string; file: string; story: string }
 }
 
-export interface CheckOptions {
+export interface CheckOptions extends Served {
   /** The frame has a height of its own: content below it is a note. */
   fixedHeight: boolean
   /** Elements listed for each problem; the rest are counted. Default 5. */
   most?: number
 }
 
-export interface InspectOptions {
+export interface InspectOptions extends Served {
   selector?: string
   styles?: string[]
   depth?: number
   most?: number
+}
+
+export interface ShootOptions extends Served {
+  selector?: string
 }
 
 export interface InspectRow {

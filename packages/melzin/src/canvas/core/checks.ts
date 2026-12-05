@@ -6,7 +6,8 @@
 //
 // The page's facts are what the browser saw of it from outside: its exceptions, console errors and
 // failed requests, as the server's pages (server/pages.ts) gather them. factsProblems turns them into
-// problems.
+// problems. How the server names what it serves, like its own modules, is given with them (Where):
+// the canvas knows no server.
 
 import type { PageSaid } from './inspector.ts'
 
@@ -136,10 +137,24 @@ export function problemOrder(problem: { level: string; kind: string }): number {
   return (level < 0 ? LEVELS.length : level) * (KINDS.length + 1) + (kind < 0 ? KINDS.length : kind)
 }
 
-/** What a page's console says that isn't about the page: a Melzin frame's copies of its own errors, and Vite's client, which speaks in every page. */
-const NOT_THE_PAGE = /^\[(?:melzin|vite)\] /
-/** Where Melzin and Vite serve their own modules: not the project's files. */
-const NOT_THE_PROJECT = ['/@vite/', '/@id/', '/@melzin/', '/__melzin/']
+/**
+ * Where a page came from: its server's origin, to show the server's files by their paths, and the
+ * project's root. And how the server names what it serves, which the routes say: without it, every
+ * path on the origin is a file of the project, and every console line is about the page.
+ */
+export interface Where {
+  origin: string
+  root: string
+  /** Where the server serves its own modules, which aren't the project's files, like Vite's /@vite/. */
+  ownPaths?: readonly string[]
+  /** Where it serves a file by its absolute path, like Vite's /@fs/: one inside the root is the project's. */
+  filePaths?: string
+  /** The parts of a query it adds to a module's address, like the time Vite adds after a save (t): left out of the addresses shown. */
+  addedQuery?: readonly string[]
+  /** How the console lines that aren't about the page start, like those Vite's client says in every page. */
+  ownLines?: readonly string[]
+}
+
 /** A line of a stack: V8's "    at fn (url:1:2)", Firefox's and Safari's "fn@url:1:2". */
 const STACK_LINE = /^\s+at\s|^\S*@\S+:\d+(?::\d+)?\s*$/
 /** The most lines of a message the report keeps. */
@@ -153,12 +168,11 @@ const COUNTED: readonly string[] = ['script', 'console', 'missing', 'icon', 'loa
  * What the browser saw of a page, and what the page says of itself when it's a Melzin frame (`said`),
  * as problems, the story's first: where it failed, its later errors, a load that ran out of time and
  * where the frame was then; then the page's exceptions the frame didn't record, its console errors,
- * and its failed requests. The same problem again is counted. Left out: the frame's own copies of its
- * errors and Vite's lines in the console, requests the page stopped making, the favicon Chromium asks
- * for itself, and Vite's websocket. `where`: the server's origin, to show its files by their paths,
- * and the project's root.
+ * and its failed requests. The same problem again is counted. Left out: console lines that aren't
+ * about the page (where.ownLines), requests the page stopped making, the favicon Chromium asks for
+ * itself, and websockets, like the one of Vite's hot reload.
  */
-export function factsProblems(facts: PageFacts, said: PageSaid | null, where: { origin: string; root: string }): Problem[] {
+export function factsProblems(facts: PageFacts, said: PageSaid | null, where: Where): Problem[] {
   const found = new Map<string, Problem>()
   const add = (problem: Problem) => {
     const key = JSON.stringify(problem)
@@ -199,9 +213,10 @@ export function factsProblems(facts: PageFacts, said: PageSaid | null, where: { 
     if (recorded.has(gist(exception.message))) continue
     add({ level: 'error', kind: 'script', message: message(exception.message), ...source(exception.stack ?? exception.message) })
   }
+  const ownLines = where.ownLines ?? []
   for (const note of [...facts.console, ...facts.log]) {
     // A log entry from the network is a failed request, which the requests say
-    if (NOT_THE_PAGE.test(note.message) || note.source === 'network') continue
+    if (ownLines.some((start) => note.message.startsWith(start)) || note.source === 'network') continue
     add({ level: 'error', kind: 'console', message: message(note.message) })
   }
   for (const request of facts.requests) {
@@ -216,7 +231,7 @@ export function factsProblems(facts: PageFacts, said: PageSaid | null, where: { 
     if ((local && url.pathname === '/favicon.ico') || request.type === 'WebSocket' || url.protocol === 'ws:' || url.protocol === 'wss:') continue
     const type = request.type.toLowerCase()
     if (local && request.status === 404) add({ level: 'error', kind: 'missing', path: decoded(url.pathname), type })
-    else add({ level: 'error', kind: 'load', url: shownUrl(request.url, where.origin), type, failure: request.status === undefined ? (request.failure ?? 'failed') : `HTTP ${request.status}` })
+    else add({ level: 'error', kind: 'load', url: shownUrl(request.url, where), type, failure: request.status === undefined ? (request.failure ?? 'failed') : `HTTP ${request.status}` })
   }
   return [...found.values()]
 }
@@ -224,12 +239,13 @@ export function factsProblems(facts: PageFacts, said: PageSaid | null, where: { 
 /**
  * The first file of the project in a stack, from the root: 'src/List.svelte'. Only the file: the
  * lines in a stack are the compiled code's. A project's file is on the server's origin, and not one
- * of its dependencies (node_modules) or of Melzin's or Vite's own modules; a /@fs/ path counts when
- * it's inside the root.
+ * of its dependencies (node_modules) or of the server's own modules (where.ownPaths); one the server
+ * serves by its absolute path (where.filePaths) counts when it's inside the root.
  */
-export function sourceOf(stack: string, where: { origin: string; root: string }): string | undefined {
+export function sourceOf(stack: string, where: Where): string | undefined {
   const origin = originOf(where.origin)
   const root = where.root.replace(/\\/g, '/').replace(/\/+$/, '')
+  const { ownPaths = [], filePaths } = where
   for (const line of stack.split('\n')) {
     if (!STACK_LINE.test(line)) continue
     const address = /https?:\/\/[^\s()]+/.exec(line)?.[0].replace(/(?::\d+){1,2}$/, '')
@@ -242,10 +258,10 @@ export function sourceOf(stack: string, where: { origin: string; root: string })
     }
     if (url.origin !== origin) continue
     const path = decoded(url.pathname)
-    if (path.includes('/node_modules/') || NOT_THE_PROJECT.some((prefix) => path.startsWith(prefix))) continue
-    if (!path.startsWith('/@fs/')) return path.replace(/^\/+/, '')
-    // Served from outside the root's address space: a file of the project only when it's inside the root
-    const file = path.slice('/@fs'.length).replace(/^\/(?=[A-Za-z]:\/)/, '')
+    if (path.includes('/node_modules/') || ownPaths.some((prefix) => path.startsWith(prefix))) continue
+    if (filePaths === undefined || !path.startsWith(filePaths)) return path.replace(/^\/+/, '')
+    // Served by its absolute path: a file of the project only when it's inside the root
+    const file = `/${path.slice(filePaths.length)}`.replace(/^\/+/, '/').replace(/^\/(?=[A-Za-z]:\/)/, '')
     if (file.startsWith(`${root}/`)) return file.slice(root.length + 1)
   }
   return undefined
@@ -267,29 +283,29 @@ export function trimMessage(message: string): string {
 }
 
 /**
- * A request's address as the report shows it: by its path from the root when it's the server's own
- * (without the query Vite adds to modules, `t` and `import`), else as it is.
+ * A request's address as the report shows it: by its path from the root when it's the server's own,
+ * without the parts of the query the server adds (where.addedQuery), else as it is.
  */
-export function shownUrl(address: string, origin: string): string {
+export function shownUrl(address: string, where: Where): string {
   let url: URL
   try {
     url = new URL(address)
   } catch {
     return address
   }
-  if (url.origin !== originOf(origin)) return address
-  return `${decoded(url.pathname)}${moduleQuery(url.search)}`
+  if (url.origin !== originOf(where.origin)) return address
+  return `${decoded(url.pathname)}${queryWithout(url.search, where.addedQuery ?? [])}`
 }
 
 /**
- * A module's query as Vite names the module: without the time it adds after a save (`t=…`) or
- * `import`, the rest as it was ('?svelte&type=style&lang.css'), or '' when nothing's left.
+ * A query without the parts named (`t` is t=… and t alone), the rest as it was
+ * ('?type=style&lang.css'), or '' when nothing's left.
  */
-export function moduleQuery(search: string): string {
+export function queryWithout(search: string, names: readonly string[]): string {
   const kept = search
     .replace(/^\?/, '')
     .split('&')
-    .filter((part) => part !== '' && !/^(?:t|import)(?:=|$)/.test(part))
+    .filter((part) => part !== '' && !names.includes(part.split('=', 1)[0]!))
   return kept.length === 0 ? '' : `?${kept.join('&')}`
 }
 

@@ -13,11 +13,13 @@
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { factsProblems, type Problem } from '../canvas/core/checks.ts'
+import type { Served } from '../canvas/core/inspector.ts'
 import type { Design } from '../canvas/core/types.ts'
 import { NoBrowser, type Pages } from '../canvas/server/pages.ts'
 import { causesOf, withCauses } from './causes.ts'
 import { lines, readJson, sendJson } from './http.ts'
 import type { RoutesContext, Shared } from './index.ts'
+import { servedOf, whereOf } from './served.ts'
 
 /** The longest a page can be given to load. */
 const MOST_MS = 120_000
@@ -52,14 +54,16 @@ export async function route(request: IncomingMessage, response: ServerResponse, 
     return
   }
   const ids = [...new Set(asked as string[])]
-  const board = new Map(context.board().designs.map((design) => [design.id, design]))
-  const unknown = ids.filter((id) => !board.has(id))
+  const board = context.board()
+  const byId = new Map(board.designs.map((design) => [design.id, design]))
+  const unknown = ids.filter((id) => !byId.has(id))
   if (unknown.length > 0) {
     const named = unknown.slice(0, MOST_UNKNOWN).join(', ') + (unknown.length > MOST_UNKNOWN ? ` and ${unknown.length - MOST_UNKNOWN} more` : '')
     sendJson(response, 404, { error: `the board has no design ${named}: it changed meanwhile, so check again`, unknown })
     return
   }
-  const designs = ids.map((id) => board.get(id)!)
+  const designs = ids.map((id) => byId.get(id)!)
+  const served = servedOf(board)
 
   const pages = shared.pages()
   let browser: string
@@ -82,7 +86,7 @@ export async function route(request: IncomingMessage, response: ServerResponse, 
   await Promise.all(
     designs.map(async (design) => {
       try {
-        const line = await checkDesign(design, pages, context, { signal: stop.signal, ...(timeoutMs === undefined ? {} : { timeoutMs: timeoutMs as number }) })
+        const line = await checkDesign(design, pages, context, served, { signal: stop.signal, ...(timeoutMs === undefined ? {} : { timeoutMs: timeoutMs as number }) })
         if (!stop.signal.aborted) send(line)
       } catch (error) {
         if (stop.signal.aborted) return
@@ -101,21 +105,22 @@ export async function route(request: IncomingMessage, response: ServerResponse, 
   out.end()
 }
 
-/** One design, loaded and checked: what's wrong with it. */
+/** One design, loaded and checked: what's wrong with it. `served`: what the inspector is told of its page. */
 async function checkDesign(
   design: Design,
   pages: Pages,
   context: RoutesContext,
+  served: Served,
   options: { signal: AbortSignal; timeoutMs?: number },
 ): Promise<Extract<CheckLine, { type: 'design' }>> {
   const result = await pages.use(design, { scheme: design.scheme ?? 'light', ...options }, async (page) => {
     const start = performance.now()
     const said = await page.call('said')
     // A frame that stopped with an error shows only its error
-    const inPage = said?.status === 'error' ? [] : await page.call('check', { fixedHeight: design.height !== undefined })
+    const inPage = said?.status === 'error' ? [] : await page.call('check', { fixedHeight: design.height !== undefined, ...served })
     return { facts: page.facts, said, inPage, ms: page.facts.ms + performance.now() - start }
   })
-  const where = { origin: context.origin(), root: context.root }
+  const where = whereOf(context)
   let problems: Problem[] = [...factsProblems(result.facts, result.said, where), ...result.inPage]
   if (result.said?.failedWhile === 'loading') problems = withCauses(problems, await causesOf(context.vite(), where, result.facts))
   return { type: 'design', id: design.id, status: result.said?.status ?? null, ms: Math.round(result.ms), problems }

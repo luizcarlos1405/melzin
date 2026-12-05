@@ -4,10 +4,11 @@
 
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { ViteDevServer } from 'vite'
-import { moduleQuery, shownUrl, trimMessage, type PageFacts, type Problem } from '../canvas/core/checks.ts'
+import { queryWithout, shownUrl, trimMessage, type PageFacts, type Problem, type Where } from '../canvas/core/checks.ts'
 import type { PageSaid } from '../canvas/core/inspector.ts'
 import type { OpenPage } from '../canvas/server/pages.ts'
 import type { RoutesContext } from './index.ts'
+import { NAMING, whereOf } from './served.ts'
 
 export type ModuleProblem = Extract<Problem, { kind: 'module' }>
 
@@ -24,7 +25,7 @@ export interface Cause {
 export async function frameSays(page: OpenPage, context: RoutesContext): Promise<{ said: PageSaid | null; cause: ModuleProblem | null }> {
   const said = await page.call('said')
   if (said?.failedWhile !== 'loading') return { said, cause: null }
-  const [first] = await causesOf(context.vite(), { origin: context.origin(), root: context.root }, page.facts)
+  const [first] = await causesOf(context.vite(), whereOf(context), page.facts)
   return { said, cause: first?.problem ?? null }
 }
 
@@ -32,7 +33,7 @@ export async function frameSays(page: OpenPage, context: RoutesContext): Promise
  * Why the server's modules that answered 500 didn't load: Vite says it again when asked to transform
  * them, with the file, line and column. A failed transform isn't kept, so asking again is safe.
  */
-export async function causesOf(vite: ViteDevServer, where: { origin: string; root: string }, facts: PageFacts): Promise<Cause[]> {
+export async function causesOf(vite: ViteDevServer, where: Where, facts: PageFacts): Promise<Cause[]> {
   const origin = new URL(where.origin).origin
   const causes: Cause[] = []
   const asked = new Set<string>()
@@ -48,7 +49,7 @@ export async function causesOf(vite: ViteDevServer, where: { origin: string; roo
     // The module as Vite's middleware asks for it: decoded, without the time it adds after a save, or `import`
     let module: string
     try {
-      module = decodeURI(`${url.pathname}${moduleQuery(url.search)}`)
+      module = decodeURI(`${url.pathname}${queryWithout(url.search, where.addedQuery ?? [])}`)
     } catch {
       continue
     }
@@ -57,7 +58,7 @@ export async function causesOf(vite: ViteDevServer, where: { origin: string; roo
     try {
       await vite.environments.client.transformRequest(module)
     } catch (error) {
-      causes.push({ url: shownUrl(request.url, where.origin), problem: moduleProblem(error, where.root, module) })
+      causes.push({ url: shownUrl(request.url, where), problem: moduleProblem(error, where.root, module) })
     }
   }
   return causes
@@ -106,7 +107,7 @@ export function withCauses(problems: readonly Problem[], causes: readonly Cause[
 /** The file of a module asked for: '/src/A.svelte' in the root, '/@fs/elsewhere/a.ts' where it says. */
 function moduleFile(module: string, root: string): string {
   const path = module.replace(/[?#].*$/, '')
-  return path.startsWith('/@fs/') ? path.slice('/@fs'.length).replace(/^\/(?=[A-Za-z]:\/)/, '') : join(root, path)
+  return path.startsWith(NAMING.filePaths) ? `/${path.slice(NAMING.filePaths.length)}`.replace(/^\/(?=[A-Za-z]:\/)/, '') : join(root, path)
 }
 
 /** A file from the root, with forward slashes, without a query; as it is when it's outside the root. */

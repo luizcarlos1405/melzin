@@ -6,8 +6,9 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { join } from 'node:path'
 import type { Browser, Page } from 'playwright-core'
-import { looksGenerated } from '../src/canvas/client/elements.ts'
+import { generatedPattern, looksGenerated } from '../src/canvas/client/elements.ts'
 import { INSPECTOR_GLOBAL, type Inspector } from '../src/canvas/core/inspector.ts'
+import { SCOPING_CLASS } from '../src/server.ts'
 import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, launchBrowser } from './helpers.ts'
 
 setDefaultTimeout(TEST_TIMEOUT)
@@ -16,8 +17,16 @@ const INSPECTOR = join(import.meta.dir, '..', 'dist', 'canvas', 'client', 'inspe
 const ELEMENTS = join(import.meta.dir, '..', 'src', 'canvas', 'client', 'elements.ts')
 
 test('class names a build makes up', () => {
-  for (const name of ['svelte-1x2y3z', 'svelte-qweyia', 'css-1abc2de-Button', '_abc12', 'Button_label__3xK9q', 'sc-a1b2c3d4']) expect([name, looksGenerated(name)]).toEqual([name, true])
+  for (const name of ['svelte-1x2y3z', 'css-1abc2de-Button', '_abc12', 'Button_label__3xK9q', 'sc-a1b2c3d4']) expect([name, looksGenerated(name)]).toEqual([name, true])
   for (const name of ['text-2xl', 'col-6', 'icon-24px', 'h-12', 'w-1/2', 'grid-cols-12', 'title', 'option', 'mt-4']) expect([name, looksGenerated(name)]).toEqual([name, false])
+})
+
+test("class names the server side says the build makes up: Svelte's scoping class, whatever its hash", () => {
+  const scoping = generatedPattern(SCOPING_CLASS)
+  expect(['svelte-qweyia', 'svelte-1x2y3z', 'svelte', 'card'].map((name) => looksGenerated(name, scoping))).toEqual([true, true, false, false])
+  // The canvas knows no framework: told nothing, a hash with no digit is like any word
+  expect(looksGenerated('svelte-qweyia')).toBe(false)
+  expect(generatedPattern('[')).toBeUndefined()
 })
 
 describe.skipIf(BROWSER_PATH === undefined)('in a page', () => {
@@ -103,8 +112,8 @@ describe.skipIf(BROWSER_PATH === undefined)('in a page', () => {
     await inspector('settle')
     expect(await inspector('contentHeight')).toBe(1234)
     expect(await inspector('said')).toBeNull()
-    // Vite's overlay is about every page connected to it, so it goes before measuring
-    expect(await inspector('check', { fixedHeight: false })).toBeArray()
+    // The server's overlays, like Vite's, are about every page connected to it, so they go before measuring
+    expect(await inspector('check', { fixedHeight: false, overlays: ['vite-error-overlay'] })).toBeArray()
     expect(await page.evaluate(() => document.querySelector('vite-error-overlay'))).toBeNull()
     expect(await inspector('inspect', {})).toMatchObject({ rows: expect.any(Array) })
     expect(await inspector('shootBox', {})).toMatchObject({ box: { x: 0, y: 0, width: 390, height: 1234 }, matches: 1 })

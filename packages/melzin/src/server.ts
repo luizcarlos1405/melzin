@@ -58,6 +58,12 @@ const CANVAS_DIR = join(PACKAGE_ROOT, 'dist', 'canvas', 'client')
 
 /** The URL of the module a frame loads; the plugin below writes it. */
 const FRAME_MODULE = '/@melzin/frame.js'
+/**
+ * The class Svelte scopes a component's styles with, as a RegExp's source: svelte- and a hash of the
+ * file's name as compiled, which may have no digit (svelte-qweyia). It changes from build to build,
+ * so the board names it, and the selectors of the canvas, check and inspect leave it out.
+ */
+export const SCOPING_CLASS = '^svelte-[a-z0-9]+$'
 /** Saves this close together find the themes once. */
 const THEMES_MS = 50
 
@@ -502,6 +508,7 @@ export function boardOf(state: Pick<State, 'index' | 'config' | 'project' | 'the
     designs: [...stories.designs, ...html.designs],
     sizes: stories.sizes,
     themes: stories.themes,
+    generatedClasses: SCOPING_CLASS,
   }
 }
 

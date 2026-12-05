@@ -18,7 +18,7 @@
 import type { InPageProblem } from '../core/checks.ts'
 import { colorsBehind, imagesBehind, needs, rgbOf, shownRatio, worstContrast, type Rgba } from '../core/contrast.ts'
 import type { CheckOptions } from '../core/inspector.ts'
-import { selectorOf } from './elements.ts'
+import { generatedPattern, selectorOf } from './elements.ts'
 import { toRest } from './rest.ts'
 
 /** Elements listed for a problem; the rest are counted. */
@@ -29,27 +29,30 @@ const NOT_TEXT = new Set(['script', 'style', 'noscript', 'template', 'textarea',
 const PICTURES = new Set(['img', 'svg', 'video', 'canvas', 'picture', 'iframe', 'embed', 'object'])
 const CLIPS = new Set(['hidden', 'clip'])
 const SCROLLS = new Set(['auto', 'scroll'])
-/** Melzin's error box and Vite's overlay: custom elements that are the tools', defined or not. */
-const TOOLS_ELEMENTS = new Set(['melzin-error', 'vite-error-overlay'])
+/** Melzin's error box: a custom element of the frame's, defined or not. The server's own (`overlays`) aren't the page's either. */
+const FRAME_ELEMENTS = ['melzin-error']
 
 /** What a page's checks find. */
-export async function checkPage(win: Window, doc: Document, { fixedHeight, most = MOST }: CheckOptions): Promise<InPageProblem[]> {
+export async function checkPage(win: Window, doc: Document, { fixedHeight, most = MOST, generatedClasses, overlays = [] }: CheckOptions): Promise<InPageProblem[]> {
   await toRest(win, doc)
-  const problems: InPageProblem[] = [...undefinedElements(doc), ...missingFonts(doc), ...(await missingIcons(win, doc))]
+  // An element by a selector without the classes the build makes up
+  const generated = generatedPattern(generatedClasses)
+  const named = (el: Element) => selectorOf(el, generated)
+  const problems: InPageProblem[] = [...undefinedElements(doc, overlays), ...missingFonts(doc), ...(await missingIcons(win, doc))]
   const measures = measurer(win, doc)
   if (isBlank(doc, measures)) return [{ level: 'error', kind: 'blank' }, ...problems]
 
   const { beyond, cut, spilled, bottom } = layoutProblems(win, doc, measures)
   if (beyond.length > 0) {
-    const elements = beyond.slice(0, most).map(({ el, right }) => ({ selector: selectorOf(el), right }))
+    const elements = beyond.slice(0, most).map(({ el, right }) => ({ selector: named(el), right }))
     problems.push({ level: 'layout', kind: 'beyond', frame: win.innerWidth, elements, ...more(beyond.length, most) })
   }
   for (const [el, { overflow, text, count }] of [...cut].slice(0, most)) {
-    problems.push({ level: 'layout', kind: 'cut', selector: selectorOf(el), overflow, text, ...counted(count) })
+    problems.push({ level: 'layout', kind: 'cut', selector: named(el), overflow, text, ...counted(count) })
   }
   if (cut.size > most) problems.push({ level: 'layout', kind: 'cut', more: cut.size - most })
   for (const [el, { text, count }] of [...spilled].slice(0, most)) {
-    problems.push({ level: 'layout', kind: 'spill', selector: selectorOf(el), text, ...counted(count) })
+    problems.push({ level: 'layout', kind: 'spill', selector: named(el), text, ...counted(count) })
   }
   if (spilled.size > most) problems.push({ level: 'layout', kind: 'spill', more: spilled.size - most })
 
@@ -65,12 +68,12 @@ export async function checkPage(win: Window, doc: Document, { fixedHeight, most 
   }
   const worst = [...pairs.values()].sort((a, b) => a.ratio - b.ratio)
   for (const { ratio, needs, color, background, el, text, count } of worst.slice(0, most)) {
-    problems.push({ level: 'note', kind: 'contrast', ratio, needs, color, background, selector: selectorOf(el), text, ...counted(count) })
+    problems.push({ level: 'note', kind: 'contrast', ratio, needs, color, background, selector: named(el), text, ...counted(count) })
   }
   if (worst.length > most) problems.push({ level: 'note', kind: 'contrast', more: worst.length - most })
   const [first] = unmeasured
   if (first !== undefined) {
-    problems.push({ level: 'note', kind: 'contrast', unmeasured: true, selector: selectorOf(first.el), text: first.text, ...counted(unmeasured.length) })
+    problems.push({ level: 'note', kind: 'contrast', unmeasured: true, selector: named(first.el), text: first.text, ...counted(unmeasured.length) })
   }
 
   // A frame with a height of its own cuts what goes past it: fine for a screen that scrolls, not for a poster
@@ -389,9 +392,10 @@ function isBlank(doc: Document, { rect, hidden }: Measures): boolean {
   return ![...body.querySelectorAll('*')].some((el) => !hidden(el) && rect(el).width > 0 && rect(el).height > 0)
 }
 
-/** Elements of tags nothing defined with customElements.define. */
-function undefinedElements(doc: Document): InPageProblem[] {
-  const tags = new Set([...doc.querySelectorAll(':not(:defined)')].map((el) => el.localName).filter((name) => name.includes('-') && !TOOLS_ELEMENTS.has(name)))
+/** Elements of tags nothing defined with customElements.define, but for the frame's and the server's (`overlays`). */
+function undefinedElements(doc: Document, overlays: readonly string[]): InPageProblem[] {
+  const tools = new Set([...FRAME_ELEMENTS, ...overlays])
+  const tags = new Set([...doc.querySelectorAll(':not(:defined)')].map((el) => el.localName).filter((name) => name.includes('-') && !tools.has(name)))
   return [...tags].map((tag) => ({ level: 'error', kind: 'element', tag }))
 }
 

@@ -18,6 +18,7 @@ import { NoBrowser, TimeUp } from '../canvas/server/pages.ts'
 import { frameSays } from './causes.ts'
 import { closed, readJson, sendJson } from './http.ts'
 import type { RoutesContext, Shared } from './index.ts'
+import { servedOf } from './served.ts'
 
 /** What an inspection asks for. */
 export interface InspectRequest extends Pick<InspectOptions, 'selector' | 'styles' | 'depth'> {
@@ -32,7 +33,8 @@ export async function route(request: IncomingMessage, response: ServerResponse, 
     sendJson(response, 400, { error: error instanceof Error ? error.message : String(error) })
     return
   }
-  const design = context.board().designs.find((each) => each.id === asked.design)
+  const board = context.board()
+  const design = board.designs.find((each) => each.id === asked.design)
   if (design === undefined) {
     sendJson(response, 404, { error: `there's no design ${asked.design} on the canvas`, reason: 'design' })
     return
@@ -42,7 +44,7 @@ export async function route(request: IncomingMessage, response: ServerResponse, 
   try {
     const { status, body } = await shared.pages().use(design, { scheme: design.scheme ?? 'light', signal }, async (page) => {
       const about = await frameSays(page, context)
-      const inspection = await page.call('inspect', options)
+      const inspection = await page.call('inspect', { ...options, ...servedOf(board) })
       if ('error' in inspection) {
         const selector = asked.selector ?? ''
         return { status: 404, body: { error: inspection.invalid ? `${selector} isn't a CSS selector` : `no element matches ${selector}`, reason: 'selector', ...about } }

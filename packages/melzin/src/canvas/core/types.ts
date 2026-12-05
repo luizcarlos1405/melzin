@@ -71,6 +71,11 @@ export interface Board {
   sizes?: NamedSize[]
   /** The themes its designs are in, in order: the theme filter lists them. */
   themes?: string[]
+  /**
+   * Class names its pages' build makes up, as a RegExp's source, like Svelte's scoping class: they
+   * change from build to build, so the selectors the canvas names leave them out.
+   */
+  generatedClasses?: string
 }
 
 export interface Point {

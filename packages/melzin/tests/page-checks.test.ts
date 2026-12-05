@@ -11,9 +11,10 @@ import type { Browser, Page } from 'playwright-core'
 import { snippet } from '../src/canvas/client/checks.ts'
 import { textOf } from '../src/canvas/client/elements.ts'
 import type { InPageProblem } from '../src/canvas/core/checks.ts'
-import { INSPECTOR_GLOBAL, type Inspector } from '../src/canvas/core/inspector.ts'
-import type { Design } from '../src/canvas/core/types.ts'
+import { INSPECTOR_GLOBAL, type Inspector, type Served } from '../src/canvas/core/inspector.ts'
+import type { Board, Design } from '../src/canvas/core/types.ts'
 import { BOARD_PATH } from '../src/canvas/paths.ts'
+import { servedOf } from '../src/routes/served.ts'
 import type { MelzinServer } from '../src/server.ts'
 import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, launchBrowser, serve } from './helpers.ts'
 
@@ -41,11 +42,13 @@ test('a bit of text is cut at 40 characters, never through an emoji', () => {
 describe.skipIf(BROWSER_PATH === undefined)('the page checks', () => {
   let server: MelzinServer
   let browser: Browser
+  let board: Board
   let designs: Design[]
 
   beforeAll(async () => {
     ;[server, browser] = await Promise.all([serve('layout'), launchBrowser()])
-    designs = ((await (await fetch(new URL(BOARD_PATH, server.url))).json()) as { designs: Design[] }).designs
+    board = (await (await fetch(new URL(BOARD_PATH, server.url))).json()) as Board
+    designs = board.designs
   }, HOOK_TIMEOUT)
   afterAll(async () => {
     await browser?.close()
@@ -305,6 +308,19 @@ describe.skipIf(BROWSER_PATH === undefined)('the page checks', () => {
         [0, '.toast'],
         [1, 'p'],
       ])
+    })
+
+    test("check and inspect leave out what the routes say isn't the page's: the class names the board's build makes up, and the server's overlays", async () => {
+      const page = '<body><p class="note svelte-qweyia">Saved</p><vite-error-overlay></vite-error-overlay></body>'
+      const measured = (served: Served) =>
+        inPage({ '/': page }, async (page) => {
+          const problems = await call(page, 'check', { fixedHeight: true, ...served })
+          const inspection = await call(page, 'inspect', { selector: 'p', depth: 0, ...served })
+          return { problems, selector: 'rows' in inspection ? inspection.rows[0]?.selector : inspection }
+        })
+      // Told nothing, the canvas knows neither Svelte's scoping class nor Vite's overlay
+      expect(await measured({})).toEqual({ problems: [{ level: 'error', kind: 'element', tag: 'vite-error-overlay' }], selector: 'p.note.svelte-qweyia' })
+      expect(await measured(servedOf(board))).toEqual({ problems: [], selector: 'p.note' })
     })
 
     test('check and inspect measure the page at rest too, where its animations end', async () => {

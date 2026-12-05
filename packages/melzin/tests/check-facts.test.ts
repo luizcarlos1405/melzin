@@ -6,17 +6,19 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { factsProblems, moduleQuery, shownUrl, sourceOf, trimMessage, type PageFacts, type Problem } from '../src/canvas/core/checks.ts'
+import { factsProblems, queryWithout, shownUrl, sourceOf, trimMessage, type PageFacts, type Problem } from '../src/canvas/core/checks.ts'
 import { INSPECTOR_GLOBAL, type Inspector, type PageSaid } from '../src/canvas/core/inspector.ts'
 import type { FrameState } from '../src/frame-state.ts'
 import { TimeUp } from '../src/canvas/server/pages.ts'
 import { moduleProblem, withCauses } from '../src/routes/causes.ts'
 import { route, type CheckLine } from '../src/routes/check.ts'
+import { NAMING } from '../src/routes/served.ts'
 import { askRoute } from './helpers.ts'
 
 const ORIGIN = 'http://127.0.0.1:4321/'
 const ROOT = '/home/someone/app'
-const WHERE = { origin: ORIGIN, root: ROOT }
+/** Where the routes say a page came from: Melzin's server, which names what it serves as Vite does. */
+const WHERE = { origin: ORIGIN, root: ROOT, ...NAMING }
 
 function facts(more: Partial<PageFacts> = {}): PageFacts {
   return { url: `${ORIGIN}__melzin/frame?file=src/A.stories.ts&story=B`, ms: 640, finished: true, reloads: 0, exceptions: [], console: [], log: [], requests: [], ...more }
@@ -143,7 +145,7 @@ describe('factsProblems', () => {
       factsProblems(
         facts({ console: [{ message: `GET http://127.0.0.1:${port}/api failed` }], requests: [{ url: `http://127.0.0.1:${port}/x.css`, type: 'Stylesheet', status: 503 }] }),
         null,
-        { origin: `http://127.0.0.1:${port}/`, root: ROOT },
+        { ...WHERE, origin: `http://127.0.0.1:${port}/` },
       )
     expect(on(4321)).toEqual(on(39211))
     expect(on(4321)).toEqual([
@@ -187,12 +189,27 @@ describe('trimMessage', () => {
 })
 
 test("shownUrl: the server's own address by its path, without Vite's query; another's as it is", () => {
-  expect(shownUrl(`${ORIGIN}src/A%20B.svelte?t=17&import&svelte&type=style&lang.css`, ORIGIN)).toBe('/src/A B.svelte?svelte&type=style&lang.css')
-  expect(shownUrl(`${ORIGIN}src/a.ts?import&t=17`, ORIGIN)).toBe('/src/a.ts')
-  expect(shownUrl('https://cdn.example/a.js?v=2&t=3', ORIGIN)).toBe('https://cdn.example/a.js?v=2&t=3')
-  expect(moduleQuery('?t=17&import&svelte&type=style&lang.css')).toBe('?svelte&type=style&lang.css')
-  expect(moduleQuery('?type=x&tab=1')).toBe('?type=x&tab=1')
-  expect(moduleQuery('')).toBe('')
+  expect(shownUrl(`${ORIGIN}src/A%20B.svelte?t=17&import&svelte&type=style&lang.css`, WHERE)).toBe('/src/A B.svelte?svelte&type=style&lang.css')
+  expect(shownUrl(`${ORIGIN}src/a.ts?import&t=17`, WHERE)).toBe('/src/a.ts')
+  expect(shownUrl('https://cdn.example/a.js?v=2&t=3', WHERE)).toBe('https://cdn.example/a.js?v=2&t=3')
+  expect(queryWithout('?t=17&import&svelte&type=style&lang.css', ['t', 'import'])).toBe('?svelte&type=style&lang.css')
+  expect(queryWithout('?type=x&tab=1', ['t', 'import'])).toBe('?type=x&tab=1')
+  expect(queryWithout('', ['t'])).toBe('')
+})
+
+test('how the server names what it serves comes with where the page came from, whatever the server', () => {
+  // A server with its own modules in /_own/, files by their absolute path in /_files/, a `v` it adds to modules, and "[hmr] " lines
+  const other = { origin: ORIGIN, root: ROOT, ownPaths: ['/_own/'], filePaths: '/_files/', addedQuery: ['v'], ownLines: ['[hmr] '] }
+  const stack = `Error: x\n    at f (${ORIGIN}_own/client.js:1:1)\n    at g (${ORIGIN}@vite/client:2:2)`
+  expect(sourceOf(stack, other)).toBe('@vite/client')
+  expect(sourceOf(`Error: x\n    at f (${ORIGIN}_files${ROOT}/lib/a.ts:1:1)`, other)).toBe('lib/a.ts')
+  expect(shownUrl(`${ORIGIN}src/a.ts?v=3&t=17`, other)).toBe('/src/a.ts?t=17')
+  expect(factsProblems(facts({ console: [{ message: '[hmr] connected.' }, { message: '[vite] connected.' }] }), null, other)).toEqual([
+    { level: 'error', kind: 'console', message: '[vite] connected.' },
+  ])
+  // And without it, every path on the server is the project's, and every line the page's
+  expect(sourceOf(stack, { origin: ORIGIN, root: ROOT })).toBe('_own/client.js')
+  expect(shownUrl(`${ORIGIN}src/a.ts?import&t=17`, { origin: ORIGIN, root: ROOT })).toBe('/src/a.ts?import&t=17')
 })
 
 describe("a module that didn't load", () => {

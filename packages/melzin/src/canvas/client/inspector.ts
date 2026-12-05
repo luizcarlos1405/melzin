@@ -2,8 +2,9 @@
 // from inside, for check, shot and inspect. build.ts bundles it as one script,
 // dist/canvas/client/inspector.js, and it's injected into the page's own world, where a Melzin
 // frame's window.__melzin is. It offers its functions on window.__melzinInspector
-// (core/inspector.ts says what they take and give). It knows no framework: said() reads what a frame
-// says about itself by its shape, as open.ts reads its data-melzin-status.
+// (core/inspector.ts says what they take and give). It knows no framework and no server: said() reads
+// what a frame says about itself by its shape, as open.ts reads its data-melzin-status, and the
+// server side says the rest with each call.
 
 import { INSPECTOR_GLOBAL, type Inspector, type PageSaid } from '../core/inspector.ts'
 import { checkPage } from './checks.ts'
@@ -19,15 +20,15 @@ const inspector: Inspector = {
   contentHeight: () => contentHeight(document),
   said: () => said(window),
   check(options) {
-    removeOverlays(document)
+    removeOverlays(document, options.overlays)
     return checkPage(window, document, options)
   },
   inspect(options) {
-    removeOverlays(document)
+    removeOverlays(document, options.overlays)
     return inspectPage(window, document, options)
   },
   shootBox(options) {
-    removeOverlays(document)
+    removeOverlays(document, options.overlays)
     return shootBox(window, document, options)
   },
 }
@@ -59,9 +60,10 @@ function said(win: Window): PageSaid | null {
 }
 
 /**
- * Vite shows its error overlay in every page connected to it when any module fails, so it isn't
- * about this page (a page's own failure is read from its own requests): it goes before measuring.
+ * The elements the server adds to its pages, by tag (`overlays`), go before measuring. Vite shows its
+ * error overlay in every page connected to it when any module fails, so it isn't about this page (a
+ * page's own failure is read from its own requests).
  */
-function removeOverlays(doc: Document): void {
-  for (const overlay of doc.querySelectorAll('vite-error-overlay')) overlay.remove()
+function removeOverlays(doc: Document, overlays: readonly string[] = []): void {
+  for (const tag of overlays) for (const overlay of [...doc.getElementsByTagName(tag)]) overlay.remove()
 }

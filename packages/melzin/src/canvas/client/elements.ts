@@ -7,16 +7,27 @@
 /** A class that needs no escaping (md:flex and w-1/2 do, and say little anyway). */
 const PLAIN = /^-?[_a-zA-Z][\w-]*$/
 
-/** Svelte's scoping class: its hash comes from the file's name as compiled, and may have no digit, like svelte-qweyia. */
-const SVELTE_SCOPE = /^svelte-[a-z0-9]+$/
+/**
+ * The class names a build makes up, as the server side names them (Served.generatedClasses, a
+ * RegExp's source); undefined for none, or for a source that isn't a RegExp.
+ */
+export function generatedPattern(source: string | undefined): RegExp | undefined {
+  if (source === undefined || source === '') return undefined
+  try {
+    return new RegExp(source)
+  } catch {
+    return undefined
+  }
+}
 
 /**
- * A class name a build makes up, which changes from build to build: Svelte's scoping class, or after
- * a dash or an underscore, a run of 5 or more letters and digits that mixes both, like emotion's
- * css-1abc2de or CSS modules' _abc12. Tailwind's text-2xl and col-6 aren't.
+ * A class name a build makes up, which changes from build to build: one of `generated`, like Svelte's
+ * scoping class, which may have no digit (svelte-qweyia); or after a dash or an underscore, a run of 5
+ * or more letters and digits that mixes both, like emotion's css-1abc2de or CSS modules' _abc12.
+ * Tailwind's text-2xl and col-6 aren't.
  */
-export function looksGenerated(name: string): boolean {
-  if (SVELTE_SCOPE.test(name)) return true
+export function looksGenerated(name: string, generated?: RegExp): boolean {
+  if (generated?.test(name) === true) return true
   return name
     .split(/[-_]/)
     .slice(1)
@@ -27,8 +38,10 @@ export function looksGenerated(name: string): boolean {
  * The shortest selector that finds `el` and nothing else in its page: its own name (an id, or its tag
  * and first classes, which div and span go without), with the child it is when that's needed, after
  * one element around it when that's needed; else its path from the nearest id, or the body.
+ * `generated`: the class names its build makes up (generatedPattern), left out with the ones that
+ * look made up.
  */
-export function selectorOf(el: Element): string {
+export function selectorOf(el: Element, generated?: RegExp): string {
   const doc = el.ownerDocument
   if (el === doc.documentElement) return 'html'
   if (el === doc.body) return 'body'
@@ -45,7 +58,7 @@ export function selectorOf(el: Element): string {
   const names = (node: Element): string[] => {
     if (node.id && doc.querySelectorAll(`#${CSS.escape(node.id)}`).length === 1) return [`#${CSS.escape(node.id)}`]
     const classes = [...node.classList]
-      .filter((name) => PLAIN.test(name) && !looksGenerated(name))
+      .filter((name) => PLAIN.test(name) && !looksGenerated(name, generated))
       .slice(0, 2)
       .map((name) => `.${name}`)
       .join('')

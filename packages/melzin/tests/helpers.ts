@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { chromium as playwrightChromium, type Browser, type Page } from 'playwright-core'
-import type { Design } from '../src/canvas/core/types.ts'
+import type { Board, Design } from '../src/canvas/core/types.ts'
 import type { FoundBrowser } from '../src/canvas/server/browser.ts'
 import type { Pages } from '../src/canvas/server/pages.ts'
 import { runCommand } from '../src/cli.ts'
@@ -152,11 +152,18 @@ export async function runCli(
 
 /**
  * What one of the commands' routes answers to a POST of `body`, on a server of its own, with a board of
- * these designs and a pool of pages that does `use`: its JSON, or its lines of JSON. An error it throws
- * answers 500, as on Melzin's server. No browser and no Vite: what a route makes of what the pages do.
+ * these designs (and the rest of `board`) and a pool of pages that does `use`: its JSON, or its lines
+ * of JSON. An error it throws answers 500, as on Melzin's server. No browser and no Vite: what a route
+ * makes of what the pages do.
  */
-export async function askRoute(route: RouteModule['route'], body: unknown, designs: Design[], use: Pages['use']): Promise<{ status: number; body: unknown }> {
-  const context = { board: () => ({ designs }), origin: () => 'http://127.0.0.1:4321/', root: '/app' } as unknown as RoutesContext
+export async function askRoute(
+  route: RouteModule['route'],
+  body: unknown,
+  designs: Design[],
+  use: Pages['use'],
+  board: Partial<Board> = {},
+): Promise<{ status: number; body: unknown }> {
+  const context = { board: () => ({ title: '', sections: [], ...board, designs }), origin: () => 'http://127.0.0.1:4321/', root: '/app' } as unknown as RoutesContext
   const pages: Pages = { tabs: 1, browser: async () => 'Chromium 1', use, close: async () => {} }
   const server = createServer((request, response) => {
     route(request, response, context, { pages: () => pages }).catch((error: unknown) => {
