@@ -159,7 +159,7 @@ describe('the report', () => {
     expect(exitCodeOf(report)).toBe(1)
   })
 
-  test('as text: what was checked and found, then each story, HTML design and file with problems', () => {
+  test('as text: what was checked and found, then each story, HTML design and file with problems, those that fail first', () => {
     expect(formatCheck(buildReport(input()))).toBe(
       [
         'Checked 4 stories (16 frames: mobile, desktop · light, dark) and 1 HTML design, in headless',
@@ -171,13 +171,17 @@ describe('the report', () => {
         'src/Noisy.stories.ts:Default',
         '  error  [dark] console.error: No icon for Pizza in the dark theme',
         '',
-        'src/Faint.stories.ts:Default',
-        '  note   [desktop · dark] contrast 2.8:1, needs 4.5 (#6b6b6b on #222222): .hint "Results show after you vote"',
-        '',
         'src/NoDefault.stories.ts',
         '  error  it has no default export: export default { component: YourComponent }',
+        '',
+        'src/Faint.stories.ts:Default',
+        '  note   [desktop · dark] contrast 2.8:1, needs 4.5 (#6b6b6b on #222222): .hint "Results show after you vote"',
       ].join('\n'),
     )
+    // A story with notes alone comes after one that fails, whatever their order in the report
+    const faintFirst = buildReport(input({ checked: [...designsOf(FAINT), ...designsOf(BROKEN)], fileProblems: [] }))
+    expect(faintFirst.stories.map((entry) => entry.story)).toEqual(['src/Faint.stories.ts:Default', 'src/Broken.stories.ts:MissingProps'])
+    expect(formatCheck(faintFirst).split('\n').filter((line) => line.startsWith('src/'))).toEqual(['src/Broken.stories.ts:MissingProps', 'src/Faint.stories.ts:Default'])
   })
 
   test("a message's other lines go under its text", () => {

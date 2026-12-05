@@ -257,20 +257,20 @@ export function describeProblem(problem: Problem): string {
 
 /**
  * The report as text: a line on what was checked and what was found, then each story, HTML design
- * and file with problems, followed by its problems, a level padded to 6 columns first.
+ * and file with problems, followed by its problems, a level padded to 6 columns first. Those that
+ * fail the check come first and those with notes alone after, so the first lines say what to fix.
  */
 export function formatCheck(report: CheckReport): string {
   const lines = [wrap(headline(report)).replaceAll(WHOLE, ' ')]
-  for (const story of report.stories) {
-    if (story.problems.length === 0) continue
-    const all = story.frames.map(({ size, theme }) => ({ size, theme }))
-    lines.push('', story.story, ...story.problems.map((problem) => problemLine(problem, whereText(all, problem.at))))
-  }
-  for (const design of report.designs) {
-    if (design.problems.length === 0) continue
-    lines.push('', design.file, ...design.problems.map((problem) => problemLine(problem, '')))
-  }
-  for (const file of report.files) lines.push('', file.file, ...file.problems.map((problem) => problemLine(problem, '')))
+  const found = [
+    ...report.stories.map((story) => {
+      const all = story.frames.map(({ size, theme }) => ({ size, theme }))
+      return { name: story.story, problems: story.problems, lines: story.problems.map((problem) => problemLine(problem, whereText(all, problem.at))) }
+    }),
+    ...report.designs.map((design) => ({ name: design.file, problems: design.problems, lines: design.problems.map((problem) => problemLine(problem, '')) })),
+    ...report.files.map((file) => ({ name: file.file, problems: file.problems, lines: file.problems.map((problem) => problemLine(problem, '')) })),
+  ].filter((each) => each.problems.length > 0)
+  for (const each of [...found.filter((one) => failing(one.problems)), ...found.filter((one) => !failing(one.problems))]) lines.push('', each.name, ...each.lines)
   return lines.join('\n')
 }
 
