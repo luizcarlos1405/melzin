@@ -107,6 +107,10 @@ the canvas and sum up the project. The isolation rules and baselines come next.
    - checks the rules that keep a view working both on the canvas and in the app
    - reports drift from the approved pictures
 
+A page that needs no framework, such as a landing page, can be a plain HTML file instead. It gets stories like a
+component's, which reach its states with `play` steps, and the same canvas, checks and baselines
+([decision 14](docs/decisions/014-views-can-be-plain-html-pages.md)).
+
 [docs/](docs/README.md) describes it in more detail, and [docs/decisions/](docs/decisions/) records the decisions
 behind it.
 

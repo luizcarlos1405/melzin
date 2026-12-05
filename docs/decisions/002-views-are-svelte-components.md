@@ -1,6 +1,7 @@
 # 2. Views are Svelte 5 components
 
-- **Status:** accepted
+- **Status:** accepted. That every view is a Svelte component is superseded by
+  [14](014-views-can-be-plain-html-pages.md), for pages that need no framework.
 - **Date:** 2026-11-29
 - **Replaces:** the directive format, D10 and D13 in the directive version's [SPEC.md][spec]
 
