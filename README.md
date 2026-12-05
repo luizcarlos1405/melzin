@@ -92,8 +92,10 @@ handles `onfollow`.
 
 This is the plan the rebuild follows. So far, the `melzin` command renders each story in a frame of its own, from
 the project's own files, and shows them on a canvas at each size and in each theme, updated as files are saved,
-with htmlboard's list, search, links and keys ([packages/melzin](packages/melzin/README.md)). The rest of the canvas
-and the checks come next.
+with htmlboard's list, search, links and keys ([packages/melzin](packages/melzin/README.md)). Its commands let an
+agent check its own work from the terminal: `melzin check` renders every story out of sight and says what's wrong,
+and `shot`, `inspect`, `state` and `catalog` take a picture of a story, measure its elements, say what's selected on
+the canvas and sum up the project. The isolation rules and baselines come next.
 
 1. **Explore.** Write designs as static `.svelte` files, with alternatives in `explore/`. The canvas shows them side
    by side.
@@ -112,7 +114,7 @@ behind it.
 
 ```
 docs/             how Melzin works, and the decisions behind it, one file each
-packages/melzin/  the melzin command, which renders every story in a frame, and the types for stories
+packages/melzin/  the melzin command, which renders every story in a frame and checks it, and the types for stories
 examples/         apps that use Melzin as a project would, so far a meetup poll
 assets/           the logo, the icon and Zin, the mascot
 ```
