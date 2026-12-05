@@ -3,15 +3,19 @@
 //
 //   {"design": "src-poll--as-designed:mobile", "selector": ".option", "styles": ["font-size", "gap"], "depth": 3}
 //
-//   200 {"width": 390, "height": 612, "kind": "element", "selector": ".option", "matches": 3, "rows": […], "more": 0, "said": {…}}
+//   200 {"width": 390, "height": 612, "kind": "element", "selector": ".option", "matches": 3, "rows": […], "more": 0, "said": {…}, "cause": null}
 //   400 a body it can't read
 //   404 no such design on the canvas, or no element matches: `reason` says which
 //   503 no browser it can drive
 //   504 the page didn't answer in time: `error` says what it was asked
+//
+// `said` is what the page says about itself, and `cause` why its story didn't load (causes.ts); an
+// answer of 404 for the element has them too.
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { InspectOptions } from '../canvas/core/inspector.ts'
 import { NoBrowser, TimeUp } from '../canvas/server/pages.ts'
+import { frameSays } from './causes.ts'
 import { closed, readJson, sendJson } from './http.ts'
 import type { RoutesContext, Shared } from './index.ts'
 
@@ -37,13 +41,13 @@ export async function route(request: IncomingMessage, response: ServerResponse, 
   const signal = closed(response)
   try {
     const { status, body } = await shared.pages().use(design, { scheme: design.scheme ?? 'light', signal }, async (page) => {
-      const said = await page.call('said')
+      const about = await frameSays(page, context)
       const inspection = await page.call('inspect', options)
       if ('error' in inspection) {
         const selector = asked.selector ?? ''
-        return { status: 404, body: { error: inspection.invalid ? `${selector} isn't a CSS selector` : `no element matches ${selector}`, reason: 'selector' } }
+        return { status: 404, body: { error: inspection.invalid ? `${selector} isn't a CSS selector` : `no element matches ${selector}`, reason: 'selector', ...about } }
       }
-      return { status: 200, body: { width: page.width, height: page.height, ...inspection, said } }
+      return { status: 200, body: { width: page.width, height: page.height, ...inspection, ...about } }
     })
     sendJson(response, status, body)
   } catch (error) {

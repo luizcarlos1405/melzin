@@ -209,6 +209,12 @@ describe.skipIf(BROWSER_PATH === undefined)('melzin inspect', () => {
     expect(await inspect(LIST, '--theme', 'sepia')).toEqual({ code: 2, out: '', err: 'melzin inspect: there\'s no theme "sepia": the themes are light and dark (melzin inspect --help)' })
   })
 
+  test("a story that didn't load: a note says Vite's reason", async () => {
+    const { code, err } = await inspect('src/Unresolved.stories.ts:Default')
+    expect(code).toBe(0)
+    expect(err).toStartWith(`melzin inspect: note: the story didn't load: src/Unresolved.svelte:2:19: Failed to resolve import "./Gone.svelte" from "`)
+  })
+
   test('a story that stopped with an error: what its frame shows, and a note says why', async () => {
     const { code, out, err } = await inspect('src/Broken.stories.ts:MissingItems')
     expect(code).toBe(0)

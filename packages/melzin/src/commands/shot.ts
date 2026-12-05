@@ -12,7 +12,7 @@ import { addressOf, frameName, htmlFileOf, resolveTargets, storyOf } from './add
 import { parseCommand, portOption, SHARED, UsageError } from './args.ts'
 import { postJson } from './http.ts'
 import { CommandError, readKnown, withServer } from './project.ts'
-import { stoppedBy, unfinished } from './said.ts'
+import { storyNote, type ModuleCause } from './said.ts'
 import { shotName, shotsFolder } from './shot-path.ts'
 import { EXIT, exitCode, type Command } from './types.ts'
 
@@ -68,6 +68,7 @@ interface Shot {
   scale: number
   matches: number
   said: PageSaid | null
+  cause: ModuleCause | null
 }
 
 export const command: Command = {
@@ -97,8 +98,14 @@ export const command: Command = {
         if ('error' in resolution) throw resolution.exit === 2 ? new UsageError(resolution.error) : new CommandError(resolution.error, 1)
         const design = resolution.designs[0]!
         const asked = { design: design.id, ...(selector === undefined ? {} : { selector }), ...(scale === undefined ? {} : { scale }), ...(max === undefined ? {} : { max }) }
-        const answer = await postJson<Shot | { error?: unknown }>(new URL(SHOT_PATH, server.url), asked, context.signal)
-        if (answer.status !== 200) throw new CommandError(errorOf(answer.body) ?? `${server.url} answered ${answer.status}`, answer.status === 404 || answer.status === 422 ? 1 : 2)
+        const answer = await postJson<Shot | { error?: unknown; said?: PageSaid | null; cause?: ModuleCause | null }>(new URL(SHOT_PATH, server.url), asked, context.signal)
+        if (answer.status !== 200) {
+          // An element it couldn't shoot: in a story that didn't load, say
+          const { said, cause } = answer.body as Partial<Shot>
+          const note = storyNote(said, cause)
+          if (note !== undefined) context.err(`melzin shot: note: ${note}`)
+          throw new CommandError(errorOf(answer.body) ?? `${server.url} answered ${answer.status}`, answer.status === 404 || answer.status === 422 ? 1 : 2)
+        }
         const shot = answer.body as Shot
 
         const story = storyOf(design, known)
@@ -107,10 +114,8 @@ export const command: Command = {
         const path = output === undefined ? join(shotsFolder(server.root), named) : output.folder ? join(output.path, named) : output.path
         await save(path, Buffer.from(shot.png, 'base64'), context.cwd)
 
-        const stopped = stoppedBy(shot.said)
-        if (stopped !== undefined) context.err(`melzin shot: note: ${stopped.what}, and the shot shows its error${stopped.error === undefined ? '' : `: ${stopped.error}`}`)
-        const late = unfinished(shot.said)
-        if (late !== undefined) context.err(`melzin shot: note: ${late}, and the shot shows it as it was`)
+        const note = storyNote(shot.said, shot.cause, 'the shot shows')
+        if (note !== undefined) context.err(`melzin shot: note: ${note}`)
         const name = story === undefined ? (file ?? design.id) : addressOf(story)
         if (values.json) {
           const about = {

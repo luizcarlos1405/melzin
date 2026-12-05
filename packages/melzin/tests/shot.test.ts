@@ -16,7 +16,7 @@ import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { clipToFrame, pngSize, shotScale } from '../src/canvas/core/shot.ts'
-import { stoppedBy, unfinished } from '../src/commands/said.ts'
+import { stoppedBy, storyNote, unfinished } from '../src/commands/said.ts'
 import { TimeUp } from '../src/canvas/server/pages.ts'
 import { route, shotRequest } from '../src/routes/shot.ts'
 import type { MelzinServer } from '../src/server.ts'
@@ -76,6 +76,17 @@ describe('the parts of a shot', () => {
     expect(stoppedBy({ status: 'error', errors: [], failedWhile: 'playing' })).toEqual({ what: "the story's play function failed" })
     expect(stoppedBy({ status: 'error', errors: [] })).toEqual({ what: 'the story failed' })
     expect([stoppedBy({ status: 'ready', errors: [] }), stoppedBy(null), stoppedBy(undefined)]).toEqual([undefined, undefined, undefined])
+  })
+
+  test("a story that didn't load says Vite's reason, with its place, and a note says what the output shows", () => {
+    const said = { status: 'error' as const, errors: [], failedWhile: 'loading' as const, error: 'TypeError: Failed to fetch dynamically imported module: /src/A.stories.ts' }
+    const cause = { level: 'error' as const, kind: 'module' as const, file: 'src/lib/Deep.svelte', line: 2, column: 19, message: 'Failed to resolve import "./Gone.svelte"\nmore' }
+    expect(stoppedBy(said, cause)).toEqual({ what: "the story didn't load", error: 'src/lib/Deep.svelte:2:19: Failed to resolve import "./Gone.svelte"' })
+    expect(stoppedBy(said, null)).toEqual({ what: "the story didn't load", error: 'TypeError: Failed to fetch dynamically imported module: /src/A.stories.ts' })
+    expect(storyNote(said, cause, 'the shot shows')).toBe("the story didn't load, and the shot shows its error: src/lib/Deep.svelte:2:19: Failed to resolve import \"./Gone.svelte\"")
+    expect(storyNote(said, cause)).toBe("the story didn't load: src/lib/Deep.svelte:2:19: Failed to resolve import \"./Gone.svelte\"")
+    expect(storyNote({ status: 'playing', errors: [] }, null, 'the shot shows')).toBe("the story's play function didn't finish in time, and the shot shows it as it was")
+    expect(storyNote({ status: 'ready', errors: [] }, null, 'the shot shows')).toBeUndefined()
   })
 
   test("a story that wasn't done when its time ran out says where it was", () => {
@@ -216,6 +227,19 @@ describe.skipIf(BROWSER_PATH === undefined)('melzin shot', () => {
     } finally {
       if (!there) await rm(made, { recursive: true, force: true })
     }
+  })
+
+  test("a story that didn't load: a note says Vite's reason, also when there's no element to shoot", async () => {
+    const path = join(folder, 'unresolved.png')
+    const reason = "melzin shot: note: the story didn't load"
+    const place = 'src/Unresolved.svelte:2:19: Failed to resolve import "./Gone.svelte" from "'
+    const shot = await shoot('src/Unresolved.stories.ts:Default', '-o', path)
+    expect(shot.code).toBe(0)
+    expect(shot.err).toStartWith(`${reason}, and the shot shows its error: ${place}`)
+    const part = await shoot('src/Unresolved.stories.ts:Default', '-s', '.card', '-o', path)
+    expect(part.code).toBe(1)
+    expect(part.err).toStartWith(`${reason}: ${place}`)
+    expect(part.err).toEndWith('\nmelzin shot: no element matches .card')
   })
 
   test('a story that stopped with an error: the shot shows the error, and a note says so', async () => {

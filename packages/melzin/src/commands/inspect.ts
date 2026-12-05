@@ -9,7 +9,7 @@ import { addressOf, frameName, htmlFileOf, resolveTargets, storyOf } from './add
 import { listOption, parseCommand, portOption, SHARED, UsageError } from './args.ts'
 import { postJson } from './http.ts'
 import { CommandError, readKnown, withServer } from './project.ts'
-import { stoppedBy, unfinished } from './said.ts'
+import { storyNote, type ModuleCause } from './said.ts'
 import { EXIT, exitCode, type Command } from './types.ts'
 
 const HELP = `Usage: melzin inspect <story> [selector] [options]
@@ -48,7 +48,7 @@ const OPTIONS = {
 } as const
 
 /** What the server answers for an inspection (routes/inspect.ts). */
-type Answer = Inspection & { width: number; height: number; said: PageSaid | null }
+type Answer = Inspection & { width: number; height: number; said: PageSaid | null; cause: ModuleCause | null }
 
 export const command: Command = {
   name: 'inspect',
@@ -79,14 +79,12 @@ export const command: Command = {
         if ('error' in resolution) throw resolution.exit === 2 ? new UsageError(resolution.error) : new CommandError(resolution.error, 1)
         const design = resolution.designs[0]!
         const asked = { design: design.id, ...(selector === undefined ? {} : { selector }), ...(styles === undefined ? {} : { styles }), ...(depth === undefined ? {} : { depth }) }
-        const answer = await postJson<Answer | { error?: unknown }>(new URL(INSPECT_PATH, server.url), asked, context.signal)
+        const answer = await postJson<Answer | { error?: unknown; said?: PageSaid | null; cause?: ModuleCause | null }>(new URL(INSPECT_PATH, server.url), asked, context.signal)
+        // Also when it found no element: in a story that didn't load, say
+        const note = storyNote((answer.body as Partial<Answer>).said, (answer.body as Partial<Answer>).cause)
+        if (note !== undefined) context.err(`melzin inspect: note: ${note}`)
         if (answer.status !== 200) throw new CommandError(errorOf(answer.body) ?? `${server.url} answered ${answer.status}`, answer.status === 404 ? 1 : 2)
-        const { said, ...inspection } = answer.body as Answer
-
-        const stopped = stoppedBy(said)
-        if (stopped !== undefined) context.err(`melzin inspect: note: ${stopped.what}${stopped.error === undefined ? '' : `: ${stopped.error}`}`)
-        const late = unfinished(said)
-        if (late !== undefined) context.err(`melzin inspect: note: ${late}, and the rows show it as it was`)
+        const { said, cause: _, ...inspection } = answer.body as Answer
         const story = storyOf(design, known)
         const file = htmlFileOf(design)
         const name = story === undefined ? (file ?? design.id) : addressOf(story)

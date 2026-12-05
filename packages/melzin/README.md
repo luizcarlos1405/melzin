@@ -139,8 +139,9 @@ selector matches. `--scale 2` makes the image sharper, and `--max 1000` keeps it
 agent pays for an image by its area. Without `-o`, the PNG goes in the project's `node_modules/.cache/melzin/shots`,
 and the next shot of the same replaces it. `-o` names a `.png` file, or a folder for it to go in by that name: one
 that's there, or a new one that ends with `/`. A story that stopped with an error gets its shot too, which shows the
-error, and a note says so; so does a story that isn't done in time, like one whose `play` never finishes, shot as it
-was then. The shot exits with 1 when it can't shoot what was asked, like a selector that matches nothing.
+error, and a note says why: for a story that didn't load, Vite's reason, as check gives it. A story that isn't done in
+time, like one whose `play` never finishes, is shot as it was then, and a note says so. The shot exits with 1 when it
+can't shoot what was asked, like a selector that matches nothing.
 
 ### melzin inspect
 

@@ -5,16 +5,20 @@
 //
 //   {"design": "src-poll--as-designed:mobile", "selector": ".option", "scale": 1, "max": 1000}
 //
-//   200 {"png": "<base64>", "width": 358, "height": 56, "box": {…}, "scale": 1, "matches": 3, "said": {…}}
+//   200 {"png": "<base64>", "width": 358, "height": 56, "box": {…}, "scale": 1, "matches": 3, "said": {…}, "cause": null}
 //   400 a body it can't read
 //   404 no such design on the canvas, or no element matches: `reason` says which
 //   422 the element has no size, or is outside the frame
 //   503 no browser it can drive
 //   504 the page didn't answer in time: `error` says what it was asked
+//
+// `said` is what the page says about itself, and `cause` why its story didn't load (causes.ts); an
+// answer of 404 or 422 for the element has them too.
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { clipToFrame, pngSize, shotScale } from '../canvas/core/shot.ts'
 import { NoBrowser, TimeUp } from '../canvas/server/pages.ts'
+import { frameSays } from './causes.ts'
 import { closed, readJson, sendJson } from './http.ts'
 import type { RoutesContext, Shared } from './index.ts'
 
@@ -42,22 +46,22 @@ export async function route(request: IncomingMessage, response: ServerResponse, 
   const signal = closed(response)
   try {
     const { status, body } = await shared.pages().use(design, { scheme: design.scheme ?? 'light', signal }, async (page) => {
-      const said = await page.call('said')
+      const about = await frameSays(page, context)
       const found = await page.call('shootBox', asked.selector === undefined ? {} : { selector: asked.selector })
       const selector = asked.selector ?? ''
       if ('error' in found) {
-        if (found.error === 'empty') return { status: 422, body: { error: `the first element ${selector} matches has no size: is it hidden?`, reason: 'empty' } }
-        return { status: 404, body: { error: found.invalid ? `${selector} isn't a CSS selector` : `no element matches ${selector}`, reason: 'selector' } }
+        if (found.error === 'empty') return { status: 422, body: { error: `the first element ${selector} matches has no size: is it hidden?`, reason: 'empty', ...about } }
+        return { status: 404, body: { error: found.invalid ? `${selector} isn't a CSS selector` : `no element matches ${selector}`, reason: 'selector', ...about } }
       }
       const box = clipToFrame(found.box, page)
       if (box === null) {
         const { x, y } = found.box
-        return { status: 422, body: { error: `the first element ${selector} matches is outside the frame, at ${x},${y} (the frame is ${page.width} × ${page.height})`, reason: 'outside' } }
+        return { status: 422, body: { error: `the first element ${selector} matches is outside the frame, at ${x},${y} (the frame is ${page.width} × ${page.height})`, reason: 'outside', ...about } }
       }
       const scale = shotScale(box, asked)
       const png = await page.screenshot(box, scale)
       const size = pngSize(png) ?? { width: Math.round(box.width * scale), height: Math.round(box.height * scale) }
-      return { status: 200, body: { png: Buffer.from(png).toString('base64'), ...size, box, scale, matches: found.matches, said } }
+      return { status: 200, body: { png: Buffer.from(png).toString('base64'), ...size, box, scale, matches: found.matches, ...about } }
     })
     sendJson(response, status, body)
   } catch (error) {

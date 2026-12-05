@@ -192,6 +192,11 @@ export function whereText(all: readonly Where[], at: readonly Where[]): string {
   return found.map((frame) => [frame.size, frame.theme].filter((part) => part !== null).join(' · ')).join(', ')
 }
 
+/** Where a module's problem is: its file, and its line and column when it says them, like src/Typo.svelte:6:1. */
+export function placeOf(problem: { file: string; line?: number | undefined; column?: number | undefined }): string {
+  return [problem.file, problem.line, problem.line === undefined ? undefined : problem.column].filter((part) => part !== undefined).join(':')
+}
+
 /** A problem in words, as htmlboard puts them. A kind this doesn't know says its message, or its fields. */
 export function describeProblem(problem: Problem): string {
   const times = 'count' in problem && problem.count !== undefined && problem.count > 1 ? ` (${problem.count} times)` : ''
@@ -207,10 +212,8 @@ export function describeProblem(problem: Problem): string {
       return `still ${problem.while ?? 'loading'} after ${problem.seconds} s, checked as it was`
     case 'check':
       return `couldn't check it: ${problem.message}`
-    case 'module': {
-      const place = [problem.file, problem.line, problem.line === undefined ? undefined : problem.column].filter((part) => part !== undefined).join(':')
-      return `didn't load: ${place}: ${problem.message}`
-    }
+    case 'module':
+      return `didn't load: ${placeOf(problem)}: ${problem.message}`
     case 'story': {
       const what = problem.while === 'loading' ? "didn't load" : problem.while === 'rendering' ? 'threw while rendering' : 'play failed'
       return withSource(`${what}: ${problem.message}`, source(problem.source))

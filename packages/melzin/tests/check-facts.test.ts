@@ -1,6 +1,7 @@
 // What check makes of what the browser saw of a page and what the page says of itself
-// (canvas/core/checks.ts), of Vite's reason for a module that didn't load, and of a page that doesn't
-// answer (routes/check.ts). No browser: the facts are written as the server's pages gather them.
+// (canvas/core/checks.ts), of Vite's reason for a module that didn't load (routes/causes.ts), and of a
+// page that doesn't answer (routes/check.ts). No browser: the facts are written as the server's pages
+// gather them.
 
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
@@ -9,7 +10,8 @@ import { factsProblems, moduleQuery, shownUrl, sourceOf, trimMessage, type PageF
 import { INSPECTOR_GLOBAL, type Inspector, type PageSaid } from '../src/canvas/core/inspector.ts'
 import type { FrameState } from '../src/frame-state.ts'
 import { TimeUp } from '../src/canvas/server/pages.ts'
-import { moduleProblem, route, withCauses, type CheckLine } from '../src/routes/check.ts'
+import { moduleProblem, withCauses } from '../src/routes/causes.ts'
+import { route, type CheckLine } from '../src/routes/check.ts'
 import { askRoute } from './helpers.ts'
 
 const ORIGIN = 'http://127.0.0.1:4321/'
