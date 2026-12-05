@@ -14,7 +14,7 @@ import { readFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import type { Board } from '../core/types.ts'
-import { ASSETS_PATH, BOARD_PATH, EVENTS_PATH, MAKER_PATH, STATE_PATH } from '../paths.ts'
+import { ASSETS_PATH, BOARD_PATH, EVENTS_PATH, MAKER_PATH, PICTURES_PATH, STATE_PATH } from '../paths.ts'
 import type { FoundBrowser } from './browser.ts'
 import { eventStream } from './events.ts'
 import { pictureMakers } from './makers.ts'
@@ -111,9 +111,15 @@ export function canvasRoutes(options: CanvasOptions): CanvasRoutes {
   })
   return {
     handle(request, response) {
-      if (makers.handle(request, response)) return true
       const url = new URL(request.url ?? '/', 'http://melzin.invalid')
       const { pathname } = url
+      // Another site's page open in a browser here could tell a made-up state, which `melzin state`
+      // would pass on to an agent, or keep the browser out of sight busy with pictures
+      if (request.method === 'POST' && takesPosts(pathname) && !fromItsPages(request)) {
+        sendJson(response, 403, { error: "The canvas doesn't answer other sites' pages" })
+        return true
+      }
+      if (makers.handle(request, response)) return true
       if (pathname === STATE_PATH && request.method === 'POST') {
         void takeState(request, response, url)
         return true
@@ -168,6 +174,25 @@ export function canvasRoutes(options: CanvasOptions): CanvasRoutes {
       await makers.close()
       events.close()
     },
+  }
+}
+
+/** The canvas's routes that take a POST: the state its tabs tell, and the pictures (see makers.ts). */
+function takesPosts(pathname: string): boolean {
+  return pathname === STATE_PATH || pathname === PICTURES_PATH || pathname.startsWith(`${PICTURES_PATH}/`)
+}
+
+/**
+ * A request no page sent, or one of this server's pages did: a browser names the page's origin on a
+ * POST, and it's the address asked. (The commands' routes have their own copy.)
+ */
+export function fromItsPages(request: IncomingMessage): boolean {
+  const { origin, host } = request.headers
+  if (origin === undefined) return true
+  try {
+    return host !== undefined && new URL(origin).host === host.toLowerCase()
+  } catch {
+    return false // "null": a sandboxed page's, or a file's
   }
 }
 

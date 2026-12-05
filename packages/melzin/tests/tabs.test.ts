@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { StateReport } from '../src/canvas/core/pick.ts'
 import type { Board } from '../src/canvas/core/types.ts'
-import { EVENTS_PATH, STATE_PATH } from '../src/canvas/paths.ts'
+import { EVENTS_PATH, PICTURES_PATH, STATE_PATH } from '../src/canvas/paths.ts'
 import { canvasRoutes } from '../src/canvas/server/routes.ts'
 import { reportOf, tabOf, tabs, usedLast } from '../src/canvas/server/tabs.ts'
 import { eventually } from './helpers.ts'
@@ -198,6 +198,29 @@ describe('the route', () => {
     stopA()
     await eventually(async () => expect(await current()).toEqual({ open: 1, state: POLL, usedAt: null, toldAt: expect.any(Number) }))
     stopB()
+    await eventually(async () => expect(await current()).toEqual({ open: 0, state: null }))
+  })
+
+  test("refuses what another site's page posts, and takes what its own pages do", async () => {
+    const stop = await connect('c')
+    const post = (path: string, origin: string, body: unknown = {}) =>
+      fetch(url + path, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: origin }, body: JSON.stringify(body) })
+    // Its state would reach an agent through `melzin state`, and its pictures would keep the browser busy
+    for (const path of [`${STATE_PATH}?tab=c&used`, `${PICTURES_PATH}/wanted`, `${PICTURES_PATH}/next`, PICTURES_PATH]) {
+      for (const origin of ['https://evil.example', 'null']) {
+        const foreign = await post(path, origin, HOME)
+        expect([path, foreign.status, await foreign.json()]).toEqual([path, 403, { error: "The canvas doesn't answer other sites' pages" }])
+      }
+    }
+    expect(await current()).toEqual({ open: 1, state: null })
+    // The canvas's own page names the server's origin
+    const own = await post(`${STATE_PATH}?tab=c&used`, url, HOME)
+    expect(own.status).toBe(204)
+    expect(await current()).toEqual({ open: 1, state: HOME, usedAt: expect.any(Number), toldAt: expect.any(Number) })
+    const wanted = await post(`${PICTURES_PATH}/wanted`, url)
+    await wanted.arrayBuffer()
+    expect(wanted.status).not.toBe(403)
+    stop()
     await eventually(async () => expect(await current()).toEqual({ open: 0, state: null }))
   })
 })
