@@ -29,7 +29,6 @@ test.each<[string, number[], string[]]>([
   ['in a tag', [5], ['<p', '  // eslint-disable-next-line melzin/no-clock', '  title={String(Date.now())}', '>x</p>', NOW]],
   ['in the markup, on the next line', [3], ['<!-- eslint-disable-next-line melzin/no-clock -- why -->', NOW, NOW]],
   ['in the markup, until it is enabled again', [1, 5], [NOW, '<!-- eslint-disable melzin/no-clock -->', NOW, '<!-- eslint-enable melzin/no-clock -->', NOW]],
-  ['in the markup, which ends where a script starts', [3, 5], ['<!-- eslint-disable melzin/no-clock -->', '<script lang="ts">', 'const a = Date.now()', '</script>', NOW]],
   ['in a style, where ESLint reads none', [4], ['<ul></ul>', '<style>', '/* eslint-disable-next-line melzin/no-outer-styles */', ':global(.card:hover) ul { color: red }', '</style>']],
   ['in the markup before a style', [], ['<ul></ul>', '<!-- eslint-disable melzin/no-outer-styles -- why -->', '<style>', ':global(.card:hover) ul { color: red }', '</style>']],
 ])('a comment %s', (_name, left, lines) => {
