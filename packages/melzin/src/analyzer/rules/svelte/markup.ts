@@ -2,7 +2,7 @@
 
 import type { Finding } from '../../types.ts'
 import { oneLine, type ReadView } from '../../svelte.ts'
-import { addBound, bare, has, walkTree, type Node } from '../script/tree.ts'
+import { bare, has, walkTree, type Node } from '../script/tree.ts'
 import { short } from '../text.ts'
 import { codeOf, isInDefault } from './code.ts'
 import { changingLists } from './lists.ts'
@@ -78,31 +78,7 @@ function isStateful(node: Node): boolean {
   return node.type === 'RegularElement' && STATEFUL.includes(node.name)
 }
 
-function keyMessage(each: Node, source: string): string {
-  const problem = "This {#each} has no key, so when its list changes, one item's state, like the focus, can end up on another."
-  const [list, item] = [each.expression, each.context].map((node) => short(oneLine({ node, source })))
-  const keyedBy = (key: string) => `{#each ${list} as ${item}${each.index ? `, ${each.index}` : ''} (${key})}`
-  const [name, id] = [nameInObject(each), idOf(each)]
-  if (name !== undefined) return `${problem} Write ${keyedBy(name)}. If the row has a field that renames it, give each item an id instead: a row is made anew when its key changes, and loses the focus.`
-  if (id !== undefined) return `${problem} Write ${keyedBy(id)}, if every item has an id of its own: Svelte throws when two keys are the same.`
-  return `${problem} Write ${keyedBy('…')}, with a key that stays with its item: not the index, and not a text that's edited in the row. No two keys can be the same, or Svelte throws. If there's nothing like that, give each item an id.`
-}
-
-/** The item's name in the object that the list is made from, which no other has: `Object.keys(tags) as name`, `Object.entries(tags) as [name, count]`. */
-function nameInObject({ expression, context }: Node): string | undefined {
-  const callee: Node | undefined = bare(expression).callee
-  if (callee?.object?.name !== 'Object') return undefined
-  if (callee.property.name === 'keys') return context.name
-  return callee.property.name === 'entries' ? context.elements?.[0]?.name : undefined
-}
-
-/** The item's id, where the view reads it. Not where a field changes it: the row would be made anew at each letter. */
-function idOf({ context, body }: Node): string | undefined {
-  const names = new Set<string>()
-  addBound(context, names)
-  if (names.has('id')) return 'id'
-  if (context.type !== 'Identifier') return undefined
-  const isId = (node: Node) => node.type === 'MemberExpression' && bare(node.object).name === context.name && node.property.name === 'id'
-  const isEdited = has(body, (node) => node.type === 'BindDirective' && isId(bare(node.expression)))
-  return has(body, isId) && !isEdited ? `${context.name}.id` : undefined
+function keyMessage({ expression, context, index }: Node, source: string): string {
+  const [list, item] = [expression, context].map((node) => short(oneLine({ node, source })))
+  return `This {#each} has no key, so when its list changes, one item's state, like the focus, can end up on another. Write {#each ${list} as ${item}${index ? `, ${index}` : ''} (…)}, with a key that stays with its item, like its id: not the index, and not a text that's edited in the row. No two keys can be the same, or Svelte throws. If there's nothing like that, give each item an id.`
 }

@@ -142,24 +142,12 @@ describe('each-key', () => {
     expect(await broken(withMarkup('{#each { length: tags.length }, index}<button>{index}</button>{/each}'))).toEqual([])
   })
 
-  const NO_KEY = "This {#each} has no key, so when its list changes, one item's state, like the focus, can end up on another."
-  const IF_RENAMED = 'If the row has a field that renames it, give each item an id instead: a row is made anew when its key changes, and loses the focus.'
-  const IF_UNIQUE = 'if every item has an id of its own: Svelte throws when two keys are the same.'
-  const THAT_STAYS = "with a key that stays with its item: not the index, and not a text that's edited in the row. No two keys can be the same, or Svelte throws. If there's nothing like that, give each item an id."
-
   test.each([
-    ['{#each polls as poll}<button>{poll.id}</button>{/each}', `Write {#each polls as poll (poll.id)}, ${IF_UNIQUE}`],
-    ['{#each polls as { id, title }, index}<button>{index} {title}</button>{/each}', `Write {#each polls as { id, title }, index (id)}, ${IF_UNIQUE}`],
-    ['{#each Object.keys(votes) as name}<button>{name}</button>{/each}', `Write {#each Object.keys(votes) as name (name)}. ${IF_RENAMED}`],
-    ['{#each Object.entries(votes) as [name, count]}<button>{name} {count}</button>{/each}', `Write {#each Object.entries(votes) as [name, count] (name)}. ${IF_RENAMED}`],
-    // Two tags can be equal, and so can two titles
-    ['{#each tags as tag}<button>{tag}</button>{/each}', `Write {#each tags as tag (…)}, ${THAT_STAYS}`],
-    ['{#each polls as { title }}<button>{title}</button>{/each}', `Write {#each polls as { title } (…)}, ${THAT_STAYS}`],
-    ['{#each polls as { author }}<button>{author.team.id}</button>{/each}', `Write {#each polls as { author } (…)}, ${THAT_STAYS}`],
-    // With that key, each letter typed would make the row anew, without the focus
-    ['{#each polls as poll}<input bind:value={poll.id} />{/each}', `Write {#each polls as poll (…)}, ${THAT_STAYS}`],
-    ["{#each polls.filter((poll) => poll.title.toLowerCase().includes('tea')) as poll}<button>{poll.id}</button>{/each}", `Write {#each … as poll (poll.id)}, ${IF_UNIQUE}`],
+    ['{#each polls as { id, title }, index}<button>{index} {title}</button>{/each}', '{#each polls as { id, title }, index (…)}'],
+    ["{#each polls.filter((poll) => poll.title.toLowerCase().includes('tea')) as poll}<button>{poll.id}</button>{/each}", '{#each … as poll (…)}'],
   ])('%s: the message has the fix', async (markup, fix) => {
-    expect((await findings(withMarkup(markup))).map((each) => each.message)).toEqual([`${NO_KEY} ${fix}`])
+    expect((await findings(withMarkup(markup))).map((each) => each.message)).toEqual([
+      `This {#each} has no key, so when its list changes, one item's state, like the focus, can end up on another. Write ${fix}, with a key that stays with its item, like its id: not the index, and not a text that's edited in the row. No two keys can be the same, or Svelte throws. If there's nothing like that, give each item an id.`,
+    ])
   })
 })
