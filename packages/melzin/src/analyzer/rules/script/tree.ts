@@ -41,6 +41,11 @@ export function has(root: unknown, isIt: (node: Node) => boolean): boolean {
   return found
 }
 
+/** Whether a node is in another, or is it. */
+export function isInside({ start, end }: Pick<Node, 'start' | 'end'>, outer: Pick<Node, 'start' | 'end'>): boolean {
+  return outer.start <= start && end <= outer.end
+}
+
 /** Adds the names a pattern binds: `a`, `{ a, b: [c] }`, `...rest`. */
 export function addBound(pattern: Node | null | undefined, names: Set<string>): void {
   switch (pattern?.type) {
@@ -127,8 +132,11 @@ function pathOf(node: Node, declared: ReadonlySet<string>): GlobalRead['path'] |
   }
 }
 
+/** The types of the nodes that are functions. */
+export const FUNCTIONS = ['ArrowFunctionExpression', 'FunctionExpression', 'FunctionDeclaration']
+
 export function isFunction(node: Node | null | undefined): node is Node & { params: Node[] } {
-  return /^(ArrowFunctionExpression|FunctionExpression|FunctionDeclaration)$/.test(node?.type ?? '')
+  return FUNCTIONS.includes(node?.type ?? '')
 }
 
 /** An expression without what changes nothing in it: parentheses, the chain of `a?.b`, `as` and `!`. */

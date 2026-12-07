@@ -21,8 +21,7 @@ import { withoutStyles } from './rules/text.ts'
 import { CALLBACK_NAME, stageOf, type ImportInfo, type PropInfo, type TypeInfo, type ViewInfo } from './types.ts'
 
 /** What the analyzer uses of Svelte's compiler. */
-export type Compiler = Pick<typeof Svelte, 'compile' | 'parse'>
-export type { Warning } from 'svelte/compiler'
+export type Compiler = Pick<typeof Svelte, 'parse'>
 
 const compilers = new Map<string, Promise<typeof Svelte>>()
 
@@ -208,6 +207,8 @@ export interface Root {
   css?: Node | null
   instance?: Node | null
   module?: Node | null
+  /** What <svelte:options> says. */
+  options?: { customElement?: unknown } | null
   fragment: Node
   comments?: Node[]
 }

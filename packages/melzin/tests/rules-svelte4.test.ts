@@ -3,37 +3,36 @@
 import { describe, expect, test } from 'bun:test'
 import { findings, view } from './rules-helpers.ts'
 
-const TOGETHER = " Change all of this file's Svelte 4 syntax in one edit, since some of it doesn't work beside Svelte 5's. A variable that changes needs $state then: let open = $state(false)."
-
 /** What the rule says of a view. */
 async function messages(source: string): Promise<string[]> {
   return (await findings(source, 'src/Poll.svelte')).filter((each) => each.rule === 'no-svelte-4').map((each) => each.message)
 }
 
-/** What it says of a view with one old syntax. */
-async function message(source: string): Promise<string> {
-  const said = await messages(source)
-  expect(said).toHaveLength(1)
-  expect(said[0]).toEndWith(TOGETHER)
-  return said[0]!.slice(0, -TOGETHER.length)
-}
-
 describe('says what to write instead of', () => {
   type Case = [code: string, source: string, message: string]
-  const says = async (_: string, source: string, expected: string) => expect(await message(source)).toBe(expected)
+  const says = async (_: string, source: string, expected: string) => expect(await messages(source)).toEqual([expected])
 
-  const bindable = " One that the view sets needs $bindable(): value = $bindable('')."
+  const props = "export let is Svelte 4's. Take the props from $props(): "
+  const inside = 'only shows when the host has it in $state: set the prop to a changed copy instead.'
+  const five = ['b', 'c', 'd', 'e'].map((name) => `export let ${name}: string`).join('\n')
   test.each<Case>([
-    ['export let', view('export let label: string\nexport let count = 0'), `export let is Svelte 4's. Take the props from $props(): let { label, count = 0 }: { label: string; count?: number } = $props().${bindable}`],
-    ['export let, in JavaScript', '<script>\nexport let label\nexport let count = 0\nexport let onvote = undefined\n</script>', `export let is Svelte 4's. Take the props from $props(): /** @type {{ label: …; count?: number; onvote?: (event: { … }) => void }} */ let { label, count = 0, onvote = undefined } = $props().${bindable}`],
-    ['a prop by another name', view("let klass = 'card'\nexport { klass as class }"), `export let is Svelte 4's. Take the props from $props(): let { class: klass = 'card' }: { class?: string } = $props().${bindable}`],
-    ['many props, and a long default', view(`export let a = { title: 'A title of some length', description: 'and a description of it' }\n${['b', 'c', 'd', 'e'].map((name) => `export let ${name}: string`).join('\n')}`), `export let is Svelte 4's. Take the props from $props(): let { a = …, b, c, d, … }: { a?: …; b: string; c: string; d: string; … } = $props().${bindable}`],
+    ['export let', view('export let label: string\nexport let count = 0'), `${props}let { label, count = 0 }: { label: string; count?: number } = $props().`],
+    ['export let, in JavaScript', '<script>\nexport let label\nexport let count = 0\nexport let onvote = undefined\n</script>', `${props}/** @type {{ label: …; count?: number; onvote?: (event: { … }) => void }} */ let { label, count = 0, onvote = undefined } = $props().`],
+    ['a prop by another name', view("let klass = 'card'\nexport { klass as class }"), `${props}let { class: klass = 'card' }: { class?: string } = $props().`],
+    ['many props, and a long default', view(`export let a = { title: 'A title of some length', description: 'and a description of it' }\n${five}`), `${props}let { a = …, b, c, d, … }: { a?: …; b: string; c: string; d: string; … } = $props().`],
+    ['props that the view sets', view("export let query = ''\nexport let open: boolean", '<input bind:value={query} /><button onclick={() => (open = !open)}>Open</button>'), `${props}let { query = $bindable(''), open = $bindable() }: { query?: string; open: boolean } = $props().`],
+    ['many props, with the last one set', view(`export let a = 1\n${five}`, '<input bind:value={e} />'), `${props}let { a = 1, b, c, d, … }: { a?: number; b: string; c: string; d: string; … } = $props(). The others that the view sets need $bindable() too, like e = $bindable().`],
+    ['a prop that the view changes inside', view('export let form: { name: string }', '<button onclick={() => (form.name = "")}>Clear</button>'), `${props}let { form }: { form: { name: string } } = $props(). A change inside a prop, as to form.name, ${inside}`],
+    ['a prop whose items the view changes', view('export let todos: { done: boolean }[]', '{#each todos.filter(Boolean) as todo (todo)}<input type="checkbox" bind:checked={todo.done} />{/each}'), `${props}let { todos }: { todos: { done: boolean }[] } = $props(). A change inside a prop, as to todo.done, ${inside}`],
   ])('%s', says)
 
   const other = "$: is Svelte 4's. Write $derived.by(() => { … }) for a value it works out, or $effect(() => { … }) for something it does. An effect runs again when anything it reads changes, even what it sets itself or what a callback it calls reads. If it does either, read what it should follow first, and do the rest in untrack(() => { … })."
   test.each<Case>([
     ['$: with a value', view('const count = 1\n$: doubled = count * 2'), "$: is Svelte 4's. Write let doubled = $derived(count * 2)."],
     ['$: with a long value', view("const polls: string[] = []\n$: long = polls.filter((poll) => poll.length > 10).map((poll) => poll.toUpperCase())"), "$: is Svelte 4's. Write let long = $derived(…)."],
+    ['$: with a value from a field of that name', view('const folder = { files: [1] }\n$: files = folder.files'), "$: is Svelte 4's. Write let files = $derived(folder.files)."],
+    ['$: for a variable that has a let', view('const count = 1\nlet doubled: number\n$: doubled = count * 2'), "$: is Svelte 4's. Write let doubled = $derived(count * 2), in place of its own let."],
+    ['$: that sets a store', view("import { errors } from './errors'\nconst open = true\n$: $errors = open ? [] : ['closed']"), other],
     ['$: with something to do', view("const open = true\n$: if (open) console.log('open')"), other],
     ["$: that adds to a variable's value", view('const count = 1\nlet total = 0\n$: total += count'), other],
     ['$: that sets a part of an object', view('const count = 1\nconst form = { count }\n$: form.count = count'), other],
@@ -47,6 +46,10 @@ describe('says what to write instead of', () => {
     ['$$slots', '{#if $$slots.footer}<hr />{/if}', "$$slots is Svelte 4's. Take each slot's content as a snippet prop, and ask for that: {#if footer} for $$slots.footer."],
   ])('%s', says)
 
+  test('$: that sets a prop, as its host can follow that', async () => {
+    expect((await messages(view('export let polls: string[]\nexport let open = false\n$: open = polls.length > 0')))[1]).toBe(other)
+  })
+
   const dispatcher = (calls: string) => view(`import { createEventDispatcher } from 'svelte'\nconst dispatch = createEventDispatcher()\nconst send = (id: string) => { ${calls} }`)
   const takesObject = ' Its handler takes that object, not an event with a detail.'
   const mustTake = (name: string) => ` The component must take ${name} from $props(): one from a package does in its version for Svelte 5.`
@@ -59,6 +62,7 @@ describe('says what to write instead of', () => {
     ['on: with modifiers', '<form on:submit|preventDefault|once={() => {}}></form>', "on:submit is Svelte 4's. Write onsubmit={…}, and do in the handler what |preventDefault|once did."],
     ['on: with only a modifier', '<form on:submit|preventDefault></form>', "on:submit is Svelte 4's. Write onsubmit={…}, and do in the handler what |preventDefault did. It passes the event on too: if a host listens to it, take a callback prop, onsubmit, and call it there. Where the view is used, on:submit becomes onsubmit."],
     ['on: with a modifier that the attribute has too', '<div on:click|capture={() => {}}></div>', "on:click is Svelte 4's. Write onclickcapture={…}."],
+    ['on: for a touch', '<div on:touchmove|preventDefault={() => {}}></div>', "on:touchmove is Svelte 4's. Write ontouchmove={…}, and do in the handler what |preventDefault did. A handler that stops the scroll needs {@attach (node) => on(node, 'touchmove', …, { passive: false })} instead, with on from svelte/events."],
     ['on: that passes an event on', '<button on:click>Vote</button>', "on:click is Svelte 4's. It passes the event on to the host: take a callback prop, onclick, and write {onclick} here. Where the view is used, on:click becomes onclick."],
     ['on: on a component', view("import Poll from './Poll.svelte'", '<Poll on:vote={() => {}} />'), `on:vote is Svelte 4's. Pass a callback prop: onvote={…}. Its handler takes what was in event.detail.${mustTake('onvote')}`],
     ["on: that passes a component's event on", view("import Poll from './Poll.svelte'", '<Poll on:move-up />'), `on:move-up is Svelte 4's. It passes the event on to the host: take a callback prop, onmoveUp, and write {onmoveUp} here. Where the view is used, on:move-up becomes onmoveUp.${mustTake('onmoveUp')}`],
@@ -70,7 +74,8 @@ describe('says what to write instead of', () => {
     ['<slot />', '<slot />', `${slot}children?: import('svelte').Snippet, and write {@render children?.()}.`],
     ['a slot with a name and a default', '<slot name="footer">Nobody yet</slot>', `${slot}footer?: import('svelte').Snippet, and write {#if footer}{@render footer()}{:else} … {/if}. Where the view is used, slot="footer" becomes {#snippet footer()} … {/snippet}.`],
     ['a slot that gives values', view('const poll = 1\nconst first = 1', '<slot name="poll-row" {poll} isFirst={poll === first} tone="warm" />'), `${slot}pollRow?: import('svelte').Snippet<[{ … }]>, and write {@render pollRow?.({ poll, isFirst: poll === first, tone: … })}. Where the view is used, slot="poll-row" becomes {#snippet pollRow({ poll, isFirst, tone })} … {/snippet}.`],
-    ["a slot called like one of the view's own names", view('const polls = [1]', '{#each polls as poll}<slot name="poll" {poll} />{/each}'), `${slot}pollSnippet?: import('svelte').Snippet<[{ … }]>, and write {@render pollSnippet?.({ poll })}. Where the view is used, slot="poll" becomes {#snippet pollSnippet({ poll })} … {/snippet}.`],
+    ["a slot called like an {#each}'s item", view('const polls = [1]', '{#each polls as poll}<slot name="poll" {poll} />{/each}'), `${slot}poll?: import('svelte').Snippet<[{ … }]>, by another name, poll: pollSnippet, and write {@render pollSnippet?.({ poll })}. Where the view is used, slot="poll" becomes {#snippet poll({ poll })} … {/snippet}.`],
+    ['a slot called like a prop', view('let { title }: { title: string } = $props()', '<slot name="title">{title}</slot>'), `${slot}titleSnippet?: import('svelte').Snippet, and write {#if titleSnippet}{@render titleSnippet()}{:else} … {/if}. Where the view is used, slot="title" becomes {#snippet titleSnippet()} … {/snippet}.`],
     ['a slot that gives values, with no name', view('const poll = 1', '<slot {poll} />'), `${slot}children?: import('svelte').Snippet<[{ … }]>, and write {@render children?.({ poll })}. Where the view is used, let:poll becomes {#snippet children({ poll })} … {/snippet}.`],
     ['slot="…"', card('<Card><p class="wide" slot="footer">Tea</p></Card>'), 'slot="…" is Svelte 4\'s. Pass it to the component as a snippet: {#snippet footer()} … {/snippet}.'],
     ['let: on a component', card('<Card let:item let:index={i}>{i}{item}</Card>'), "let: is Svelte 4's. Take what the component gives as the snippet's parameter: {#snippet children({ item, index: i })} … {/snippet}."],
@@ -81,12 +86,23 @@ describe('says what to write instead of', () => {
   ])('%s', says)
 })
 
-test('it points at the old syntax, says once what goes for all of it, and points once at what the view does in many places', async () => {
+test.each([
+  ['itself', '<Card><slot name="footer" slot="footer" /></Card>', 'footer?: import(\'svelte\').Snippet, by another name, footer: footerSnippet, and write {@render footerSnippet?.()}.', '{#snippet footer()} … {/snippet}.'],
+  ['inside an element', '<Card><p slot="footer"><slot name="footer" /></p></Card>', 'footer?: import(\'svelte\').Snippet, by another name, footer: footerSnippet, and write {@render footerSnippet?.()}.', '{#snippet footer()} … {/snippet}.'],
+  ['with what the component gives', '<Card let:poll><slot {poll} /></Card>', "children?: import('svelte').Snippet<[{ … }]>, by another name, children: childrenSnippet, and write {@render childrenSnippet?.({ poll })}.", '{#snippet children({ poll })} … {/snippet}.'],
+])("a slot that's passed on, %s, gets another name there: on the server, a snippet that renders its own name never ends", async (_, markup, prop, passed) => {
+  const said = (await messages(view("import Card from './Card.svelte'", markup))).join('\n')
+  expect(said).toContain(prop)
+  expect(said).toContain(passed)
+})
+
+test('it points at the old syntax, once at what the view does in many places, and says with the first to change it all together', async () => {
   const source = view("import { createEventDispatcher } from 'svelte'\nexport let a = 1\nexport let b = 2", '<p class={$$props.class} title={$$props.title} on:click={() => {}}>{a}{b}</p>')
   const found = (await findings(source)).filter((each) => each.rule === 'no-svelte-4')
   expect(found.map((each) => source.slice(each.start, each.end))).toEqual(['createEventDispatcher', 'a = 1', '$$props', 'on:click={() => {}}'])
   expect(found[2]!.start).toBe(source.indexOf('$$props'))
-  expect(found.map((each) => each.message.endsWith(TOGETHER))).toEqual([true, false, false, false])
+  const together = " Change all of this file's Svelte 4 syntax in one edit, since some of it doesn't work beside Svelte 5's."
+  expect(found.map((each) => each.message.endsWith(together))).toEqual([true, false, false, false])
 })
 
 describe('a plain variable', () => {
@@ -96,19 +112,42 @@ describe('a plain variable', () => {
   test.each([
     ['in a file with runes', 'let { label }: { label: string } = $props()\nlet open = false', `{label}${toggle}`, 'open = $state(false)'],
     ['in one without', 'let open: boolean = false', toggle, 'open: boolean = $state(false)'],
-    ['with no first value', 'let query: string', '<input bind:value={query} />', 'query: string = $state(…)'],
+    ['with no first value', 'let query: string', '<input bind:value={query} />', 'query = $state<string>()'],
+    ['through a $derived', "let query = ''\nconst found = $derived(['tea'].filter((each) => each.includes(query)))", "{found}<button onclick={() => (query = 'a')}>a</button>", "query = $state('')"],
+    ['through a $derived.by', 'let page = 1\nconst first = $derived.by(() => { const at = page; return at * 10 })', '{first}<button onclick={() => page++}>Next</button>', 'page = $state(1)'],
+    ['inside', "let form = { name: '' }", '<input bind:value={form.name} />', "form = $state({ name: '' })"],
   ])('is state when the view changes and shows it, %s', async (_, script, markup, line) => expect(await messages(view(script, markup))).toEqual([says(line)]))
 
-  test('is looked for once the rest is Svelte 5: until then, every message says that it needs $state', async () => {
-    expect(await messages(view('export let label: string\nlet open = false', `{label}${toggle}`))).toHaveLength(1)
+  /** The ones it finds in Svelte 4's syntax. */
+  const plain = async (script: string, markup: string) => (await messages(view(script, markup))).filter((each) => each.startsWith('A plain')).map((each) => /let (\w+)/.exec(each)![1])
+
+  test("is state beside Svelte 4's syntax too, when a $: follows it", async () => {
+    expect(await plain("export let polls: string[]\nlet query = ''\n$: found = polls.filter((each) => each.includes(query))", `{found}<button on:click={() => (query = 'a')}>a</button>`)).toEqual(['query'])
+    // It starts from the last value, so it isn't only worked out
+    expect(await plain('export let last: number\nlet at = 0\n$: at = Math.min(at, last)', '{at}<button on:click={() => at++}>Next</button>')).toEqual(['at'])
   })
+
+  test.each([
+    ['what a $: works out', 'export let polls: string[]\nlet first = ""\n$: first = polls[0]!', '{first}<button on:click={() => (first = "a")}>a</button>'],
+    ['what only a $: sets', 'export let votes: number[]\nlet total = 0\n$: { total = 0; votes.forEach((each) => { total += each }) }', '{total}'],
+    ['what a $: sets but nothing reads', 'export let open: boolean\nlet last = 0\n$: if (open) last = 1', '<button on:click={() => (last = 0)}>Open</button>'],
+    ['a prop by another name', 'let klass = "card"\nexport { klass as class }', '<button class={klass} on:click={() => (klass = "wide")}>Open</button>'],
+    ["a component's let: of that name", "import Card from './Card.svelte'\nlet poll = ''\nexport const choose = (to: string) => { poll = to }", '<Card let:poll>{poll}</Card>'],
+  ])("isn't in Svelte 4's syntax when it's %s", async (_, script, markup) => expect(await plain(script, markup)).toEqual([]))
 
   test.each([
     ['what has its rune', 'let open = $state(false)', toggle],
     ['what stays the same', 'let open = false', '{open}'],
     ["what the page doesn't show", 'let open = false', '<button onclick={() => (open = !open)}>Menu</button>'],
+    ['what only its script sets, as it runs', "let { big }: { big: boolean } = $props()\nlet size = 'md'\nif (big) size = 'lg'\nconst sizes: Record<string, number> = {}\nsizes.md = 1", '{size}{sizes.md}'],
+    ['an object with state of its own', "import { Tween } from 'svelte/motion'\nconst votes = new Tween(0)", '{votes.current}<button onclick={() => (votes.target = 1)}>Vote</button>'],
+    ['what a $derived only reads later', 'let at = 0\nlet open = $state(false)\nconst move = $derived(open ? () => (at = at + 1) : undefined)', '<button onclick={move} ondblclick={() => (open = true)}>Move</button>'],
+    ["what a $derived calls something else", 'let page = 1\nconst sizes = $derived([1, 2].map((page) => page * 2))', '{sizes}<button onclick={() => (page = 2)}>Next</button>'],
+    ['what Svelte takes for a store, after a prop called state', 'let { state }: { state: string } = $props()\nlet open = $state(false)', `{state}${toggle}`],
     ['an element', 'let menu: HTMLElement', '<nav bind:this={menu}></nav><button onclick={() => menu.focus()}>Menu</button>'],
+    ["its module's, which Svelte 4 didn't follow either", '</script>\n<script module lang="ts">\nlet views = 0', '{views}<button onclick={() => views++}>Add</button>'],
     ["another variable of that name", 'let open = false\nconst toggle = (open: boolean) => { open = !open }', '<button onclick={() => toggle(true)}>{open}</button>'],
+    ["an {#each}'s item of that name", "let poll = ''\nconst polls = ['a']\nconst choose = (to: string) => { poll = to }", '{#each polls as poll (poll)}<button onclick={() => choose(poll)}>{poll}</button>{/each}'],
   ])("isn't when it's %s", async (_, script, markup) => expect(await messages(view(script, markup))).toEqual([]))
 
   test('is found in a view whose styles need a preprocessor', async () => {
@@ -120,6 +159,8 @@ test.each([
   ['what a host can call', view('let open = $state(false)\nexport const toggle = () => { open = !open }\nexport function close() { open = false }', '{open}')],
   ['a module script', '<script module lang="ts">\nexport const SIZES = [1, 2]\n</script>'],
   ["a web component's slots", '<poll-card><p slot="footer">Tea</p></poll-card>'],
+  ['the slots of a view that is one', '<svelte:options customElement="poll-card" />\n<slot name="footer" />'],
+  ['a store that is set to itself', view("import { polls } from './polls'\nconst add = () => { $polls.push('b'); $polls = $polls }", '<button onclick={add}>{$polls}</button>')],
   ['another label', view('outer: for (;;) break outer')],
   ["svelte's other functions", view("import { onMount, tick, untrack } from 'svelte'\nonMount(() => { untrack(tick) })")],
 ])('it leaves alone %s', async (_, source) => expect(await messages(source)).toEqual([]))

@@ -3,6 +3,7 @@
 
 import type { ReadView } from '../../svelte.ts'
 import { addBound, bare, declaredNames, isValue, walkTree, type Node } from '../script/tree.ts'
+import { isState, variablesIn } from './code.ts'
 
 /** JavaScript's own names that lists are made with. */
 const GLOBALS = ['Array', 'Boolean', 'Intl', 'Map', 'Math', 'Number', 'Object', 'Set', 'String', 'undefined']
@@ -32,27 +33,13 @@ export function changingLists(view: ReadView): Node[] {
 function namesOf(view: ReadView): { plain: Set<string>; fixed: Set<string>; derived: Map<string, Node> } {
   const [plain, fixed, derived] = [new Set<string>(), new Set(GLOBALS), new Map<string, Node>()]
   for (const [name, from] of view.reading.imported) if (!/\.svelte(\.[jt]s)?$/.test(from)) fixed.add(name)
-  for (const { id, init } of variablesIn(view)) {
+  for (const { id, init } of variablesIn(view.body)) {
     if (id.name && init && bare(init).callee?.name === '$derived') derived.set(id.name, bare(init).arguments[0])
     if (isState(init)) continue
     addBound(id, plain)
     if (init && ['ArrayExpression', 'ObjectExpression', 'Literal'].includes(bare(init).type)) addBound(id, fixed)
   }
   return { plain, fixed, derived }
-}
-
-/** The variables of the view's scripts, exported or not. Not `export let`, which is a prop. */
-function variablesIn({ body }: ReadView): Node[] {
-  return body.flatMap((statement): Node[] => {
-    const exported: Node | null | undefined = statement.declaration
-    return exported?.kind === 'let' ? [] : ((exported ?? statement).declarations ?? [])
-  })
-}
-
-/** `$state([])`, `$state.raw([])`, `$derived(…)`, `$props()`, `new SvelteSet()`. Not Svelte 4's `let`: the page follows it too, and no-svelte-4 asks for $state there. */
-function isState(init: Node | null): boolean {
-  const callee: Node | undefined = init ? bare(init).callee : undefined
-  return ['$state', '$derived', '$props', 'SvelteMap', 'SvelteSet'].includes(callee?.name ?? callee?.object?.name)
 }
 
 /**

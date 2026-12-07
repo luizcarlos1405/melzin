@@ -1,7 +1,7 @@
-// A view's code as the rules about plain JavaScript read it: its trees, and the names they declare.
+// A view's code, for the rules: its trees, the names they declare, its variables and its props' defaults.
 
 import type { ReadView } from '../../svelte.ts'
-import { addBound, declaredNames, walkTree } from '../script/tree.ts'
+import { addBound, bare, declaredNames, isInside, walkTree, type Node } from '../script/tree.ts'
 
 /** The trees with a view's code: its scripts', and its markup's expressions. */
 export function codeOf({ ast }: ReadView): unknown[] {
@@ -30,7 +30,21 @@ export function namesIn(roots: readonly unknown[]): Set<string> {
   return names
 }
 
+/** The variables that a script's statements declare, exported or not. Not `export let`, which is a prop. */
+export function variablesIn(body: readonly Node[]): Node[] {
+  return body.flatMap((statement): Node[] => {
+    const exported: Node | null | undefined = statement.declaration
+    return exported?.kind === 'let' ? [] : ((exported ?? statement).declarations ?? [])
+  })
+}
+
+/** `$state([])`, `$state.raw([])`, `$derived(…)`, `$props()`, `new SvelteSet()`. Not Svelte 4's `let`: the page follows it too, and no-svelte-4 asks for $state there. */
+export function isState(init: Node | null): boolean {
+  const callee: Node | undefined = init ? bare(init).callee : undefined
+  return ['$state', '$derived', '$props', 'SvelteMap', 'SvelteSet'].includes(callee?.name ?? callee?.object?.name)
+}
+
 /** Whether something is in a prop's default: `let { now = new Date() } = $props()`, or `export let now = new Date()`. */
-export function isInDefault({ read }: ReadView, { start, end }: { start: number; end: number }): boolean {
-  return [read.call?.declarator.id, ...read.props.map((each) => each.at)].some((each) => each && each.start <= start && end <= each.end)
+export function isInDefault({ read }: ReadView, node: Pick<Node, 'start' | 'end'>): boolean {
+  return [read.call?.declarator.id, ...read.props.map((each) => each.at)].some((each) => each && isInside(node, each))
 }

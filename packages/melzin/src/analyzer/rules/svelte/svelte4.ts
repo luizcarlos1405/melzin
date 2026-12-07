@@ -4,16 +4,17 @@
 
 import { basename } from 'node:path'
 import type { Finding } from '../../types.ts'
-import { isTypeScript, keyName, oneLine, type Prop, type Reading, type ReadView, type Warning } from '../../svelte.ts'
-import { has, walkTree, type Node } from '../script/tree.ts'
-import { listed, withoutStyles } from '../text.ts'
-import { codeOf } from './code.ts'
+import { isTypeScript, keyName, oneLine, type Prop, type ReadView } from '../../svelte.ts'
+import { addBound, bare, FUNCTIONS, has, isFunction, isInside, isValue, walkTree, type Node } from '../script/tree.ts'
+import { listed } from '../text.ts'
+import { codeOf, isState, namesIn, variablesIn } from './code.ts'
 import { MOST_PROPS, typed } from './props.ts'
 
 /** Each old syntax, by the function that finds it in a view and says what to write instead. */
 const SYNTAX: readonly ((view: View) => Old[])[] = [
   moduleContext, //     <script context="module">
   exportedProps, //     export let count = 0
+  plainState, //        let open = false
   reactive, //          $: doubled = count * 2
   selfAssignments, //   polls = polls
   oldImports, //        createEventDispatcher, beforeUpdate, afterUpdate
@@ -30,6 +31,10 @@ interface View extends ReadView {
   all: (type: string) => Found[]
   /** A node's code on one line, or … when it's long. */
   code: (node: Node) => string
+  /** Whether a name there is a function's own or a block's, like an {#each}'s item, rather than the view's. */
+  isLocal: (name: Node) => boolean
+  /** Its variables, without its module's, which Svelte 4 doesn't follow. */
+  variables: readonly Node[]
   /** The names it declares. */
   declared: ReadonlySet<string>
   /** Its path. */
@@ -47,17 +52,15 @@ interface Old {
   fix: string
 }
 
-/**
- * Goes with the first finding. Beside a rune, Svelte refuses every export let and $:, and beside onclick and {@render}, every
- * on:click and <slot>. It doesn't refuse a plain variable there, but the page stops following it.
- */
-const TOGETHER = " Change all of this file's Svelte 4 syntax in one edit, since some of it doesn't work beside Svelte 5's. A variable that changes needs $state then: let open = $state(false)."
+/** Goes with the first of several. Beside a rune, Svelte refuses every export let and $:, and beside onclick and {@render}, every on:click and <slot>. */
+const TOGETHER = " Change all of this file's Svelte 4 syntax in one edit, since some of it doesn't work beside Svelte 5's."
 
 export function svelte4(read: ReadView, declared: ReadonlySet<string>, file: string): Finding[] {
-  const view: View = { ...read, all: nodesOf(read), code: (node) => short(oneLine({ node, source: read.reading.source })), declared, file }
-  const [first, ...others] = SYNTAX.flatMap((find) => find(view)).sort((a, b) => a.node.start - b.node.start)
-  const old = first === undefined ? [] : [{ ...first, fix: first.fix + TOGETHER }, ...others]
-  return [...old, ...plainState(view)].map(({ node: { start, end }, what, fix }) => ({ rule: 'no-svelte-4', start, end, message: `${what} is Svelte 4's. ${fix}` }))
+  const all = nodesOf(read)
+  const code: View['code'] = (node) => short(oneLine({ node, source: read.reading.source }))
+  const view: View = { ...read, all, code, isLocal: localsOf(all), variables: variablesIn(read.ast.instance?.content.body ?? []), declared, file }
+  const found = SYNTAX.flatMap((find) => find(view)).sort((a, b) => a.node.start - b.node.start)
+  return found.map(({ node: { start, end }, what, fix }, at) => ({ rule: 'no-svelte-4', start, end, message: `${what} is Svelte 4's. ${fix}${at === 0 && found.length > 1 ? TOGETHER : ''}` }))
 }
 
 function nodesOf(view: ReadView): View['all'] {
@@ -67,6 +70,14 @@ function nodesOf(view: ReadView): View['all'] {
     found.get(node.type)!.push({ node, parent: parent! })
   })
   return (type) => found.get(type) ?? []
+}
+
+/** What has names of its own. A let: gives its name to the element it's on. */
+const SCOPES = [...FUNCTIONS, 'EachBlock', 'AwaitBlock', 'SnippetBlock', 'LetDirective']
+
+function localsOf(all: View['all']): View['isLocal'] {
+  const scopes = SCOPES.flatMap(all).map(({ node, parent }) => ({ scope: node.type === 'LetDirective' ? parent : node, names: namesIn([node]) }))
+  return (name) => scopes.some(({ scope, names }) => names.has(name.name) && isInside(name, scope))
 }
 
 /** The longest value that a fix repeats. */
@@ -90,67 +101,152 @@ function moduleContext({ ast }: View): Old[] {
 
 /** `export let count = 0`, or `let klass = ''` with `export { klass as class }`. One line takes them all, so it's found once. */
 function exportedProps(view: View): Old[] {
-  const [first] = view.read.call === undefined ? view.read.props : []
-  if (first === undefined) return []
-  return [{ node: first.at!, what: 'export let', fix: `Take the props from $props(): ${propsLine(view)}. One that the view sets needs $bindable(): value = $bindable('').` }]
+  const { call, props } = view.read
+  if (call !== undefined || props.length === 0) return []
+  const set = namesOf(setIn(view), view)
+  const isSet = ({ name, local = name }: Prop) => set.has(local)
+  const left = props.slice(MOST_PROPS).find(isSet)
+  const inside = setInside(view)
+  const fix = [
+    `Take the props from $props(): ${propsLine(view, isSet)}.`,
+    ...(left ? [`The others that the view sets need $bindable() too, like ${taken(left, true)}.`] : []),
+    ...(inside ? [`A change inside a prop, as to ${view.code(inside)}, only shows when the host has it in $state: set the prop to a changed copy instead.`] : []),
+  ]
+  return [{ node: props[0]!.at!, what: 'export let', fix: fix.join(' ') }]
+}
+
+/** What the view calls its props. */
+function propsOf({ read }: View): string[] {
+  return read.props.map((each) => each.local ?? each.name)
+}
+
+/** What the view sets inside a prop, like todo.done in {#each todos as todo}. */
+function setInside(view: View): Node | undefined {
+  const names = new Set(propsOf(view))
+  for (const { node } of view.all('EachBlock')) if (names.has(rootOf(node.expression).name)) addBound(node.context, names)
+  return setIn(view).find((each) => each.type === 'MemberExpression' && names.has(rootOf(each).name))
+}
+
+/** What an expression starts from: todos, for todos[0].done and todos.filter(isOpen). */
+function rootOf(expression: Node): Node {
+  const node = bare(expression)
+  return node.object || node.callee ? rootOf(node.object ?? node.callee) : node
+}
+
+/** What the view sets: open = true, count += 1, count++, bind:value={poll.title}. */
+function setIn({ all }: View): Node[] {
+  const targets = [...all('AssignmentExpression').map(({ node }) => node.left), ...all('UpdateExpression').map(({ node }) => node.argument), ...all('BindDirective').map(({ node }) => node.expression)]
+  return targets.map(bare)
 }
 
 /** The line that takes the view's props, with their types, as typed-props asks. */
-function propsLine({ read: { props }, scripts }: View): string {
+function propsLine({ read: { props }, scripts }: View, isSet: (prop: Prop) => boolean): string {
   const first = props.slice(0, MOST_PROPS)
   const more = props.length > MOST_PROPS ? ['…'] : []
-  const names = [...first.map(taken), ...more].join(', ')
+  const names = [...first.map((each) => taken(each, isSet(each))), ...more].join(', ')
   const type = `{ ${[...first.map(typed), ...more].join('; ')} }`
   return scripts.some(isTypeScript) ? `let { ${names} }: ${type} = $props()` : `/** @type {${type}} */ let { ${names} } = $props()`
 }
 
-/** `count = 0`, or `class: klass = ''`. */
-function taken({ name, local, default: value }: Prop): string {
-  return (local === undefined ? name : `${name}: ${local}`) + (value === undefined ? '' : ` = ${short(value.replace(/\s+/g, ' '))}`)
+/** `count = 0`, `class: klass = ''`, or `open = $bindable(false)` for one that the view sets, as a host can bind it. */
+function taken({ name, local = name, default: value = '' }: Prop, isSet: boolean): string {
+  const start = short(value.replace(/\s+/g, ' '))
+  const given = isSet ? `$bindable(${start})` : start
+  return field(name, local) + (given && ` = ${given}`)
 }
 
 /**
- * `let open = false`, which the view changes and shows. Svelte's compiler knows which variables those are, once nothing in the
- * file keeps it from being read as Svelte 5's.
+ * `let open = false`, which the view sets, and `let form = { name: '' }`, which it changes inside, when its markup, a $derived or
+ * a $: reads it.
  */
-function plainState({ reading, all, code }: View): Old[] {
-  const starts = warningsOf(reading).filter((each) => each.code === 'non_reactive_update').map((each) => each.position?.[0])
-  return all('VariableDeclarator').filter(({ node }) => starts.includes(node.id.start)).map(({ node: { id, init } }) => {
-    const name = oneLine({ node: id, source: reading.source }) // with its type
-    return { node: id, what: 'A plain variable for state', fix: `Write let ${name} = $state(${init ? code(init) : '…'}), since with runes the page doesn't follow a plain one.` }
-  })
+function plainState(view: View): Old[] {
+  const { ast, scripts, all, variables } = view
+  const statements = reactiveIn(view)
+  const derived = all('CallExpression').filter(({ node }) => rootOf(node).name === '$derived').map(({ node }) => node.arguments)
+  const read = namesRead([ast.fragment, ...statements, ...derived], view)
+
+  // Not what its script sets as it runs, which is only once, or in a $:, which becomes a $derived
+  const functions = FUNCTIONS.flatMap(all).map(({ node }) => node)
+  const targets = setIn(view).filter((each) => !isInsideOne(each, scripts) || (isInsideOne(each, functions) && !isInsideOne(each, statements)))
+  const [set, changed] = [namesOf(targets, view), namesOf(targets.map(rootOf), view)]
+  const others = [...propsOf(view), ...statements.map((each) => workedOutBy(each, view))]
+  return variables
+    .filter(({ id: { name }, init }) => (isLiteral(init) ? changed : set).has(name) && read.has(name) && !isState(init) && !others.includes(name))
+    .map((each) => ({ node: each.id, what: 'A plain variable for state', fix: `Write let ${stateLine(each, view)}, since with runes the page doesn't follow a plain one.` }))
 }
 
-function warningsOf({ compiler, source }: Reading): Warning[] {
-  try {
-    return compiler.compile(withoutStyles(source), { runes: true, generate: false }).warnings
-  } catch {
-    return []
-  }
+function isInsideOne(node: Node, outer: readonly Node[]): boolean {
+  return outer.some((each) => isInside(node, each))
+}
+
+/** `{ … }` or `[ … ]`. Any other object can have state of its own: new Tween(0), getContext('tabs'). */
+function isLiteral(init: Node | null): boolean {
+  return init !== null && ['ObjectExpression', 'ArrayExpression'].includes(bare(init).type)
+}
+
+/** `open: boolean = $state(false)`, or `menu = $state<HTMLElement>()` for one with no value yet. */
+function stateLine({ id, init }: Node, { reading, code }: View): string {
+  const text = (node: Node) => oneLine({ node, source: reading.source })
+  const type = id.typeAnnotation ? `<${text(id.typeAnnotation.typeAnnotation)}>` : ''
+  return init ? `${text(id)} = $state(${code(init)})` : `${id.name} = $state${type}()`
+}
+
+/**
+ * The view's own names that code reads as it runs. A function in it runs later, unless it's passed to another, as the one in
+ * polls.filter(…) is. What timer = … and bind:this={menu} set isn't read there.
+ */
+function namesRead(code: unknown, view: View): Set<string> {
+  const read: Node[] = []
+  walkTree(code, (node, parent, key) => {
+    if (isFunction(node) && parent && parent.type !== 'CallExpression') return false
+    const isOnlySet = (parent?.type === 'AssignmentExpression' && key === 'left') || (parent?.type === 'BindDirective' && parent.name === 'this')
+    if (node.type === 'Identifier' && isValue(parent, key) && !isOnlySet) read.push(node)
+  })
+  return namesOf(read, view)
+}
+
+/** The names among these that are the view's own. */
+function namesOf(nodes: readonly Node[], { isLocal }: View): Set<string> {
+  return new Set(nodes.filter((each) => !isLocal(each)).map((each) => each.name))
+}
+
+function reactiveIn({ all }: View): Node[] {
+  return all('LabeledStatement').map(({ node }) => node).filter((each) => each.label.name === '$')
 }
 
 /** `$: doubled = count * 2`, and `$: if (open) load()`. */
 function reactive(view: View): Old[] {
-  return view.all('LabeledStatement').filter(({ node }) => node.label.name === '$').map(({ node }) => ({ node, what: '$:', fix: reactiveFix(node.body, view) }))
+  return reactiveIn(view).map((node) => ({ node, what: '$:', fix: reactiveFix(node, view) }))
 }
 
-function reactiveFix({ expression }: Node, { read, code }: View): string {
-  if (expression?.type === 'AssignmentExpression' && expression.operator === '=') {
-    const { left: { name }, right } = expression
-    const isProp = read.props.some((each) => (each.local ?? each.name) === name)
-    const isFromLast = has(right, (node) => node.name === name) // $: at = Math.min(at, last)
-    if (name !== undefined && !isProp && !isFromLast) return `Write let ${name} = $derived(${code(right)}).`
+function reactiveFix(node: Node, view: View): string {
+  const name = workedOutBy(node, view)
+  if (name === undefined) {
+    return "Write $derived.by(() => { … }) for a value it works out, or $effect(() => { … }) for something it does. An effect runs again when anything it reads changes, even what it sets itself or what a callback it calls reads. If it does either, read what it should follow first, and do the rest in untrack(() => { … })."
   }
-  return "Write $derived.by(() => { … }) for a value it works out, or $effect(() => { … }) for something it does. An effect runs again when anything it reads changes, even what it sets itself or what a callback it calls reads. If it does either, read what it should follow first, and do the rest in untrack(() => { … })."
+  const hasLet = view.variables.some(({ id }) => id.name === name)
+  return `Write let ${name} = $derived(${view.code(node.body.expression.right)})${hasLet ? ', in place of its own let' : ''}.`
+}
+
+/** The variable that a `$: doubled = count * 2` works out. Not a prop, a store, or one that starts from its last value: `$: at = Math.min(at, last)`. */
+function workedOutBy({ body: { expression } }: Node, view: View): string | undefined {
+  if (expression?.type !== 'AssignmentExpression' || expression.operator !== '=') return undefined
+  const { left: { name }, right } = expression
+  return name === undefined || isStore(name) || propsOf(view).includes(name) || namesRead(right, view).has(name) ? undefined : name
 }
 
 /** `polls = polls`, after a change that Svelte 4 doesn't see by itself, like polls.push(poll). */
 function selfAssignments({ all }: View): Old[] {
   return all('AssignmentExpression').flatMap(({ node }) => {
     const { operator, left: { name }, right } = node
-    if (operator !== '=' || name === undefined || name !== right.name) return []
+    if (operator !== '=' || name === undefined || name !== right.name || isStore(name)) return []
     return [{ node, what: `${name} = ${name}`, fix: `Set it to a copy, like [...${name}] or new Set(${name}), since with runes the page only follows a new value.` }]
   })
+}
+
+/** `$errors`, what's in the store errors, which Svelte 5 reads and sets the same way. */
+function isStore(name: string): boolean {
+  return name.startsWith('$')
 }
 
 /** What svelte only has for the old syntax. */
@@ -217,11 +313,13 @@ function events({ all }: View): Old[] {
 
 function eventFix({ name, modifiers, expression }: Node): string {
   const attribute = `on${name}${modifiers.includes('capture') ? 'capture' : ''}`
-  // The attribute's name says |capture, and the browser listens passively where that matters
   const others = (modifiers as string[]).filter((each) => !['capture', 'passive', 'nonpassive'].includes(each))
-  if (others.length === 0) return expression === null ? passOnFix(name, attribute) : `Write ${attribute}={…}.`
-  const passes = `It passes the event on too: if a host listens to it, take a callback prop, ${attribute}, and call it there.${whereUsed(`on:${name}`, attribute)}`
-  return `Write ${attribute}={…}, and do in the handler what |${others.join('|')} did.${expression === null ? ` ${passes}` : ''}`
+  if (others.length === 0 && expression === null) return passOnFix(name, attribute)
+  const does = others.length === 0 ? '' : `, and do in the handler what |${others.join('|')} did`
+  const passes = expression === null ? ` It passes the event on too: if a host listens to it, take a callback prop, ${attribute}, and call it there.${whereUsed(`on:${name}`, attribute)}` : ''
+  // Svelte listens to these two passively, so preventDefault() does nothing in their handlers
+  const stops = ['touchstart', 'touchmove'].includes(name) ? ` A handler that stops the scroll needs {@attach (node) => on(node, '${name}', …, { passive: false })} instead, with on from svelte/events.` : ''
+  return `Write ${attribute}={…}${does}.${passes}${stops}`
 }
 
 function componentEventFix({ name, expression }: Node): string {
@@ -240,42 +338,49 @@ function passOnFix(event: string, prop: string): string {
 
 // ---------------------------------------------------------------- slots
 
-/** `<slot name="footer" />`. Its snippet is optional, as a slot is, and takes what the slot gave. */
+/** `<slot name="footer" />`. Its snippet is optional, as a slot is, and takes what the slot gave. A web component's slots are the browser's. */
 function slots(view: View): Old[] {
+  if (view.ast.options?.customElement) return []
   return view.all('SlotElement').map(({ node }) => ({ node, what: '<slot>', fix: slotFix(node, view) }))
 }
 
-function slotFix({ attributes, fragment }: Node, { declared, code }: View): string {
-  const slot = textOf(attributes.find((each: Node) => each.name === 'name'))
-  // A prop or an {#each}'s item is often called like a slot: <slot name="title">{title}</slot>
-  const name = snippetName(slot) + (slot !== undefined && declared.has(snippetName(slot)) ? 'Snippet' : '')
-  const given = (attributes as Node[]).filter((each) => each.type === 'Attribute' && !['name', 'slot'].includes(each.name))
+function slotFix(node: Node, view: View): string {
+  const slot = textOf(node.attributes.find((each: Node) => each.name === 'name'))
+  const name = snippetName(slot)
+  // Where it's rendered, its name can be something else's: an {#each}'s item, or the snippet that passes it on, which would render itself
+  const isPassedOn = contentsIn(view).some((each) => snippetName(textOf(slotOf(each))) === name && has(each, (inner) => inner === node))
+  const here = isPassedOn || view.declared.has(name) ? `${name}Snippet` : name
+  const prop = view.read.props.some((each) => each.name === name) ? here : name
+
+  const given = (node.attributes as Node[]).filter((each) => each.type === 'Attribute' && !['name', 'slot'].includes(each.name))
   const names = given.map((each) => each.name)
-  const values = fields(given.map((each) => field(each.name, each.value.expression ? code(each.value.expression) : '…')))
+  const values = fields(given.map((each) => field(each.name, each.value.expression ? view.code(each.value.expression) : '…')))
   const type = `import('svelte').Snippet${given.length === 0 ? '' : '<[{ … }]>'}`
-  const render = fragment.nodes.length === 0 ? `{@render ${name}?.(${values})}` : `{#if ${name}}{@render ${name}(${values})}{:else} … {/if}`
+  const render = node.fragment.nodes.length === 0 ? `{@render ${here}?.(${values})}` : `{#if ${here}}{@render ${here}(${values})}{:else} … {/if}`
   // What a host writes inside the view is its children as it is, unless it takes something
   const before = slot === undefined ? names.map((each) => `let:${each}`).join(' ') : `slot="${slot}"`
-  return `Take its content as a snippet prop, ${name}?: ${type}, and write ${render}.${before && whereUsed(before, snippet(name, names))}`
+  return `Take its content as a snippet prop, ${prop}?: ${type},${prop === here ? '' : ` by another name, ${prop}: ${here},`} and write ${render}.${before && whereUsed(before, snippet(prop, names))}`
 }
 
-/** What a Svelte component's slots get: `let:poll` on it, and its children with a `slot="footer"`. A web component has slots of its own. */
-function slotContents({ all, code }: View): Old[] {
-  const components = COMPONENTS.flatMap(all).map(({ node }) => node)
-  const children = components.flatMap((each) => each.fragment.nodes as Node[])
-  const [fragments, elements] = [children.filter((each) => each.type === 'SvelteFragment'), children.filter((each) => each.type !== 'SvelteFragment' && slotOf(each))]
-  const snippetOf = (content: Node) => {
+/** What a Svelte component's slots get: `let:poll` on it, and its children with a `slot="footer"`. */
+function slotContents(view: View): Old[] {
+  return contentsIn(view).map((content) => {
     const slot = textOf(slotOf(content))
     const name = snippetName(slot)
-    const taken = letsOf(content).map((each) => field(each.name, each.expression ? code(each.expression) : each.name))
+    const taken = letsOf(content).map((each) => field(each.name, each.expression ? view.code(each.expression) : each.name))
     // An old component's slot takes a snippet too, when it has the slot's name
-    return `${snippet(name, taken)}.${slot === undefined || slot === identifier(slot) ? '' : mustTake(name)}`
-  }
-  return [
-    ...components.filter((each) => letsOf(each).length > 0 && !slotOf(each)).map((each) => ({ node: letsOf(each)[0]!, what: 'let:', fix: `Take what the component gives as the snippet's parameter: ${snippetOf(each)}` })),
-    ...fragments.map((each) => ({ node: each, what: '<svelte:fragment>', fix: `Pass its content as a snippet: ${snippetOf(each)}` })),
-    ...elements.map((each) => ({ node: slotOf(each)!, what: 'slot="…"', fix: `Pass it to the component as a snippet: ${snippetOf(each)}` })),
-  ]
+    const passed = `${snippet(name, taken)}.${slot === undefined || slot === identifier(slot) ? '' : mustTake(name)}`
+    if (content.type === 'SvelteFragment') return { node: content, what: '<svelte:fragment>', fix: `Pass its content as a snippet: ${passed}` }
+    if (slotOf(content)) return { node: slotOf(content)!, what: 'slot="…"', fix: `Pass it to the component as a snippet: ${passed}` }
+    return { node: letsOf(content)[0]!, what: 'let:', fix: `Take what the component gives as the snippet's parameter: ${passed}` }
+  })
+}
+
+/** The components with a `let:`, and the children of components that go to a slot. A web component has slots of its own. */
+function contentsIn({ all }: View): Node[] {
+  const components = COMPONENTS.flatMap(all).map(({ node }) => node)
+  const children = components.flatMap((each) => each.fragment.nodes as Node[])
+  return [...components.filter((each) => letsOf(each).length > 0 && !slotOf(each)), ...children.filter((each) => each.type === 'SvelteFragment' || slotOf(each))]
 }
 
 /** An element's `slot="footer"`. */
