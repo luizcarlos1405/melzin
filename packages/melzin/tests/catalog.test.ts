@@ -6,7 +6,6 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from '
 import { readFile, realpath, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { glob } from 'tinyglobby'
-import { reexported } from '../src/views.ts'
 import { readStylesheet } from '../src/catalog/css.ts'
 import { declarations, formatCatalog } from '../src/catalog/format.ts'
 import { iconSet, iconsFolder, iconsOf, type ViewImports } from '../src/catalog/icons.ts'
@@ -328,21 +327,6 @@ Problems
     expect(declarations(scale.map((each) => ({ ...each, value: 'red' })), 92)).toEqual(['--brand-{100,500,900}: red;'])
     expect(declarations(scale.map((each) => ({ ...each, value: `oklch(0.${each.name.slice(-3)} 0.2 30)` })), 40)).toEqual(['--brand-{100,500,900}: oklch(…);'])
     expect(declarations([{ name: '--font', value: 'a'.repeat(200) }], 40)).toEqual([`--font: ${'a'.repeat(30)}…;`])
-  })
-})
-
-describe('reexported', () => {
-  test('follows what a module exports again to where it comes from, as the catalog follows a view', () => {
-    expect(reexported('index.ts', "export { default as Card } from './Card.svelte'", 'Card')).toEqual({ specifier: './Card.svelte', imported: 'default' })
-    const kit = "import Root, { type ButtonProps } from './button.svelte'\nexport { Root, Root as Button, type ButtonProps }"
-    expect(reexported('index.ts', kit, 'Button')).toEqual({ specifier: './button.svelte', imported: 'default' })
-    expect(reexported('index.ts', "export { Card as default } from './cards.ts'", 'default')).toEqual({ specifier: './cards.ts', imported: 'Card' })
-    expect(reexported('index.ts', "import Card from './Card.svelte'\nexport default Card", 'default')).toEqual({ specifier: './Card.svelte', imported: 'default' })
-    // Defined there, not exported, from every export of another module, or not read
-    expect(reexported('index.ts', 'export const Card = {}', 'Card')).toBeUndefined()
-    expect(reexported('index.ts', "export { default as Card } from './Card.svelte'", 'Star')).toBeUndefined()
-    expect(reexported('index.ts', "export * from './cards.ts'", 'Card')).toBeUndefined()
-    expect(reexported('index.ts', 'export {', 'Card')).toBeUndefined()
   })
 })
 

@@ -11,22 +11,20 @@ export function codeOf({ ast }: ReadView): unknown[] {
 /** Every name the trees declare, the markup's too: an {#each}'s item and index, an {#await}'s value, a snippet and its parameters, let:item. */
 export function namesIn(roots: readonly unknown[]): Set<string> {
   const names = declaredNames(roots)
-  for (const root of roots) {
-    walkTree(root, (node) => {
-      if (node.type === 'EachBlock') {
-        addBound(node.context, names)
-        if (typeof node.index === 'string') names.add(node.index)
-      } else if (node.type === 'AwaitBlock') {
-        addBound(node.value, names)
-        addBound(node.error, names)
-      } else if (node.type === 'SnippetBlock') {
-        for (const each of [node.expression, ...node.parameters]) addBound(each, names)
-      } else if (node.type === 'LetDirective') {
-        if (node.expression) addBound(node.expression, names)
-        else names.add(node.name)
-      }
-    })
-  }
+  walkTree(roots, (node) => {
+    if (node.type === 'EachBlock') {
+      addBound(node.context, names)
+      if (typeof node.index === 'string') names.add(node.index)
+    } else if (node.type === 'AwaitBlock') {
+      addBound(node.value, names)
+      addBound(node.error, names)
+    } else if (node.type === 'SnippetBlock') {
+      for (const each of [node.expression, ...node.parameters]) addBound(each, names)
+    } else if (node.type === 'LetDirective') {
+      if (node.expression) addBound(node.expression, names)
+      else names.add(node.name)
+    }
+  })
   return names
 }
 

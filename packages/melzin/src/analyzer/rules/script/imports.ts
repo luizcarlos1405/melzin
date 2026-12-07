@@ -19,12 +19,10 @@ export interface ValueImport {
 /** The modules the trees load, in order. */
 export function valueImports(roots: readonly unknown[]): ValueImport[] {
   const found: ValueImport[] = []
-  for (const root of roots) {
-    walkTree(root, (node) => {
-      const names = namesLoaded(node)
-      if (names !== undefined) found.push({ specifier: node.source.value, names, start: node.source.start, end: node.source.end })
-    })
-  }
+  walkTree(roots, (node) => {
+    const names = namesLoaded(node)
+    if (names !== undefined) found.push({ specifier: node.source.value, names, start: node.source.start, end: node.source.end })
+  })
   return found
 }
 

@@ -4,8 +4,8 @@
 
 import { readFile } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
-import { normalizePath, parseSync, type ViteDevServer } from 'vite'
-import { isView, VIEW_EXTENSIONS } from './analyzer/index.ts'
+import { normalizePath, type ViteDevServer } from 'vite'
+import { isView, readSource, VIEW_EXTENSIONS } from './analyzer/index.ts'
 import type { RoutesContext } from './routes/index.ts'
 import type { StoryFile } from './stories.ts'
 
@@ -65,64 +65,16 @@ export async function findViews(context: RoutesContext, vite: ViteDevServer, pat
 async function componentFile(vite: ViteDevServer, component: NonNullable<StoryFile['component']>, importer: string): Promise<string | undefined> {
   let file = await resolvedFile(vite, component.specifier, importer)
   let name = component.imported
-  for (let hop = 0; hop < MOST_HOPS && file !== undefined && /\.[cm]?[jt]sx?$/.test(file); hop++) {
-    let source: string
-    try {
-      source = await readFile(file, 'utf8')
-    } catch {
-      return file
-    }
-    const from = reexported(file, source, name)
-    const next = from === undefined ? undefined : await resolvedFile(vite, from.specifier, file)
-    if (from === undefined || next === undefined) return file
+  for (let hop = 0; hop < MOST_HOPS && file !== undefined && !isView(file); hop++) {
+    const source = await readFile(file, 'utf8').catch(() => '')
+    const exported = (await readSource(file, source, vite.config.root))?.exports?.byName.get(name)
+    if (exported === undefined || !('specifier' in exported)) return file
+    const next = await resolvedFile(vite, exported.specifier, file)
+    if (next === undefined) return file
     file = next
-    name = from.imported
+    name = exported.name
   }
   return file
-}
-
-/**
- * Where a module gets what it exports as `name`, when it exports it again: the specifier, and the
- * name that module exports it by. `export { default as Card } from './Card.svelte'`, or
- * `import Root from './button.svelte'` with `export { Root as Button }`. Undefined when it defines
- * it, or that can't be told.
- */
-export function reexported(file: string, source: string, name: string): { specifier: string; imported: string } | undefined {
-  let body: Node[]
-  try {
-    body = (parseSync(file, source).program as unknown as { body: Node[] }).body
-  } catch {
-    return undefined
-  }
-  const imports = new Map<string, { specifier: string; imported: string }>()
-  for (const statement of body) {
-    if (statement.type !== 'ImportDeclaration' || statement.importKind === 'type') continue
-    for (const each of (statement.specifiers ?? []) as Node[]) {
-      const imported = each.type === 'ImportDefaultSpecifier' ? 'default' : each.type === 'ImportSpecifier' ? nameOf(each.imported) : undefined
-      if (imported !== undefined && each.importKind !== 'type') imports.set(each.local.name, { specifier: statement.source.value, imported })
-    }
-  }
-  for (const statement of body) {
-    if (statement.type === 'ExportNamedDeclaration' && statement.exportKind !== 'type') {
-      const each = ((statement.specifiers ?? []) as Node[]).find((specifier) => nameOf(specifier.exported) === name)
-      const local = nameOf(each?.local)
-      if (each === undefined || local === undefined) continue
-      return statement.source ? { specifier: statement.source.value, imported: local } : imports.get(local)
-    }
-    if (statement.type === 'ExportDefaultDeclaration' && name === 'default' && statement.declaration?.type === 'Identifier') return imports.get(statement.declaration.name)
-  }
-  return undefined
-}
-
-// The few ESTree shapes read in a module, loosely typed: Vite's parser returns oxc's ESTree.
-interface Node {
-  type: string
-  [key: string]: any
-}
-
-/** A name in an import or an export: `Card`, or `'Card'`. */
-function nameOf(node: Node | undefined): string | undefined {
-  return typeof node?.name === 'string' ? node.name : typeof node?.value === 'string' ? node.value : undefined
 }
 
 /** A specifier resolved as the frames resolve it, from `importer`: the file, absolute, or undefined. */

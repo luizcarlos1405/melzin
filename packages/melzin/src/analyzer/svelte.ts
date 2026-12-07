@@ -16,7 +16,7 @@ import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import type * as Svelte from 'svelte/compiler'
-import { walkTree, type Node } from './rules/script/tree.ts'
+import { has, walkTree, type Node } from './rules/script/tree.ts'
 import { withoutStyles } from './rules/text.ts'
 import { CALLBACK_NAME, stageOf, type ImportInfo, type PropInfo, type TypeInfo, type ViewInfo } from './types.ts'
 
@@ -77,7 +77,7 @@ export function readView(compiler: Compiler, text: string, file: string): ReadVi
   declareTypedefs(reading)
   const read: PropsRead = ast.instance ? propsOf(ast.instance.content.body, reading) : { props: [], extends: [], unnamed: false }
   // Svelte 4's $$restProps: the props it doesn't name, passed on
-  if (read.rest === undefined && mentions([ast.instance, ast.fragment], '$$restProps')) read.rest = '$$restProps'
+  if (read.rest === undefined && has([ast.instance, ast.fragment], (node) => node.name === '$$restProps')) read.rest = '$$restProps'
   return { ast, scripts, body, reading, imports, read }
 }
 
@@ -583,7 +583,7 @@ function membersIn(nodes: Node[], source: string, reading: Reading): Read {
 }
 
 /** A prop that sends something out: `on…`, with a function's type, or a type that isn't known to be anything else. */
-export function isCallback(prop: Prop, reading: Reading): boolean {
+function isCallback(prop: Prop, reading: Reading): boolean {
   if (!CALLBACK_NAME.test(prop.name)) return false
   if (prop.type !== undefined) return isFunction(prop.type, reading) !== false
   if (prop.typeText !== undefined) return true
@@ -643,7 +643,7 @@ function isSnippet(type: TypeNode, reading: Reading, depth = 0): boolean {
   return declared?.kind === 'alias' ? isSnippet({ node: declared.node.typeAnnotation, source: declared.source }, reading, depth + 1) : false
 }
 
-export function isNullish(node: Node): boolean {
+function isNullish(node: Node): boolean {
   return node.type === 'TSUndefinedKeyword' || node.type === 'TSNullKeyword' || node.type === 'TSVoidKeyword'
 }
 
@@ -747,18 +747,6 @@ function renderedNames(fragment: Node): Set<string> {
     return false
   })
   return names
-}
-
-/** Whether the code names something, like $$restProps. */
-function mentions(roots: unknown[], name: string): boolean {
-  let found = false
-  for (const root of roots) {
-    walkTree(root, (node) => {
-      if (node.type === 'Identifier' && node.name === name) found = true
-      return !found
-    })
-  }
-  return found
 }
 
 /** The <svg> elements in the markup, not counting one inside another. */

@@ -76,17 +76,15 @@ export function addBound(pattern: Node | null | undefined, names: Set<string>): 
  */
 export function declaredNames(roots: readonly unknown[]): Set<string> {
   const names = new Set<string>()
-  for (const root of roots) {
-    walkTree(root, (node) => {
-      if (node.type === 'VariableDeclarator') addBound(node.id, names)
-      else if (/^(Arrow)?Function|^TSDeclareFunction/.test(node.type)) {
-        addBound(node.id, names)
-        for (const each of node.params ?? []) addBound(each, names)
-      } else if (/^(Class|TSEnum|TSModule)/.test(node.type)) addBound(node.id, names)
-      else if (node.type === 'CatchClause') addBound(node.param, names)
-      else if (/^Import\w*Specifier$/.test(node.type)) addBound(node.local, names)
-    })
-  }
+  walkTree(roots, (node) => {
+    if (node.type === 'VariableDeclarator') addBound(node.id, names)
+    else if (/^(Arrow)?Function|^TSDeclareFunction/.test(node.type)) {
+      addBound(node.id, names)
+      for (const each of node.params ?? []) addBound(each, names)
+    } else if (/^(Class|TSEnum|TSModule)/.test(node.type)) addBound(node.id, names)
+    else if (node.type === 'CatchClause') addBound(node.param, names)
+    else if (/^Import\w*Specifier$/.test(node.type)) addBound(node.local, names)
+  })
   return names
 }
 
@@ -101,17 +99,15 @@ export interface GlobalRead {
 /** Every use of a global, each with its whole path. `declared`: the names that aren't globals here. `typeof x` uses nothing. */
 export function globalReads(roots: readonly unknown[], declared: ReadonlySet<string>): GlobalRead[] {
   const found: GlobalRead[] = []
-  for (const root of roots) {
-    walkTree(root, (node, parent, key) => {
-      if (node.type !== 'Identifier' && node.type !== 'MemberExpression') return
-      if (node.type === 'Identifier' && !isValue(parent, key)) return
-      // From the outermost part: location.hash.slice, not location
-      if (parent?.type === 'MemberExpression' && key === 'object') return
-      if (parent?.type === 'UnaryExpression' && parent.operator === 'typeof') return
-      const path = pathOf(node, declared)
-      if (path !== undefined) found.push({ path, node, parent, key })
-    })
-  }
+  walkTree(roots, (node, parent, key) => {
+    if (node.type !== 'Identifier' && node.type !== 'MemberExpression') return
+    if (node.type === 'Identifier' && !isValue(parent, key)) return
+    // From the outermost part: location.hash.slice, not location
+    if (parent?.type === 'MemberExpression' && key === 'object') return
+    if (parent?.type === 'UnaryExpression' && parent.operator === 'typeof') return
+    const path = pathOf(node, declared)
+    if (path !== undefined) found.push({ path, node, parent, key })
+  })
   return found
 }
 

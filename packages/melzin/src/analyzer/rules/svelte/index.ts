@@ -43,11 +43,9 @@ function inSvelte(view: ReadView, found: Finding): Finding {
 function svelteDates({ reading }: ReadView, roots: readonly unknown[]): Finding[] {
   const found: Finding[] = []
   if (reading.imported.get('SvelteDate') !== 'svelte/reactivity') return found
-  for (const root of roots) {
-    walkTree(root, (node) => {
-      if (node.type !== 'NewExpression' || node.callee.name !== 'SvelteDate' || node.arguments.length > 0) return
-      found.push({ rule: 'no-clock', start: node.start, end: node.end, message: clock('new SvelteDate()', 'now: Date') })
-    })
-  }
+  walkTree(roots, (node) => {
+    if (node.type !== 'NewExpression' || node.callee.name !== 'SvelteDate' || node.arguments.length > 0) return
+    found.push({ rule: 'no-clock', start: node.start, end: node.end, message: clock('new SvelteDate()', 'now: Date') })
+  })
   return found
 }

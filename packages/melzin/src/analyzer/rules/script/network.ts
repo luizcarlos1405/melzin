@@ -44,7 +44,7 @@ export function networkImport({ specifier, start, end }: ValueImport, names: rea
 }
 
 /** The trees' calls to the network. `declared`: the names that aren't globals here. */
-export function networkCalls(roots: readonly unknown[], declared: ReadonlySet<string>): NetworkCall[] {
+function networkCalls(roots: readonly unknown[], declared: ReadonlySet<string>): NetworkCall[] {
   const forBlobs = callsForBlobs(roots)
   return globalReads(roots, declared).flatMap((read) => {
     const what = forBlobs.has(read.parent) ? undefined : calledBy(read)
@@ -67,14 +67,12 @@ function calledBy({ path: [first, second], parent, key }: GlobalRead): string | 
  */
 function callsForBlobs(roots: readonly unknown[]): Set<unknown> {
   const found = new Set<unknown>()
-  for (const root of roots) {
-    walkTree(root, (node) => {
-      const call = madeBlob(node)
-      if (call?.type !== 'CallExpression' || call.arguments.length !== 1) return
-      const isWrittenThere = /Literal$|^BinaryExpression$/.test(bare(call.arguments[0]).type)
-      if (!isWrittenThere) found.add(call)
-    })
-  }
+  walkTree(roots, (node) => {
+    const call = madeBlob(node)
+    if (call?.type !== 'CallExpression' || call.arguments.length !== 1) return
+    const isWrittenThere = /Literal$|^BinaryExpression$/.test(bare(call.arguments[0]).type)
+    if (!isWrittenThere) found.add(call)
+  })
   return found
 }
 

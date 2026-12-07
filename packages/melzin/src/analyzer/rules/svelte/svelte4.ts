@@ -6,7 +6,7 @@ import { basename } from 'node:path'
 import type { Finding } from '../../types.ts'
 import { isTypeScript, keyName, oneLine, type Prop, type ReadView } from '../../svelte.ts'
 import { addBound, bare, FUNCTIONS, has, isFunction, isInside, isValue, walkTree, type Node } from '../script/tree.ts'
-import { listed } from '../text.ts'
+import { listed, short } from '../text.ts'
 import { codeOf, isState, namesIn, variablesIn } from './code.ts'
 import { MOST_PROPS, typed } from './props.ts'
 
@@ -78,13 +78,6 @@ const SCOPES = [...FUNCTIONS, 'EachBlock', 'AwaitBlock', 'SnippetBlock', 'LetDir
 function localsOf(all: View['all']): View['isLocal'] {
   const scopes = SCOPES.flatMap(all).map(({ node, parent }) => ({ scope: node.type === 'LetDirective' ? parent : node, names: namesIn([node]) }))
   return (name) => scopes.some(({ scope, names }) => names.has(name.name) && isInside(name, scope))
-}
-
-/** The longest value that a fix repeats. */
-const LONGEST = 60
-
-function short(code: string): string {
-  return code.length > LONGEST ? '…' : code
 }
 
 /** What changes in the view's hosts. Svelte drops what an old one passes, on:vote or slot="footer", without a word. */

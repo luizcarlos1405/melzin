@@ -3,6 +3,7 @@
 import type { Finding } from '../../types.ts'
 import { keyName, oneLine, type ReadView } from '../../svelte.ts'
 import { addBound, bare, has, walkTree, type Node } from '../script/tree.ts'
+import { short } from '../text.ts'
 import { codeOf, isInDefault } from './code.ts'
 import { changingLists } from './lists.ts'
 
@@ -65,9 +66,6 @@ function isPath(text: unknown): boolean {
 /** The elements with a state of their own: the focus, what's typed or chosen, what's open, what's playing. */
 const STATEFUL = ['a', 'button', 'input', 'textarea', 'select', 'details', 'audio', 'video', 'iframe']
 
-/** The longest list or item a message repeats. */
-const LONGEST = 60
-
 /** {#each options as option}, without (option.id), over a list that can change, when its rows have a state that would stay behind. */
 export function unkeyedLists(view: ReadView): Finding[] {
   const snippets = snippetsIn(view)
@@ -112,10 +110,7 @@ function isStateful(node: Node): boolean {
 
 function keyMessage(each: Node, source: string): string {
   const problem = "This {#each} has no key, so when its list changes, one item's state, like the focus, can end up on another."
-  const [list, item] = [each.expression, each.context].map((node: Node) => {
-    const text = oneLine({ node, source })
-    return text.length > LONGEST ? '…' : text
-  })
+  const [list, item] = [each.expression, each.context].map((node) => short(oneLine({ node, source })))
   const keyedBy = (key: string) => `{#each ${list} as ${item}${each.index ? `, ${each.index}` : ''} (${key})}`
   const [name, id] = [nameInObject(each), idOf(each)]
   if (name !== undefined) return `${problem} Write ${keyedBy(name)}. If the row has a field that renames it, give each item an id instead: a row is made anew when its key changes, and loses the focus.`

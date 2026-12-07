@@ -44,15 +44,13 @@ function globalFinding(read: GlobalRead): Finding | undefined {
 /** `date.toLocaleString()`, on whatever: there's no telling a date from a number here, and the fix is the same. */
 function formatsWithoutLocale(roots: readonly unknown[]): Finding[] {
   const found: Finding[] = []
-  for (const root of roots) {
-    walkTree(root, (node) => {
-      if (node.type !== 'CallExpression') return
-      const { property, computed } = bare(node.callee)
-      if (property === undefined || computed || !FORMATS.test(property.name) || !lacksLocale(node.arguments[0])) return
-      const message = machineLocale(`${property.name}()`, `${property.name}(locale${node.arguments.length > 1 ? ', …' : ''})`)
-      found.push({ rule: 'no-machine-locale', start: property.start, end: property.end, message })
-    })
-  }
+  walkTree(roots, (node) => {
+    if (node.type !== 'CallExpression') return
+    const { property, computed } = bare(node.callee)
+    if (property === undefined || computed || !FORMATS.test(property.name) || !lacksLocale(node.arguments[0])) return
+    const message = machineLocale(`${property.name}()`, `${property.name}(locale${node.arguments.length > 1 ? ', …' : ''})`)
+    found.push({ rule: 'no-machine-locale', start: property.start, end: property.end, message })
+  })
   return found
 }
 
