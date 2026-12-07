@@ -82,7 +82,7 @@ function hasStories(component: string): boolean {
 
 const UNFIT_FOR_VIEWS = new Set<string | null>([
   'svelte/no-navigation-without-resolve', // a view's links come in as props, which its host has resolved
-  'svelte/require-each-key', // melzin/each-key asks for a key too, but not in a list that can't change
+  'svelte/require-each-key', // melzin/each-key asks for a key too, but only where one row's state could end up on another
 ])
 
 /**
