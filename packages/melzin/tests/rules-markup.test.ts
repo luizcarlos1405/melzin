@@ -54,6 +54,9 @@ describe('each-key', () => {
       let { polls, tags, votes }: { polls: Poll[]; tags: string[]; votes: Record<string, number> } = $props()
       let drafts = $state(['a'])
       const open = $derived.by(() => polls.slice(1))
+      const last = $derived(polls.slice(-3))
+      const [first] = $derived([1, 2])
+      const stats = $derived([{ label: 'Polls', count: polls.length }, { label: 'Tags', count: tags.length }])
       const picked = new SvelteSet(['a'])
       const chat = new Chat()
       export const SIZES = ['S', 'M']
@@ -64,7 +67,7 @@ describe('each-key', () => {
       markup,
     )
 
-  test.each(['polls', 'polls.filter(Boolean)', '[...tags]', 'Object.keys(votes)', 'drafts', 'open', 'picked', 'chat.messages', 'saved.polls', 'SIZES.filter((size) => tags.includes(size))'])('flags a list that can change: %s', async (list) => {
+  test.each(['polls', 'polls.filter(Boolean)', '[...tags]', 'Object.keys(votes)', 'drafts', 'open', 'last', 'picked', 'chat.messages', 'saved.polls', 'SIZES.filter((size) => tags.includes(size))'])('flags a list that can change: %s', async (list) => {
     expect(await broken(withMarkup(`{#each ${list} as item}<button>{item}</button>{/each}`))).toEqual(['each-key'])
   })
 
@@ -73,6 +76,7 @@ describe('each-key', () => {
     // Its values change, and they stay in their places
     "['All', tags[0]]",
     "Object.entries({ Polls: polls.length, Tags: tags.length })",
+    'stats',
     'Array(tags.length)',
     'Array.from({ length: tags.length }, (_, index) => index + 1)',
     'SIZES',
@@ -95,6 +99,7 @@ describe('each-key', () => {
     const nested = (list: string, key: string) => `{#each ${list} as [name, items] (${key})}{name}{#each items as item}<button>{item}</button>{/each}{/each}`
     expect(await broken(withMarkup(nested('Object.entries(MENU)', 'name')))).toEqual([])
     expect(await broken(withMarkup(nested('polls.map((poll) => [poll.title, poll.tags])', 'name')))).toEqual(['each-key'])
+    expect(await broken(withMarkup(nested("[['Tags', tags]]", 'name')))).toEqual(['each-key'])
   })
 
   test.each(['<a href="#{tag}">{tag}</a>', '<label>{tag} <input /></label>', '<Card title={tag} />', '<Card>{tag}</Card>', '{@render row(tag)}'])('flags rows with a state: %s', async (row) => {

@@ -10,30 +10,35 @@ const GLOBALS = ['Array', 'Boolean', 'Intl', 'Map', 'Math', 'Number', 'Object', 
 /** The {#each} blocks with a list that can change, in the file's order. */
 export function changingLists(view: ReadView): Node[] {
   const found: Node[] = []
-  const { plain, fixed } = namesThatStay(view)
+  const { plain, fixed, derived } = namesOf(view)
   walkTree(view.ast.fragment, (node) => {
     if (node.type !== 'EachBlock') return
-    // A fixed list's items are fixed as well, and they can hold the lists further in
-    if (plain.has(bare(node.expression).name) || readsOnly(node.expression, fixed)) addBound(node.context, fixed)
-    else found.push(node)
+    const { name } = bare(node.expression)
+    const list = derived.get(name) ?? node.expression
+    const isPlain = plain.has(name)
+    if (!isPlain && !readsOnly(list, fixed)) found.push(node)
+    // Its items can hold the lists further in, which can change when it's written in place: [{ label: 'Open', polls: open }]
+    if (isPlain || readsOnly(list, fixed, true)) addBound(node.context, fixed)
   })
   return found
 }
 
 /**
- * The names the page doesn't follow. `plain`: the variables that aren't Svelte's state. `fixed`: the names whose parts stay the
- * same too, which are JavaScript's own, what's imported, and the variables written in place. What a function or a class makes can
- * change inside, like `const chat = new Chat()`, and so can what a .svelte.ts file exports.
+ * `plain` and `fixed` are the names the page doesn't follow. `plain`: the variables that aren't Svelte's state. `fixed`: the names
+ * whose parts stay the same too, which are JavaScript's own, what's imported, and the variables written in place. What a function
+ * or a class makes can change inside, like `const chat = new Chat()`, and so can what a .svelte.ts file exports. `derived` are
+ * those of `$derived(…)`, with what's in it.
  */
-function namesThatStay(view: ReadView): { plain: Set<string>; fixed: Set<string> } {
-  const [plain, fixed] = [new Set<string>(), new Set(GLOBALS)]
+function namesOf(view: ReadView): { plain: Set<string>; fixed: Set<string>; derived: Map<string, Node> } {
+  const [plain, fixed, derived] = [new Set<string>(), new Set(GLOBALS), new Map<string, Node>()]
   for (const [name, from] of view.reading.imported) if (!/\.svelte(\.[jt]s)?$/.test(from)) fixed.add(name)
   for (const { id, init } of variablesIn(view)) {
+    if (id.name && init && bare(init).callee?.name === '$derived') derived.set(id.name, bare(init).arguments[0])
     if (isState(init)) continue
     addBound(id, plain)
     if (init && ['ArrayExpression', 'ObjectExpression', 'Literal'].includes(bare(init).type)) addBound(id, fixed)
   }
-  return { plain, fixed }
+  return { plain, fixed, derived }
 }
 
 /** The variables of the view's scripts, exported or not. Not `export let`, which is a prop. */
@@ -52,13 +57,14 @@ function isState(init: Node | null): boolean {
 
 /**
  * Whether these names are all that decides a list's items and their order. What's written in place stays in its place, whatever
- * it holds: `[{ label: 'Votes', value: votes }]`. And a count moves nothing: `Array(stars)`, `{ length: stars }`.
+ * it holds: `[{ label: 'Votes', value: votes }]`. And a count moves nothing: `Array(stars)`, `{ length: stars }`. `inside`:
+ * whether they're all that's in the items too.
  */
-function readsOnly(list: Node, names: ReadonlySet<string>): boolean {
+function readsOnly(list: Node, names: ReadonlySet<string>, inside = false): boolean {
   const own = declaredNames([list]) // its functions' parameters
   let only = true
   walkTree(list, (node, parent, key) => {
-    const isInPlace = node.type === 'Property' || (parent?.type === 'ArrayExpression' && node.type !== 'SpreadElement')
+    const isInPlace = !inside && (node.type === 'Property' || (parent?.type === 'ArrayExpression' && node.type !== 'SpreadElement'))
     if (isInPlace || node.callee?.name === 'Array') return false
     if (node.type === 'Identifier' && isValue(parent, key) && !names.has(node.name) && !own.has(node.name)) only = false
   })
