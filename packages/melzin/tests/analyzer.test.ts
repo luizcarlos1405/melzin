@@ -492,6 +492,11 @@ describe('the props', () => {
     ])
   })
 
+  test('as written, in a file that starts with a byte order mark too', async () => {
+    const view = await read('\uFEFF<script lang="ts">let { votes = 0 }: { votes?: number } = $props()</script>{votes}')
+    expect(view.props).toEqual([{ name: 'votes', type: 'number', optional: true, default: '0' }])
+  })
+
   test("a module script's types count, and so do the <svg> elements, though not one inside another", async () => {
     const view = await read(`<script module lang="ts">
   export interface Item { id: string }

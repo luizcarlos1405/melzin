@@ -45,7 +45,8 @@ function requireCompiler(root: string): typeof Svelte {
 }
 
 /** What a view's file says. Throws when it doesn't parse, with where and why. */
-export function analyzeSvelte(compiler: Compiler, source: string, file: string): ViewInfo {
+export function analyzeSvelte(compiler: Compiler, text: string, file: string): ViewInfo {
+  const source = text.replace(/^\uFEFF/, '') // a byte order mark, which the parser's places don't count
   const ast = parseView(compiler, source, file)
   const scripts = [ast.module, ast.instance].filter((script): script is Node => script !== null && script !== undefined)
   const body: Node[] = scripts.flatMap((script) => script.content.body)
