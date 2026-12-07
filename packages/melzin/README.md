@@ -409,7 +409,7 @@ happens in it goes out through callbacks, and the same props always show the sam
 | Rule | What it asks of a view |
 |---|---|
 | `melzin/typed-props` | every prop has a type, written on `$props()` or clear from its default; in JavaScript, with JSDoc |
-| `melzin/callback-object` | a callback takes one object with named fields: `onvote({ optionId })` |
+| `melzin/callback-object` | a callback takes one object with named fields: `onvote({ optionId })`; it isn't checked when its type comes from another file |
 | `melzin/link-props` | once it takes props, its links to the app's pages are props too |
 | `melzin/no-app-imports` | it imports no `meteor/*`, `$app/*` or `$env/*`, no module of Node's and no server code |
 | `melzin/no-network` | it doesn't call `fetch()` or the like, nor a function of the project's that does |
