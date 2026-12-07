@@ -8,7 +8,7 @@ export type RuleProblem = Extract<Problem, { kind: 'rule' }>
 export interface RulesJson {
   /** Every view the story files show, by file. */
   views: CheckedView[]
-  /** The other files with problems that views import, each once, by file. */
+  /** The files with problems that views import, each once, by file. A view that another one shows can be there too. */
   imported: CheckedFile[]
 }
 
@@ -21,6 +21,6 @@ export interface CheckedFile {
 export interface CheckedView extends CheckedFile {
   /** Its stories, as `file:Export`. */
   stories: string[]
-  /** The files of `imported` it loads, with the files in between. */
+  /** The files of `imported` whose problems are its own too, with the files in between. */
   imports: { file: string; through: string[] }[]
 }
