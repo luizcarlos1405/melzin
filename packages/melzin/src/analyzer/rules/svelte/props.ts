@@ -1,7 +1,7 @@
 // typed-props and callback-object: the view's contract with its hosts and its stories.
 
-import type { Finding } from '../../types.ts'
-import { isTypeScript, keyName, oneLine, type Prop, type ReadView } from '../../svelte.ts'
+import { CALLBACK_NAME, type Finding } from '../../types.ts'
+import { isTypeScript, keyName, oneLine, type Prop, type ReadView, type Reading, type TypeNode } from '../../svelte.ts'
 import type { Node } from '../script/tree.ts'
 import { listed } from '../text.ts'
 
@@ -81,6 +81,57 @@ function typeOfDefault(text: string | undefined): string | undefined {
 // ---------------------------------------------------------------- callback-object
 
 /** A callback that takes more than one argument, or one that isn't an object, where its type says so in this file. */
-export function callbacksNotObjects(_view: ReadView): Finding[] {
-  return []
+export function callbacksNotObjects({ read, reading }: ReadView): Finding[] {
+  const found: Finding[] = []
+  for (const prop of read.props) {
+    if (prop.type === undefined || !CALLBACK_NAME.test(prop.name)) continue
+    const callback = typesIn(prop.type, reading).find((each) => each.node.type === 'TSFunctionType')
+    if (callback === undefined || !takesLooseValues(callback, reading)) continue
+    const { start, end } = prop.at ?? read.call!.declarator
+    found.push({ rule: 'callback-object', start, end, message: callbackMessage(prop, prop.type, callback) })
+  }
+  return found
+}
+
+/** Whether a function takes values with no name: several, or one that's no object. One that takes `...args`, a `this` or `{ id }` is left alone. */
+function takesLooseValues({ node, source }: TypeNode, reading: Reading): boolean {
+  const parameters = node.parameters as Node[]
+  const [first, ...others] = parameters
+  if (first === undefined || !parameters.every((each) => each.type === 'Identifier' && each.name !== 'this')) return false
+  if (others.length > 0) return true
+  const annotation: Node | undefined = first.typeAnnotation?.typeAnnotation
+  return annotation !== undefined && typesIn({ node: annotation, source }, reading).some((each) => isPlainValue(each.node, reading))
+}
+
+function callbackMessage(prop: Prop, written: TypeNode, { node, source }: TypeNode): string {
+  const parameters = node.parameters as Node[]
+  const names = `{ ${parameters.map((each) => each.name).join(', ')} }`
+  const fields = `{ ${parameters.map((each) => oneLine({ node: each, source })).join('; ')} }`
+  const takesObject = `(event: ${fields}) => ${oneLine({ node: node.typeAnnotation.typeAnnotation, source })}`
+  // In its place, so what's around it stays: ((id: string) => void) | null. An alias is written out
+  const [whole, before] = [oneLine(written), oneLine({ node, source })]
+  const type = whole.includes(before) ? whole.replace(before, () => takesObject) : takesObject
+  return `${prop.name} should take one object with named fields, so every value it sends has a name. Write ${prop.name}${prop.optional ? '?' : ''}: ${type}, and call it with ${names}, here and in any component it's passed to. Where the view is used, its handler takes (${names}).`
+}
+
+/** What a type can be: each part of its unions, with the file's own aliases followed, but for generic ones. */
+function typesIn({ node, source }: TypeNode, reading: Reading, followed = new Set<string>()): TypeNode[] {
+  if (node.type === 'TSParenthesizedType') return typesIn({ node: node.typeAnnotation, source }, reading, followed)
+  if (node.type === 'TSUnionType') return (node.types as Node[]).flatMap((each) => typesIn({ node: each, source }, reading, followed))
+  const alias = node.type === 'TSTypeReference' ? reading.declared.get(node.typeName.name) : undefined
+  if (alias?.kind !== 'alias' || alias.node.typeParameters) return [{ node, source }]
+  // Once each, so a type written from itself comes to an end
+  if (followed.has(alias.name)) return []
+  followed.add(alias.name)
+  return typesIn({ node: alias.node.typeAnnotation, source: alias.source }, reading, followed)
+}
+
+const PLAIN_TYPES = ['TSStringKeyword', 'TSNumberKeyword', 'TSBooleanKeyword', 'TSLiteralType', 'TSTemplateLiteralType', 'TSArrayType', 'TSTupleType', 'TSTypeOperator']
+const PLAIN_CLASSES = ['Array', 'ReadonlyArray', 'Set', 'Map', 'Date', 'File', 'FileList', 'Blob']
+
+/** Whether a type is known to be one value, or a list of them: a string, File[], a Date. An event, T and a type from elsewhere aren't known. */
+function isPlainValue(node: Node, { declared, imported }: Reading): boolean {
+  if (node.type !== 'TSTypeReference') return PLAIN_TYPES.includes(node.type)
+  const name: string = node.typeName.name
+  return PLAIN_CLASSES.includes(name) && !declared.has(name) && !imported.has(name)
 }

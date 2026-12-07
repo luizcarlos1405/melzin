@@ -48,3 +48,54 @@ describe('typed-props', () => {
     expect(await broken(`<script>\n${type}\n${script}\n</script>`)).toEqual([])
   })
 })
+
+describe('callback-object', () => {
+  /** A view with a callback of this type, and the types it can name. */
+  const taking = (type: string) => `
+    import type { File, Poll } from './polls'
+    type Choice = 'yes' | 'no'
+    type OnVote = (choice: Choice) => void
+    type Loop = Loop | null
+    type Each<T> = (item: T, index: number) => void
+    let { onvote }: { onvote?: ${type} } = $props()`
+
+  test.each([
+    '(id: string) => void',
+    '(id: string, to: number) => void',
+    '(event: MouseEvent, id: string) => void',
+    '((id?: string | null) => Promise<void>) | null',
+    '(ids: string[]) => void',
+    '(at: Date) => void',
+    '(choice: Choice) => void',
+    'OnVote',
+  ])('flags %s', async (type) => expect(await broken(view(taking(type)))).toEqual(['callback-object']))
+
+  test.each([
+    '() => void',
+    '(event: { id: string }) => void',
+    '({ id }: { id: string }) => void',
+    // The browser's own, and what the file doesn't show
+    '(event: MouseEvent) => void',
+    '(this: Window, event: MouseEvent) => void',
+    '(poll: Poll) => void',
+    '(file: File) => void',
+    '(value: unknown) => void',
+    '(...ids: string[]) => void',
+    'Each<string>',
+    'Loop',
+    '(loop: Loop) => void',
+  ])('leaves %s alone', async (type) => expect(await broken(view(taking(type)))).toEqual([]))
+
+  test('only looks at callbacks', async () => {
+    expect(await broken(view('let { format }: { format: (votes: number) => string } = $props()'))).toEqual([])
+  })
+
+  test.each([
+    ['onmove?: (id: string, to: number) => void', "onmove should take one object with named fields, so every value it sends has a name. Write onmove?: (event: { id: string; to: number }) => void, and call it with { id, to }, here and in any component it's passed to. Where the view is used, its handler takes ({ id, to })."],
+    // `delete` can't name a parameter, and a null default needs its | null
+    ['ondelete: ((id: string) => void) | null', "ondelete should take one object with named fields, so every value it sends has a name. Write ondelete: ((event: { id: string }) => void) | null, and call it with { id }, here and in any component it's passed to. Where the view is used, its handler takes ({ id })."],
+  ])('%s: the message has the fix', async (prop, message) => {
+    const name = /^\w+/.exec(prop)![0]
+    expect((await findings(view(`let { ${name} }: { ${prop} } = $props()`))).map((each) => each.message)).toEqual([message])
+  })
+})
