@@ -40,12 +40,14 @@ test('they look in the markup too, where an {#each} names its own', async () => 
   expect(await broken(view('let { trips }: { trips: { id: string }[] } = $props()', '{#each trips as location (location.id)}{location.id}{/each}'))).toEqual([])
 })
 
+const newId = " For the id of an item the view adds, use a counter that can't give one the host has: `new-${++added}`, or --added for a number."
 test.each([
   ["localStorage.getItem('x')", 'localStorage is shared by the whole site, so stories can change each other through it. Take the value as a prop, and send changes out through a callback, for the host to keep.'],
   ['const a = location.hash', "location.hash is the page's, and on the canvas that page is the story's frame. Take what the view needs of it as a prop."],
   ["location.href = '/x'", "location.href takes the page elsewhere, which is the host's to do. Take links as props and write <a href={href}>, or call a callback and let the host navigate."],
+  ['const a = Date.now()', `Date.now() reads the clock, so what the view does depends on when it runs. Take the time as a prop or from context, like now: number. When a callback sends it out, let the host add it instead. To time a gesture or an animation, use performance.now().${newId}`],
   ['const a = new Date()', 'new Date() reads the clock, so what the view does depends on when it runs. Take the time as a prop or from context, like now: Date. When a callback sends it out, let the host add it instead. To time a gesture or an animation, use performance.now().'],
-  ['const a = Math.random()', "Math.random() gives another value every time, so the view is never the same twice. Take the value as a prop. For the id of an item the view adds, a counter is enough. For an element's id, use $props.id()."],
+  ['const a = Math.random()', `Math.random() gives another value every time, so the view is never the same twice. Take the value as a prop.${newId} For an element's id, use $props.id().`],
   ["const a = new Intl.DateTimeFormat(undefined, { weekday: 'long' })", "Intl.DateTimeFormat without a locale uses the machine's, so the view reads differently on another. Take the locale as a prop or from context, and pass it: new Intl.DateTimeFormat(locale, …)."],
 ])('%s: the message has the fix', async (script, message) => {
   expect((await findings(view(script))).map((each) => each.message)).toEqual([message])

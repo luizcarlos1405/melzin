@@ -24,7 +24,7 @@ function globalFinding(read: GlobalRead): Finding | undefined {
   if (first === 'document' && second === 'cookie') return found('no-storage', storage('document.cookie'))
   if (first === 'location' || first === 'history' || (first === 'document' && second === 'location')) return found('no-location', address(read))
 
-  if (first === 'Date' && second === 'now') return found('no-clock', clock('Date.now()', 'now: number'))
+  if (first === 'Date' && second === 'now') return found('no-clock', clock('Date.now()', 'now: number') + NEW_ID)
   if (first === 'Date' && path.length === 1 && made && parent.arguments.length === 0) return found('no-clock', clock('new Date()', 'now: Date'), parent)
   if (first === 'Date' && path.length === 1 && called) return found('no-clock', clock('Date()', 'now: Date'), parent)
   if (first === 'Temporal' && second === 'Now') return found('no-clock', clock(`Temporal.Now.${path[2] ?? '…'}()`, 'now: Temporal.Instant'))
@@ -70,8 +70,11 @@ export function clock(what: string, prop: string): string {
 }
 
 function random(what: string): string {
-  return `${what} gives another value every time, so the view is never the same twice. Take the value as a prop. For the id of an item the view adds, a counter is enough.`
+  return `${what} gives another value every time, so the view is never the same twice. Take the value as a prop.${NEW_ID}`
 }
+
+/** An id that another item has makes Svelte drop the new one, or throw, when it's the list's key. */
+const NEW_ID = " For the id of an item the view adds, use a counter that can't give one the host has: `new-${++added}`, or --added for a number."
 
 function machineLocale(what: string, fix: string): string {
   return `${what} without a locale uses the machine's, so the view reads differently on another. Take the locale as a prop or from context, and pass it: ${fix}.`
