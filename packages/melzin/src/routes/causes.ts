@@ -70,7 +70,7 @@ export async function causesOf(vite: ViteDevServer, where: Where, facts: PageFac
  * `module`: the module asked for, decoded ('/src/Poll.svelte'), for an error that names no file.
  */
 export function moduleProblem(error: unknown, root: string, module: string): ModuleProblem {
-  const { message, loc, id, plugin } = (error !== null && typeof error === 'object' ? error : {}) as {
+  const { message, loc, id, plugin } = (error !== null && typeof error === 'object' ? reasonOf(error) : {}) as {
     message?: unknown
     loc?: { file?: unknown; line?: unknown; column?: unknown }
     id?: unknown
@@ -90,6 +90,15 @@ export function moduleProblem(error: unknown, root: string, module: string): Mod
   if (typeof loc?.column === 'number') problem.column = loc.column
   if (typeof plugin === 'string') problem.plugin = plugin
   return problem
+}
+
+/**
+ * What says why, in an error of Vite's. For a module that doesn't parse, the error itself only says "Transform
+ * failed with 1 error:", and has the reasons beside it, each "[PARSE_ERROR] Unexpected token" over a drawing of the line.
+ */
+function reasonOf(error: { errors?: { message: string }[] }): object {
+  const [first] = error.errors ?? []
+  return first === undefined ? error : { ...first, message: first.message.replace(/^\[\w+\] |\n[^]*/g, '') }
 }
 
 /**

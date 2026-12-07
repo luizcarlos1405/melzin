@@ -252,6 +252,16 @@ describe("a module that didn't load", () => {
     }
   })
 
+  test("a module that doesn't parse: the first reason, where Vite's error only counts them", () => {
+    const file = `${ROOT}/src/format.ts`
+    const reason = { message: '[PARSE_ERROR] Unexpected token\n   ╭─[ src/format.ts:4:16 ]\n   │\n 4 │   return (1 +\n───╯\n', id: file, loc: { file, line: 5, column: 0 } }
+    const failed = (first: object) => Object.assign(new Error('Transform failed with 2 errors:\n\n[PARSE_ERROR] …'), { id: file, loc: { file, line: 7249, column: 23 }, plugin: 'vite:oxc', errors: [first, reason] })
+    expect(moduleProblem(failed(reason), ROOT, '/src/format.ts')).toEqual({ level: 'error', kind: 'module', file: 'src/format.ts', line: 5, column: 0, message: 'Unexpected token' })
+    // One with no place of its own, as before svelte-kit sync
+    const unfound = { message: "[TSCONFIG_ERROR] Failed to load tsconfig '$app/tsconfig': Tsconfig not found\n", id: undefined, loc: undefined }
+    expect(moduleProblem(failed(unfound), ROOT, '/src/format.ts')).toEqual({ level: 'error', kind: 'module', file: 'src/format.ts', message: "Failed to load tsconfig '$app/tsconfig': Tsconfig not found" })
+  })
+
   test('without a file in the error, the module asked for; outside the root, the whole path', () => {
     expect(moduleProblem(new Error('Failed to resolve import "./gone.ts"'), ROOT, '/src/Poll Two.ts?lang.ts')).toEqual({
       level: 'error',
