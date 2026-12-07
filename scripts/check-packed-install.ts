@@ -1,10 +1,11 @@
 #!/usr/bin/env bun
 // Packs the melzin package as npm would publish it, installs the tarball into fresh projects with
 // npm, pnpm and Bun, and starts `melzin` in each: under Node for npm and pnpm, under Bun for Bun.
-// Each project is a copy of the Meteor fixture, and one of its stories has to render in a browser
-// (when there's none, the frame's modules have to load instead). Then Ctrl+C has to stop it. A
-// command has to load too: `melzin check --help`. Every step has a time limit, and says what it's
-// doing, so CI shows where it stopped. Never publishes.
+// Each project is a copy of the Meteor fixture. Its views have to pass the isolation rules, and one of
+// its stories has to render in a browser (when there's none, the frame's modules have to load instead).
+// Then Ctrl+C has to stop it. A command has to load too, `melzin check --help`, and so does the plugin
+// for ESLint, with no ESLint there. Every step has a time limit, and says what it's doing, so CI shows
+// where it stopped. Never publishes.
 //
 // Usage: bun scripts/check-packed-install.ts [work folder]
 
@@ -12,11 +13,15 @@ import { spawn, spawnSync, type ChildProcess, type SpawnSyncOptions } from 'node
 import { cp, mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { RULES } from '../packages/melzin/src/analyzer/types.ts'
+import type { RulesJson } from '../packages/melzin/src/rules/types.ts'
 import { BROWSER_PATH, launchBrowser } from '../packages/melzin/tests/helpers.ts'
 
 const INSTALL_MS = 5 * 60_000
 const START_MS = 60_000
 const STOP_MS = 15_000
+/** Prints the names of the rules in the plugin for ESLint, under Node or Bun. */
+const PRINT_RULES = "import('melzin/eslint').then(({ default: melzin }) => console.log(Object.keys(melzin.rules).join()))"
 
 const repo = resolve(import.meta.dir, '..')
 const fixture = join(repo, 'packages/melzin/tests/fixtures/meteor')
@@ -36,7 +41,7 @@ const tarball = join(work, 'pack', (await readdir(join(work, 'pack'))).find((nam
 const packed = run(['tar', 'xzOf', tarball, 'package/package.json'])
 if (packed.includes('workspace:')) throw new Error(`the packed package.json still has a workspace: range:\n${packed}`)
 const files = run(['tar', 'tzf', tarball]).split('\n')
-for (const needed of ['package/bin/melzin.js', 'package/client.d.ts', 'package/dist/cli.js', 'package/dist/index.d.ts', 'package/dist/define-config.js', 'package/dist/client/frame.js', 'package/dist/client/Frame.svelte', 'package/dist/client/Layer.svelte', 'package/dist/canvas/client/canvas.js', 'package/dist/canvas/client/canvas.css', 'package/dist/canvas/client/inspector.js', 'package/README.md']) {
+for (const needed of ['package/bin/melzin.js', 'package/client.d.ts', 'package/dist/cli.js', 'package/dist/index.d.ts', 'package/dist/define-config.js', 'package/dist/eslint.js', 'package/dist/client/frame.js', 'package/dist/client/Frame.svelte', 'package/dist/client/Layer.svelte', 'package/dist/canvas/client/canvas.js', 'package/dist/canvas/client/canvas.css', 'package/dist/canvas/client/inspector.js', 'package/README.md']) {
   if (!files.includes(needed)) throw new Error(`the tarball has no ${needed}`)
 }
 console.log(`packed ${tarball}`)
@@ -62,8 +67,11 @@ for (const manager of managers) {
     step('running melzin check --help')
     const help = run([...manager.start, 'check', '--help'], { cwd: project, timeout: START_MS })
     if (!help.startsWith('Usage: melzin check')) throw new Error(`melzin check --help printed:\n${help}`)
+    step('loading the plugin for ESLint')
+    const rules = run([manager.runtime.toLowerCase(), '--eval', PRINT_RULES], { cwd: project, timeout: START_MS }).trim()
+    if (rules !== RULES.join()) throw new Error(`the rules in melzin/eslint are ${rules}, not ${RULES.join()}`)
     await check(manager.start, project, step)
-    step(`installs, renders a story under ${manager.runtime}, stops on Ctrl+C, and loads a command`)
+    step(`installs, renders a story under ${manager.runtime}, stops on Ctrl+C, and loads a command and the plugin for ESLint`)
   } catch (error) {
     failed = true
     console.error(`${manager.name}: ${error instanceof Error ? error.message : String(error)}`)
@@ -74,9 +82,10 @@ if (failed) process.exit(1)
 console.log('packed install ok')
 
 /**
- * Starts melzin in the project, renders one of its stories, and stops it with Ctrl+C. It starts in
- * a process group of its own, and Ctrl+C goes to the whole group, as a terminal sends it: through
- * npx, pnpm or bunx and whatever shell they start, to melzin itself.
+ * Starts melzin in the project, checks its views against the isolation rules, renders one of its
+ * stories, and stops it with Ctrl+C. It starts in a process group of its own, and Ctrl+C goes to the
+ * whole group, as a terminal sends it: through npx, pnpm or bunx and whatever shell they start, to
+ * melzin itself.
  */
 async function check(start: string[], project: string, step: (text: string) => void): Promise<void> {
   step(`starting ${start.join(' ')}`)
@@ -100,8 +109,12 @@ async function check(start: string[], project: string, step: (text: string) => v
         fail(new Error(`melzin exited with ${child.exitCode ?? child.signalCode}:\n${output}`))
       })
     })
-    step(`listening at ${url}, rendering a story`)
-    const index = await (await fetch(new URL('/__melzin/index.json', url), { signal: AbortSignal.timeout(START_MS) })).json()
+    const read = async (path: string) => (await fetch(new URL(path, url), { signal: AbortSignal.timeout(START_MS) })).json()
+    step(`listening at ${url}, checking the isolation rules`)
+    const { views } = (await read('/__melzin/rules.json')) as RulesJson
+    if (views.length === 0 || views.some((view) => view.problems.length > 0)) throw new Error(`the rules found ${JSON.stringify(views)}`)
+    step('rendering a story')
+    const index = await read('/__melzin/index.json')
     const story = index.stories.find((entry: { story: string }) => entry.story === 'AsDesigned')
     if (story === undefined) throw new Error(`the index has no AsDesigned story: ${JSON.stringify(index)}`)
     const frameUrl = new URL(story.url, url).href
