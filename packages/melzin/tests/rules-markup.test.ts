@@ -62,7 +62,7 @@ describe('each-key', () => {
       import Card from './Card.svelte'
       import Icon from './Icon.svelte'
       import { Chat } from './chat.svelte'
-      import { saved } from './saved.svelte'
+      import { saved, usePolls } from './saved.svelte'
       import { TABS, daysFrom } from './shared'
       interface Poll { id: string; title: string; tags: string[] }
       let { polls, tags, votes }: { polls: Poll[]; tags: string[]; votes: Record<string, number> } = $props()
@@ -73,6 +73,7 @@ describe('each-key', () => {
       const stats = $derived([{ label: 'Polls', count: polls.length }, { label: 'Tags', count: tags.length }])
       const picked = new SvelteSet(['a'])
       const chat = new Chat()
+      const store = usePolls()
       export const SIZES = ['S', 'M']
       const MENU = { Polls: ['New', 'Open'] }
       const days = daysFrom(1)
@@ -81,7 +82,7 @@ describe('each-key', () => {
       markup,
     )
 
-  test.each(['polls', 'polls.filter(Boolean)', '[...tags]', 'Object.keys(votes)', 'drafts', 'open', 'last', 'picked', 'chat.messages', 'saved.polls', 'SIZES.filter((size) => tags.includes(size))'])('flags a list that can change: %s', async (list) => {
+  test.each(['polls', 'polls.filter(Boolean)', '[...tags]', 'Object.keys(votes)', 'drafts', 'open', 'last', 'picked', 'chat.messages', 'store.polls', 'saved.polls', 'SIZES.filter((size) => tags.includes(size))'])('flags a list that can change: %s', async (list) => {
     expect(await broken(withMarkup(`{#each ${list} as item}<button>{item}</button>{/each}`))).toEqual(['each-key'])
   })
 

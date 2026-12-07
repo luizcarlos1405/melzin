@@ -12,7 +12,7 @@ const CASES: Partial<Record<RuleName, { flags: string[]; leaves: string[] }>> = 
   },
   'no-location': {
     flags: ['const a = location.hash', "window.location.href = '/x'", "location.assign('/x')", "history.pushState({}, '', '/x')", 'const a = document.location.search', 'const { pathname } = location'],
-    leaves: ['let { location }: { location: { city: string } } = $props()\nconst a = location.city', "const history: string[] = []\nhistory.push('x')", 'const shown = { location: 1 }\nshown.location'],
+    leaves: ['let { location }: { location: { city: string } } = $props()\nconst a = location.city', "const history: string[] = []\nhistory.push('x')", 'const shown = { location: 1 }\nshown.location', "let { location = 'Lisbon' }: { location?: string } = $props()\nconst a = location.length", 'const last = (...history: string[]) => history.at(-1)', 'class Trip { location = 1; history() {} }'],
   },
   'no-clock': {
     flags: ['const a = Date.now()', 'const a = new Date()', 'const a = Date()', 'const now = Date.now', 'const a = Temporal.Now.instant()', "import { SvelteDate } from 'svelte/reactivity'\nconst a = new SvelteDate()"],
@@ -35,9 +35,17 @@ for (const [rule, { flags, leaves }] of Object.entries(CASES)) {
   })
 }
 
-test('they look in the markup too, where an {#each} names its own', async () => {
+test('they look in the markup too', async () => {
   expect(await broken('<p>{new Date().getFullYear()}</p>')).toEqual(['no-clock'])
-  expect(await broken(view('let { trips }: { trips: { id: string }[] } = $props()', '{#each trips as location (location.id)}{location.id}{/each}'))).toEqual([])
+})
+
+test.each([
+  '{#each trips as location, history (location.id)}{location.id}{history}{/each}',
+  '{#await trip then location}{location.id}{:catch history}{history.message}{/await}',
+  '{#snippet history(location)}{location.id}{/snippet}{@render history(trip)}',
+  '<Trips let:location let:trip={history}>{location.id}{history.id}</Trips>',
+])("they leave the markup's own names alone: %s", async (markup) => {
+  expect(await broken(markup)).not.toContain('no-location')
 })
 
 const newId = " For the id of an item the view adds, use a counter that can't give one the host has: `new-${++added}`, or --added for a number."

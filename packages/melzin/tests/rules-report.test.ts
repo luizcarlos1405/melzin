@@ -26,7 +26,7 @@ describe('the files that break the rules', () => {
       view('Fine'),
       view('Menu', { imports: [{ file: 'src/nav.ts', through: ['src/menu.ts'] }] }),
       view('Poll', { problems: [CLOCK], imports: [{ file: 'src/nav.ts', through: [] }] }),
-      view('Vote', { problems: [CLOCK] }),
+      view('Vote', { stories: ['src/Vote.stories.ts:Default', 'src/Vote.stories.ts:Open'], problems: [CLOCK] }),
     ],
     imported: [{ file: 'src/nav.ts', problems: [APP] }],
   }

@@ -80,15 +80,18 @@ describe('an import leads where it does in the frames', () => {
     workspace = await makeProject({
       'node_modules/votes/package.json': '{ "name": "votes", "type": "module", "exports": "./index.js" }',
       'node_modules/votes/index.js': VOTE,
+      'node_modules/clock/package.json': '{ "name": "clock", "type": "module", "exports": "./Clock.svelte" }',
+      'node_modules/clock/Clock.svelte': view('const now = Date.now()'),
       'packages/votes/package.json': '{ "name": "@acme/votes", "type": "module", "exports": "./index.ts" }',
       'packages/votes/index.ts': VOTE,
       'app/package.json': '{ "name": "app", "type": "module" }',
       'app/.meteor/release': 'METEOR@3.4\n',
       'app/tsconfig.json': '{ "include": ["src/**/*.ts", "src/**/*.svelte"], "compilerOptions": { "paths": { "~/*": ["./src/shared/*"] } } }',
       // The canvas has its own $app/navigation, and nothing for $app/state
-      'app/melzin.config.js': "export default { alias: { $lib: 'src/lib', $app: 'src/canvas' }, vite: { resolve: { tsconfigPaths: true } } }",
+      'app/melzin.config.js': "export default { alias: { $lib: 'src/lib', $app: 'src/canvas' }, vite: { resolve: { tsconfigPaths: true }, optimizeDeps: { exclude: ['clock'] } } }",
       'app/src/canvas/navigation.ts': 'export const goto = () => {}\n',
       'app/src/lib/votes.ts': VOTE,
+      'app/src/Clock.stories.ts': story('Clock').replace('./Clock.svelte', 'clock'),
       'app/src/shared/votes.ts': VOTE,
       'app/imports/votes.ts': VOTE,
       'app/src/navigation.ts': "import { goto } from '$app/navigation'\nexport const go = () => goto()\n",
@@ -122,6 +125,10 @@ describe('an import leads where it does in the frames', () => {
   test("to a package of the same workspace, which is the project's to fix, and not into an installed one", () => {
     expect(viewIn(rules, 'Linked')?.problems.map(({ message }) => message)).toEqual([expect.stringContaining(`(fetch() at ${workspace}/packages/votes/index.ts:1)`)])
     expect(viewIn(rules, 'Installed')?.problems).toEqual([])
+  })
+
+  test("from a story, to a view that's the project's: not to an installed package's component", () => {
+    expect(rules.views.map(({ file }) => file)).toEqual(Object.keys(views).sort().map((name) => `src/${name}.svelte`))
   })
 
   test("to what the project has in place of the app's modules, and nowhere without it", () => {

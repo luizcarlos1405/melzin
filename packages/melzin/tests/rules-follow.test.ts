@@ -114,6 +114,11 @@ describe('an index.ts that exports other files again', () => {
     })
   })
 
+  test('can be exported again by a file that it exports', async () => {
+    const circle = { 'src/index.ts': "export * as menu from './menu.ts'", 'src/menu.ts': "export * as ui from './index.ts'\nexport * from './nav.ts'", 'src/nav.ts': NAV }
+    expect(Object.keys(told(await check({ ...circle, 'src/V.svelte': view("import * as ui from './index.ts'") })))).toEqual(['src/nav.ts'])
+  })
+
   test.each(["import * as ui from './index.ts'", "import { ui } from './ui.ts'", "const load = () => import('./ui.ts')"])('gives it all of them with %s', async (script) => {
     const rules = await check({ ...files, 'src/ui.ts': "export * as ui from './index.ts'", 'src/V.svelte': view(script) })
     expect(Object.keys(told(rules))).toEqual(['src/Save.svelte', 'src/nav.ts'])
@@ -150,8 +155,9 @@ export const load = () => fetch('/polls')`
     ["a default export, which an export * doesn't pass on", "import vote from './again.ts'", "export * from './default.ts'"],
     ["a package's function", "import axios from 'axios'\nimport { post } from './again.ts'", "export { post } from 'axios'"],
     ["an object's methods", "import { polls } from './again.ts'", "import { vote } from './api.ts'\nexport const polls = { vote }"],
+    ['one of two functions that call each other, and nothing else', "import { open } from './again.ts'", "import { close } from './close.ts'\nexport const open = () => close()"],
   ])('is not %s', async (_name, script, again) => {
-    expect(told(await check({ 'src/V.svelte': view(script), 'src/again.ts': again, 'src/api.ts': API, 'src/default.ts': `${API}\nexport default vote` }))).toEqual({})
+    expect(told(await check({ 'src/V.svelte': view(script), 'src/again.ts': again, 'src/api.ts': API, 'src/default.ts': `${API}\nexport default vote`, 'src/close.ts': "import { open } from './again.ts'\nexport const close = () => open()" }))).toEqual({})
   })
 })
 
