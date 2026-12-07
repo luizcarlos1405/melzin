@@ -1,8 +1,9 @@
 // The Svelte analyzer: reads a view's .svelte file, with the project's own Svelte compiler, for what
 // the catalog lists: its props, callbacks and snippets, with their types, defaults and docs; the
-// types they use; its imports; its <svg> elements; and its stage. Svelte's parser keeps TypeScript's
-// nodes, so types are read as they're written, with no TypeScript compiler, and nothing in the view
-// runs. It's the only module in src/ that loads svelte/compiler (decision 11).
+// types they use; its imports; its <svg> elements; and its stage. The isolation rules (rules/) start
+// from the same reading, readView. Svelte's parser keeps TypeScript's nodes, so types are read as
+// they're written, with no TypeScript compiler, and nothing in the view runs. It's the only module in
+// src/ that loads svelte/compiler (decision 11).
 //
 // Props are read from `let { … }: Props = $props()` or `$props() as Props` (or `satisfies Props`),
 // where Props is an interface, a type alias or a type written in place; in JavaScript, from a JSDoc
@@ -15,6 +16,7 @@ import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import type * as Svelte from 'svelte/compiler'
+import { walkTree, type Node } from './rules/script/tree.ts'
 import { CALLBACK_NAME, stageOf, type ImportInfo, type PropInfo, type TypeInfo, type ViewInfo } from './types.ts'
 
 /** What the analyzer uses of Svelte's compiler. */
@@ -36,7 +38,7 @@ export function loadCompiler(root: string): Promise<typeof Svelte> {
   return compiler
 }
 
-function requireCompiler(root: string): typeof Svelte {
+export function requireCompiler(root: string): typeof Svelte {
   for (let folder = root; ; folder = dirname(folder)) {
     // Its CommonJS build: one file, which Node and Bun load quickly
     if (existsSync(join(folder, 'node_modules', 'svelte', 'package.json'))) return createRequire(join(folder, 'package.json'))('svelte/compiler') as typeof Svelte
@@ -44,8 +46,18 @@ function requireCompiler(root: string): typeof Svelte {
   }
 }
 
-/** What a view's file says. Throws when it doesn't parse, with where and why. */
-export function analyzeSvelte(compiler: Compiler, text: string, file: string): ViewInfo {
+/** A view's file, parsed, with its props read: what the catalog and the rules start from. */
+export interface ReadView {
+  ast: Root
+  scripts: Node[]
+  body: Node[]
+  reading: Reading
+  imports: ImportInfo[]
+  read: PropsRead
+}
+
+/** Parses a view and reads its props. Throws when it doesn't parse, with where and why. */
+export function readView(compiler: Compiler, text: string, file: string): ReadView {
   const source = text.replace(/^\uFEFF/, '') // a byte order mark, which the parser's places don't count
   const ast = parseView(compiler, source, file)
   const scripts = [ast.module, ast.instance].filter((script): script is Node => script !== null && script !== undefined)
@@ -62,10 +74,15 @@ export function analyzeSvelte(compiler: Compiler, text: string, file: string): V
   const imports = importsOf(body, reading)
   declareTypes(body, reading)
   declareTypedefs(reading)
-
   const read: PropsRead = ast.instance ? propsOf(ast.instance.content.body, reading) : { props: [], extends: [], unnamed: false }
   // Svelte 4's $$restProps: the props it doesn't name, passed on
   if (read.rest === undefined && mentions([ast.instance, ast.fragment], '$$restProps')) read.rest = '$$restProps'
+  return { ast, scripts, body, reading, imports, read }
+}
+
+/** What a view's file says. Throws when it doesn't parse, with where and why. */
+export function analyzeSvelte(compiler: Compiler, source: string, file: string): ViewInfo {
+  const { ast, scripts, reading, imports, read } = readView(compiler, source, file)
   const rendered = renderedNames(ast.fragment)
   const props: PropInfo[] = []
   const callbacks: PropInfo[] = []
@@ -98,39 +115,32 @@ export function analyzeSvelte(compiler: Compiler, text: string, file: string): V
   }
 }
 
-// Svelte's modern AST, loosely typed: its scripts hold ESTree's and TypeScript's nodes, which its
-// types don't describe.
-interface Node {
-  type: string
-  start: number
-  end: number
-  [key: string]: any
-}
-
 /** A type's node, with the text its offsets are in: the view's, or a JSDoc type's parsed on its own. */
-interface TypeNode {
+export interface TypeNode {
   node: Node
   source: string
 }
 
 /** An interface, a type alias or a JSDoc @typedef declared in the view. */
-type Declared =
+export type Declared =
   | { kind: 'interface'; name: string; node: Node; source: string }
   | { kind: 'alias'; name: string; node: Node; source: string }
   | { kind: 'typedef'; name: string; type?: TypeNode; text?: string; members?: Member[] }
 
 /** A member of the props' type, as read. */
-interface Member {
+export interface Member {
   name: string
   type?: TypeNode
   /** The type as written, when it isn't TypeScript's syntax (a JSDoc type, like `?string`). */
   typeText?: string
   optional: boolean
   doc?: string
+  /** Where the view declares it. */
+  at?: { start: number; end: number }
 }
 
 /** A prop, from its type and its destructuring. */
-interface Prop extends Member {
+export interface Prop extends Member {
   /** The name the view's code calls it by, when the destructuring renames it. */
   local?: string
   default?: string
@@ -139,7 +149,7 @@ interface Prop extends Member {
   bindable?: boolean
 }
 
-interface Reading {
+export interface Reading {
   compiler: Compiler
   source: string
   /** The scripts' block comments, in order: the JSDoc ones hold docs and JavaScript's types. */
@@ -159,12 +169,14 @@ interface Read {
   ok: boolean
 }
 
-interface PropsRead {
+export interface PropsRead {
   props: Prop[]
   extends: string[]
   rest?: string
   /** It takes props the analyzer couldn't name. */
   unnamed: boolean
+  /** Where it calls $props(), and whether that has a type. */
+  call?: { statement: Node; declarator: Node; typed: boolean }
 }
 
 function parseView(compiler: Compiler, source: string, file: string): Root {
@@ -178,14 +190,15 @@ function parseView(compiler: Compiler, source: string, file: string): Root {
   }
 }
 
-interface Root {
+export interface Root {
+  css?: Node | null
   instance?: Node | null
   module?: Node | null
   fragment: Node
   comments?: Node[]
 }
 
-function isTypeScript(script: Node): boolean {
+export function isTypeScript(script: Node): boolean {
   const lang = attribute(script, 'lang') ?? attribute(script, 'type')
   return lang !== undefined && /^(ts|typescript|text\/typescript)$/i.test(lang)
 }
@@ -327,11 +340,13 @@ function castType(node: Node): Node | undefined {
 function runesProps(statement: Node, declarator: Node, reading: Reading, read: PropsRead): void {
   const pattern: Node = declarator.id
   let type: TypeNode | undefined
+  read.call = { statement, declarator, typed: true }
   const annotation: Node | undefined = pattern.typeAnnotation?.typeAnnotation ?? castType(declarator.init)
   if (annotation !== undefined) type = { node: annotation, source: reading.source }
   else {
     const typeTag = jsdocTags(jsdocBefore(statement.start, reading)?.value ?? '').find((tag) => tag.name === 'type')
     const [written] = braced(typeTag?.text ?? '')
+    read.call.typed = written !== undefined
     if (written !== undefined) {
       type = parseType(reading, written)
       if (type === undefined) reading.unread.push(`its JSDoc type {${flatten(written)}} isn't TypeScript's syntax, so the props' types aren't read`)
@@ -437,7 +452,7 @@ function legacyProp(statement: Node, declarator: Node, name: string, reading: Re
   const comment = jsdocBefore(statement.start, reading)
   const typeTag = jsdocTags(comment?.value ?? '').find((tag) => tag.name === 'type')
   const [written] = braced(typeTag?.text ?? '')
-  const prop: Prop = { name, optional: declarator.init !== null && declarator.init !== undefined }
+  const prop: Prop = { name, optional: declarator.init !== null && declarator.init !== undefined, at: { start: declarator.start, end: declarator.end } }
   const annotation: Node | undefined = declarator.id.typeAnnotation?.typeAnnotation
   if (annotation !== undefined) prop.type = { node: annotation, source: reading.source }
   else if (written !== undefined) {
@@ -533,6 +548,7 @@ function membersIn(nodes: Node[], source: string, reading: Reading): Read {
     const name = node.computed ? undefined : keyName(node.key)
     if (name === undefined) continue
     const member: Member = { name, optional: node.optional === true }
+    if (source === reading.source) member.at = { start: node.start, end: node.end }
     if (node.type === 'TSMethodSignature') {
       // onvote(vote: Vote): void is the function type (vote: Vote) => void
       const parameters = (node.parameters as Node[]).map((parameter) => squash(source.slice(parameter.start, parameter.end))).join(', ')
@@ -552,7 +568,7 @@ function membersIn(nodes: Node[], source: string, reading: Reading): Read {
 }
 
 /** A prop that sends something out: `on…`, with a function's type, or a type that isn't known to be anything else. */
-function isCallback(prop: Prop, reading: Reading): boolean {
+export function isCallback(prop: Prop, reading: Reading): boolean {
   if (!CALLBACK_NAME.test(prop.name)) return false
   if (prop.type !== undefined) return isFunction(prop.type, reading) !== false
   if (prop.typeText !== undefined) return true
@@ -612,13 +628,13 @@ function isSnippet(type: TypeNode, reading: Reading, depth = 0): boolean {
   return declared?.kind === 'alias' ? isSnippet({ node: declared.node.typeAnnotation, source: declared.source }, reading, depth + 1) : false
 }
 
-function isNullish(node: Node): boolean {
+export function isNullish(node: Node): boolean {
   return node.type === 'TSUndefinedKeyword' || node.type === 'TSNullKeyword' || node.type === 'TSVoidKeyword'
 }
 
 /** The names a type refers to, leftmost for `A.B`. */
 function referencesIn(node: unknown, found: Set<string>): void {
-  walk(node, (each) => {
+  walkTree(node, (each) => {
     if (each.type === 'TSTypeReference') {
       let name: Node | undefined = each.typeName
       while (name?.type === 'TSQualifiedName') name = name.left
@@ -708,7 +724,7 @@ function memberText(member: Member): string {
 /** The names `{@render name(…)}` calls: those props are snippets. */
 function renderedNames(fragment: Node): Set<string> {
   const names = new Set<string>()
-  walk(fragment, (node) => {
+  walkTree(fragment, (node) => {
     if (node.type !== 'RenderTag') return true
     let call: Node | undefined = node.expression
     if (call?.type === 'ChainExpression') call = call.expression
@@ -722,7 +738,7 @@ function renderedNames(fragment: Node): Set<string> {
 function mentions(roots: unknown[], name: string): boolean {
   let found = false
   for (const root of roots) {
-    walk(root, (node) => {
+    walkTree(root, (node) => {
       if (node.type === 'Identifier' && node.name === name) found = true
       return !found
     })
@@ -733,7 +749,7 @@ function mentions(roots: unknown[], name: string): boolean {
 /** The <svg> elements in the markup, not counting one inside another. */
 function countSvgs(fragment: Node): number {
   let count = 0
-  walk(fragment, (node) => {
+  walkTree(fragment, (node) => {
     if (node.type === 'RegularElement' && node.name === 'svg') {
       count++
       return false
@@ -743,27 +759,10 @@ function countSvgs(fragment: Node): number {
   return count
 }
 
-/** Visits every node under `root`, depth first; `visit` returns false to skip a node's children. */
-function walk(root: unknown, visit: (node: Node) => boolean): void {
-  const seen = new WeakSet<object>()
-  const go = (value: unknown): void => {
-    if (value === null || typeof value !== 'object' || seen.has(value)) return
-    seen.add(value)
-    if (Array.isArray(value)) {
-      for (const item of value) go(item)
-      return
-    }
-    const node = value as Node
-    if (typeof node.type === 'string' && !visit(node)) return
-    for (const [key, child] of Object.entries(node)) if (key !== 'loc' && key !== 'metadata' && key !== 'parent') go(child)
-  }
-  go(root)
-}
-
 // ---------------------------------------------------------------- text
 
 /** A key's name: `name`, or `'aria-label'`. */
-function keyName(node: Node | undefined): string | undefined {
+export function keyName(node: Node | undefined): string | undefined {
   if (node?.type === 'Identifier') return node.name
   if (node?.type === 'Literal' && typeof node.value === 'string') return node.value
   return undefined
@@ -773,10 +772,10 @@ function keyName(node: Node | undefined): string | undefined {
  * A type's text on one line, as written but without its comments: each object's type in it is
  * written again with its members on one line, since line breaks may be all that separate them.
  */
-function oneLine(type: TypeNode): string {
+export function oneLine(type: TypeNode): string {
   const { node, source } = type
   const objects: Node[] = []
-  walk(node, (each) => {
+  walkTree(node, (each) => {
     if (each.type !== 'TSTypeLiteral' && each.type !== 'TSInterfaceBody') return true
     objects.push(each)
     return false
