@@ -5,7 +5,7 @@
 import type { Finding } from '../../types.ts'
 import { listed } from '../text.ts'
 import { importedName, isType, nameOf, valuesIn, type ValueImport } from './imports.ts'
-import { addBound, bare, declaredNames, globalReads, isFunction, isValue, walkTree, type GlobalRead, type Node } from './tree.ts'
+import { addBound, bare, declaredNames, globalReads, has, isFunction, isValue, walkTree, type GlobalRead, type Node } from './tree.ts'
 
 /** A call to the network: where, and what it's called by: `fetch()`. */
 export interface NetworkCall {
@@ -45,11 +45,16 @@ export function networkImport({ specifier, start, end }: ValueImport, names: rea
 
 /** The trees' calls to the network. `declared`: the names that aren't globals here. */
 function networkCalls(roots: readonly unknown[], declared: ReadonlySet<string>): NetworkCall[] {
-  const forBlobs = callsForBlobs(roots)
+  const makesBlobs = has(roots, (node) => node.type === 'MemberExpression' && node.property.name === 'blob')
   return globalReads(roots, declared).flatMap((read) => {
-    const what = forBlobs.has(read.parent) ? undefined : calledBy(read)
+    const what = makesBlobs && takesOneAddress(read.parent) ? undefined : calledBy(read)
     return what === undefined ? [] : [{ start: read.node.start, end: read.node.end, what }]
   })
+}
+
+/** fetch(url), as code that makes a Blob of a data: or a blob: URL calls it, with no request. Not fetch('/polls'). */
+function takesOneAddress(call: Node | undefined): boolean {
+  return call?.type === 'CallExpression' && call.arguments.length === 1 && !/Literal$|^BinaryExpression$/.test(bare(call.arguments[0]).type)
 }
 
 /** What a use of a global calls the network by. Undefined when it doesn't. */
@@ -59,35 +64,6 @@ function calledBy({ path: [first, second], parent, key }: GlobalRead): string | 
   // WebSocket.OPEN and `socket instanceof WebSocket` open no connection
   const isMade = parent?.type === 'NewExpression' && key === 'callee'
   return isMade && ['XMLHttpRequest', 'WebSocket', 'EventSource'].includes(first) ? `new ${first}()` : undefined
-}
-
-/**
- * The calls that only make a Blob of an address the code has: `(await fetch(url)).blob()`. It's how a data:
- * or a blob: URL becomes a file, with no request. Any other address only loads a file, as an <img>'s does.
- */
-function callsForBlobs(roots: readonly unknown[]): Set<unknown> {
-  const found = new Set<unknown>()
-  walkTree(roots, (node) => {
-    const call = madeBlob(node)
-    if (call?.type !== 'CallExpression' || call.arguments.length !== 1) return
-    const isWrittenThere = /Literal$|^BinaryExpression$/.test(bare(call.arguments[0]).type)
-    if (!isWrittenThere) found.add(call)
-  })
-  return found
-}
-
-/** What a call makes a Blob of at once: `x` in `(await x).blob()` and in `x.then((response) => response.blob())`. */
-function madeBlob(node: Node): Node | undefined {
-  const call = methodCall(node)
-  if (call?.method === 'blob' && call.object.type === 'AwaitExpression') return bare(call.object.argument)
-  return call?.method === 'then' && methodCall(node.arguments[0]?.body)?.method === 'blob' ? call.object : undefined
-}
-
-/** A call of a method, like `x.blob()`: what it's called on, and the method's name. */
-function methodCall(node: Node | undefined): { object: Node; method: string } | undefined {
-  if (node?.type !== 'CallExpression') return undefined
-  const callee = bare(node.callee)
-  return callee.type === 'MemberExpression' ? { object: bare(callee.object), method: callee.property.name } : undefined
 }
 
 /** What a module exports, with the network call each of its functions makes, or the imported names it uses. */

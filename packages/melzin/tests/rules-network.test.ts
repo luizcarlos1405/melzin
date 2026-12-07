@@ -34,6 +34,7 @@ test.each([
   // A data: URL the view has, as a file for a callback
   'const cropped = async (canvas: HTMLCanvasElement) => (await fetch(canvas.toDataURL())).blob()',
   'const cropped = (picture: { url: string }) => fetch(picture.url).then((response) => response.blob())',
+  'const cropped = async (url: string) => { const response = await fetch(url); return response.blob() }',
 ])('leaves %s alone', async (script) => expect(await broken(view(script))).toEqual([]))
 
 test('it looks in the markup too', async () => {
