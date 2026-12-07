@@ -8,7 +8,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { networkInterfaces, tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join, resolve, sep } from 'node:path'
 import { KINDS, problemOrder } from '../src/canvas/core/checks.ts'
 import type { Design } from '../src/canvas/core/types.ts'
 import { EVENTS_PATH, PICTURES_PATH, STATE_PATH } from '../src/canvas/paths.ts'
@@ -275,6 +275,48 @@ describe('names of stories', () => {
     expect(error(['nothing-like-it'])).toEqual({ error: "there's no story file or folder nothing-like-it", exit: 2 })
     expect(suggestions('chek', Object.keys(COMMANDS))).toEqual(['check'])
     expect(suggestions('s', ['shot', 'state', 'sizes', 'styles'], 3)).toEqual(['shot', 'state', 'sizes'])
+  })
+
+  describe('with the views, which check knows', () => {
+    const ofPoll = { designs: [...designsOf(POLL), ...designsOf(CLOSED), ...designsOf(SMALL, ['mobile'])], files: ['src/Poll.stories.ts'] }
+    const ofForm = { designs: designsOf(EMPTY), files: ['src/forms/Form.stories.ts'] }
+    // The form's stories are in another folder
+    const views = [
+      { file: 'lib/ui/Form.svelte', stories: [addressOf(EMPTY)] },
+      { file: 'src/Poll.svelte', stories: [POLL, CLOSED, SMALL].map(addressOf) },
+    ]
+    const named = (arg: string, cwd = ROOT, more: typeof views = []) => resolveTargets([arg], { ...known, views: [...views, ...more] }, cwd)
+
+    test("a view's file is its stories, wherever they are", () => {
+      expect(named('src/Poll.svelte')).toEqual(ofPoll)
+      expect(named('lib/ui/Form.svelte')).toEqual(ofForm)
+    })
+
+    test('a folder is the stories in it and those of the views in it, each once', () => {
+      expect(named('lib')).toEqual(ofForm)
+      expect(named('src')).toEqual({ designs: [...ofPoll.designs, ...ofForm.designs], files: known.storyFiles as string[] })
+    })
+
+    test('a path is from the cwd or, when no view is there, from the root', () => {
+      expect(named('Form.svelte', join(ROOT, 'lib', 'ui'))).toEqual(ofForm)
+      expect(named('src/Poll.svelte', join(ROOT, 'lib'))).toEqual(ofPoll)
+      expect(named('src/Poll.svelte', join(ROOT, 'lib'), [{ file: 'lib/src/Poll.svelte', stories: [addressOf(EMPTY)] }])).toEqual(ofForm)
+    })
+
+    test('a view outside the root goes by its whole path, as the report names it, or by its path from the cwd', () => {
+      const path = resolve(ROOT, '..', 'ui', 'Badge.svelte')
+      const badge = { file: path.split(sep).join('/'), stories: [addressOf(EMPTY)] }
+      expect(named(path, ROOT, [badge])).toEqual(ofForm)
+      expect(named('../ui/Badge.svelte', ROOT, [badge])).toEqual(ofForm)
+      // Its folder isn't one of the project's, and isn't suggested
+      const near = resolve(ROOT, '..', 'iu')
+      expect(named(near, ROOT, [badge])).toEqual({ error: `there's no story file, view or folder ${near}`, exit: 2 })
+    })
+
+    test("what's close to a name it doesn't know can be a view or its folder", () => {
+      expect(named('src/Pol.svelte')).toEqual({ error: "there's no story file, view or folder src/Pol.svelte. Did you mean src/Poll.svelte?", exit: 2 })
+      expect(named('lib/iu')).toEqual({ error: "there's no story file, view or folder lib/iu. Did you mean lib/ui?", exit: 2 })
+    })
   })
 
   test("a design's story, file and name", () => {

@@ -34,13 +34,16 @@ type-check: svelte-check does that.
 It also checks the isolation rules, which let the same file work on the canvas and in the app:
 typed props, callbacks that take one object, links that come in as props, lists with keys, Svelte
 5's syntax, and nothing from outside the view, like the network, the app's own modules, the clock
-or localStorage. It reads the stories' views and what they import, and each finding says where it
-is, what's wrong and what to write instead. ESLint's comment silences one, with ESLint or without:
-// eslint-disable-next-line melzin/no-clock -- why
+or localStorage. It checks them in the views of the stories it renders, and in what those import.
+Each finding says where it is, what's wrong and what to write instead. ESLint's comment silences
+one, with ESLint or without: // eslint-disable-next-line melzin/no-clock -- why
 
-A story is its file and export: src/Poll.stories.ts:AsDesigned (or its id, as the canvas's address
-shows it). A story file or a folder checks the stories in it. With none, it checks every story and
-every HTML design.
+It checks every story and every HTML design, or only those you name:
+  src/Poll.stories.ts:AsDesigned  a story: its file and export (or its id, in the canvas's address)
+  src/Poll.stories.ts             a story file: the stories in it
+  src/Poll.svelte                 a view, a component with stories: its stories, wherever they are
+  src/forms                       a folder: its stories, its views' stories and its HTML designs
+  designs/home.html               an HTML design, which has no isolation rules
 
 It runs on the Melzin running for the project, or starts one out of sight for the check and stops
 it after. MELZIN_BROWSER names the browser: Chrome, Chromium or Edge.
@@ -134,7 +137,12 @@ async function readShown(server: UsedServer, signal: AbortSignal): Promise<Shown
   for (const answer of [index, board, rules]) {
     if (answer.status !== 200) throw new CommandError(`${server.url} answered ${answer.status} when asked for what it shows`, 2)
   }
-  return { known: knownOf(server.root, index.body, board.body), problems: index.body.problems ?? [], preview: index.body.preview ?? null, rules: rules.body }
+  return {
+    known: { ...knownOf(server.root, index.body, board.body), views: rules.body.views },
+    problems: index.body.problems ?? [],
+    preview: index.body.preview ?? null,
+    rules: rules.body,
+  }
 }
 
 /** Has the server check the designs, and gathers what it found in each, as it comes. */

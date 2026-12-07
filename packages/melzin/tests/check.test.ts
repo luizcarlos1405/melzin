@@ -121,7 +121,7 @@ describe.skipIf(BROWSER_PATH === undefined)('melzin check', () => {
     })
 
     test("a name it doesn't know, a size it doesn't know: it can't check as asked", async () => {
-      expect(await check('src/Fne.stories.ts')).toEqual({ code: 2, out: '', err: "melzin check: there's no story file or folder src/Fne.stories.ts. Did you mean src/Fine.stories.ts?" })
+      expect(await check('src/Fne.stories.ts')).toEqual({ code: 2, out: '', err: "melzin check: there's no story file, view or folder src/Fne.stories.ts. Did you mean src/Fine.stories.ts?" })
       expect(await check('--size', 'tablet')).toEqual({ code: 2, out: '', err: 'melzin check: there\'s no size "tablet": the sizes are mobile and desktop' })
     })
 
@@ -187,5 +187,17 @@ describe.skipIf(BROWSER_PATH === undefined)('melzin check on a view that breaks 
     expect({ code, err }).toEqual({ code: 1, err: '' })
     expect(out.replace(/\s+/g, ' ')).toMatch(/^Checked 2 stories \(2 frames: mobile\), .*: 1 file with problems\. /)
     expect(out).toMatch(/\n\nsrc\/ui\/Today\.svelte\n {2}error {2}2:15: Date\.now\(\) .* \(melzin\/no-clock\)$/)
+  })
+
+  test('what is named checks the rules of its views alone, with their stories in another folder too', async () => {
+    const found = async (name: string) => {
+      const { code, out } = await check(name, '--json')
+      const { stories, files } = JSON.parse(out) as CheckReport
+      return { code, stories: stories.map((story) => story.story), files: files.map((file) => file.file) }
+    }
+    const today = { code: 1, stories: ['stories/Today.stories.ts:Default'], files: ['src/ui/Today.svelte'] }
+    for (const name of ['stories/Today.stories.ts:Default', 'stories/Today.stories.ts', 'src/ui/Today.svelte']) expect(await found(name)).toEqual(today)
+    expect(await found('src/ui/Title.svelte')).toEqual({ code: 0, stories: ['stories/Title.stories.ts:Default'], files: [] })
+    expect(await found('src/ui')).toEqual({ code: 1, stories: ['stories/Title.stories.ts:Default', ...today.stories], files: today.files })
   })
 })
