@@ -396,8 +396,8 @@ svelte-check type-checks the views, their stories and the app around them, as th
 - Add `melzin/client` for the stylesheets the views import: `"types": ["melzin/client"]` in tsconfig.json, or
   `/// <reference types="melzin/client" />` in a `.d.ts` file.
 
-`melzin check` doesn't type-check, so CI runs svelte-check beside it. One thing only `melzin check` says: that a prop
-has no type at all, which svelte-check takes for `any`.
+`melzin check` doesn't type-check, so CI runs svelte-check beside it. svelte-check takes a prop with no type for `any`,
+so [`melzin/typed-props`](#the-isolation-rules) asks for one.
 
 ## The isolation rules
 
@@ -408,7 +408,7 @@ happens in it goes out through callbacks, and the same props always show the sam
 
 | Rule | What it asks of a view |
 |---|---|
-| `melzin/typed-props` | every prop has a type, written on `$props()` or clear from its default; in JavaScript, with JSDoc |
+| `melzin/typed-props` | every prop has a type, as in `let { title }: Props = $props()`, or a default that says it; in JavaScript, with JSDoc |
 | `melzin/callback-object` | a callback takes one object with named fields: `onvote({ optionId })`; it isn't checked when its type comes from another file |
 | `melzin/link-props` | once it takes props, its links to the app's pages are props too |
 | `melzin/no-app-imports` | it imports no `meteor/*`, `$app/*` or `$env/*`, no module of Node's and no server code |
@@ -419,13 +419,14 @@ happens in it goes out through callbacks, and the same props always show the sam
 | `melzin/no-random` | it doesn't use `Math.random()` or `crypto.randomUUID()` |
 | `melzin/no-machine-locale` | it formats dates and numbers in a locale it's given, not in the machine's |
 | `melzin/no-outer-styles` | its elements look the same wherever it's put, so no `:global(.card:hover) .menu` |
-| `melzin/each-key` | an `{#each}` has a key when its list can change and its rows have buttons, fields or links |
+| `melzin/each-key` | an `{#each}` has a key when its list can change and its rows have a state: a button, a field, a link, or a component that's given something |
 | `melzin/no-svelte-4` | it's written in Svelte 5's syntax: `$props()`, `$state`, `onclick` and snippets |
 
 Only the views have to follow them all, the components that story files show, so an app can adopt Melzin one component
-at a time. What a view imports, at any depth, only has to load on the canvas and leave the network to the host. Two
-rules of decision 4 can't be read in a file, and the stories check those: a state that a story's `play` can't reach
-fails the check, and so does an import that doesn't load.
+at a time. What a view imports, at any depth, only has to load on the canvas and leave the network to the host.
+Decision 4 also asks that a story can reach every state, and that what a view imports works without the app. No file
+says that, so the stories check it: a `play` that can't reach its state fails the check, and so does an import that
+doesn't load.
 
 **To silence a finding,** use ESLint's comments, with the reason after `--`. `melzin check` reads them too, in a project
 without ESLint as well:
@@ -436,6 +437,8 @@ without ESLint as well:
 | in the markup | `<!-- eslint-disable-next-line melzin/link-props -- why -->` |
 | for the whole file | `/* eslint-disable melzin/no-svelte-4 -- why */`, at the top of the script |
 | for a `<style>` | `<!-- eslint-disable melzin/no-outer-styles -- why -->`, on a line before it |
+
+Turning a rule off in eslint.config.js only quiets ESLint: `melzin check` reads the comments, and no config.
 
 ### In ESLint
 

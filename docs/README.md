@@ -50,9 +50,10 @@ Pages come after the React renderer, in [#20](https://github.com/luizcarlos1405/
 - **Baseline:** the pictures of an approved design, which its component has to keep matching
   ([10](decisions/010-baselines-and-a-ci-gate.md)).
 - **Renderer and analyzer:** the only parts of Melzin that know what a view is written in. The renderer shows a
-  story, and the analyzer reads a view's file for its props, callbacks, stage and markup. Svelte components have
-  theirs, plain HTML pages get their own ([14](decisions/014-views-can-be-plain-html-pages.md)), and so would another
-  framework ([11](decisions/011-svelte-only-for-now.md)).
+  story, and the analyzer reads a view's file for its props, callbacks, stage and markup, and for what breaks the
+  isolation rules. Svelte components have theirs, plain HTML pages get their own
+  ([14](decisions/014-views-can-be-plain-html-pages.md)), and so would another framework
+  ([11](decisions/011-svelte-only-for-now.md)).
 - **Sample, default and placeholder:** a sample is what a story shows ("Ana Souza"), and it never reaches
   production. A default is what production shows when a value is missing. A placeholder is what shows while data
   loads.
