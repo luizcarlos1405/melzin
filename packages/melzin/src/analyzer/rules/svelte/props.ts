@@ -2,8 +2,9 @@
 
 import { CALLBACK_NAME, type Finding } from '../../types.ts'
 import { isTypeScript, keyName, oneLine, type Prop, type ReadView, type Reading, type TypeNode } from '../../svelte.ts'
-import type { Node } from '../script/tree.ts'
+import { bare, has, type Node } from '../script/tree.ts'
 import { listed } from '../text.ts'
+import { codeOf } from './code.ts'
 
 /** Past exploration (decision 3): it takes something. */
 export function takesProps({ read }: ReadView): boolean {
@@ -25,14 +26,15 @@ export function untypedProps(view: ReadView): Finding[] {
   return untyped.length === 0 ? [] : [{ rule: 'typed-props', start, end, message: propsMessage(view, untyped) }]
 }
 
-function propsMessage({ read, reading, scripts }: ReadView, untyped: readonly string[]): string {
+function propsMessage(view: ReadView, untyped: readonly string[]): string {
+  const { read, reading, scripts } = view
   const { statement, declarator } = read.call!
   const { id, init } = declarator
   const taken = oneLine({ node: id, source: reading.source })
   const typedLine = `${statement.kind} ${taken.length > LONGEST ? '{ … }' : taken}: Props = $props()`
   if (init.typeArguments) return `$props() takes no type argument, so nothing checks what a host or a story passes. Put the type on the variable: ${typedLine}.`
 
-  const types = read.props.slice(0, MOST_PROPS).map(typed)
+  const types = read.props.slice(0, MOST_PROPS).map((prop) => typed({ ...prop, optional: prop.optional || doesWithout(prop, view) }))
   const areAll = types.length === id.properties?.length
   if (!areAll) types.push('…')
   if (scripts.some(isTypeScript)) {
@@ -82,6 +84,11 @@ function typeOfDefault(text: string | undefined): string | undefined {
   if (/^-?\d[\d_.]*$/.test(text)) return 'number'
   if (/^(['"`])(?:(?!\1)[^])*\1$/.test(text)) return 'string'
   return /^[A-Za-z_$][\w$]*$/.test(text) ? `typeof ${text}` : / as (?!const$)([^]+)$/.exec(text)?.[1]
+}
+
+/** Whether the view can do without a prop: {@render children?.()}, or {#if title}. */
+function doesWithout({ name, local = name }: Prop, view: ReadView): boolean {
+  return has(codeOf(view), (node) => (node.optional === true && node.callee?.name === local) || (node.type === 'IfBlock' && bare(node.test).name === local))
 }
 
 // ---------------------------------------------------------------- callback-object

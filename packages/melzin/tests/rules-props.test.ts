@@ -39,6 +39,11 @@ describe('typed-props', () => {
     expect((await findings(view(script))).map((each) => each.message)).toEqual([message])
   })
 
+  test('a prop is optional when the view can do without it', async () => {
+    const source = view('let { id, title, onclose, children } = $props()\nconst close = () => onclose?.({ id })', '{#if title}<h1>{title}</h1>{/if}<button onclick={close}>Close</button>{@render children?.()}')
+    expect((await findings(source))[0]?.message).toContain("interface Props { id: …; title?: …; onclose?: (event: { … }) => void; children?: import('svelte').Snippet }")
+  })
+
   test('in JavaScript, the type is a JSDoc comment', async () => {
     const script = 'let { done = false, children } = $props()'
     const type = "/** @type {{ done?: boolean, children: import('svelte').Snippet }} */"
