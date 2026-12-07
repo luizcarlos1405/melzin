@@ -244,6 +244,14 @@ describe("a module that didn't load", () => {
     expect(moduleProblem({ ...unresolved, id: undefined }, ROOT, '/src/lib/Deep.svelte?import').file).toBe('src/lib/Deep.svelte')
   })
 
+  test("Svelte names a component it has parsed from the folder the process runs in, which can be any: it's the module asked for", () => {
+    const message = 'Cannot use `export let` in runes mode — use `$props()` instead\nhttps://svelte.dev/e/legacy_export_invalid'
+    for (const file of ['src/Vote.svelte', 'Vote.svelte', 'app/src/Vote.svelte']) {
+      const mixed = { message: `${file}:3:2 ${message}`, id: file, loc: { file, line: 3, column: 2 }, plugin: 'vite-plugin-svelte:compile' }
+      expect(moduleProblem(mixed, ROOT, '/src/Vote.svelte')).toEqual({ level: 'error', kind: 'module', file: 'src/Vote.svelte', line: 3, column: 2, message, plugin: 'vite-plugin-svelte:compile' })
+    }
+  })
+
   test('without a file in the error, the module asked for; outside the root, the whole path', () => {
     expect(moduleProblem(new Error('Failed to resolve import "./gone.ts"'), ROOT, '/src/Poll Two.ts?lang.ts')).toEqual({
       level: 'error',

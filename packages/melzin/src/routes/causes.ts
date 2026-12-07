@@ -76,14 +76,16 @@ export function moduleProblem(error: unknown, root: string, module: string): Mod
     id?: unknown
     plugin?: unknown
   }
-  // The place's file is absolute, or from the module's own folder when a source map named it: a
+  // Once Svelte has parsed a component, its errors name it from the folder the process runs in, as
+  // their id, their place's file and their message's start: 'src/Poll.svelte'. It's the module asked for
+  const named = typeof id === 'string' ? id : undefined
+  const own = named !== undefined && isAbsolute(named) ? named.replace(/\?.*$/, '') : moduleFile(module, root)
+  // Any other place's file is absolute, or from the module's own folder when a source map named it: a
   // .svelte file's import that doesn't resolve is in 'Deep.svelte'
-  const own = typeof id === 'string' ? id.replace(/\?.*$/, '') : moduleFile(module, root)
-  const placed = typeof loc?.file === 'string' ? (isAbsolute(loc.file) ? loc.file : resolve(dirname(own), loc.file)) : undefined
-  const absolute = placed ?? (typeof id === 'string' ? id : undefined)
-  const file = absolute === undefined ? module.replace(/[?#].*$/, '').replace(/^\/+/, '') : fromRoot(absolute, root)
+  const placed = typeof loc?.file !== 'string' || loc.file === named ? own : resolve(dirname(own), loc.file)
   const text = typeof message === 'string' ? message : error instanceof Error ? error.message : String(error)
-  const problem: ModuleProblem = { level: 'error', kind: 'module', file, message: trimMessage(withoutPlace(text, absolute)) || text.trim() }
+  const reason = withoutPlace(text, named === undefined ? [placed] : [placed, named])
+  const problem: ModuleProblem = { level: 'error', kind: 'module', file: fromRoot(placed, root), message: trimMessage(reason) || text.trim() }
   if (typeof loc?.line === 'number') problem.line = loc.line
   if (typeof loc?.column === 'number') problem.column = loc.column
   if (typeof plugin === 'string') problem.plugin = plugin
@@ -118,10 +120,13 @@ function fromRoot(file: string, root: string): string {
   return from.split(sep).join('/')
 }
 
-/** A message without the plugin and the place it starts with: "[plugin:x] /app/src/A.svelte?lang.ts:4:3: Unexpected token". */
-function withoutPlace(message: string, file: string | undefined): string {
+/**
+ * A message without the plugin and the place it starts with: "[plugin:x] /app/src/A.svelte?lang.ts:4:3:
+ * Unexpected token". `files`: the names the place's file can go by.
+ */
+function withoutPlace(message: string, files: readonly string[]): string {
   const text = message.replace(/^\[plugin:[^\]]*\]\s*/, '')
-  const path = file?.replace(/\?.*$/, '')
-  if (path === undefined || !text.startsWith(path)) return text
+  const path = files.map((file) => file.replace(/\?.*$/, '')).find((file) => text.startsWith(file))
+  if (path === undefined) return text
   return text.slice(path.length).replace(/^(?:\?\S*?)?(?::\d+){0,2}:?\s+/, '')
 }
