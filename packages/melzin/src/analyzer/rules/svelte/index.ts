@@ -28,7 +28,7 @@ export function viewFindings(view: ReadView, file: string): Finding[] {
     ...callbacksNotObjects(view),
     ...(takesProps(view) ? appLinks(view) : []),
     ...unkeyedLists(view),
-    ...svelte4(view, file),
+    ...svelte4(view, declared, file),
     ...outerStyles(view),
   ].sort((a, b) => a.start - b.start)
 }

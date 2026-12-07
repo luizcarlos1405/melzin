@@ -25,12 +25,12 @@ describe('says what to write instead of', () => {
   const bindable = " One that the view sets needs $bindable(): value = $bindable('')."
   test.each<Case>([
     ['export let', view('export let label: string\nexport let count = 0'), `export let is Svelte 4's. Take the props from $props(): let { label, count = 0 }: { label: string; count?: number } = $props().${bindable}`],
-    ['export let, in JavaScript', '<script>\nexport let label\nexport let count = 0\n</script>', `export let is Svelte 4's. Take the props from $props(): /** @type {{ label: …; count?: number }} */ let { label, count = 0 } = $props().${bindable}`],
+    ['export let, in JavaScript', '<script>\nexport let label\nexport let count = 0\nexport let onvote = undefined\n</script>', `export let is Svelte 4's. Take the props from $props(): /** @type {{ label: …; count?: number; onvote?: (event: { … }) => void }} */ let { label, count = 0, onvote = undefined } = $props().${bindable}`],
     ['a prop by another name', view("let klass = 'card'\nexport { klass as class }"), `export let is Svelte 4's. Take the props from $props(): let { class: klass = 'card' }: { class?: string } = $props().${bindable}`],
     ['many props, and a long default', view(`export let a = { title: 'A title of some length', description: 'and a description of it' }\n${['b', 'c', 'd', 'e'].map((name) => `export let ${name}: string`).join('\n')}`), `export let is Svelte 4's. Take the props from $props(): let { a = …, b, c, d, … }: { a?: …; b: string; c: string; d: string; … } = $props().${bindable}`],
   ])('%s', says)
 
-  const other = "$: is Svelte 4's. Write $derived.by(() => { … }) for a value it works out, or $effect(() => { … }) for something it does. An effect runs again when anything it reads changes, even what it sets itself: read that in untrack(() => …)."
+  const other = "$: is Svelte 4's. Write $derived.by(() => { … }) for a value it works out, or $effect(() => { … }) for something it does. An effect runs again when anything it reads changes, even what it sets itself or what a callback it calls reads. If it does either, read what it should follow first, and do the rest in untrack(() => { … })."
   test.each<Case>([
     ['$: with a value', view('const count = 1\n$: doubled = count * 2'), "$: is Svelte 4's. Write let doubled = $derived(count * 2)."],
     ['$: with a long value', view("const polls: string[] = []\n$: long = polls.filter((poll) => poll.length > 10).map((poll) => poll.toUpperCase())"), "$: is Svelte 4's. Write let long = $derived(…)."],
@@ -53,10 +53,11 @@ describe('says what to write instead of', () => {
   test.each<Case>([
     ['createEventDispatcher', dispatcher("dispatch('vote', { id })"), `createEventDispatcher is Svelte 4's. Take onvote as a callback prop: dispatch('vote', { … }) becomes onvote?.({ … }). Where the view is used, on:vote becomes onvote.${takesObject}`],
     ['one for several events', dispatcher("console.log('sent', id); dispatch('move-up', id); dispatch('close'); dispatch('move-up', id)"), `createEventDispatcher is Svelte 4's. Take onmoveUp and onclose as callback props: dispatch('move-up', { … }) becomes onmoveUp?.({ … }). Where the view is used, on:move-up becomes onmoveUp.${takesObject}`],
-    ['one that sends nothing here', view("import { createEventDispatcher } from 'svelte'\nexport const dispatch = createEventDispatcher()"), `createEventDispatcher is Svelte 4's. Take a callback prop for each event: dispatch('vote', { … }) becomes onvote?.({ … }). Where the view is used, on:vote becomes onvote.${takesObject}`],
+    ['one that other code sends with', view("import { createEventDispatcher } from 'svelte'\nimport { keys } from './keys'\nkeys(createEventDispatcher())"), `createEventDispatcher is Svelte 4's. Take a callback prop for each event: dispatch('vote', { … }) becomes onvote?.({ … }). Where the view is used, on:vote becomes onvote.${takesObject}`],
+    ['one that sends nothing', view("import { createEventDispatcher } from 'svelte'\nconst dispatch = createEventDispatcher()"), "createEventDispatcher is Svelte 4's. The view sends nothing with it, so remove it."],
     ['on:', '<button on:click={() => {}}>Vote</button>', "on:click is Svelte 4's. Write onclick={…}."],
     ['on: with modifiers', '<form on:submit|preventDefault|once={() => {}}></form>', "on:submit is Svelte 4's. Write onsubmit={…}, and do in the handler what |preventDefault|once did."],
-    ['on: with only a modifier', '<form on:submit|preventDefault></form>', "on:submit is Svelte 4's. Write onsubmit={…}, and do in the handler what |preventDefault did."],
+    ['on: with only a modifier', '<form on:submit|preventDefault></form>', "on:submit is Svelte 4's. Write onsubmit={…}, and do in the handler what |preventDefault did. It passes the event on too: if a host listens to it, take a callback prop, onsubmit, and call it there. Where the view is used, on:submit becomes onsubmit."],
     ['on: with a modifier that the attribute has too', '<div on:click|capture={() => {}}></div>', "on:click is Svelte 4's. Write onclickcapture={…}."],
     ['on: that passes an event on', '<button on:click>Vote</button>', "on:click is Svelte 4's. It passes the event on to the host: take a callback prop, onclick, and write {onclick} here. Where the view is used, on:click becomes onclick."],
     ['on: on a component', view("import Poll from './Poll.svelte'", '<Poll on:vote={() => {}} />'), `on:vote is Svelte 4's. Pass a callback prop: onvote={…}. Its handler takes what was in event.detail.${mustTake('onvote')}`],
@@ -66,14 +67,15 @@ describe('says what to write instead of', () => {
   const slot = "<slot> is Svelte 4's. Take its content as a snippet prop, "
   const card = (markup: string) => view("import Card from './Card.svelte'", markup)
   test.each<Case>([
-    ['<slot />', '<slot />', `${slot}children?: Snippet, and write {@render children?.()}.`],
-    ['a slot with a name and a default', '<slot name="footer">Nobody yet</slot>', `${slot}footer?: Snippet, and write {#if footer}{@render footer()}{:else} … {/if}. Where the view is used, slot="footer" becomes {#snippet footer()} … {/snippet}.`],
-    ['a slot that gives values', view('const poll = 1\nconst first = 1', '<slot name="poll-row" {poll} isFirst={poll === first} />'), `${slot}pollRow?: Snippet<[{ … }]>, and write {@render pollRow?.({ poll, isFirst })}. Where the view is used, slot="poll-row" becomes {#snippet pollRow({ poll, isFirst })} … {/snippet}.`],
-    ['the same, with no name', view('const poll = 1', '<slot {poll} />'), `${slot}children?: Snippet<[{ … }]>, and write {@render children?.({ poll })}. Where the view is used, let:poll becomes {#snippet children({ poll })} … {/snippet}.`],
+    ['<slot />', '<slot />', `${slot}children?: import('svelte').Snippet, and write {@render children?.()}.`],
+    ['a slot with a name and a default', '<slot name="footer">Nobody yet</slot>', `${slot}footer?: import('svelte').Snippet, and write {#if footer}{@render footer()}{:else} … {/if}. Where the view is used, slot="footer" becomes {#snippet footer()} … {/snippet}.`],
+    ['a slot that gives values', view('const poll = 1\nconst first = 1', '<slot name="poll-row" {poll} isFirst={poll === first} tone="warm" />'), `${slot}pollRow?: import('svelte').Snippet<[{ … }]>, and write {@render pollRow?.({ poll, isFirst: poll === first, tone: … })}. Where the view is used, slot="poll-row" becomes {#snippet pollRow({ poll, isFirst, tone })} … {/snippet}.`],
+    ["a slot called like one of the view's own names", view('const polls = [1]', '{#each polls as poll}<slot name="poll" {poll} />{/each}'), `${slot}pollSnippet?: import('svelte').Snippet<[{ … }]>, and write {@render pollSnippet?.({ poll })}. Where the view is used, slot="poll" becomes {#snippet pollSnippet({ poll })} … {/snippet}.`],
+    ['a slot that gives values, with no name', view('const poll = 1', '<slot {poll} />'), `${slot}children?: import('svelte').Snippet<[{ … }]>, and write {@render children?.({ poll })}. Where the view is used, let:poll becomes {#snippet children({ poll })} … {/snippet}.`],
     ['slot="…"', card('<Card><p class="wide" slot="footer">Tea</p></Card>'), 'slot="…" is Svelte 4\'s. Pass it to the component as a snippet: {#snippet footer()} … {/snippet}.'],
     ['let: on a component', card('<Card let:item let:index={i}>{i}{item}</Card>'), "let: is Svelte 4's. Take what the component gives as the snippet's parameter: {#snippet children({ item, index: i })} … {/snippet}."],
     ['let: beside slot="…"', card('<Card><Card slot="row" let:item>{item}</Card></Card>'), 'slot="…" is Svelte 4\'s. Pass it to the component as a snippet: {#snippet row({ item })} … {/snippet}.'],
-    ['<svelte:fragment>', card('<Card><svelte:fragment slot="top-row" let:item>{item}</svelte:fragment></Card>'), "<svelte:fragment> is Svelte 4's. Pass its content as a snippet: {#snippet topRow({ item })} … {/snippet}."],
+    ['<svelte:fragment>', card('<Card><svelte:fragment slot="top-row" let:item>{item}</svelte:fragment></Card>'), `<svelte:fragment> is Svelte 4's. Pass its content as a snippet: {#snippet topRow({ item })} … {/snippet}.${mustTake('topRow')}`],
     ['<svelte:component>', view("import * as icons from './icons'", '<svelte:component this={icons.Tea} />'), "<svelte:component> is Svelte 4's. Write its component as the tag: <Icon />, or <item.icon />. Give any other a name with a capital first: {@const Icon = …} in a block, or const Icon = $derived(…) in the script."],
     ['<svelte:self>', '{#if false}<svelte:self />{/if}', "<svelte:self> is Svelte 4's. Import the view in itself: import Self from './Poll.svelte', and write <Self />."],
   ])('%s', says)

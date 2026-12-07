@@ -30,6 +30,8 @@ interface View extends ReadView {
   all: (type: string) => Found[]
   /** A node's code on one line, or … when it's long. */
   code: (node: Node) => string
+  /** The names it declares. */
+  declared: ReadonlySet<string>
   /** Its path. */
   file: string
 }
@@ -51,8 +53,8 @@ interface Old {
  */
 const TOGETHER = " Change all of this file's Svelte 4 syntax in one edit, since some of it doesn't work beside Svelte 5's. A variable that changes needs $state then: let open = $state(false)."
 
-export function svelte4(read: ReadView, file: string): Finding[] {
-  const view: View = { ...read, all: nodesOf(read), code: (node) => short(oneLine({ node, source: read.reading.source })), file }
+export function svelte4(read: ReadView, declared: ReadonlySet<string>, file: string): Finding[] {
+  const view: View = { ...read, all: nodesOf(read), code: (node) => short(oneLine({ node, source: read.reading.source })), declared, file }
   const [first, ...others] = SYNTAX.flatMap((find) => find(view)).sort((a, b) => a.node.start - b.node.start)
   const old = first === undefined ? [] : [{ ...first, fix: first.fix + TOGETHER }, ...others]
   return [...old, ...plainState(view)].map(({ node: { start, end }, what, fix }) => ({ rule: 'no-svelte-4', start, end, message: `${what} is Svelte 4's. ${fix}` }))
@@ -139,7 +141,7 @@ function reactiveFix({ expression }: Node, { read, code }: View): string {
     const isFromLast = has(right, (node) => node.name === name) // $: at = Math.min(at, last)
     if (name !== undefined && !isProp && !isFromLast) return `Write let ${name} = $derived(${code(right)}).`
   }
-  return "Write $derived.by(() => { … }) for a value it works out, or $effect(() => { … }) for something it does. An effect runs again when anything it reads changes, even what it sets itself: read that in untrack(() => …)."
+  return "Write $derived.by(() => { … }) for a value it works out, or $effect(() => { … }) for something it does. An effect runs again when anything it reads changes, even what it sets itself or what a callback it calls reads. If it does either, read what it should follow first, and do the rest in untrack(() => { … })."
 }
 
 /** `polls = polls`, after a change that Svelte 4 doesn't see by itself, like polls.push(poll). */
@@ -181,11 +183,16 @@ function legacyNames({ all }: View): Old[] {
 
 /** `create`: createEventDispatcher, as the view calls it. */
 function dispatcherFix(create: string, { all }: View): string {
-  const dispatchers = all('VariableDeclarator').filter(({ node }) => node.init?.callee?.name === create).map(({ node }) => node.id.name)
-  const sent = all('CallExpression').filter(({ node }) => dispatchers.includes(node.callee.name)).map(({ node }) => node.arguments[0]?.value)
+  const calls = all('CallExpression')
+  const made = calls.filter(({ node }) => node.callee.name === create)
+  const dispatchers = made.flatMap(({ parent }) => parent.id?.name ?? []) // one that's passed on has no name
+  const uses = all('Identifier').filter(({ node }) => dispatchers.includes(node.name))
+  if (made.length === dispatchers.length && uses.length === dispatchers.length) return 'The view sends nothing with it, so remove it.'
+
+  const sent = calls.filter(({ node }) => dispatchers.includes(node.callee.name)).map(({ node }) => node.arguments[0]?.value)
   const events = [...new Set(sent.filter((each) => typeof each === 'string'))]
-  const names = events.map(callbackName)
-  const props = names.length === 0 ? 'a callback prop for each event' : `${listed(names, names.length)} as ${names.length === 1 ? 'a callback prop' : 'callback props'}`
+  const callbacks = events.map(callbackName)
+  const props = callbacks.length === 0 ? 'a callback prop for each event' : `${listed(callbacks, callbacks.length)} as ${callbacks.length === 1 ? 'a callback prop' : 'callback props'}`
   const [event = 'vote'] = events
   const name = callbackName(event)
   return `Take ${props}: dispatch('${event}', { … }) becomes ${name}?.({ … }).${whereUsed(`on:${event}`, name)} Its handler takes that object, not an event with a detail.`
@@ -212,15 +219,19 @@ function eventFix({ name, modifiers, expression }: Node): string {
   const attribute = `on${name}${modifiers.includes('capture') ? 'capture' : ''}`
   // The attribute's name says |capture, and the browser listens passively where that matters
   const others = (modifiers as string[]).filter((each) => !['capture', 'passive', 'nonpassive'].includes(each))
-  if (others.length > 0) return `Write ${attribute}={…}, and do in the handler what |${others.join('|')} did.`
-  return expression === null ? passOnFix(name, attribute) : `Write ${attribute}={…}.`
+  if (others.length === 0) return expression === null ? passOnFix(name, attribute) : `Write ${attribute}={…}.`
+  const passes = `It passes the event on too: if a host listens to it, take a callback prop, ${attribute}, and call it there.${whereUsed(`on:${name}`, attribute)}`
+  return `Write ${attribute}={…}, and do in the handler what |${others.join('|')} did.${expression === null ? ` ${passes}` : ''}`
 }
 
 function componentEventFix({ name, expression }: Node): string {
   const callback = callbackName(name)
-  const fix = expression === null ? passOnFix(name, callback) : `Pass a callback prop: ${callback}={…}. Its handler takes what was in event.detail.`
-  // Svelte drops a prop that the component doesn't take without a word too
-  return `${fix} The component must take ${callback} from $props(): one from a package does in its version for Svelte 5.`
+  return (expression === null ? passOnFix(name, callback) : `Pass a callback prop: ${callback}={…}. Its handler takes what was in event.detail.`) + mustTake(callback)
+}
+
+/** What the component itself needs. Svelte drops a prop that it doesn't take without a word too. */
+function mustTake(prop: string): string {
+  return ` The component must take ${prop} from $props(): one from a package does in its version for Svelte 5.`
 }
 
 function passOnFix(event: string, prop: string): string {
@@ -230,19 +241,22 @@ function passOnFix(event: string, prop: string): string {
 // ---------------------------------------------------------------- slots
 
 /** `<slot name="footer" />`. Its snippet is optional, as a slot is, and takes what the slot gave. */
-function slots({ all }: View): Old[] {
-  return all('SlotElement').map(({ node }) => ({ node, what: '<slot>', fix: slotFix(node) }))
+function slots(view: View): Old[] {
+  return view.all('SlotElement').map(({ node }) => ({ node, what: '<slot>', fix: slotFix(node, view) }))
 }
 
-function slotFix({ attributes, fragment }: Node): string {
+function slotFix({ attributes, fragment }: Node, { declared, code }: View): string {
   const slot = textOf(attributes.find((each: Node) => each.name === 'name'))
-  const name = snippetName(slot)
-  const given = (attributes as Node[]).filter((each) => each.type === 'Attribute' && !['name', 'slot'].includes(each.name)).map((each) => each.name)
-  const type = given.length === 0 ? 'Snippet' : 'Snippet<[{ … }]>'
-  const render = fragment.nodes.length === 0 ? `{@render ${name}?.(${fields(given)})}` : `{#if ${name}}{@render ${name}(${fields(given)})}{:else} … {/if}`
+  // A prop or an {#each}'s item is often called like a slot: <slot name="title">{title}</slot>
+  const name = snippetName(slot) + (slot !== undefined && declared.has(snippetName(slot)) ? 'Snippet' : '')
+  const given = (attributes as Node[]).filter((each) => each.type === 'Attribute' && !['name', 'slot'].includes(each.name))
+  const names = given.map((each) => each.name)
+  const values = fields(given.map((each) => field(each.name, each.value.expression ? code(each.value.expression) : '…')))
+  const type = `import('svelte').Snippet${given.length === 0 ? '' : '<[{ … }]>'}`
+  const render = fragment.nodes.length === 0 ? `{@render ${name}?.(${values})}` : `{#if ${name}}{@render ${name}(${values})}{:else} … {/if}`
   // What a host writes inside the view is its children as it is, unless it takes something
-  const before = slot === undefined ? given.map((each) => `let:${each}`).join(' ') : `slot="${slot}"`
-  return `Take its content as a snippet prop, ${name}?: ${type}, and write ${render}.${before && whereUsed(before, snippet(name, given))}`
+  const before = slot === undefined ? names.map((each) => `let:${each}`).join(' ') : `slot="${slot}"`
+  return `Take its content as a snippet prop, ${name}?: ${type}, and write ${render}.${before && whereUsed(before, snippet(name, names))}`
 }
 
 /** What a Svelte component's slots get: `let:poll` on it, and its children with a `slot="footer"`. A web component has slots of its own. */
@@ -250,11 +264,17 @@ function slotContents({ all, code }: View): Old[] {
   const components = COMPONENTS.flatMap(all).map(({ node }) => node)
   const children = components.flatMap((each) => each.fragment.nodes as Node[])
   const [fragments, elements] = [children.filter((each) => each.type === 'SvelteFragment'), children.filter((each) => each.type !== 'SvelteFragment' && slotOf(each))]
-  const snippetOf = (content: Node) => snippet(snippetName(textOf(slotOf(content))), letsOf(content).map(({ name, expression }) => (expression ? `${name}: ${code(expression)}` : name)))
+  const snippetOf = (content: Node) => {
+    const slot = textOf(slotOf(content))
+    const name = snippetName(slot)
+    const taken = letsOf(content).map((each) => field(each.name, each.expression ? code(each.expression) : each.name))
+    // An old component's slot takes a snippet too, when it has the slot's name
+    return `${snippet(name, taken)}.${slot === undefined || slot === identifier(slot) ? '' : mustTake(name)}`
+  }
   return [
-    ...components.filter((each) => letsOf(each).length > 0 && !slotOf(each)).map((each) => ({ node: letsOf(each)[0]!, what: 'let:', fix: `Take what the component gives as the snippet's parameter: ${snippetOf(each)}.` })),
-    ...fragments.map((each) => ({ node: each, what: '<svelte:fragment>', fix: `Pass its content as a snippet: ${snippetOf(each)}.` })),
-    ...elements.map((each) => ({ node: slotOf(each)!, what: 'slot="…"', fix: `Pass it to the component as a snippet: ${snippetOf(each)}.` })),
+    ...components.filter((each) => letsOf(each).length > 0 && !slotOf(each)).map((each) => ({ node: letsOf(each)[0]!, what: 'let:', fix: `Take what the component gives as the snippet's parameter: ${snippetOf(each)}` })),
+    ...fragments.map((each) => ({ node: each, what: '<svelte:fragment>', fix: `Pass its content as a snippet: ${snippetOf(each)}` })),
+    ...elements.map((each) => ({ node: slotOf(each)!, what: 'slot="…"', fix: `Pass it to the component as a snippet: ${snippetOf(each)}` })),
   ]
 }
 
@@ -282,8 +302,13 @@ function snippet(name: string, taken: readonly string[]): string {
   return `{#snippet ${name}(${fields(taken)})} … {/snippet}`
 }
 
-function fields(names: readonly string[]): string {
-  return names.length === 0 ? '' : `{ ${names.join(', ')} }`
+/** `poll`, or `tab: current`. */
+function field(name: string, value: string): string {
+  return value === name ? name : `${name}: ${value}`
+}
+
+function fields(all: readonly string[]): string {
+  return all.length === 0 ? '' : `{ ${all.join(', ')} }`
 }
 
 // ---------------------------------------------------------------- components

@@ -64,10 +64,15 @@ function saysItsType(taken: Node): boolean {
 /** A prop as its type lists it, for a fix: `count?: number`. Where the view gives it no type, the one its default says. */
 export function typed(prop: Prop): string {
   const name = /^[\w$]+$/.test(prop.name) ? prop.name : `'${prop.name}'`
-  // Snippet by its module, so there's no import to add, and JSDoc can say it too
-  const unwritten = prop.name === 'children' ? "import('svelte').Snippet" : '…'
-  const type = prop.type === undefined ? (prop.typeText ?? typeOfDefault(prop.default) ?? unwritten) : oneLine(prop.type)
+  const type = prop.type === undefined ? (prop.typeText ?? typeOfDefault(prop.default) ?? typeOfName(prop.name)) : oneLine(prop.type)
   return `${name}${prop.optional ? '?' : ''}: ${type}`
+}
+
+/** The type of a prop that only its name tells. */
+function typeOfName(name: string): string {
+  // By its module, so there's no import to add, and JSDoc can say it too
+  if (name === 'children') return "import('svelte').Snippet"
+  return CALLBACK_NAME.test(name) ? '(event: { … }) => void' : '…'
 }
 
 /** The type to write for a prop with this default: number for `0`. Undefined where that says little, as for `[]`. */
