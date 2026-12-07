@@ -1,6 +1,7 @@
 // What breaks the isolation rules, in the check's report: the files with findings, of the views whose
 // stories were checked and of what those import. The server answers for every view (rules.json). Pure.
 
+import type { Problem } from '../canvas/core/checks.ts'
 import type { CheckedView, RuleProblem, RulesJson } from '../rules/types.ts'
 import { count, list } from './text.ts'
 
@@ -46,4 +47,13 @@ export function fileHeading({ file, importedBy = [] }: { file: string; importedB
   const through = nearest.through.length === 0 ? '' : ` through ${list(nearest.through)}`
   const more = others.length === 0 ? '' : `${through === '' ? '' : ','} and ${count(others.length, 'more view')}`
   return `${file} (imported by ${nearest.view}${through}${more})`
+}
+
+/** Whether a rule found something right where a module stopped loading: then it says why, and what to write instead. */
+export function explainedByRule(stopped: { file: string; line?: number; column?: number }, files: readonly { file: string; problems: readonly Problem[] }[]): boolean {
+  const found = files.filter((each) => each.file === stopped.file).flatMap((each) => each.problems)
+  // Another mistake on the same line isn't why. For the same place, Vite's column is the rule's or one
+  // less: it counts from 0, and points at an import's quote or just past it
+  const isThere = (line: number, column: number) => stopped.line === line && (stopped.column === column || stopped.column === column - 1)
+  return found.some((problem) => problem.kind === 'rule' && isThere(problem.line, problem.column))
 }

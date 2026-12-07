@@ -1,8 +1,9 @@
 // What breaks the isolation rules, in check's report (commands/rules-report.ts): the files listed for the
-// stories checked, and what heads each. The server's answer is written by hand.
+// stories checked, what heads each, and when a rule says why a story didn't load. The server's answer is
+// written by hand.
 
 import { describe, expect, test } from 'bun:test'
-import { fileHeading, ruleFiles } from '../src/commands/rules-report.ts'
+import { explainedByRule, fileHeading, ruleFiles } from '../src/commands/rules-report.ts'
 import type { CheckedView, RuleProblem, RulesJson } from '../src/rules/types.ts'
 
 const CLOCK: RuleProblem = { level: 'error', kind: 'rule', rule: 'melzin/no-clock', line: 3, column: 15, message: 'Date.now() is the clock.' }
@@ -78,5 +79,22 @@ describe("a file's heading", () => {
     expect(heading(menu)).toBe('src/nav.ts (imported by src/Menu.svelte through src/menu.ts)')
     expect(heading(menu, ...Array.from({ length: 11 }, () => menu))).toBe('src/nav.ts (imported by src/Menu.svelte through src/menu.ts, and 11 more views)')
     expect(heading({ view: 'src/Page.svelte', through: ['src/Menu.svelte', 'src/menu.ts'] })).toBe('src/nav.ts (imported by src/Page.svelte through src/Menu.svelte and src/menu.ts)')
+  })
+})
+
+describe("a module that didn't load", () => {
+  // import { goto } from '$app/navigation'; export const opened = Date.now()
+  const files = [{ file: 'src/nav.ts', problems: [APP, { ...CLOCK, line: 1, column: 63 }] }]
+
+  test("is explained by what a rule found in the same place, where Vite's column can be one less", () => {
+    expect(explainedByRule({ file: 'src/nav.ts', line: 1, column: 22 }, files)).toBe(true)
+    expect(explainedByRule({ file: 'src/nav.ts', line: 1, column: 21 }, files)).toBe(true)
+  })
+
+  test("isn't by what a rule found elsewhere, on the same line too", () => {
+    expect(explainedByRule({ file: 'src/nav.ts', line: 1, column: 40 }, files)).toBe(false)
+    expect(explainedByRule({ file: 'src/nav.ts', line: 2, column: 22 }, files)).toBe(false)
+    expect(explainedByRule({ file: 'src/menu.ts', line: 1, column: 22 }, files)).toBe(false)
+    expect(explainedByRule({ file: 'src/nav.ts' }, files)).toBe(false)
   })
 })

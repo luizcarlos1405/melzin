@@ -8,7 +8,7 @@ import { problemOrder, type Level, type Problem } from '../canvas/core/checks.ts
 import type { Design } from '../canvas/core/types.ts'
 import type { RulesJson } from '../rules/types.ts'
 import { addressOf, htmlFileOf, storyOf, type Known } from './addresses.ts'
-import { fileHeading, ruleFiles, type Importer } from './rules-report.ts'
+import { explainedByRule, fileHeading, ruleFiles, type Importer } from './rules-report.ts'
 import { count, list, wrap } from './text.ts'
 
 /** A frame of a story, as checked. */
@@ -279,7 +279,7 @@ export function describeProblem(problem: Problem): string {
  * fix.
  */
 export function formatCheck(report: CheckReport): string {
-  const sections = [...report.files.map(fileSection), ...report.stories.map(storySection), ...report.designs.map(designSection)]
+  const sections = [...report.files.map(fileSection), ...report.stories.map((story) => storySection(story, report.files)), ...report.designs.map(designSection)]
   const failed = sections.filter((section) => failing(section.problems))
   const noted = sections.filter((section) => onlyNotes(section.problems))
   const paragraphs = [...failed, ...noted].map(({ heading, lines }) => [heading, ...lines].join('\n'))
@@ -303,13 +303,19 @@ function fileSection(file: FileReport): Section {
 }
 
 /** A story's problems, each with the frames it was found in, unless it's in them all: '[dark] console.error: …' */
-function storySection(story: StoryReport): Section {
+function storySection(story: StoryReport, files: readonly FileReport[]): Section {
   const frames = story.frames.map(({ size, theme }) => ({ size, theme }))
   const lines = story.problems.map((problem) => {
     const where = whereText(frames, problem.at)
-    return problemLine(problem.level, `${where === '' ? '' : `[${where}] `}${describeProblem(problem)}`)
+    return problemLine(problem.level, `${where === '' ? '' : `[${where}] `}${storyText(problem, files)}`)
   })
   return { heading: story.story, problems: story.problems, lines }
+}
+
+/** A story's problem in words. When a rule says why a module didn't load, in a file listed above, this only points there. */
+function storyText(problem: Problem, files: readonly FileReport[]): string {
+  if (problem.kind === 'module' && explainedByRule(problem, files)) return `didn't load, because of ${problem.file}:${problem.line} above`
+  return describeProblem(problem)
 }
 
 function designSection(design: DesignReport): Section {

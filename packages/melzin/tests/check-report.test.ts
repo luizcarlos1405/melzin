@@ -274,7 +274,17 @@ describe('the report', () => {
       ])
     })
 
-    test("an HTML design has no rules", () => {
+    test("is why a story didn't load: the text points there, and the JSON has Vite's reason whole", () => {
+      const stoppedBy = (problem: Problem) => buildReport(input({ ...fine, results: results(Object.fromEntries(designsOf(FINE).map((design) => [design.id, [problem]]))) }))
+      const unresolved: Problem = { level: 'error', kind: 'module', file: 'src/nav.ts', line: 1, column: 21, message: 'Failed to resolve import "$app/navigation" from "src/nav.ts". Does the file exist?', plugin: 'vite:import-analysis' }
+      const report = stoppedBy(unresolved)
+      expect(formatCheck(report)).toEndWith("\n\nsrc/Fine.stories.ts:Default\n  error  didn't load, because of src/nav.ts:1 above")
+      expect(report.stories[0]!.problems).toEqual([expect.objectContaining(unresolved)])
+      // A reason no rule found is told in the text too
+      expect(formatCheck(stoppedBy({ ...unresolved, line: 2, message: 'Unexpected token' }))).toEndWith("\n  error  didn't load: src/nav.ts:2:21: Unexpected token")
+    })
+
+    test('an HTML design has no rules', () => {
       expect(buildReport(input({ ...fine, checked: [HOME] })).files).toEqual([])
     })
   })
