@@ -358,7 +358,7 @@ function runesProps(statement: Node, declarator: Node, reading: Reading, read: P
   const annotation: Node | undefined = pattern.typeAnnotation?.typeAnnotation ?? castType(declarator.init)
   if (annotation !== undefined) type = { node: annotation, source: reading.source }
   else {
-    const typeTag = jsdocTags(jsdocBefore(statement.start, reading)?.value ?? '').find((tag) => tag.name === 'type')
+    const typeTag = jsdocTags(jsdocBefore(statement.start, reading, /^\*[^]*@type\b/)?.value ?? '').find((tag) => tag.name === 'type')
     const [written] = braced(typeTag?.text ?? '')
     read.call.typed = written !== undefined
     if (written !== undefined) {
@@ -840,15 +840,12 @@ function flatten(text: string): string {
 
 // ---------------------------------------------------------------- JSDoc
 
-/** The JSDoc comment (`/** … *\/`) right before `start`, with only whitespace between. */
-function jsdocBefore(start: number, reading: Reading): Node | undefined {
-  let found: Node | undefined
-  for (const comment of reading.comments) {
-    if (comment.end > start) break
-    found = comment
-  }
-  if (found === undefined || !found.value.startsWith('*')) return undefined
-  return reading.source.slice(found.end, start).trim() === '' ? found : undefined
+/** The last JSDoc comment (`/** … *\/`) before `start`, with only whitespace and other comments between. `like`: what it has to look like. */
+function jsdocBefore(start: number, reading: Reading, like = /^\*/): Node | undefined {
+  const found = reading.comments.findLast((each) => each.end <= start && like.test(each.value))
+  if (found === undefined) return undefined
+  const between = reading.source.slice(found.end, start).replace(/\/\/.*|\/\*[^]*?\*\//g, '')
+  return between.trim() === '' ? found : undefined
 }
 
 /** The doc of what starts at `start`: its JSDoc's text before the tags, on one line. */

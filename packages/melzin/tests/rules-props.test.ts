@@ -46,6 +46,9 @@ describe('typed-props', () => {
       `There's no type for children, so a host or a story can pass the wrong thing unnoticed. Write one on the line above: ${type}.`,
     ])
     expect(await broken(`<script>\n${type}\n${script}\n</script>`)).toEqual([])
+    // As svelte-check reads it, with a comment that silences something in between
+    expect(await broken(`<script>\n${type}\n/* Kept */\n// eslint-disable-next-line prefer-const\n${script}\n</script>`)).toEqual([])
+    expect(await broken(`<script>\n${type}\nconst a = 1\n${script}\n</script>`)).toEqual(['typed-props'])
   })
 })
 
