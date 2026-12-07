@@ -1,7 +1,8 @@
 // Reads a view's file for what the catalog lists, with the analyzer its extension calls for, and
 // says what else the catalog needs to know of the views' framework: which files are views, and the
-// icon packages made for them. Only Svelte's analyzer exists (decision 11): it's loaded when a view
-// needs it, so nothing else loads Svelte's compiler.
+// icon packages made for them. It reads any of the project's files for the isolation rules too (rules/).
+// Only Svelte's analyzer exists (decision 11): it's loaded when a view needs it, so nothing else loads
+// Svelte's compiler.
 
 import { parseSync } from 'vite'
 import { moduleImports, valueImports, type ValueImport } from './rules/script/imports.ts'

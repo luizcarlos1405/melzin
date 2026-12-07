@@ -87,8 +87,8 @@ function stringOf({ type, data, value }: Node, parent: Node | undefined): string
 }
 
 /** The elements that only have the view's own around them, with the classes and attributes it writes. A component, and a snippet, can be in anything. */
-function knownElements({ ast, read }: ReadView): Node[] {
-  const classes = new Set(read.props.filter((prop) => /class/i.test(prop.name)).map((prop) => prop.local ?? prop.name))
+function knownElements({ ast, takes }: ReadView): Node[] {
+  const classes = new Set(takes.props.filter((prop) => /class/i.test(prop.name)).map((prop) => prop.local ?? prop.name))
   const found: Node[] = []
   walkTree(ast.fragment, (node) => {
     if (/^(Component|SvelteComponent|SvelteSelf|SnippetBlock)$/.test(node.type)) return false

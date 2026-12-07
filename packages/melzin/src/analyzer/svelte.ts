@@ -54,7 +54,7 @@ export interface ReadView {
   body: Node[]
   reading: Reading
   imports: ImportInfo[]
-  read: PropsRead
+  takes: PropsRead
 }
 
 /** Parses a view and reads its props. Throws when it doesn't parse, with where and why. */
@@ -75,21 +75,21 @@ export function readView(compiler: Compiler, text: string, file: string): ReadVi
   const imports = importsOf(body, reading)
   declareTypes(body, reading)
   declareTypedefs(reading)
-  const read: PropsRead = ast.instance ? propsOf(ast.instance.content.body, reading) : { props: [], extends: [], unnamed: false }
+  const takes: PropsRead = ast.instance ? propsOf(ast.instance.content.body, reading) : { props: [], extends: [], unnamed: false }
   // Svelte 4's $$restProps: the props it doesn't name, passed on
-  if (read.rest === undefined && has([ast.instance, ast.fragment], (node) => node.name === '$$restProps')) read.rest = '$$restProps'
-  return { ast, scripts, body, reading, imports, read }
+  if (takes.rest === undefined && has([ast.instance, ast.fragment], (node) => node.name === '$$restProps')) takes.rest = '$$restProps'
+  return { ast, scripts, body, reading, imports, takes }
 }
 
 /** What a view's file says. Throws when it doesn't parse, with where and why. */
 export function analyzeSvelte(compiler: Compiler, source: string, file: string): ViewInfo {
-  const { ast, scripts, reading, imports, read } = readView(compiler, source, file)
+  const { ast, scripts, reading, imports, takes } = readView(compiler, source, file)
   const rendered = renderedNames(ast.fragment)
   const props: PropInfo[] = []
   const callbacks: PropInfo[] = []
   const snippets: PropInfo[] = []
   const used = new Set<string>()
-  for (const prop of read.props) {
+  for (const prop of takes.props) {
     const info = propInfo(prop)
     if (prop.type !== undefined) referencesIn(prop.type.node, used)
     const typedSnippet = prop.type === undefined ? prop.typeText === undefined && prop.name === 'children' : isSnippet(prop.type, reading)
@@ -102,7 +102,7 @@ export function analyzeSvelte(compiler: Compiler, source: string, file: string):
   }
 
   const generics = attribute(ast.instance, 'generics')
-  const taken = { props, callbacks, snippets, ...(read.rest === undefined ? {} : { rest: read.rest }), extends: read.extends }
+  const taken = { props, callbacks, snippets, ...(takes.rest === undefined ? {} : { rest: takes.rest }), extends: takes.extends }
   return {
     file,
     language: scripts.length === 0 ? 'none' : scripts.some(isTypeScript) ? 'ts' : 'js',
@@ -112,7 +112,7 @@ export function analyzeSvelte(compiler: Compiler, source: string, file: string):
     imports,
     svgs: countSvgs(ast.fragment),
     unread: reading.unread,
-    stage: stageOf(taken, read.unnamed),
+    stage: stageOf(taken, takes.unnamed),
   }
 }
 

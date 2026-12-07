@@ -7,8 +7,8 @@ import { listed } from '../text.ts'
 import { codeOf } from './code.ts'
 
 /** Past exploration (decision 3): it takes something. */
-export function takesProps({ read }: ReadView): boolean {
-  return read.unnamed || read.props.length > 0 || read.rest !== undefined || read.extends.length > 0
+export function takesProps({ takes }: ReadView): boolean {
+  return takes.unnamed || takes.props.length > 0 || takes.rest !== undefined || takes.extends.length > 0
 }
 
 // ---------------------------------------------------------------- typed-props
@@ -19,22 +19,22 @@ export const MOST_PROPS = 4
 
 /** `$props()` with no type, no annotation and no JSDoc @type above it, where a prop's default doesn't say its type either. */
 export function untypedProps(view: ReadView): Finding[] {
-  const { call } = view.read
+  const { call } = view.takes
   if (call === undefined || call.typed) return []
   const { start, end } = call.declarator
-  const untyped = untypedNames(view.read)
+  const untyped = untypedNames(view.takes)
   return untyped.length === 0 ? [] : [{ rule: 'typed-props', start, end, message: propsMessage(view, untyped) }]
 }
 
 function propsMessage(view: ReadView, untyped: readonly string[]): string {
-  const { read, reading, scripts } = view
-  const { statement, declarator } = read.call!
+  const { takes, reading, scripts } = view
+  const { statement, declarator } = takes.call!
   const { id, init } = declarator
   const taken = oneLine({ node: id, source: reading.source })
   const typedLine = `${statement.kind} ${taken.length > LONGEST ? '{ … }' : taken}: Props = $props()`
   if (init.typeArguments) return `$props() takes no type argument, so nothing checks what a host or a story passes. Put the type on the variable: ${typedLine}.`
 
-  const types = read.props.slice(0, MOST_PROPS).map((prop) => typed({ ...prop, optional: prop.optional || doesWithout(prop, view) }))
+  const types = takes.props.slice(0, MOST_PROPS).map((prop) => typed({ ...prop, optional: prop.optional || doesWithout(prop, view) }))
   const areAll = types.length === id.properties?.length
   if (!areAll) types.push('…')
   if (scripts.some(isTypeScript)) {
@@ -44,7 +44,7 @@ function propsMessage(view: ReadView, untyped: readonly string[]): string {
 }
 
 /** The props whose default doesn't say their type, and the rest of them. One name, when they're all taken as one object. */
-function untypedNames({ props, rest, call }: ReadView['read']): string[] {
+function untypedNames({ props, rest, call }: ReadView['takes']): string[] {
   const { id } = call!.declarator
   if (id.type !== 'ObjectPattern') return [id.name]
   const untyped = props.filter((prop) => typeOfDefault(prop.default) === undefined).map((prop) => prop.name)
@@ -82,13 +82,13 @@ function doesWithout({ name, local = name }: Prop, view: ReadView): boolean {
 // ---------------------------------------------------------------- callback-object
 
 /** A callback that takes more than one argument, or one that isn't an object, where its type says so in this file. */
-export function callbacksNotObjects({ read, reading }: ReadView): Finding[] {
+export function callbacksNotObjects({ takes, reading }: ReadView): Finding[] {
   const found: Finding[] = []
-  for (const prop of read.props) {
+  for (const prop of takes.props) {
     if (prop.type === undefined || !CALLBACK_NAME.test(prop.name)) continue
     const callback = typesIn(prop.type, reading).find((each) => each.node.type === 'TSFunctionType')
     if (callback === undefined || !takesLooseValues(callback, reading)) continue
-    const { start, end } = prop.at ?? read.call!.declarator
+    const { start, end } = prop.at ?? takes.call!.declarator
     found.push({ rule: 'callback-object', start, end, message: callbackMessage(prop, prop.type, callback) })
   }
   return found

@@ -94,7 +94,7 @@ function moduleContext({ ast }: View): Old[] {
 
 /** `export let count = 0`, or `let klass = ''` with `export { klass as class }`. One line takes them all, so it's found once. */
 function exportedProps(view: View): Old[] {
-  const { call, props } = view.read
+  const { call, props } = view.takes
   if (call !== undefined || props.length === 0) return []
   const set = namesOf(setIn(view), view)
   const isSet = ({ name, local = name }: Prop) => set.has(local)
@@ -109,8 +109,8 @@ function exportedProps(view: View): Old[] {
 }
 
 /** What the view calls its props. */
-function propsOf({ read }: View): string[] {
-  return read.props.map((each) => each.local ?? each.name)
+function propsOf({ takes }: View): string[] {
+  return takes.props.map((each) => each.local ?? each.name)
 }
 
 /** What the view sets inside a prop, like todo.done in {#each todos as todo}. */
@@ -133,7 +133,7 @@ function setIn({ all }: View): Node[] {
 }
 
 /** The line that takes the view's props, with their types, as typed-props asks. */
-function propsLine({ read: { props }, scripts }: View, isSet: (prop: Prop) => boolean): string {
+function propsLine({ takes: { props }, scripts }: View, isSet: (prop: Prop) => boolean): string {
   const first = props.slice(0, MOST_PROPS)
   const more = props.length > MOST_PROPS ? ['…'] : []
   const names = [...first.map((each) => taken(each, isSet(each))), ...more].join(', ')
@@ -343,7 +343,7 @@ function slotFix(node: Node, view: View): string {
   // Where it's rendered, its name can be something else's: an {#each}'s item, or the snippet that passes it on, which would render itself
   const isPassedOn = contentsIn(view).some((each) => snippetName(textOf(slotOf(each))) === name && has(each, (inner) => inner === node))
   const here = isPassedOn || view.declared.has(name) ? `${name}Snippet` : name
-  const prop = view.read.props.some((each) => each.name === name) ? here : name
+  const prop = view.takes.props.some((each) => each.name === name) ? here : name
 
   const given = (node.attributes as Node[]).filter((each) => each.type === 'Attribute' && !['name', 'slot'].includes(each.name))
   const names = given.map((each) => each.name)

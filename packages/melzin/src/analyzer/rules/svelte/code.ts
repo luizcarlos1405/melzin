@@ -43,6 +43,6 @@ export function isState(init: Node | null): boolean {
 }
 
 /** Whether something is in a prop's default: `let { now = new Date() } = $props()`, or `export let now = new Date()`. */
-export function isInDefault({ read }: ReadView, node: Pick<Node, 'start' | 'end'>): boolean {
-  return [read.call?.declarator.id, ...read.props.map((each) => each.at)].some((each) => each && isInside(node, each))
+export function isInDefault({ takes }: ReadView, node: Pick<Node, 'start' | 'end'>): boolean {
+  return [takes.call?.declarator.id, ...takes.props.map((each) => each.at)].some((each) => each && isInside(node, each))
 }
