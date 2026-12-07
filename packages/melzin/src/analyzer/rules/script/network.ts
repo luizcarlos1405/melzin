@@ -3,7 +3,8 @@
 // plain functions are followed, by name. An object's methods and a class's are left alone.
 
 import type { Finding } from '../../types.ts'
-import { importedName, isType, nameOf, valuesIn } from './imports.ts'
+import { listed } from '../text.ts'
+import { importedName, isType, nameOf, valuesIn, type ValueImport } from './imports.ts'
 import { addBound, bare, declaredNames, globalReads, isFunction, isValue, walkTree, type GlobalRead, type Node } from './tree.ts'
 
 /** A call to the network: where, and what it's called by: `fetch()`. */
@@ -34,6 +35,12 @@ const FIX = 'which a view leaves to its host. Take the data as props, and send c
 /** What's wrong with a component's own calls. */
 export function networkFindings(roots: readonly unknown[], declared: ReadonlySet<string>): Finding[] {
   return networkCalls(roots, declared).map(({ start, end, what }) => ({ rule: 'no-network', start, end, message: `${what} reaches the network, ${FIX}` }))
+}
+
+/** What's wrong with a component's import of functions that call the network. `names`: theirs. `where`: the first one's call, like `fetch() at src/api.ts:2`. */
+export function networkImport({ specifier, start, end }: ValueImport, names: readonly string[], where: string): Finding {
+  const message = `${listed(names)}, from ${specifier}, ${names.length === 1 ? 'reaches' : 'reach'} the network (${where}), ${FIX}`
+  return { rule: 'no-network', start, end, message }
 }
 
 /** The trees' calls to the network. `declared`: the names that aren't globals here. */

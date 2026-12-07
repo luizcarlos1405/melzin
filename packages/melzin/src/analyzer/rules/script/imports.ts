@@ -152,10 +152,43 @@ function kitFix(specifier: string): string {
   }
 }
 
-/** What's wrong with a view's imports. */
+/** Whether a specifier names what isn't on the canvas. */
+export function isAppModule(specifier: string): boolean {
+  return appModule(specifier) !== undefined
+}
+
+/** What's wrong with the imports of a view, or of a component it shows. */
 export function appImports(imports: readonly ValueImport[]): Finding[] {
-  return imports.flatMap(({ specifier, start, end }): Finding[] => {
-    const app = appModule(specifier)
-    return app === undefined ? [] : [{ rule: 'no-app-imports', start, end, message: `${specifier} ${app.is}, ${app.but}. ${app.fix}` }]
+  return findingsFor(imports, ({ but, fix }) => `${but}. ${fix}`)
+}
+
+/** What's wrong with the imports that keep a file from loading: a module that views use, or any file that they only load along with others. */
+export function missingImports(missing: readonly ValueImport[], isUsed: boolean): Finding[] {
+  return findingsFor(missing, (_app, each) => `so this file can't load on the canvas. ${isUsed ? moduleFix(each) : LEAVE_OUT}`)
+}
+
+const LEAVE_OUT = "No view uses this file, so leave it out of the index.ts that brings it, and import it from its own path where it's used. For a type alone, write import type."
+
+function moduleFix({ specifier, names }: ValueImport): string {
+  const isForBrowser = /^\$app\/env(ironment)?$/.test(specifier) && names.every((name) => name === 'browser')
+  if (isForBrowser) return "Write typeof window !== 'undefined' instead of `browser`."
+  return "Move what needs it to a file the views don't import, or give the views what they take from this one as props."
+}
+
+/** A finding for each import of what isn't on the canvas. `rest`: what its message says after what that is. */
+function findingsFor(imports: readonly ValueImport[], rest: (app: AppModule, each: ValueImport) => string): Finding[] {
+  return imports.flatMap((each): Finding[] => {
+    const app = appModule(each.specifier)
+    if (app === undefined) return []
+    return [{ rule: 'no-app-imports', start: each.start, end: each.end, message: `${each.specifier} ${app.is}, ${rest(app, each)}` }]
   })
+}
+
+/**
+ * Whether an import that leads nowhere keeps its file from loading, as the app's do. For one of Node's,
+ * Vite gives the browser an empty module, so only taking a name from it fails.
+ */
+export function isMissed({ specifier, names }: ValueImport): boolean {
+  const app = appModule(specifier)
+  return app === NODE ? names.some((name) => name !== 'default' && name !== '*') : app !== undefined
 }

@@ -1,5 +1,5 @@
 // no-network in one file, written here: what it flags in a view, what it leaves alone and what it says, and
-// what a module's functions reach.
+// what a module's functions reach. What that makes of the views that import them is in rules-follow.test.ts.
 
 import { describe, expect, test } from 'bun:test'
 import { readSource } from '../src/analyzer/index.ts'

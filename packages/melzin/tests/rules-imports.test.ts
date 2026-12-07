@@ -1,5 +1,5 @@
 // no-app-imports in one file, written here: what it flags in a view, what it leaves alone and what it says,
-// and what a module loads.
+// and what a module loads. What counts in the files a view imports is in rules-follow.test.ts.
 
 import { describe, expect, test } from 'bun:test'
 import { readSource } from '../src/analyzer/index.ts'
