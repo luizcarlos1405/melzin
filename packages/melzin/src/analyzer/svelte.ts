@@ -17,6 +17,7 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import type * as Svelte from 'svelte/compiler'
 import { walkTree, type Node } from './rules/script/tree.ts'
+import { withoutStyles } from './rules/text.ts'
 import { CALLBACK_NAME, stageOf, type ImportInfo, type PropInfo, type TypeInfo, type ViewInfo } from './types.ts'
 
 /** What the analyzer uses of Svelte's compiler. */
@@ -179,7 +180,19 @@ export interface PropsRead {
   call?: { statement: Node; declarator: Node; typed: boolean }
 }
 
+/**
+ * A view's syntax tree, without its style when Svelte can't parse that: it only takes CSS, and the
+ * project can write its styles in SCSS, which a preprocessor compiles first.
+ */
 function parseView(compiler: Compiler, source: string, file: string): Root {
+  try {
+    return parse(compiler, source, file)
+  } catch {
+    return parse(compiler, withoutStyles(source), file)
+  }
+}
+
+function parse(compiler: Compiler, source: string, file: string): Root {
   try {
     return compiler.parse(source, { modern: true, filename: file }) as unknown as Root
   } catch (error) {

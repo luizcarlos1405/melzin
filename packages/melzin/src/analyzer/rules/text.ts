@@ -1,4 +1,4 @@
-// Where an offset is in a file's text, and names in a message.
+// Where an offset is in a file's text, a component's text without its styles, and names in a message.
 
 /** A place in a file as editors count it: the line and the column, both from 1. */
 export interface Place {
@@ -14,6 +14,11 @@ export function placesIn(source: string): (offset: number) => Place {
     const line = starts.findLastIndex((start) => start <= offset)
     return { line: line + 1, column: offset - starts[line]! + 1 }
   }
+}
+
+/** A component's text with its styles blanked, so the rest is where it was. */
+export function withoutStyles(source: string): string {
+  return source.replace(/<style[\s>][^]*?<\/style>/g, (style) => style.replace(/[^\n]/g, ' '))
 }
 
 /** 'vote', 'load and vote', 'load, vote and 3 more'. `most`: how many it names at most. */

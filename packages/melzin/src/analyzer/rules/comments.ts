@@ -4,7 +4,7 @@
 // turns off the other can't turn on again.
 
 import type { Finding } from '../types.ts'
-import { placesIn } from './text.ts'
+import { placesIn, withoutStyles } from './text.ts'
 
 /** <!-- eslint-disable… -->, a block comment and // eslint-disable-line: the word after eslint-, and the rest. */
 const COMMENT = /<!--\s*eslint-([\w-]+)([^]*?)-->|\/\*\s*eslint-([\w-]+)([^]*?)\*\/|\/\/[ \t]*eslint-([\w-]+)(.*)/g
@@ -36,8 +36,7 @@ function directivesIn(source: string): Directive[] {
   const found: Directive[] = []
   const placeOf = placesIn(source)
   // ESLint reads none of a style's
-  const text = source.replace(/<style[\s>][^]*?<\/style>/g, (style) => style.replace(/[^\n]/g, ' '))
-  for (const match of text.matchAll(COMMENT)) {
+  for (const match of withoutStyles(source).matchAll(COMMENT)) {
     const [comment, inMarkup, markupRest, inBlock, blockRest, inLine, lineRest] = match
     const word = inMarkup ?? inBlock ?? inLine
     const markup = inMarkup !== undefined

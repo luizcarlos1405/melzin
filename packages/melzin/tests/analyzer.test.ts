@@ -497,6 +497,11 @@ describe('the props', () => {
     expect(view.props).toEqual([{ name: 'votes', type: 'number', optional: true, default: '0' }])
   })
 
+  test("as written, after a style in SCSS, which Svelte's parser can't read", async () => {
+    const view = await read('<style lang="scss">\n  $accent: tomato; // as on the site\n  p { color: $accent }\n</style>\n<script lang="ts">let { votes = 0 }: { votes?: number } = $props()</script>\n<p>{votes}</p>')
+    expect(view.props).toEqual([{ name: 'votes', type: 'number', optional: true, default: '0' }])
+  })
+
   test("a module script's types count, and so do the <svg> elements, though not one inside another", async () => {
     const view = await read(`<script module lang="ts">
   export interface Item { id: string }
