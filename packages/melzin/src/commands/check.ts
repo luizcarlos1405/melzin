@@ -4,7 +4,7 @@
 // it check the designs named (routes/check.ts: each loads in a tab of the server's headless browser),
 // and reports what it found (check-report.ts).
 
-import { realpathSync } from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { BOARD_PATH } from '../canvas/paths.ts'
 import type { Board, Design } from '../canvas/core/types.ts'
@@ -89,7 +89,9 @@ export const command: Command = {
 
       return withServer(context, options, async (server) => {
         const shown = await readShown(server, context.signal)
-        const resolution = resolveTargets(positionals, shown.known, realPath(context.cwd), wanted)
+        const cwd = realPath(context.cwd)
+        const onDisk = positionals.filter((arg) => [cwd, server.root].some((from) => existsSync(resolve(from, arg))))
+        const resolution = resolveTargets(positionals, { ...shown.known, onDisk }, cwd, wanted)
         if ('error' in resolution) {
           // The name can be a view's, and the views come with the rules
           const unread = 'error' in shown.rules ? `couldn't read the views (${shown.rules.error}), and ` : ''

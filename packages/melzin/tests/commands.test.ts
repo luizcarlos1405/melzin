@@ -313,6 +313,16 @@ describe('names of stories', () => {
       expect(named(near, ROOT, [badge])).toEqual({ error: `there's no story file, view or folder ${near}`, exit: 2 })
     })
 
+    test("a file or folder that's there, and that no story shows, has none: a component's go beside it", () => {
+      const there = (arg: string, cwd = ROOT, more = {}) => resolveTargets([arg], { ...known, views, onDisk: [arg], ...more }, cwd)
+      expect(there('src/Card.svelte')).toEqual({ error: 'src/Card.svelte has no stories. Write some in src/Card.stories.ts', exit: 2 })
+      // It doesn't parse, so nothing says whose its stories are
+      expect(there('Broken.svelte', join(ROOT, 'src'))).toEqual({ error: 'Broken.svelte has no stories. Did you mean src/Broken.stories.ts?', exit: 2 })
+      for (const other of ['src/clock.ts', 'public', '.github']) expect(there(other)).toEqual({ error: `${other} has no stories`, exit: 2 })
+      // With the views unknown, it can have some
+      expect(there('src/Card.svelte', ROOT, { views: undefined })).toEqual({ error: "there's no story file or folder src/Card.svelte", exit: 2 })
+    })
+
     test("what's close to a name it doesn't know can be a view or its folder", () => {
       expect(named('src/Pol.svelte')).toEqual({ error: "there's no story file, view or folder src/Pol.svelte. Did you mean src/Poll.svelte?", exit: 2 })
       expect(named('lib/iu')).toEqual({ error: "there's no story file, view or folder lib/iu. Did you mean lib/ui?", exit: 2 })

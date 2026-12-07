@@ -191,6 +191,7 @@ describe.skipIf(BROWSER_PATH === undefined)('melzin check on a running Melzin, w
     const stories = (view: string) => `import ${view} from '../src/ui/${view}.svelte'\nexport default { component: ${view} }\nexport const Default = {}\n`
     root = await makeProject({
       'melzin.config.js': 'export default { sizes: { tablet: false, desktop: false } }\n',
+      'src/ui/Card.svelte': '<article>Pizza</article>\n',
       'src/ui/Title.svelte': '<h1>Which pizza?</h1>\n',
       'src/ui/Today.svelte': '<script lang="ts">\n  const now = Date.now()\n</script>\n\n<p>{now}</p>\n',
       'stories/Title.stories.ts': stories('Title'),
@@ -220,6 +221,7 @@ describe.skipIf(BROWSER_PATH === undefined)('melzin check on a running Melzin, w
     for (const name of ['stories/Today.stories.ts:Default', 'stories/Today.stories.ts', 'src/ui/Today.svelte']) expect(await found(name)).toEqual(today)
     expect(await found('src/ui/Title.svelte')).toEqual({ code: 0, stories: ['stories/Title.stories.ts:Default'], files: [] })
     expect(await found('src/ui')).toEqual({ code: 1, stories: ['stories/Title.stories.ts:Default', ...today.stories], files: today.files })
+    expect(await check('src/ui/Card.svelte')).toEqual({ code: 2, out: '', err: 'melzin check: src/ui/Card.svelte has no stories. Write some in src/ui/Card.stories.ts' })
   })
 
   test("checks the stories when the rules can't be had, says why, and doesn't pass", async () => {

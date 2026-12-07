@@ -3,7 +3,7 @@
 // as an editor shows it. The commands also take a canvas design's id (which names a size and theme),
 // a Storybook id, a story file, a folder, and an HTML design's file, and check takes a view's file. Pure:
 // a command reads what's known from the server (index.json and board.json, and rules.json for the
-// views), and asks here what a name stands for.
+// views) and from the disk, and asks here what a name stands for.
 
 import { isAbsolute, posix, relative, resolve, sep } from 'node:path'
 import type { Design } from '../canvas/core/types.ts'
@@ -37,6 +37,8 @@ export interface Known {
   storyFiles: readonly string[]
   /** The views, for check; without them, a view's file names nothing. */
   views?: readonly KnownView[]
+  /** The args that are a file or folder on disk, for check. */
+  onDisk?: readonly string[]
   /** The config's sizes, in order (index.json .sizes' names); without it, the designs'. */
   sizes?: readonly string[]
   /** The themes found, in order (index.json .themes.values); without it, the designs'. */
@@ -226,7 +228,8 @@ function resolveTarget(arg: string, known: Known, cwd: string, one: boolean): Ta
   const html = exact.length > 0 ? exact : ending
   if (html.length > 0) return { designs: html.map((each) => each.design), files: [] }
 
-  // Nothing: what's close
+  // Nothing: no story shows it, or what's close
+  if (known.views !== undefined && known.onDisk?.includes(arg)) return { error: withoutStories(arg, paths, known.storyFiles), exit: notFound }
   const story = colon > 0
   const asks = [arg, ...(story ? fromRoot(arg.slice(0, colon), known.root, cwd).map((path) => `${path}${arg.slice(colon)}`) : paths)]
   const pages = htmlFiles.flatMap((each) => (each.file === undefined ? [] : [each.file]))
@@ -238,6 +241,19 @@ function resolveTarget(arg: string, known: Known, cwd: string, one: boolean): Ta
   const kinds = known.views === undefined ? ['story file', 'folder'] : ['story file', 'view', 'folder']
   const what = story || one ? 'story' : list(kinds, 'or')
   return { error: `there's no ${what} ${arg}${didYouMean(closest(asks, candidates))}`, exit: notFound }
+}
+
+/** The end of a component's path. A module's, like clock.ts, and a folder's don't match. */
+const COMPONENT = /(?<=[^/])\.(?![cm]?[jt]s$)\w+$/
+
+/**
+ * What to say of a file or folder that's there, and that no story shows. A component's stories go in a file beside it. When that
+ * file is there, they can't be read, or not whose they are.
+ */
+function withoutStories(arg: string, paths: readonly string[], storyFiles: readonly string[]): string {
+  if (!COMPONENT.test(arg)) return `${arg} has no stories`
+  const beside = storyFiles.filter((file) => paths.some((path) => file.startsWith(path.replace(COMPONENT, '.stories.'))))
+  return `${arg} has no stories${beside.length > 0 ? didYouMean(beside) : `. Write some in ${arg.replace(COMPONENT, '.stories.ts')}`}`
 }
 
 /** The stories of these views, wherever their files are. */
