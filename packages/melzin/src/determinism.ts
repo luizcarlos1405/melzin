@@ -1,6 +1,7 @@
 // The first script in every frame, before any of the project's modules: a frozen clock and seeded
-// randomness, so a story renders the same on every load and every machine. The server inlines this
-// function's source into the frame's HTML, so it must not use anything from outside its own body.
+// randomness, so a story renders the same on every load. The locale and the time zone stay the machine's.
+// The server inlines this function's source into the frame's HTML, so it must not use anything from
+// outside its own body.
 
 import type { FrameState } from './frame-state.ts'
 

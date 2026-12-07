@@ -296,11 +296,12 @@ file's, then the preview file's.
   letter is a callback, so name other props differently.
 - **`play` runs after mount,** with the `canvas` (Testing Library's queries) and `userEvent` that Storybook passes,
   and `step`.
-- **The clock is frozen and randomness seeded,** so a story renders the same on every load and every machine.
-  `Date.now()`, `new Date()` and `Temporal.Now` show 2026-01-15T12:00:00Z, or the instant the story says with
-  `now: '2030-05-01T08:00:00Z'`, next to its `args` (or its file's default export, or the preview file, for all of
-  their stories). Timers keep running. `Math.random()`,
-  `crypto.getRandomValues()` and `crypto.randomUUID()` give the same values for the same story each time.
+- **The clock is frozen and randomness seeded,** so a story renders the same on every load. `Date.now()`, `new Date()`
+  and `Temporal.Now` show 2026-01-15T12:00:00Z, or the instant the story says with `now: '2030-05-01T08:00:00Z'`, next
+  to its `args` (or its file's default export, or the preview file, for all of their stories). Timers keep running.
+  `Math.random()`, `crypto.getRandomValues()` and `crypto.randomUUID()` give the same values for the same story each
+  time. The locale and the time zone are the machine's, so a date only shows the same on every machine when the view
+  formats it with both.
 - **Errors are reported, not hidden.** A story that throws, a failing `play`, or a story file Melzin can't read
   shows what went wrong in the frame.
 
@@ -360,6 +361,11 @@ export default defineConfig({
 
 **A Meteor app** (one with a `.meteor/` folder) needs no config: its `/imports/…` imports and its `public/` folder
 work as in the app. Melzin doesn't need Meteor running or installed, so a view can't import `meteor/*`.
+
+**A SvelteKit app** has its public files in `static/`: `publicDir: 'static'`. SvelteKit 2 also needs
+`alias: { $lib: 'src/lib' }`, while SvelteKit 3's `#lib` works as it is. Its tsconfig.json extends one that SvelteKit
+writes, and installing a package can remove that one. When a story says "Failed to load tsconfig", run
+`npx svelte-kit sync`.
 
 **HTML designs** from [htmlboard](https://github.com/luizcarlos1405/htmlboard) show on the canvas beside the
 stories, so a project can move over a design at a time. `html: 'design'` names a folder inside the project, or a list
@@ -433,8 +439,14 @@ without ESLint as well:
 
 ### In ESLint
 
-`melzin/eslint` gives a project that lints its components the same rules in its editor and its lint step. One line turns
-them on, after all of eslint-plugin-svelte's configs:
+`melzin/eslint` gives a project that lints its components the same rules in its editor and its lint step. It needs
+ESLint 9.22 or later, and these packages:
+
+```bash
+npm install --save-dev eslint eslint-plugin-svelte typescript-eslint
+```
+
+One line turns the rules on, after all of eslint-plugin-svelte's configs:
 
 ```js
 // eslint.config.js
@@ -452,6 +464,8 @@ export default defineConfig(
 
 - **The views** are the components with a story file of the same name beside them. When the stories live elsewhere, name
   the views: `melzin.views(svelte, ['src/ui/**'])`.
+- **With `eslint --cache`,** a component that gets its first story is linted as a view from its next change on, since the
+  cache only looks at the component's own file.
 - **ESLint reads one file at a time,** so only `melzin check` follows a view's imports, to a function that calls the
   network or a module that isn't on the canvas. Run both in CI.
 - **Two of eslint-plugin-svelte's rules are left out on views:** `no-navigation-without-resolve`, which asks for the
