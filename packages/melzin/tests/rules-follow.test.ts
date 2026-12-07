@@ -190,6 +190,11 @@ test("files that don't parse are left to the stories that show them", async () =
   expect(told(await check({ 'src/V.svelte': view("import './broken.ts'\nimport './app.css'"), 'src/VBroken.svelte': '<p>{</p>', 'src/broken.ts': 'import { from', 'src/app.css': 'p {}' }))).toEqual({})
 })
 
+test('a rule that fails on a file says which', async () => {
+  const project = { show: (file: string) => file, read: async () => JSON.parse('{'), resolve: async () => 'nowhere' as const }
+  await expect(checkRules(new Map([['src/V.svelte', []]]), project)).rejects.toThrow(/ \(in src\/V\.svelte\)$/)
+})
+
 describe('hundreds of files that import each other are each read once', () => {
   const names = Array.from({ length: 300 }, (_, index) => `C${index}`)
   const component = (name: string) => view(`import { ${names.filter((each) => each !== name).slice(0, 5).join(', ')} } from './index.ts'`)

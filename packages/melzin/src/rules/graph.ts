@@ -42,7 +42,7 @@ export async function loadedFiles(views: ReadonlySet<string>, project: Project):
   const files = new Map<string, ProjectFile>()
   const paths = new Set(views) // it grows while it's gone through
   for (const path of paths) {
-    const read = await project.read(path)
+    const read = await readIn(project, path)
     if (read === undefined) continue
     const file: ProjectFile = { ...read, file: project.show(path), targets: new Map(), missing: [], uses: new Set() }
     files.set(file.file, file)
@@ -58,6 +58,15 @@ export async function loadedFiles(views: ReadonlySet<string>, project: Project):
   }
   for (const file of files.values()) file.uses = usesOf(file, files)
   return files
+}
+
+/** A file, read. When a rule fails on it, the error says which file that was. */
+async function readIn(project: Project, path: string): Promise<SourceRead | undefined> {
+  try {
+    return await project.read(path)
+  } catch (error) {
+    throw new Error(`${error instanceof Error ? error.message : String(error)} (in ${project.show(path)})`, { cause: error })
+  }
 }
 
 function usesOf({ imports, targets }: ProjectFile, files: Files): Set<string> {
