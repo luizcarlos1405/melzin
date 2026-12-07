@@ -165,7 +165,7 @@ export function missingImports(missing: readonly ValueImport[], isUsed: boolean)
   return findingsFor(missing, (_app, each) => `so this file can't load on the canvas. ${isUsed ? moduleFix(each) : LEAVE_OUT}`)
 }
 
-const LEAVE_OUT = "No view uses this file, so leave it out of the index.ts that brings it, and import it from its own path where it's used. For a type alone, write import type."
+const LEAVE_OUT = "No view uses this file, so leave it out of the file that exports it again, like an index.ts, and import it from its own path where it's used. For a type alone, write import type."
 
 function moduleFix({ specifier, names }: ValueImport): string {
   const isForBrowser = /^\$app\/env(ironment)?$/.test(specifier) && names.every((name) => name === 'browser')

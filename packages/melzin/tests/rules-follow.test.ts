@@ -72,7 +72,7 @@ describe("an import of one of the app's modules that isn't there", () => {
     // As in a view
     expect(await fixes("import { Nav } from './index.ts'")).toEqual([expect.stringContaining('a view also runs outside it, on the canvas. Take links as props')])
     expect(await fixes("import { size } from './index.ts'")).toEqual([
-      "$app/navigation only exists inside a SvelteKit app, so this file can't load on the canvas. No view uses this file, so leave it out of the index.ts that brings it, and import it from its own path where it's used. For a type alone, write import type.",
+      "$app/navigation only exists inside a SvelteKit app, so this file can't load on the canvas. No view uses this file, so leave it out of the file that exports it again, like an index.ts, and import it from its own path where it's used. For a type alone, write import type.",
     ])
   })
 
