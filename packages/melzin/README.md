@@ -80,14 +80,18 @@ well, 1 for problems found, 2 when it couldn't run. `melzin <command> --help` sa
 
 ### melzin check
 
-Renders every story out of sight and says what's wrong: script errors, missing files, broken layout. Each story loads
-at each size and in each theme, in a tab of headless Chrome, Chromium or Edge, and each HTML design loads too. It
-lists the stories with problems, by their file and export:
+Renders every story out of sight and says what's wrong: script errors, missing files, broken layout, and views that
+break [the isolation rules](#the-isolation-rules). Each story loads at each size and in each theme, in a tab of
+headless Chrome, Chromium or Edge, and each HTML design loads too. It lists the files with problems, and then the
+stories, by their file and export:
 
 ```
 $ melzin check
 Checked 8 stories (32 frames: mobile, desktop · light, dark) and 1 HTML design, in headless
-Chrome 142, on a Melzin started for the check: 3 stories with problems.
+Chrome 142, on a Melzin started for the check: 1 file and 3 stories with problems.
+
+src/Dates.svelte
+  error  3:15: toLocaleDateString() without a locale uses the machine's, so the view reads differently on another. Take the locale as a prop or from context, and pass it: toLocaleDateString(locale). (melzin/no-machine-locale)
 
 src/Broken.stories.ts:MissingProps
   error  threw while rendering: TypeError: Cannot read properties of undefined (reading 'length') (in src/List.svelte)
@@ -105,16 +109,19 @@ src/Noisy.stories.ts:Default
   finishes; errors after that, and `console.error`; files that aren't there, and requests that failed; fonts that
   didn't load, icons that aren't in their sprite, custom elements nothing defines, a page that shows nothing, and one
   that stops answering, like one whose script is stuck in a loop.
+- **Isolation rules** broken in the stories' views, or in what those import, with the line, the column and what to
+  write instead. A file that several views import is listed once. A story that a rule keeps from loading points to it.
 - **Layout:** content cut at the frame's right edge, and text cut off or spilling out of its box.
 - **Notes,** which don't fail the check: content below a fullscreen story's frame, and text too close in color to its
   background (WCAG AA). `--quiet` leaves them out.
 
 A bracket says which frames had the problem, when not all of them: `[dark]`, `[mobile]`, `[mobile · dark]`.
 
-Name what to check, or it checks everything: a story (`src/Poll.stories.ts:AsDesigned`), a story file, a folder, or
-an HTML design's file. `--size mobile,desktop` and `--theme dark` narrow it to those frames, and `--json` prints the
-report as JSON. It exits with 1 when it finds problems, and with 2 when it can't check: a name it doesn't know, no
-browser to drive (`MELZIN_BROWSER` names one), or nothing to check.
+Name what to check, or it checks everything: a story (`src/Poll.stories.ts:AsDesigned`), a story file, a view
+(`src/Poll.svelte`), a folder, or an HTML design's file. `--size mobile,desktop` and `--theme dark` narrow it to those
+frames, and `--json` prints the report as JSON. It exits with 1 when it finds problems, and with 2 when it can't check:
+a name it doesn't know, no browser to drive (`MELZIN_BROWSER` names one), nothing to check, or the isolation rules not
+checked, in which case it says why.
 
 It uses the Melzin running for the project, or starts one out of sight, so CI needs only a `check` script that runs
 `melzin check`, as the [poll](../../examples/poll/package.json)'s does. It doesn't type-check: svelte-check does
@@ -383,7 +390,74 @@ svelte-check type-checks the views, their stories and the app around them, as th
 - Add `melzin/client` for the stylesheets the views import: `"types": ["melzin/client"]` in tsconfig.json, or
   `/// <reference types="melzin/client" />` in a `.d.ts` file.
 
-`melzin check` doesn't type-check, so CI runs svelte-check beside it.
+`melzin check` doesn't type-check, so CI runs svelte-check beside it. One thing only `melzin check` says: that a prop
+has no type at all, which svelte-check takes for `any`.
+
+## The isolation rules
+
+A view works on the canvas and in the app because it's isolated
+([decision 4](../../docs/decisions/004-isolation-instead-of-purity.md)): its data comes in through typed props, what
+happens in it goes out through callbacks, and the same props always show the same. `melzin check` and
+[ESLint](#in-eslint) check that with the same rules, and each message says what to write instead.
+
+| Rule | What it asks of a view |
+|---|---|
+| `melzin/typed-props` | every prop has a type, written on `$props()` or clear from its default; in JavaScript, with JSDoc |
+| `melzin/callback-object` | a callback takes one object with named fields: `onvote({ optionId })` |
+| `melzin/link-props` | once it takes props, its links to the app's pages are props too |
+| `melzin/no-app-imports` | it imports no `meteor/*`, `$app/*` or `$env/*`, no module of Node's and no server code |
+| `melzin/no-network` | it doesn't call `fetch()` or the like, nor a function of the project's that does |
+| `melzin/no-storage` | it doesn't use `localStorage`, `sessionStorage`, cookies or IndexedDB |
+| `melzin/no-location` | it doesn't use `location` or `history` |
+| `melzin/no-clock` | it doesn't read the clock, as `Date.now()` and `new Date()` do: the time is a prop, or comes from context |
+| `melzin/no-random` | it doesn't use `Math.random()` or `crypto.randomUUID()` |
+| `melzin/no-machine-locale` | it formats dates and numbers in a locale it's given, not in the machine's |
+| `melzin/no-outer-styles` | its elements look the same wherever it's put, so no `:global(.card:hover) .menu` |
+| `melzin/each-key` | an `{#each}` has a key when its list can change and its rows have buttons, fields or links |
+| `melzin/no-svelte-4` | it's written in Svelte 5's syntax: `$props()`, `$state`, `onclick` and snippets |
+
+Only the views have to follow them all, the components that story files show, so an app can adopt Melzin one component
+at a time. What a view imports, at any depth, only has to load on the canvas and leave the network to the host. Two
+rules of decision 4 can't be read in a file, and the stories check those: a state that a story's `play` can't reach
+fails the check, and so does an import that doesn't load.
+
+**To silence a finding,** use ESLint's comments, with the reason after `--`. `melzin check` reads them too, in a project
+without ESLint as well:
+
+| Where | What to write |
+|---|---|
+| in a script, an expression or a tag | `// eslint-disable-next-line melzin/no-clock -- why` |
+| in the markup | `<!-- eslint-disable-next-line melzin/link-props -- why -->` |
+| for the whole file | `/* eslint-disable melzin/no-svelte-4 -- why */`, at the top of the script |
+| for a `<style>` | `<!-- eslint-disable melzin/no-outer-styles -- why -->`, on a line before it |
+
+### In ESLint
+
+`melzin/eslint` gives a project that lints its components the same rules in its editor and its lint step. One line turns
+them on, after all of eslint-plugin-svelte's configs:
+
+```js
+// eslint.config.js
+import { defineConfig } from 'eslint/config'
+import svelte from 'eslint-plugin-svelte'
+import melzin from 'melzin/eslint'
+import ts from 'typescript-eslint'
+
+export default defineConfig(
+  svelte.configs.recommended,
+  { files: ['**/*.svelte', '**/*.svelte.ts'], languageOptions: { parserOptions: { parser: ts.parser } } },
+  melzin.views(svelte),
+)
+```
+
+- **The views** are the components with a story file of the same name beside them. When the stories live elsewhere, name
+  the views: `melzin.views(svelte, ['src/ui/**'])`.
+- **ESLint reads one file at a time,** so only `melzin check` follows a view's imports, to a function that calls the
+  network or a module that isn't on the canvas. Run both in CI.
+- **Two of eslint-plugin-svelte's rules are left out on views:** `no-navigation-without-resolve`, which asks for the
+  app's addresses in the view, and `require-each-key`, since Melzin has its own.
+- **TypeScript views** need typescript-eslint, which runs on TypeScript 6 and not yet on 7. Views in JavaScript need
+  neither.
 
 ## License
 

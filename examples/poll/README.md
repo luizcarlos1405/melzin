@@ -17,6 +17,8 @@ melzin. Then, from `examples/poll/`:
 | `bun run canvas` | Melzin's canvas on http://localhost:4321, or the next free port, with every story of both views; `bun run canvas --port 4400` picks the port |
 | `bun test` | the contract, API and page tests, and every story on Melzin's own server; the page and story tests drive Chrome or Chromium, from the `PATH` or `MELZIN_TEST_BROWSER`, and are skipped without one, except in CI |
 | `bun run typecheck` | svelte-check over every TypeScript and Svelte file of the example, stories, host and tests included, failing on any error or warning |
+| `bun run check` | `melzin check`: every story at each size, and the isolation rules in both views; it drives Chrome or Chromium, from the `PATH` or `MELZIN_BROWSER` |
+| `bun run lint` | ESLint on the components, with eslint-plugin-svelte's rules, and Melzin's on the views |
 
 Use `bun run canvas` rather than `npx melzin` or `bunx melzin`: npx needs Node, and when the local melzin isn't
 linked, both can fetch npm's melzin 0.1, the old directive version, which has no command.
@@ -39,6 +41,7 @@ index.html              the page
 src/main.svelte.ts      the page's script, the views' host
 src/revision.ts         which counts an answer of the API shows, so the page can order the answers
 src/env.d.ts            tells TypeScript that CSS imports exist, with melzin/client's types
+eslint.config.js        ESLint's config: one line of it turns on Melzin's isolation rules for the views
 tests/                  contract.test.ts, contract-types.ts, api.test.ts and page.test.ts
 ```
 

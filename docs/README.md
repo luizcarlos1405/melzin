@@ -11,11 +11,11 @@ in [decisions/](decisions/). The work to get there is planned in the issues, sta
 ## How it works
 
 This is the plan the rebuild follows. So far, Melzin's own Vite server renders every story in a frame of its own, the
-canvas shows them at each size and in each theme, and `melzin check` renders every story out of sight and says
-what's wrong, with `shot`, `inspect`, `state` and `catalog` for an agent to see its work
-([packages/melzin](../packages/melzin/README.md)). [A poll](../examples/poll/README.md) goes through the three stages
-into a small app, and CI checks its stories. Alternatives in `explore/`, the isolation rules and baselines aren't
-built yet.
+canvas shows them at each size and in each theme, and `melzin check` renders every story out of sight, checks the
+isolation rules in their views and says what's wrong, with `shot`, `inspect`, `state` and `catalog` for an agent to
+see its work ([packages/melzin](../packages/melzin/README.md)). ESLint can check the same rules.
+[A poll](../examples/poll/README.md) goes through the three stages into a small app, and CI checks its stories and its
+views. Alternatives in `explore/` and baselines aren't built yet.
 
 1. **Explore.** A design starts as a `.svelte` file with only HTML and `<style>`. Alternatives live in `explore/`,
    and the canvas shows them side by side.
