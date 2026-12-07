@@ -2,8 +2,8 @@
 // rendering, one whose component doesn't compile, a play function that fails, a console.error in the
 // dark theme, a missing image, and a story file with no default export, beside a story with nothing
 // wrong and an HTML design. Through the real bin on a Melzin started out of sight, as CI runs it, and
-// in this process on a running Melzin found with --port. Then on a project of its own, with a view that
-// breaks an isolation rule.
+// in this process on a running Melzin found with --port. Then on views that break the isolation rules:
+// the fixture tests/fixtures/isolation, as CI would check it, and a project of its own.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
@@ -25,6 +25,9 @@ const RUNTIME = Bun.which('node') ?? process.execPath
 /** A cold Melzin optimizes Vite's dependencies first: CI's first check is the slowest. */
 const BIN_TIMEOUT = 120_000
 
+/** `melzin check` as CI runs it: the real bin, on a Melzin started out of sight. */
+const checkWithBin = (cwd: string) => spawnSync(RUNTIME, [BIN, 'check'], { cwd, encoding: 'utf8', timeout: BIN_TIMEOUT, env: { ...process.env, MELZIN_BROWSER: BROWSER_PATH } })
+
 /** The stories with problems, each with its problem, as the report prints them. */
 const BROKEN = [
   "src/Broken.stories.ts:MissingProps\n  error  threw while rendering: TypeError: Cannot read properties of undefined (reading 'length') (in src/List.svelte)",
@@ -38,7 +41,7 @@ describe.skipIf(BROWSER_PATH === undefined)('melzin check', () => {
   test(
     'fails on broken stories, naming each story and the cause, through the bin on a Melzin started out of sight',
     () => {
-      const child = spawnSync(RUNTIME, [BIN, 'check'], { cwd: FIXTURE, encoding: 'utf8', timeout: BIN_TIMEOUT, env: { ...process.env, MELZIN_BROWSER: BROWSER_PATH } })
+      const child = checkWithBin(FIXTURE)
       // Nothing of its own on stderr: no error, and no progress, as stderr isn't a terminal
       expect(child.status).toBe(1)
       expect(child.stderr).not.toMatch(/melzin|checking/)
@@ -161,7 +164,25 @@ describe.skipIf(BROWSER_PATH === undefined)('melzin check', () => {
   })
 })
 
-describe.skipIf(BROWSER_PATH === undefined)('melzin check on a view that breaks an isolation rule', () => {
+test.skipIf(BROWSER_PATH === undefined)(
+  'melzin check on views that break the isolation rules: the files first, and the stories that one of them keeps from loading',
+  () => {
+    const child = checkWithBin(join(FIXTURES, 'isolation'))
+    expect(child.status).toBe(1)
+    const [headline, ...problems] = child.stdout.trimEnd().split('\n\n')
+    expect(headline!.replace(/\s+/g, ' ')).toMatch(/^Checked 5 stories .*: 3 files and 2 stories with problems\.$/)
+    expect(problems).toEqual([
+      "src/nav.ts (imported by src/Back.svelte and 1 more view)\n  error  1:22: $app/navigation only exists inside a SvelteKit app, so this file can't load on the canvas. Move what needs it to a file the views don't import, or give the views what they take from this one as props. (melzin/no-app-imports)",
+      "src/Old.svelte\n  error  2:14: export let is Svelte 4's. Take the props from $props(): let { count = 0 }: { count?: number } = $props(). One that the view sets needs $bindable(): value = $bindable(''). Change all of this file's Svelte 4 syntax in one edit, since some of it doesn't work beside Svelte 5's. A variable that changes needs $state then: let open = $state(false). (melzin/no-svelte-4)\n  error  5:23, 6:23 and 7:23: on:click is Svelte 4's. Write onclick={…}. (melzin/no-svelte-4)",
+      'src/Vote.svelte\n  error  2:31: vote, from ./api.ts, reaches the network (fetch() at src/api.ts:2), which a view leaves to its host. Take the data as props, and send changes out through a callback, like onsave({ name }). (melzin/no-network)',
+      "src/Back.stories.ts:Default\n  error  didn't load, because of src/nav.ts:1 above",
+      "src/Menu.stories.ts:Default\n  error  didn't load, because of src/nav.ts:1 above",
+    ])
+  },
+  BIN_TIMEOUT + 10_000,
+)
+
+describe.skipIf(BROWSER_PATH === undefined)('melzin check on a running Melzin, with a view that breaks an isolation rule', () => {
   let root: string
   let server: MelzinServer
   const check = (...args: string[]) => runCli(['check', ...args, '--port', new URL(server.url).port], { cwd: root })

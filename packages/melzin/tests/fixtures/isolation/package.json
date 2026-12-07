@@ -2,5 +2,5 @@
   "name": "fixture-isolation",
   "private": true,
   "type": "module",
-  "description": "Views that break the isolation rules in what they import, and one that doesn't, for the rules' tests"
+  "description": "Views that break the isolation rules, in their files or in what they import, and one that doesn't, for the rules' tests"
 }

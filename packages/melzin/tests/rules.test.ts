@@ -2,17 +2,14 @@
 // files, so they read as a project's would. The edges of each rule are in its family's own tests.
 
 import { expect, test } from 'bun:test'
-import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { RULES } from '../src/analyzer/types.ts'
 import { broken } from './rules-helpers.ts'
 
-const path = (name: string) => join(import.meta.dir, 'fixtures', 'rules', name)
-const fixture = (name: string) => readFile(path(name), 'utf8')
+const fixture = (name: string) => readFile(join(import.meta.dir, 'fixtures', 'rules', name), 'utf8')
 
-// Until every rule is built: those with fixtures
-test.each(RULES.filter((rule) => existsSync(path(`${rule}.fails.svelte`))))('melzin/%s', async (rule) => {
+test.each(RULES)('melzin/%s', async (rule) => {
   expect(await broken(await fixture(`${rule}.fails.svelte`))).toEqual([rule])
   expect(await broken(await fixture(`${rule}.passes.svelte`))).toEqual([])
 })
