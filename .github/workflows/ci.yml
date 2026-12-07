@@ -17,8 +17,8 @@ jobs:
         with:
           bun-version: 1.4.2
       # melzin runs on Node 22 as well as Bun, and installs with npm and pnpm: the CLI tests and the
-      # packed install use them. The frame tests and the examples' melzin check drive the runner's
-      # Google Chrome.
+      # packed install use them, and ESLint runs on Node. The frame tests and the examples' melzin check
+      # drive the runner's Google Chrome.
       - uses: actions/setup-node@v5
         with:
           node-version: 22
@@ -27,5 +27,6 @@ jobs:
       - run: bun run build
       - run: bun test
       - run: bun run check
+      - run: bun run lint
       - run: bun run typecheck
       - run: bun scripts/check-packed-install.ts

@@ -9,7 +9,8 @@
     "canvas": "melzin",
     "test": "bun test",
     "typecheck": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
-    "check": "melzin check"
+    "check": "melzin check",
+    "lint": "eslint . --max-warnings 0"
   },
   "dependencies": {
     "bun-plugin-svelte": "0.0.6",
@@ -18,8 +19,11 @@
   },
   "devDependencies": {
     "@types/bun": "^1.4.5",
+    "eslint": "^10.16.0",
+    "eslint-plugin-svelte": "^3.24.1",
     "playwright-core": "^1.65.1",
     "svelte-check": "^4.7.9",
-    "typescript": "~6.0.3"
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.74.0"
   }
 }
