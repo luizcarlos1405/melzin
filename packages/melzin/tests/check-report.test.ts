@@ -284,8 +284,21 @@ describe('the report', () => {
       expect(formatCheck(stoppedBy({ ...unresolved, line: 2, message: 'Unexpected token' }))).toEndWith("\n  error  didn't load: src/nav.ts:2:21: Unexpected token")
     })
 
-    test('an HTML design has no rules', () => {
+    test("can't always be had: the report says why, and the check doesn't pass", () => {
+      const failed = { ...fine, rules: { error: 'Melzin itself failed: boom' } }
+      const report = buildReport(input(failed))
+      expect(report).toMatchObject({ rulesError: 'Melzin itself failed: boom', files: [] })
+      expect(formatCheck(report)).toEndWith(": no problems found.\n\nThe isolation rules weren't checked, because Melzin itself failed: boom")
+      expect(exitCodeOf(report)).toBe(2)
+      // With problems in the stories, those come first
+      expect(exitCodeOf(buildReport(input({ ...failed, results: results({ [`${FINE.id}:mobile:light`]: [NOISE] }) })))).toBe(1)
+    })
+
+    test("isn't looked for in an HTML design", () => {
       expect(buildReport(input({ ...fine, checked: [HOME] })).files).toEqual([])
+      const failed = buildReport(input({ ...fine, checked: [HOME], rules: { error: 'Melzin itself failed: boom' } }))
+      expect(failed).not.toHaveProperty('rulesError')
+      expect(exitCodeOf(failed)).toBe(0)
     })
   })
 })

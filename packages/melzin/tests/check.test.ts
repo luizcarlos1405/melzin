@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { CheckLine } from '../src/routes/check.ts'
 import type { CheckReport } from '../src/commands/check-report.ts'
-import { CHECK_PATH } from '../src/routes/paths.ts'
+import { CHECK_PATH, RULES_PATH } from '../src/routes/paths.ts'
 import { startServer, type MelzinServer } from '../src/server.ts'
 import { BROWSER_PATH, FIXTURES, HOOK_TIMEOUT, TEST_TIMEOUT, chromium, makeProject, runCli } from './helpers.ts'
 
@@ -199,5 +199,38 @@ describe.skipIf(BROWSER_PATH === undefined)('melzin check on a view that breaks 
     for (const name of ['stories/Today.stories.ts:Default', 'stories/Today.stories.ts', 'src/ui/Today.svelte']) expect(await found(name)).toEqual(today)
     expect(await found('src/ui/Title.svelte')).toEqual({ code: 0, stories: ['stories/Title.stories.ts:Default'], files: [] })
     expect(await found('src/ui')).toEqual({ code: 1, stories: ['stories/Title.stories.ts:Default', ...today.stories], files: today.files })
+  })
+
+  test("checks the stories when the rules can't be had, says why, and doesn't pass", async () => {
+    // The same Melzin, but for what it answers when asked for the rules
+    let rules = () => Response.json({ error: 'boom' }, { status: 500 })
+    const proxy = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      fetch(request) {
+        const { pathname } = new URL(request.url)
+        return pathname === RULES_PATH ? rules() : fetch(new URL(pathname, server.url), request)
+      },
+    })
+    const checkThere = async (...args: string[]) => {
+      const { code, out, err } = await runCli(['check', ...args, '--port', String(proxy.port)], { cwd: root })
+      return { code, out: out.replace(/\s+/g, ' '), err }
+    }
+    try {
+      const failed = await checkThere()
+      expect(failed).toEqual({ code: 2, out: expect.stringMatching(/^Checked 2 stories .*: no problems found\. The isolation rules weren't checked, because Melzin itself failed: boom$/), err: '' })
+      // A view's name isn't known then
+      expect(await checkThere('src/ui/Today.svelte')).toEqual({
+        code: 2,
+        out: '',
+        err: "melzin check: couldn't read the views (Melzin itself failed: boom), and there's no story file or folder src/ui/Today.svelte",
+      })
+      // One that started before it had the rules doesn't know their address
+      rules = () => new Response('Not Found', { status: 404 })
+      const older = await checkThere('stories/Title.stories.ts')
+      expect(older).toEqual({ code: 2, out: expect.stringMatching(/because the Melzin at http:\/\/127\.0\.0\.1:\d+\/ is older than this command: restart it$/), err: '' })
+    } finally {
+      await proxy.stop(true)
+    }
   })
 })

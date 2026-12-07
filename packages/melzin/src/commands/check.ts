@@ -16,7 +16,7 @@ import type { RulesJson } from '../rules/types.ts'
 import { knownOf, resolveTargets, storyOf, type IndexJson, type Known, type Wanted } from './addresses.ts'
 import { listOption, parseCommand, portOption, SHARED, UsageError } from './args.ts'
 import { buildReport, exitCodeOf, formatCheck, type FrameOutcome } from './check-report.ts'
-import { getJson, postLines } from './http.ts'
+import { getJson, HttpError, postLines } from './http.ts'
 import { CommandError, withServer, type UsedServer } from './project.ts'
 import { list } from './text.ts'
 import { EXIT, exitCode, type Command, type CommandContext } from './types.ts'
@@ -48,7 +48,7 @@ It checks every story and every HTML design, or only those you name:
 It runs on the Melzin running for the project, or starts one out of sight for the check and stops
 it after. MELZIN_BROWSER names the browser: Chrome, Chromium or Edge.
 
-Exits with 1 when it finds problems, 2 when it can't check.
+Exits with 1 when it finds problems, 2 when it can't check the stories or the isolation rules.
 
 Options:
       --size <names>   only at these sizes: --size mobile,desktop
@@ -90,7 +90,11 @@ export const command: Command = {
       return withServer(context, options, async (server) => {
         const shown = await readShown(server, context.signal)
         const resolution = resolveTargets(positionals, shown.known, realPath(context.cwd), wanted)
-        if ('error' in resolution) throw new CommandError(resolution.error, resolution.exit)
+        if ('error' in resolution) {
+          // The name can be a view's, and the views come with the rules
+          const unread = 'error' in shown.rules ? `couldn't read the views (${shown.rules.error}), and ` : ''
+          throw new CommandError(`${unread}${resolution.error}`, resolution.exit)
+        }
         // The problems of the story files named, and of the preview, which every story loads
         const files = new Set(resolution.files)
         const stories = resolution.designs.some((design) => storyOf(design, shown.known) !== undefined)
@@ -124,24 +128,36 @@ interface Shown {
   problems: readonly { file: string; message: string }[]
   /** The preview file, from the root; null for none. */
   preview: string | null
-  /** What breaks the isolation rules, in every view. */
-  rules: RulesJson
+  /** What breaks the isolation rules, in every view, or why that can't be had. */
+  rules: RulesJson | { error: string }
 }
 
 async function readShown(server: UsedServer, signal: AbortSignal): Promise<Shown> {
   const [index, board, rules] = await Promise.all([
     getJson<IndexJson & { problems?: { file: string; message: string }[] }>(new URL(INDEX_JSON_PATH, server.url), signal),
     getJson<Board>(new URL(BOARD_PATH, server.url), signal),
-    getJson<RulesJson>(new URL(RULES_PATH, server.url), signal),
+    readRules(server, signal),
   ])
-  for (const answer of [index, board, rules]) {
+  for (const answer of [index, board]) {
     if (answer.status !== 200) throw new CommandError(`${server.url} answered ${answer.status} when asked for what it shows`, 2)
   }
   return {
-    known: { ...knownOf(server.root, index.body, board.body), views: rules.body.views },
+    known: { ...knownOf(server.root, index.body, board.body), ...('error' in rules ? {} : { views: rules.views }) },
     problems: index.body.problems ?? [],
     preview: index.body.preview ?? null,
-    rules: rules.body,
+    rules,
+  }
+}
+
+/** What breaks the isolation rules, or why that can't be had, which doesn't keep the stories from being checked. */
+async function readRules(server: UsedServer, signal: AbortSignal): Promise<RulesJson | { error: string }> {
+  try {
+    const { body } = await getJson<RulesJson | { error: string }>(new URL(RULES_PATH, server.url), signal)
+    return 'error' in body ? { error: `Melzin itself failed: ${body.error}` } : body
+  } catch (error) {
+    if (!(error instanceof HttpError)) throw error
+    // No JSON, so it has no such route: it's an earlier build of this same version
+    return { error: `the Melzin at ${server.url} is older than this command: restart it` }
   }
 }
 

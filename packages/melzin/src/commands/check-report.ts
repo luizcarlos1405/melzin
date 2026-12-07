@@ -65,6 +65,8 @@ export interface CheckReport {
   server: { url: string; own: boolean }
   /** The browser the pages loaded in; null when there were none to load. */
   browser: string | null
+  /** Why the isolation rules couldn't be checked in the stories' views, like "Melzin itself failed: …"; without it, they were. */
+  rulesError?: string
   /** failing and noted: the stories and HTML designs with problems, and with notes only. */
   summary: { stories: number; designs: number; frames: number; failing: number; noted: number; files: number }
   stories: StoryReport[]
@@ -91,8 +93,8 @@ export interface ReportInput {
   results: ReadonlyMap<string, FrameOutcome>
   /** What's wrong in the story files checked, and in the preview file. */
   fileProblems: readonly { file: string; message: string }[]
-  /** What breaks the isolation rules, in every view. */
-  rules: RulesJson
+  /** What breaks the isolation rules, in every view, or why that can't be had. */
+  rules: RulesJson | { error: string }
 }
 
 /** The continuation of a problem's line: under its text, past the level. */
@@ -136,7 +138,7 @@ export function buildReport(input: ReportInput, options: { quiet?: boolean } = {
   }
   const files: FileReport[] = [
     ...[...byFile].map(([file, problems]) => ({ file, problems })),
-    ...ruleFiles(input.rules, new Set(storyReports.map((story) => story.story))),
+    ...('error' in input.rules ? [] : ruleFiles(input.rules, new Set(storyReports.map((story) => story.story)))),
   ]
 
   const checked = [...storyReports, ...designs]
@@ -145,6 +147,7 @@ export function buildReport(input: ReportInput, options: { quiet?: boolean } = {
     root: input.root,
     server: input.server,
     browser: input.browser,
+    ...('error' in input.rules && storyReports.length > 0 ? { rulesError: input.rules.error } : {}),
     summary: {
       stories: storyReports.length,
       designs: designs.length,
@@ -273,17 +276,20 @@ export function describeProblem(problem: Problem): string {
 }
 
 /**
- * The report as text: a line on what was checked and what was found, then each file, story and HTML
- * design with problems, followed by its problems, a level padded to 6 columns first. Files come first,
- * as a fix there can fix many stories. What has notes alone comes last, so the first lines say what to
- * fix.
+ * The report as text: a line on what was checked and what was found, and one when the isolation rules
+ * couldn't be checked. Then each file, story and HTML design with problems, followed by its problems, a
+ * level padded to 6 columns first. Files come first, as a fix there can fix many stories. What has notes
+ * alone comes last, so the first lines say what to fix.
  */
 export function formatCheck(report: CheckReport): string {
   const sections = [...report.files.map(fileSection), ...report.stories.map((story) => storySection(story, report.files)), ...report.designs.map(designSection)]
   const failed = sections.filter((section) => failing(section.problems))
   const noted = sections.filter((section) => onlyNotes(section.problems))
-  const paragraphs = [...failed, ...noted].map(({ heading, lines }) => [heading, ...lines].join('\n'))
-  return [wrap(headline(report)).replaceAll(WHOLE, ' '), ...paragraphs].join('\n\n')
+  return [
+    wrap(headline(report)).replaceAll(WHOLE, ' '),
+    ...(report.rulesError === undefined ? [] : [wrap(`The isolation rules weren't checked, because ${report.rulesError}`)]),
+    ...[...failed, ...noted].map(({ heading, lines }) => [heading, ...lines].join('\n')),
+  ].join('\n\n')
 }
 
 /** What the text lists of a file, a story or an HTML design: its name, and its problems' lines. */
@@ -322,10 +328,14 @@ function designSection(design: DesignReport): Section {
   return { heading: design.file, problems: design.problems, lines: design.problems.map((problem) => problemLine(problem.level, describeProblem(problem))) }
 }
 
-/** 1 when a problem isn't a note, the files' problems included; 0 otherwise. */
-export function exitCodeOf(report: CheckReport): 0 | 1 {
+/**
+ * 1 when a problem isn't a note, the files' problems included. Else 2 when the isolation rules couldn't
+ * be checked, so CI doesn't pass on half a check, and 0 when they were.
+ */
+export function exitCodeOf(report: CheckReport): 0 | 1 | 2 {
   const all = [...report.stories, ...report.designs, ...report.files]
-  return all.some((each) => failing(each.problems)) ? 1 : 0
+  if (all.some((each) => failing(each.problems))) return 1
+  return report.rulesError === undefined ? 0 : 2
 }
 
 /** "Checked 6 stories (24 frames: mobile, desktop · light, dark) and 1 HTML design, in headless Chrome 142, on …: 3 stories with problems." */
