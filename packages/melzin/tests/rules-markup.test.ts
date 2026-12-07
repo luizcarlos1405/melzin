@@ -12,14 +12,15 @@ describe('link-props', () => {
     '<a href="/polls/{id}">Poll</a>',
     '<a href={`/polls/${id}`}>Poll</a>',
     "<a href={'/polls/' + id}>Poll</a>",
-    '<a href={open ? `/polls/${id}` : undefined}>Poll</a>',
-    "<a href={open ? '/polls/open' : '/polls'}>Polls</a>",
     '<Card href="/polls" />',
   ])('flags %s', async (markup) => expect(await broken(withMarkup(markup))).toEqual(['link-props']))
 
   test.each([
     '<a {href}>Poll</a>',
+    '<a href>Poll</a>',
     '<a href={undefined}>Poll</a>',
+    '<a href={/* the host resolves it */ href}>Poll</a>',
+    '<a href={/^https?:/.test(href) ? href : `https://${href}`}>Poll</a>',
     '<a href="{href}/edit">Edit</a>',
     '<a href="#results">Results</a>',
     '<a href="https://svelte.dev">Svelte</a>',

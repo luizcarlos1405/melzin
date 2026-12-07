@@ -1,7 +1,7 @@
 // link-props and each-key: the links and the lists in a view's markup.
 
 import type { Finding } from '../../types.ts'
-import { keyName, oneLine, type ReadView } from '../../svelte.ts'
+import { oneLine, type ReadView } from '../../svelte.ts'
 import { addBound, bare, has, walkTree, type Node } from '../script/tree.ts'
 import { short } from '../text.ts'
 import { codeOf, isInDefault } from './code.ts'
@@ -9,56 +9,26 @@ import { changingLists } from './lists.ts'
 
 // ---------------------------------------------------------------- link-props
 
+/** An address that starts with a path of the app's, as it's written: href="/polls", href={`/polls/${id}`}, href: '/polls/' + id. Not //cdn.example, which is another site's. */
+const APP_ADDRESS = /^["']?href["']?(=["']?|=\{\s*["'`]|:\s*["'`])\/(?!\/)/
+
 /**
- * The links to the app's own pages written in the view: href="/polls" and href={`/polls/${id}`}, on <a>, <area> and components, and
- * { href: '/polls' } in a list of them. Not in a prop's default, which a host can change.
+ * The links to the app's own pages written in the view, on <a>, <area> and components, and { href: '/polls' } in a list of them. Not in
+ * a prop's default, which a host can change.
  */
 export function appLinks(view: ReadView): Finding[] {
+  const { source } = view.reading
   const found: Finding[] = []
   walkTree(codeOf(view), (node, parent) => {
-    const isAttribute = node.type === 'Attribute' && (parent?.type === 'Component' || ['a', 'area'].includes(parent?.name))
-    if (!isAttribute && node.type !== 'Property') return
-    if ((node.name ?? keyName(node.key)) !== 'href' || !isAppPath(node.value) || isInDefault(view, node)) return
-    const what = isAttribute ? oneLine({ node, source: view.reading.source }) : 'The href in this object'
+    const { type, start, end } = node
+    const isAttribute = type === 'Attribute' && (parent?.type === 'Component' || ['a', 'area'].includes(parent?.name))
+    if (!isAttribute && type !== 'Property') return
+    if (!APP_ADDRESS.test(source.slice(start, end)) || isInDefault(view, node)) return
+    const what = isAttribute ? oneLine({ node, source }) : 'The href in this object'
     const fix = isAttribute ? 'Take the whole link as a prop, like href: string. In a list, give each item its own.' : 'Take the list of links as a prop, like links: { href: string; label: string }[].'
-    found.push({ rule: 'link-props', start: node.start, end: node.end, message: `${what} is an address of the app, and only the host knows the app's pages. ${fix}` })
+    found.push({ rule: 'link-props', start, end, message: `${what} is an address of the app, and only the host knows the app's pages. ${fix}` })
   })
   return found
-}
-
-/** Whether every address a link can have is a path written in the view. A path beside one from outside is its default: site.href ? site.href : '/'. */
-function isAppPath(value: true | Node | readonly Node[]): boolean {
-  const [first] = [value].flat() as (true | Node | undefined)[]
-  if (first === undefined || first === true) return false
-  const addresses = first.type === 'Text' ? [first] : outcomes(first.type === 'ExpressionTag' ? first.expression : first)
-  return addresses.length > 0 && addresses.every((each) => isPath(startOf(each)))
-}
-
-/** What an expression can come to, but for undefined and null: both sides of `open ? '/a' : '/b'`. */
-function outcomes(expression: Node): Node[] {
-  const node = bare(expression)
-  if (node.type === 'ConditionalExpression') return [...outcomes(node.consequent), ...outcomes(node.alternate)]
-  const isNothing = node.name === 'undefined' || (node.type === 'Literal' && node.value === null)
-  return isNothing ? [] : [node]
-}
-
-/** The text an address starts with, where it's written there: /polls/ in "/polls/{id}", `/polls/${id}` and '/polls/' + id. */
-function startOf(address: Node): unknown {
-  switch (address.type) {
-    case 'Text':
-      return address.data
-    case 'Literal':
-      return address.value
-    case 'TemplateLiteral':
-      return address.quasis[0].value.cooked
-    case 'BinaryExpression':
-      return startOf(bare(address.left))
-  }
-}
-
-/** From the site's root, like /polls. Not //cdn.example, which is another site's. */
-function isPath(text: unknown): boolean {
-  return typeof text === 'string' && /^\/(?!\/)/.test(text)
 }
 
 // ---------------------------------------------------------------- each-key
