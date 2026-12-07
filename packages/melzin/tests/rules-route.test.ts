@@ -2,7 +2,7 @@
 // does for the frames, and no browser is needed. What counts across files is in rules-follow.test.ts.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { mkdir, symlink } from 'node:fs/promises'
+import { mkdir, rm, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { RULES_PATH } from '../src/routes/paths.ts'
 import type { RulesJson } from '../src/rules/types.ts'
@@ -106,7 +106,10 @@ describe('an import leads where it does in the frames', () => {
     await server.vite.transformRequest(bundled!.id)
     rules = await rulesOf(server)
   }, HOOK_TIMEOUT)
-  afterAll(() => server?.close())
+  afterAll(async () => {
+    await server?.close()
+    if (workspace !== undefined) await rm(workspace, { recursive: true, force: true })
+  }, HOOK_TIMEOUT)
 
   test.each([
     ["with the config's alias", 'Alias', 'src/lib/votes.ts'],

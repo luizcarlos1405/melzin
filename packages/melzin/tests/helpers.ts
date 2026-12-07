@@ -2,7 +2,7 @@
 // the commands run in this process.
 
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, realpath, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -50,12 +50,19 @@ export function chromium(): FoundBrowser | null {
 
 /**
  * A Melzin server on a fixture, quiet, on a free port, with its cache (Vite's, the pictures) out of
- * the fixture. Unless a test asks for one, it opens no browser out of sight: a canvas zoomed out
- * makes its pictures itself.
+ * the fixture, removed when it closes. Unless a test asks for one, it opens no browser out of sight: a
+ * canvas zoomed out makes its pictures itself.
  */
 export async function serve(fixture: string, options: ServerOptions = {}): Promise<MelzinServer> {
   const cacheDir = await mkdtemp(join(tmpdir(), 'melzin-vite-'))
-  return startServer({ root: join(FIXTURES, fixture), port: 0, logLevel: 'silent', cacheDir, browser: null, ...options })
+  const server = await startServer({ root: join(FIXTURES, fixture), port: 0, logLevel: 'silent', cacheDir, browser: null, ...options })
+  return {
+    ...server,
+    async close() {
+      await server.close()
+      await rm(cacheDir, { recursive: true, force: true })
+    },
+  }
 }
 
 export interface Frame {
