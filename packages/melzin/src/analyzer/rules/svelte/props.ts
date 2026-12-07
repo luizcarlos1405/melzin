@@ -1,7 +1,7 @@
 // typed-props and callback-object: the view's contract with its hosts and its stories.
 
 import { CALLBACK_NAME, type Finding } from '../../types.ts'
-import { isTypeScript, keyName, oneLine, type Prop, type ReadView, type Reading, type TypeNode } from '../../svelte.ts'
+import { isTypeScript, oneLine, type Prop, type ReadView, type Reading, type TypeNode } from '../../svelte.ts'
 import { bare, has, type Node } from '../script/tree.ts'
 import { listed } from '../text.ts'
 import { codeOf } from './code.ts'
@@ -21,8 +21,8 @@ export const MOST_PROPS = 4
 export function untypedProps(view: ReadView): Finding[] {
   const { call } = view.read
   if (call === undefined || call.typed) return []
-  const { id, start, end } = call.declarator
-  const untyped = untypedNames(id)
+  const { start, end } = call.declarator
+  const untyped = untypedNames(view.read)
   return untyped.length === 0 ? [] : [{ rule: 'typed-props', start, end, message: propsMessage(view, untyped) }]
 }
 
@@ -43,24 +43,12 @@ function propsMessage(view: ReadView, untyped: readonly string[]): string {
   return `There's no type for ${listed(untyped)}, so a host or a story can pass the wrong thing unnoticed. Write one on the line above: /** @type {{ ${types.join(', ')} }} */.`
 }
 
-/** The props that svelte-check takes for any, or for little more, when their destructuring has no type. One name, when they're all taken as one object. */
-function untypedNames(pattern: Node): string[] {
-  if (pattern.type !== 'ObjectPattern') return [pattern.name]
-  const untyped = (pattern.properties as Node[]).filter((each) => each.type === 'RestElement' || !saysItsType(each.value))
-  return untyped.flatMap((each) => keyName(each.type === 'RestElement' ? each.argument : each.key) ?? [])
-}
-
-/**
- * Whether svelte-check finds a prop's type in its default: a string, a number, true, false, a name, or `[] as Poll[]`. It looks no
- * further, so -1 and a template are any to it, and [] is any[].
- */
-function saysItsType(taken: Node): boolean {
-  if (taken.type !== 'AssignmentPattern') return false
-  const isBindable = taken.right.callee?.name === '$bindable'
-  const value: Node | undefined = isBindable ? taken.right.arguments[0] : taken.right
-  if (value?.type === 'Literal') return ['string', 'number', 'boolean'].includes(typeof value.value)
-  if (value?.type === 'Identifier') return value.name !== 'undefined'
-  return value?.type === 'TSAsExpression' && value.typeAnnotation.typeName?.name !== 'const'
+/** The props whose default doesn't say their type, and the rest of them. One name, when they're all taken as one object. */
+function untypedNames({ props, rest, call }: ReadView['read']): string[] {
+  const { id } = call!.declarator
+  if (id.type !== 'ObjectPattern') return [id.name]
+  const untyped = props.filter((prop) => typeOfDefault(prop.default) === undefined).map((prop) => prop.name)
+  return rest === undefined ? untyped : [...untyped, rest]
 }
 
 /** A prop as its type lists it, for a fix: `count?: number`. Where the view gives it no type, the one its default says. */
@@ -81,8 +69,8 @@ function typeOfName(name: string): string {
 function typeOfDefault(text: string | undefined): string | undefined {
   if (text === undefined || /^(undefined|null)$/.test(text)) return undefined
   if (/^(true|false)$/.test(text)) return 'boolean'
-  if (/^-?\d[\d_.]*$/.test(text)) return 'number'
-  if (/^(['"`])(?:(?!\1)[^])*\1$/.test(text)) return 'string'
+  if (/^-?\.?\d[\w.+-]*$/.test(text)) return 'number'
+  if (/^(['"`])(?:\\[^]|(?!\1)[^\\])*\1$/.test(text)) return 'string'
   return /^[A-Za-z_$][\w$]*$/.test(text) ? `typeof ${text}` : / as (?!const$)([^]+)$/.exec(text)?.[1]
 }
 

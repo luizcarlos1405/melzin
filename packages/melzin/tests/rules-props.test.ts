@@ -9,8 +9,7 @@ describe('typed-props', () => {
     'let { title } = $props()',
     "let { title, size = 'md' } = $props()",
     'let { title = undefined } = $props()',
-    // any, or any[], to svelte-check
-    'let { offset = -1 } = $props()',
+    // A list, but of what
     'let { polls = [] } = $props()',
     'let { open = $bindable() } = $props()',
     'let { ...rest } = $props()',
@@ -21,8 +20,8 @@ describe('typed-props', () => {
   test.each([
     'let { title }: { title: string } = $props()',
     'let { title } = $props() as { title: string }',
-    // svelte-check finds these types in the defaults
-    "let { size = 'md', ratio = .5, open = $bindable(false) } = $props()",
+    // The defaults say these types
+    "let { size = 'md', title = 'It\\'s open', ratio = .5, offset = -1, most = 1e3, open = $bindable(false) } = $props()",
     'let { polls = [] as string[] } = $props()',
     "const SIZE = 'md'\nlet { size = SIZE } = $props()",
     'const id = $props.id()',
