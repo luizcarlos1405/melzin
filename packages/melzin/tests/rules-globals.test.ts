@@ -50,3 +50,8 @@ test.each([
 ])('%s: the message has the fix', async (script, message) => {
   expect((await findings(view(script))).map((each) => each.message)).toEqual([message])
 })
+
+test.each(['let { now = new Date() }: { now?: Date } = $props()', 'export let now = new Date()'])("%s: in a prop's default, the fix is to make the prop required", async (script) => {
+  const [found] = (await findings(view(script))).filter((each) => each.rule === 'no-clock')
+  expect(found!.message).toEndWith(" use performance.now(). It's in a prop's default: leave that out, and make the prop required.")
+})
