@@ -1,9 +1,10 @@
 // Only the analyzer knows Svelte's compiler (decision 11): src/analyzer/svelte.ts is the one module in
 // src/ that loads svelte/compiler. With the rules about how Svelte writes a component
-// (analyzer/rules/svelte/), it's loaded by the analyzer's index, only when a view is read. The rules
-// about plain JavaScript (analyzer/rules/script/) need none of it. The renderer compiles views through
-// vite-plugin-svelte, and the catalog and the isolation check read them through the analyzer's index,
-// knowing no Svelte: the analyzer says which files are views, and which icon packages are made for them.
+// (analyzer/rules/svelte/), it's loaded by the analyzer's index, only when a view is read, and by the
+// plugin for ESLint. The rules about plain JavaScript (analyzer/rules/script/) need none of it. The
+// renderer compiles views through vite-plugin-svelte, and the catalog and the isolation check read them
+// through the analyzer's index, knowing no Svelte: the analyzer says which files are views, and which
+// icon packages are made for them.
 
 import { describe, expect, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -56,11 +57,11 @@ describe("Svelte's compiler", () => {
     expect(loading).toEqual(['analyzer/svelte.ts'])
   })
 
-  test("what knows Svelte is loaded by the analyzer's index alone, only when a view is read", () => {
+  test("what knows Svelte is loaded by the analyzer's index, only when a view is read, and by the plugin for ESLint", () => {
     const importing = sources
       .filter((source) => !knowsSvelte(source.file))
       .flatMap((source) => source.imports.filter((each) => knowsSvelte(each.to)).map((each) => `${source.file}${each.dynamic ? '' : ' (static)'}`))
-    expect([...new Set(importing)].sort()).toEqual(['analyzer/index.ts'])
+    expect([...new Set(importing)].sort()).toEqual(['analyzer/index.ts', 'eslint.ts (static)'])
   })
 
   test('the rules about plain JavaScript import only each other and the types', () => {
@@ -91,5 +92,22 @@ describe('the catalog and the isolation check', () => {
   test("nor do they name it: what's a view, and the icon packages for its views, come from the analyzer", () => {
     const naming = readers.flatMap((source) => source.text.split('\n').filter((line) => /svelte/i.test(line)).map((line) => `${source.file}: ${line.trim()}`))
     expect(naming).toEqual([])
+  })
+})
+
+describe('the plugin for ESLint', () => {
+  test("loads no package, so neither ESLint nor Vite: it reads a view with the project's own Svelte", () => {
+    const transpiler = new Bun.Transpiler({ loader: 'ts' })
+    const own = new Set(['eslint.ts'])
+    const packages: string[] = []
+    // The loop goes on to the modules it adds: all that the plugin loads
+    for (const file of own) {
+      for (const { path } of transpiler.scanImports(readFileSync(join(SRC, file), 'utf8'))) {
+        if (path.startsWith('.')) own.add(join(dirname(file), path))
+        else if (!path.startsWith('node:')) packages.push(path)
+      }
+    }
+    expect([...own]).toContain(join('analyzer', 'svelte.ts'))
+    expect(packages).toEqual([])
   })
 })

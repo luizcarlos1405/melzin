@@ -1,0 +1,9 @@
+{
+  "name": "fixture-eslint",
+  "private": true,
+  "type": "module",
+  "description": "A view and a page that shows it, linted with Melzin's config, for its tests. It names SvelteKit, whose links eslint-plugin-svelte then checks",
+  "devDependencies": {
+    "@sveltejs/kit": "^2.40.0"
+  }
+}
