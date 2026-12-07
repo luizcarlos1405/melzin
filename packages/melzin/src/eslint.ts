@@ -6,7 +6,8 @@
 // ESLint gives each component to the config's processor, then to the rules, and then gives the processor
 // what they all said. So the processor tells whether a component is a view, and reads it once for all of
 // Melzin's rules, which report what it found. It also leaves out what two rules of eslint-plugin-svelte say
-// of a view: a config can only turn them off by a file's path, which doesn't tell a view from a page.
+// of a view: a config can only turn them off by a file's path, which doesn't tell a view from a page. And
+// it leaves out that a comment is unused when `melzin check` needs it.
 
 import { existsSync } from 'node:fs'
 import { dirname } from 'node:path'
@@ -42,7 +43,7 @@ export interface ViewsConfig<P> {
 
 export interface Processor {
   preprocess(text: string, file: string): unknown[]
-  postprocess(messages: any[][], file: string): { ruleId: string | null }[]
+  postprocess(messages: any[][], file: string): { ruleId: string | null; message: string }[]
 }
 
 /** What the rules use of ESLint's context. */
@@ -84,6 +85,12 @@ const UNFIT_FOR_VIEWS = new Set<string | null>([
   'svelte/require-each-key', // melzin/each-key asks for a key too, but not in a list that can't change
 ])
 
+/**
+ * What ESLint says of a comment that silences what only `melzin check` finds: the network and the app's
+ * modules behind a view's imports. ESLint's --fix would delete it.
+ */
+const UNUSED_HERE = /^Unused eslint-disable[\w-]* directive .*'melzin\/no-(network|app-imports)'/
+
 /** What breaks the rules in the component ESLint is at, for them to report: nothing when it isn't a view. */
 const findingsIn = new Map<string, Finding[]>()
 
@@ -98,7 +105,7 @@ function viewsProcessor<P extends Processor>(processor: P, isView: (file: string
     },
     postprocess(messages: any[][], file: string) {
       findingsIn.delete(file)
-      const said = processor.postprocess(messages, file)
+      const said = processor.postprocess(messages, file).filter(({ message }) => !UNUSED_HERE.test(message))
       return isView(file) ? said.filter(({ ruleId }) => !UNFIT_FOR_VIEWS.has(ruleId)) : said
     },
   }

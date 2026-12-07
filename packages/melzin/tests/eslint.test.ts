@@ -74,6 +74,15 @@ test("ESLint stops when eslint-plugin-svelte's processor comes after Melzin's, a
   await expect(lint(VIEW, '<p>Lunch?</p>', before)).rejects.toThrow("Put melzin.views(svelte) after all of eslint-plugin-svelte's configs")
 })
 
+test("ESLint doesn't call a comment unused when melzin check needs it", async () => {
+  const silenced = (rule: string, code: string) => `<script>\n  // eslint-disable-next-line ${rule} -- the stories answer it\n  ${code}\n</script>`
+  // melzin check follows the import to a call to the network
+  expect(await lint(VIEW, silenced('melzin/no-network', "import { vote } from './votes.js'"))).toEqual([])
+  // In a component that a view imports, and that's no view to ESLint
+  expect(await lint('src/lib/Votes.svelte', silenced('melzin/no-network', "fetch('/votes')"))).toEqual([])
+  expect(await lint(VIEW, silenced('melzin/no-clock', 'const now = 0'))).toEqual(["2:3 Unused eslint-disable directive (no problems were reported from 'melzin/no-clock')."])
+})
+
 test("a rule's level can be set for every file, though it's only about views", async () => {
   const warned: Linter.Config[] = [...CONFIG, { plugins: { melzin }, rules: { 'melzin/no-clock': 'warn' } }]
   const [view] = await eslint(warned).lintText('<p>{Date.now()}</p>', { filePath: VIEW })
