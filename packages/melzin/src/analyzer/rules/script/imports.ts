@@ -46,24 +46,24 @@ function namesLoaded(node: Node): string[] | undefined {
 }
 
 /** Whether an import or an export is a type's alone, so there's nothing of it when the code runs. */
-function isType(node: Node): boolean {
+export function isType(node: Node): boolean {
   return (node.importKind ?? node.exportKind) === 'type'
 }
 
 /** The names in an import's or an export's braces that aren't a type's. */
-function valuesIn(specifiers: readonly Node[]): Node[] {
+export function valuesIn(specifiers: readonly Node[]): Node[] {
   return specifiers.filter((each) => !isType(each))
 }
 
 /** The name an import or an `export … from` takes from its module. */
-function importedName(specifier: Node): string {
+export function importedName(specifier: Node): string {
   if (specifier.type === 'ImportDefaultSpecifier') return 'default'
   if (specifier.type === 'ImportNamespaceSpecifier') return '*'
   return nameOf(specifier.imported ?? specifier.local)
 }
 
 /** A name in an import or an export: `vote`, or `'vote'`. */
-function nameOf(node: Node): string {
+export function nameOf(node: Node): string {
   return node.name ?? node.value
 }
 

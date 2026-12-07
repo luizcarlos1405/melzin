@@ -3,7 +3,8 @@
 // plain functions are followed, by name. An object's methods and a class's are left alone.
 
 import type { Finding } from '../../types.ts'
-import { bare, globalReads, walkTree, type GlobalRead, type Node } from './tree.ts'
+import { importedName, isType, nameOf, valuesIn } from './imports.ts'
+import { addBound, bare, declaredNames, globalReads, isFunction, isValue, walkTree, type GlobalRead, type Node } from './tree.ts'
 
 /** A call to the network: where, and what it's called by: `fetch()`. */
 export interface NetworkCall {
@@ -12,12 +13,13 @@ export interface NetworkCall {
   what: string
 }
 
-/** What a module exports under a name that can call the network: a function of its own, or another module's export. */
+/** What a module exports under a name: something of its own, with the call it makes or the imported names it uses, or another module's export. */
 export type Exported = { calls: NetworkCall } | { uses: ImportedName[] } | ImportedName
 
 /** A name of another module's. */
 export interface ImportedName {
   specifier: string
+  /** 'vote', 'default', or '*' for the whole module. */
   name: string
 }
 
@@ -83,7 +85,95 @@ function methodCall(node: Node | undefined): { object: Node; method: string } | 
   return callee.type === 'MemberExpression' ? { object: bare(callee.object), method: callee.property.name } : undefined
 }
 
-/** The functions a module exports, by name, with the network call each makes or the imported functions it calls. */
-export function exportedFunctions(_program: Node): ModuleExports {
-  return { byName: new Map(), all: [] }
+/** What a module exports, with the network call each of its functions makes, or the imported names it uses. */
+export function exportedFunctions(program: Node): ModuleExports {
+  const { own, again, all } = exportsOf(program)
+  const imports = importsOf(program)
+  const functions = functionsOf(program)
+  const declared = declaredNames([program])
+  const byName = new Map<string, Exported>(again)
+  for (const [name, local] of own) byName.set(name, imports.get(local) ?? reached(local, functions, imports, declared))
+  return { byName, all }
+}
+
+/** What a module exports: its own, by the names it has for them, and what it exports again from another. */
+function exportsOf(program: Node): { own: Map<string, string>; again: Map<string, ImportedName>; all: string[] } {
+  const own = new Map<string, string>()
+  const again = new Map<string, ImportedName>()
+  const all: string[] = []
+  for (const statement of program.body as Node[]) {
+    if (isType(statement)) continue
+    const specifier = statement.source?.value
+    if (statement.type === 'ExportAllDeclaration') {
+      if (statement.exported) again.set(nameOf(statement.exported), { specifier, name: '*' })
+      else all.push(specifier)
+    } else if (statement.type === 'ExportDefaultDeclaration') {
+      const value = bare(statement.declaration)
+      own.set('default', value.type === 'Identifier' ? value.name : (value.id?.name ?? 'default'))
+    } else if (statement.type === 'ExportNamedDeclaration') {
+      for (const name of namesOf(statement.declaration)) own.set(name, name)
+      for (const each of valuesIn(statement.specifiers)) {
+        if (specifier === undefined) own.set(nameOf(each.exported), nameOf(each.local))
+        else again.set(nameOf(each.exported), { specifier, name: nameOf(each.local) })
+      }
+    }
+  }
+  return { own, again, all }
+}
+
+/** The names a declaration gives: `const a = 1, { b } = c`, `function d() {}`. */
+function namesOf(declaration: Node | null): Set<string> {
+  const names = new Set<string>()
+  for (const each of declaration?.declarations ?? [declaration]) addBound(each?.id, names)
+  return names
+}
+
+/** What a module imports, by the names it has for them. */
+function importsOf(program: Node): Map<string, ImportedName> {
+  const imports = new Map<string, ImportedName>()
+  for (const statement of program.body as Node[]) {
+    if (statement.type !== 'ImportDeclaration') continue
+    for (const each of statement.specifiers) imports.set(each.local.name, { specifier: statement.source.value, name: importedName(each) })
+  }
+  return imports
+}
+
+/** A module's own functions, by name: 'default' for one it exports without any. */
+function functionsOf(program: Node): Map<string, Node> {
+  const functions = new Map<string, Node>()
+  for (const statement of program.body as Node[]) {
+    const declared = bare(statement.declaration ?? statement)
+    if (isFunction(declared)) functions.set(declared.id?.name ?? 'default', declared)
+    if (declared.type !== 'VariableDeclaration') continue
+    for (const { id, init } of declared.declarations) if (init && isFunction(bare(init))) functions.set(id.name, bare(init))
+  }
+  return functions
+}
+
+/** What one of a module's names reaches, when it's a function: through the module's other functions that it uses, the first call they make, or else all the imported names they use. */
+function reached(name: string, functions: ReadonlyMap<string, Node>, imports: ReadonlyMap<string, ImportedName>, declared: ReadonlySet<string>): Exported {
+  const uses: ImportedName[] = []
+  const names = new Set([name])
+  for (const each of names) {
+    const code = functions.get(each)
+    if (code === undefined) continue
+    const [call] = networkCalls([code], declared)
+    if (call !== undefined) return { calls: call }
+    for (const used of namesUsed(code)) {
+      const from = imports.get(used)
+      if (from === undefined) names.add(used)
+      else uses.push(from)
+    }
+  }
+  return { uses }
+}
+
+/** The names a function uses that aren't its own: `vote()`, `debounce(vote)`. */
+function namesUsed(code: Node): Set<string> {
+  const own = declaredNames([code])
+  const names = new Set<string>()
+  walkTree(code, (node, parent, key) => {
+    if (node.type === 'Identifier' && isValue(parent, key) && !own.has(node.name)) names.add(node.name)
+  })
+  return names
 }
