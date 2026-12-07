@@ -14,7 +14,7 @@ export function takesProps({ read }: ReadView): boolean {
 
 /** The longest destructuring a message repeats, and the most props it types. */
 const LONGEST = 80
-const MOST_PROPS = 4
+export const MOST_PROPS = 4
 
 /** `$props()` with no type, no annotation and no JSDoc @type above it, where a prop's default doesn't say its type either. */
 export function untypedProps(view: ReadView): Finding[] {
@@ -32,8 +32,7 @@ function propsMessage({ read, reading, scripts }: ReadView, untyped: readonly st
   const typedLine = `${statement.kind} ${taken.length > LONGEST ? '{ … }' : taken}: Props = $props()`
   if (init.typeArguments) return `$props() takes no type argument, so nothing checks what a host or a story passes. Put the type on the variable: ${typedLine}.`
 
-  // Snippet by its module, so there's no import to add, and JSDoc can say it too
-  const types = read.props.slice(0, MOST_PROPS).map((each) => typed(each).replace(/: Snippet$/, ": import('svelte').Snippet"))
+  const types = read.props.slice(0, MOST_PROPS).map(typed)
   const areAll = types.length === id.properties?.length
   if (!areAll) types.push('…')
   if (scripts.some(isTypeScript)) {
@@ -65,7 +64,9 @@ function saysItsType(taken: Node): boolean {
 /** A prop as its type lists it, for a fix: `count?: number`. Where the view gives it no type, the one its default says. */
 export function typed(prop: Prop): string {
   const name = /^[\w$]+$/.test(prop.name) ? prop.name : `'${prop.name}'`
-  const type = prop.type === undefined ? (prop.typeText ?? typeOfDefault(prop.default) ?? (prop.name === 'children' ? 'Snippet' : '…')) : oneLine(prop.type)
+  // Snippet by its module, so there's no import to add, and JSDoc can say it too
+  const unwritten = prop.name === 'children' ? "import('svelte').Snippet" : '…'
+  const type = prop.type === undefined ? (prop.typeText ?? typeOfDefault(prop.default) ?? unwritten) : oneLine(prop.type)
   return `${name}${prop.optional ? '?' : ''}: ${type}`
 }
 

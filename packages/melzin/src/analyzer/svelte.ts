@@ -21,7 +21,8 @@ import { withoutStyles } from './rules/text.ts'
 import { CALLBACK_NAME, stageOf, type ImportInfo, type PropInfo, type TypeInfo, type ViewInfo } from './types.ts'
 
 /** What the analyzer uses of Svelte's compiler. */
-export type Compiler = Pick<typeof Svelte, 'parse'>
+export type Compiler = Pick<typeof Svelte, 'compile' | 'parse'>
+export type { Warning } from 'svelte/compiler'
 
 const compilers = new Map<string, Promise<typeof Svelte>>()
 

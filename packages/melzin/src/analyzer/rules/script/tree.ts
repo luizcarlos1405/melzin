@@ -31,6 +31,16 @@ export function walkTree(root: unknown, visit: Visit): void {
   go(root, undefined, undefined)
 }
 
+/** Whether `root` is, or has in it, a node like that. */
+export function has(root: unknown, isIt: (node: Node) => boolean): boolean {
+  let found = false
+  walkTree(root, (node) => {
+    found ||= isIt(node)
+    return !found
+  })
+  return found
+}
+
 /** Adds the names a pattern binds: `a`, `{ a, b: [c] }`, `...rest`. */
 export function addBound(pattern: Node | null | undefined, names: Set<string>): void {
   switch (pattern?.type) {

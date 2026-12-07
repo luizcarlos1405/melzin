@@ -2,7 +2,7 @@
 
 import type { Finding } from '../../types.ts'
 import { oneLine, type ReadView } from '../../svelte.ts'
-import { addBound, bare, walkTree, type Node } from '../script/tree.ts'
+import { addBound, bare, has, walkTree, type Node } from '../script/tree.ts'
 import { changingLists } from './lists.ts'
 
 // ---------------------------------------------------------------- link-props
@@ -103,14 +103,6 @@ function hasState(row: Node, snippets: ReadonlyMap<string, Node>): boolean {
 function isStateful(node: Node): boolean {
   if (node.type === 'Component') return has([node.attributes, node.fragment], (each) => each.type === 'Identifier')
   return node.type === 'RegularElement' && STATEFUL.includes(node.name)
-}
-
-function has(root: unknown, isIt: (node: Node) => boolean): boolean {
-  let found = false
-  walkTree(root, (node) => {
-    found ||= isIt(node)
-  })
-  return found
 }
 
 function keyMessage(each: Node, source: string): string {
