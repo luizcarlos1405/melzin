@@ -2,13 +2,15 @@
 // modules, Node's and the server's code. And what a script imports at all, for the server to follow.
 
 import type { Finding } from '../../types.ts'
-import { walkTree, type Node } from './tree.ts'
+import { isValue, walkTree, type Node } from './tree.ts'
 
 /** A module a script loads: an import, an `export … from`, or an import() of a name in quotes. Not a type's alone. */
 export interface ValueImport {
   specifier: string
   /** The names it takes from there: 'vote', 'default', or '*' for the module as a whole. */
   names: string[]
+  /** A module only exports them again, as with `export … from`, so they're for who takes them there. */
+  isPassedOn?: true
   /** The specifier's place, quotes included. */
   start: number
   end: number
@@ -24,6 +26,29 @@ export function valueImports(roots: readonly unknown[]): ValueImport[] {
     })
   }
   return found
+}
+
+/**
+ * The modules that a module loads, in order. TypeScript drops an import whose names are never used as values,
+ * marked `type` or not, so it isn't here. This misses one that's kept: in JavaScript, or with verbatimModuleSyntax.
+ */
+export function moduleImports(program: Node): ValueImport[] {
+  const used = new Set<string>()
+  const exported = new Set<string>()
+  walkTree(program, (node, parent, key) => {
+    if (node.type !== 'Identifier') return
+    if (parent?.type === 'ExportSpecifier' || parent?.type === 'ExportDefaultDeclaration') exported.add(node.name)
+    else if (isValue(parent, key)) used.add(node.name)
+  })
+  return program.body.flatMap((statement: Node): ValueImport[] => {
+    const loaded = valueImports([statement])
+    const passedOn = loaded.map((each) => ({ ...each, isPassedOn: true as const }))
+    if (statement.type.startsWith('Export') && statement.source) return passedOn
+    if (statement.type !== 'ImportDeclaration' || statement.specifiers.length === 0) return loaded
+    const names: string[] = statement.specifiers.map((each: Node) => each.local.name)
+    if (names.some((name) => used.has(name))) return loaded
+    return names.some((name) => exported.has(name)) ? passedOn : []
+  })
 }
 
 /** The names a node takes from the module it loads. Undefined when it loads none, like `import type`. */

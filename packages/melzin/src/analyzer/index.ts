@@ -4,7 +4,7 @@
 // needs it, so nothing else loads Svelte's compiler.
 
 import { parseSync } from 'vite'
-import { valueImports, type ValueImport } from './rules/script/imports.ts'
+import { moduleImports, valueImports, type ValueImport } from './rules/script/imports.ts'
 import { exportedFunctions, type ModuleExports } from './rules/script/network.ts'
 import type { Node } from './rules/script/tree.ts'
 import type { Finding, IconPackage, ViewInfo, ViewProblem } from './types.ts'
@@ -76,7 +76,8 @@ export async function readSource(file: string, source: string, root: string): Pr
   if (!/\.[cm]?[jt]sx?$/.test(file)) return undefined
   const module = parsed(() => parseSync(file, source))
   if (module === undefined || module.errors.length > 0) return undefined
-  return { source, findings: [], imports: valueImports([module.program]), exports: exportedFunctions(module.program as unknown as Node) }
+  const program = module.program as unknown as Node
+  return { source, findings: [], imports: moduleImports(program), exports: exportedFunctions(program) }
 }
 
 /** What a parser makes of a file, undefined when it can't. Only the parser's errors: a rule's own would be a bug. */
