@@ -176,6 +176,16 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas', () => {
       expect(Number.parseInt((await zoom.textContent())!, 10)).toBeGreaterThan(Number.parseInt(before!, 10))
     })
 
+    test("the wheel moves the canvas over a design's buttons too, which can come under the pointer as it moves", async () => {
+      await openCanvas(large, server)
+      const design = (await large.locator('iframe[title="Dashboard"]').boundingBox())!
+      await large.mouse.move(design.x + design.width / 2, design.y + design.height / 2)
+      await large.locator('#copy-image').hover()
+      const before = await large.locator('#world').evaluate((node) => node.style.transform)
+      await large.mouse.wheel(0, 80)
+      await large.waitForFunction((was) => document.getElementById('world')!.style.transform !== was, before, { timeout: 5000 })
+    })
+
     test("zoomed in, only the pages on or near the screen load, and designs away aren't drawn", async () => {
       await small.goto(server.url)
       await small.evaluate((key) => localStorage.setItem(key, JSON.stringify({ x: 0, y: 0, z: 1 })), VIEW_KEY)

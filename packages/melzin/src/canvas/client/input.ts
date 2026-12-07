@@ -14,7 +14,9 @@ export interface InputElements {
 }
 
 /** Over these, the canvas's input is theirs. */
-const CONTROLS = '.toolbar, .actions, .help, .notice, .empty'
+const CONTROLS = '.toolbar, .help, .notice, .empty'
+/** A design's buttons. The wheel still moves the canvas over them, since that can bring them under the pointer. */
+const BUTTONS = '.actions'
 
 /** Safari's pinch on a trackpad. */
 interface GestureEvent extends UIEvent {
@@ -31,7 +33,8 @@ export function wire(elements: InputElements, dispatch: (event: CanvasEvent) => 
     const box = viewport.getBoundingClientRect()
     return { x: event.clientX - box.left, y: event.clientY - box.top }
   }
-  const onCanvas = (event: Event) => !(event.target instanceof Element && event.target.closest(CONTROLS) !== null)
+  const isOver = (event: Event, selector: string) => event.target instanceof Element && event.target.closest(selector) !== null
+  const onCanvas = (event: Event) => !isOver(event, `${CONTROLS}, ${BUTTONS}`)
   let spaceDown = false
   const space = (down: boolean) => {
     spaceDown = down
@@ -41,7 +44,7 @@ export function wire(elements: InputElements, dispatch: (event: CanvasEvent) => 
   viewport.addEventListener(
     'wheel',
     (event) => {
-      if (!onCanvas(event)) return
+      if (isOver(event, CONTROLS)) return
       event.preventDefault()
       const { x, y } = local(event)
       dispatch({
