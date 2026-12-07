@@ -1,7 +1,8 @@
-// `melzin check`: renders every story out of sight, at each size and in each theme, and says what's
-// wrong, for an AI agent or CI. It asks the Melzin running for the project (or one it starts out of
-// sight) what it shows, has it check the designs named (routes/check.ts: each loads in a tab of the
-// server's headless browser), and reports what it found (check-report.ts).
+// `melzin check`: renders every story out of sight, at each size and in each theme, checks the
+// isolation rules in their views, and says what's wrong, for an AI agent or CI. It asks the Melzin
+// running for the project (or one it starts out of sight) what it shows and what breaks the rules, has
+// it check the designs named (routes/check.ts: each loads in a tab of the server's headless browser),
+// and reports what it found (check-report.ts).
 
 import { realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -10,7 +11,8 @@ import type { Board, Design } from '../canvas/core/types.ts'
 import { INDEX_JSON_PATH } from '../html.ts'
 import { VERSION } from '../package.ts'
 import type { CheckLine } from '../routes/check.ts'
-import { CHECK_PATH } from '../routes/paths.ts'
+import { CHECK_PATH, RULES_PATH } from '../routes/paths.ts'
+import type { RulesJson } from '../rules/types.ts'
 import { knownOf, resolveTargets, storyOf, type IndexJson, type Known, type Wanted } from './addresses.ts'
 import { listOption, parseCommand, portOption, SHARED, UsageError } from './args.ts'
 import { buildReport, exitCodeOf, formatCheck, type FrameOutcome } from './check-report.ts'
@@ -28,6 +30,13 @@ that aren't there; fonts that didn't load; content cut at the frame's edge, text
 out of its box. Notes, which don't fail the check, say when content goes on below a fullscreen
 story's frame and when text is too close in color to its background (WCAG AA). It doesn't
 type-check: svelte-check does that.
+
+It also checks the isolation rules, which let the same file work on the canvas and in the app:
+typed props, callbacks that take one object, links that come in as props, lists with keys, Svelte
+5's syntax, and nothing from outside the view, like the network, the app's own modules, the clock
+or localStorage. It reads the stories' views and what they import, and each finding says where it
+is, what's wrong and what to write instead. ESLint's comment silences one, with ESLint or without:
+// eslint-disable-next-line melzin/no-clock -- why
 
 A story is its file and export: src/Poll.stories.ts:AsDesigned (or its id, as the canvas's address
 shows it). A story file or a folder checks the stories in it. With none, it checks every story and
@@ -59,7 +68,7 @@ const PROGRESS_MS = 100
 
 export const command: Command = {
   name: 'check',
-  summary: "renders every story out of sight and says what's wrong: script errors, missing files, broken layout",
+  summary: "renders every story out of sight and says what's wrong: script errors, missing files, broken layout, broken isolation rules",
   help: HELP,
   run: (argv, context) =>
     exitCode('check', context, async () => {
@@ -96,6 +105,7 @@ export const command: Command = {
             checked: resolution.designs,
             results: checked.results,
             fileProblems,
+            rules: shown.rules,
           },
           { quiet: values.quiet === true },
         )
@@ -111,17 +121,20 @@ interface Shown {
   problems: readonly { file: string; message: string }[]
   /** The preview file, from the root; null for none. */
   preview: string | null
+  /** What breaks the isolation rules, in every view. */
+  rules: RulesJson
 }
 
 async function readShown(server: UsedServer, signal: AbortSignal): Promise<Shown> {
-  const [index, board] = await Promise.all([
+  const [index, board, rules] = await Promise.all([
     getJson<IndexJson & { problems?: { file: string; message: string }[] }>(new URL(INDEX_JSON_PATH, server.url), signal),
     getJson<Board>(new URL(BOARD_PATH, server.url), signal),
+    getJson<RulesJson>(new URL(RULES_PATH, server.url), signal),
   ])
-  for (const answer of [index, board]) {
+  for (const answer of [index, board, rules]) {
     if (answer.status !== 200) throw new CommandError(`${server.url} answered ${answer.status} when asked for what it shows`, 2)
   }
-  return { known: knownOf(server.root, index.body, board.body), problems: index.body.problems ?? [], preview: index.body.preview ?? null }
+  return { known: knownOf(server.root, index.body, board.body), problems: index.body.problems ?? [], preview: index.body.preview ?? null, rules: rules.body }
 }
 
 /** Has the server check the designs, and gathers what it found in each, as it comes. */

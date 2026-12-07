@@ -14,7 +14,7 @@ import type { MelzinServer } from './server.ts'
 /** The commands, in the order the help lists them: what each does, and its module. */
 export const COMMANDS: Readonly<Record<string, { summary: string; load(): Promise<{ command: Command }> }>> = {
   check: {
-    summary: "renders every story out of sight and says what's wrong: script errors, missing files, broken layout",
+    summary: "renders every story out of sight and says what's wrong: script errors, missing files, broken layout, broken isolation rules",
     load: () => import('./commands/check.ts'),
   },
   shot: { summary: 'saves a PNG of a story, or of one element in it', load: () => import('./commands/shot.ts') },

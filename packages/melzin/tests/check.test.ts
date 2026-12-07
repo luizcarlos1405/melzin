@@ -2,7 +2,8 @@
 // rendering, one whose component doesn't compile, a play function that fails, a console.error in the
 // dark theme, a missing image, and a story file with no default export, beside a story with nothing
 // wrong and an HTML design. Through the real bin on a Melzin started out of sight, as CI runs it, and
-// in this process on a running Melzin found with --port.
+// in this process on a running Melzin found with --port. Then on a project of its own, with a view that
+// breaks an isolation rule.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
@@ -13,7 +14,7 @@ import type { CheckLine } from '../src/routes/check.ts'
 import type { CheckReport } from '../src/commands/check-report.ts'
 import { CHECK_PATH } from '../src/routes/paths.ts'
 import { startServer, type MelzinServer } from '../src/server.ts'
-import { BROWSER_PATH, FIXTURES, HOOK_TIMEOUT, TEST_TIMEOUT, chromium, runCli } from './helpers.ts'
+import { BROWSER_PATH, FIXTURES, HOOK_TIMEOUT, TEST_TIMEOUT, chromium, makeProject, runCli } from './helpers.ts'
 
 setDefaultTimeout(TEST_TIMEOUT)
 
@@ -43,7 +44,7 @@ describe.skipIf(BROWSER_PATH === undefined)('melzin check', () => {
       expect(child.stderr).not.toMatch(/melzin|checking/)
       const out = child.stdout
       expect(out).toStartWith('Checked 8 stories (32 frames: mobile, desktop · light, dark) and 1 HTML design, in headless')
-      expect(out).toContain('on a Melzin started for the check: 6 stories and 1 file with problems')
+      expect(out).toContain('on a Melzin started for the check: 1 file and 6 stories with problems')
       for (const story of BROKEN) expect(out).toContain(`\n\n${story}\n`)
       expect(out).toMatch(/\n\nsrc\/Vote\.stories\.ts:FailingPlay\n {2}error {2}play failed: .*"Unvote".* \(in src\/Vote\.stories\.ts\)\n/)
       // What's fine isn't listed
@@ -157,5 +158,34 @@ describe.skipIf(BROWSER_PATH === undefined)('melzin check', () => {
         },
       ])
     })
+  })
+})
+
+describe.skipIf(BROWSER_PATH === undefined)('melzin check on a view that breaks an isolation rule', () => {
+  let root: string
+  let server: MelzinServer
+  const check = (...args: string[]) => runCli(['check', ...args, '--port', new URL(server.url).port], { cwd: root })
+
+  beforeAll(async () => {
+    const stories = (view: string) => `import ${view} from '../src/ui/${view}.svelte'\nexport default { component: ${view} }\nexport const Default = {}\n`
+    root = await makeProject({
+      'melzin.config.js': 'export default { sizes: { tablet: false, desktop: false } }\n',
+      'src/ui/Title.svelte': '<h1>Which pizza?</h1>\n',
+      'src/ui/Today.svelte': '<script lang="ts">\n  const now = Date.now()\n</script>\n\n<p>{now}</p>\n',
+      'stories/Title.stories.ts': stories('Title'),
+      'stories/Today.stories.ts': stories('Today'),
+    })
+    server = await startServer({ root, port: 0, logLevel: 'silent', browser: chromium() })
+  }, HOOK_TIMEOUT)
+  afterAll(async () => {
+    await server?.close()
+    if (root !== undefined) await rm(root, { recursive: true, force: true })
+  }, HOOK_TIMEOUT)
+
+  test('says where, what and what to write instead, and fails though every story renders', async () => {
+    const { code, out, err } = await check()
+    expect({ code, err }).toEqual({ code: 1, err: '' })
+    expect(out.replace(/\s+/g, ' ')).toMatch(/^Checked 2 stories \(2 frames: mobile\), .*: 1 file with problems\. /)
+    expect(out).toMatch(/\n\nsrc\/ui\/Today\.svelte\n {2}error {2}2:15: Date\.now\(\) .* \(melzin\/no-clock\)$/)
   })
 })

@@ -7,6 +7,7 @@ import type { Problem } from '../src/canvas/core/checks.ts'
 import type { Design } from '../src/canvas/core/types.ts'
 import type { IndexStory, Known } from '../src/commands/addresses.ts'
 import { buildReport, describeProblem, exitCodeOf, formatCheck, mergeFrames, whereText, type FrameOutcome, type ReportInput, type Where } from '../src/commands/check-report.ts'
+import type { RuleProblem, RulesJson } from '../src/rules/types.ts'
 
 const SIZES = ['mobile', 'desktop']
 const THEMES = ['light', 'dark']
@@ -34,6 +35,7 @@ const KNOWN: Known = { root: '/home/someone/app', stories: STORIES, designs: DES
 
 const THREW: Problem = { level: 'error', kind: 'story', while: 'rendering', message: "TypeError: Cannot read properties of undefined (reading 'length')", source: 'src/List.svelte' }
 const NOISE: Problem = { level: 'error', kind: 'console', message: 'No icon for Pizza in the dark theme' }
+const CLOCK: RuleProblem = { level: 'error', kind: 'rule', rule: 'melzin/no-clock', line: 3, column: 15, message: 'Date.now() is the clock. Take the time as a prop.' }
 const FAINT_TEXT: Problem = { level: 'note', kind: 'contrast', ratio: 2.8, needs: 4.5, color: '#6b6b6b', background: '#222222', selector: '.hint', text: 'Results show after you vote' }
 
 /** What the route answered for each design: problems by design id, the rest fine. */
@@ -56,6 +58,7 @@ function input(more: Partial<ReportInput> = {}): ReportInput {
       [`${FAINT.id}:desktop:dark`]: [FAINT_TEXT],
     }),
     fileProblems: [{ file: 'src/NoDefault.stories.ts', message: 'it has no default export: export default { component: YourComponent }' }],
+    rules: { views: [], imported: [] },
     ...more,
   }
 }
@@ -106,6 +109,7 @@ describe('mergeFrames', () => {
 describe('describeProblem', () => {
   test.each<[Problem, string]>([
     [{ level: 'error', kind: 'file', message: 'it has no default export' }, 'it has no default export'],
+    [CLOCK, 'Date.now() is the clock. Take the time as a prop. (melzin/no-clock)'],
     [{ level: 'error', kind: 'blank' }, 'the page shows nothing'],
     [{ level: 'error', kind: 'timeout', seconds: 10 }, 'still loading after 10 s, checked as it was'],
     [{ level: 'error', kind: 'timeout', seconds: 10, while: 'rendering' }, 'still rendering after 10 s, checked as it was'],
@@ -159,20 +163,20 @@ describe('the report', () => {
     expect(exitCodeOf(report)).toBe(1)
   })
 
-  test('as text: what was checked and found, then each story, HTML design and file with problems, those that fail first', () => {
+  test('as text: what was checked and found, then each file, story and HTML design with problems, those that fail first', () => {
     expect(formatCheck(buildReport(input()))).toBe(
       [
         'Checked 4 stories (16 frames: mobile, desktop · light, dark) and 1 HTML design, in headless',
-        'Chrome 142, on a Melzin started for the check: 2 stories and 1 file with problems, 1 with notes.',
+        'Chrome 142, on a Melzin started for the check: 1 file and 2 stories with problems, 1 with notes.',
+        '',
+        'src/NoDefault.stories.ts',
+        '  error  it has no default export: export default { component: YourComponent }',
         '',
         'src/Broken.stories.ts:MissingProps',
         "  error  threw while rendering: TypeError: Cannot read properties of undefined (reading 'length') (in src/List.svelte)",
         '',
         'src/Noisy.stories.ts:Default',
         '  error  [dark] console.error: No icon for Pizza in the dark theme',
-        '',
-        'src/NoDefault.stories.ts',
-        '  error  it has no default export: export default { component: YourComponent }',
         '',
         'src/Faint.stories.ts:Default',
         '  note   [desktop · dark] contrast 2.8:1, needs 4.5 (#6b6b6b on #222222): .hint "Results show after you vote"',
@@ -221,5 +225,57 @@ describe('the report', () => {
     expect(formatCheck(html)).toBe(
       'Checked 1 HTML design, in headless Chrome 142, on a Melzin started for the check: 1 HTML design with\nproblems.\n\ndesigns/home.html\n  error  missing file: /logo.png (image)',
     )
+  })
+
+  describe('what breaks the isolation rules', () => {
+    const NAV: RuleProblem = { level: 'error', kind: 'rule', rule: 'melzin/no-app-imports', line: 1, column: 22, message: '$app/navigation only exists inside a SvelteKit app.' }
+    const at = (...lines: number[]): RuleProblem[] => lines.map((line) => ({ ...CLOCK, line }))
+    const rules: RulesJson = {
+      views: [
+        { file: 'src/Faint.svelte', stories: ['src/Faint.stories.ts:Default'], problems: at(3), imports: [] },
+        { file: 'src/Fine.svelte', stories: ['src/Fine.stories.ts:Default'], problems: [...at(3), { ...NAV, line: 5 }, ...at(9, 12)], imports: [{ file: 'src/nav.ts', through: ['src/menu.ts'] }] },
+      ],
+      imported: [{ file: 'src/nav.ts', problems: [NAV] }],
+    }
+    const fine = { checked: designsOf(FINE), results: results({}), fileProblems: [], rules }
+
+    test('is told by file, for the stories checked, and what one rule says of several places is one line', () => {
+      expect(formatCheck(buildReport(input(fine)))).toBe(
+        [
+          'Checked 1 story (4 frames: mobile, desktop · light, dark), in headless Chrome 142, on a Melzin',
+          'started for the check: 2 files with problems.',
+          '',
+          'src/nav.ts (imported by src/Fine.svelte through src/menu.ts)',
+          '  error  1:22: $app/navigation only exists inside a SvelteKit app. (melzin/no-app-imports)',
+          '',
+          'src/Fine.svelte',
+          '  error  3:15, 9:15 and 12:15: Date.now() is the clock. Take the time as a prop. (melzin/no-clock)',
+          '  error  5:22: $app/navigation only exists inside a SvelteKit app. (melzin/no-app-imports)',
+        ].join('\n'),
+      )
+    })
+
+    test('a line lists 8 places at most', () => {
+      const places = (...lines: number[]) => {
+        const views = [{ file: 'src/Fine.svelte', stories: ['src/Fine.stories.ts:Default'], problems: at(...lines), imports: [] }]
+        return formatCheck(buildReport(input({ ...fine, rules: { views, imported: [] } }))).split('\n').at(-1)
+      }
+      expect(places(1, 2, 3, 4, 5, 6, 7, 8)).toStartWith('  error  1:15, 2:15, 3:15, 4:15, 5:15, 6:15, 7:15 and 8:15: Date.now()')
+      expect(places(1, 2, 3, 4, 5, 6, 7, 8, 9)).toStartWith('  error  1:15, 2:15, 3:15, 4:15, 5:15, 6:15, 7:15 and 2 more: Date.now()')
+    })
+
+    test('fails the check, and the JSON lists every place', () => {
+      const report = buildReport(input(fine))
+      expect(exitCodeOf(report)).toBe(1)
+      expect(report.summary).toEqual({ stories: 1, designs: 0, frames: 4, failing: 0, noted: 0, files: 2 })
+      expect(report.files).toEqual([
+        { file: 'src/nav.ts', importedBy: [{ view: 'src/Fine.svelte', through: ['src/menu.ts'] }], problems: [NAV] },
+        { file: 'src/Fine.svelte', problems: [...at(3), { ...NAV, line: 5 }, ...at(9, 12)] },
+      ])
+    })
+
+    test("an HTML design has no rules", () => {
+      expect(buildReport(input({ ...fine, checked: [HOME] })).files).toEqual([])
+    })
   })
 })

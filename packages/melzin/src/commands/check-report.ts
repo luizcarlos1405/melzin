@@ -1,11 +1,14 @@
 // What `melzin check` found, as a report: each story with its frames and its problems, the same
 // problem in several frames once, saying where; then the HTML designs, and the files Melzin couldn't
-// read. formatCheck puts it in a few lines of text, as htmlboard's check does, listing only what has
-// problems; --json prints it as it is. Pure.
+// read or that break the isolation rules. formatCheck puts it in a few lines of text, as htmlboard's
+// check does, listing only what has problems; --json prints it as it is. Pure.
 
-import { problemOrder, type Problem } from '../canvas/core/checks.ts'
+import { listed } from '../analyzer/rules/text.ts'
+import { problemOrder, type Level, type Problem } from '../canvas/core/checks.ts'
 import type { Design } from '../canvas/core/types.ts'
+import type { RulesJson } from '../rules/types.ts'
 import { addressOf, htmlFileOf, storyOf, type Known } from './addresses.ts'
+import { fileHeading, ruleFiles, type Importer } from './rules-report.ts'
 import { count, list, wrap } from './text.ts'
 
 /** A frame of a story, as checked. */
@@ -51,6 +54,8 @@ export interface DesignReport {
 
 export interface FileReport {
   file: string
+  /** For a file that breaks the isolation rules and isn't a view: the views checked that import it, the nearest first. */
+  importedBy?: Importer[]
   problems: Problem[]
 }
 
@@ -86,10 +91,14 @@ export interface ReportInput {
   results: ReadonlyMap<string, FrameOutcome>
   /** What's wrong in the story files checked, and in the preview file. */
   fileProblems: readonly { file: string; message: string }[]
+  /** What breaks the isolation rules, in every view. */
+  rules: RulesJson
 }
 
 /** The continuation of a problem's line: under its text, past the level. */
 const INDENT = ' '.repeat(9)
+/** The most places in a file that a line lists. */
+const MOST_PLACES = 8
 /** A space the headline isn't wrapped at, so the browser's name stays whole: "Chrome 142". */
 const WHOLE = ' '
 
@@ -125,7 +134,10 @@ export function buildReport(input: ReportInput, options: { quiet?: boolean } = {
     if (!problems.some((problem) => problem.kind === 'file' && problem.message === message)) problems.push({ level: 'error', kind: 'file', message })
     byFile.set(file, problems)
   }
-  const files = [...byFile].map(([file, problems]) => ({ file, problems }))
+  const files: FileReport[] = [
+    ...[...byFile].map(([file, problems]) => ({ file, problems })),
+    ...ruleFiles(input.rules, new Set(storyReports.map((story) => story.story))),
+  ]
 
   const checked = [...storyReports, ...designs]
   return {
@@ -138,7 +150,7 @@ export function buildReport(input: ReportInput, options: { quiet?: boolean } = {
       designs: designs.length,
       frames: storyReports.reduce((sum, story) => sum + story.frames.length, 0),
       failing: checked.filter((each) => failing(each.problems)).length,
-      noted: checked.filter((each) => each.problems.length > 0 && !failing(each.problems)).length,
+      noted: checked.filter((each) => onlyNotes(each.problems)).length,
       files: files.length,
     },
     stories: storyReports,
@@ -197,7 +209,10 @@ export function placeOf(problem: { file: string; line?: number | undefined; colu
   return [problem.file, problem.line, problem.line === undefined ? undefined : problem.column].filter((part) => part !== undefined).join(':')
 }
 
-/** A problem in words, as htmlboard puts them. A kind this doesn't know says its message, or its fields. */
+/**
+ * A problem in words, as htmlboard puts them. Where it was found, in a story's frames or in a file, goes
+ * before them. A kind this doesn't know says its message, or its fields.
+ */
 export function describeProblem(problem: Problem): string {
   const times = 'count' in problem && problem.count !== undefined && problem.count > 1 ? ` (${problem.count} times)` : ''
   const others = (n: number | undefined) => (n !== undefined && n > 1 ? ` and ${n - 1} more` : '')
@@ -205,6 +220,8 @@ export function describeProblem(problem: Problem): string {
   switch (problem.kind) {
     case 'file':
       return problem.message
+    case 'rule':
+      return `${problem.message} (${problem.rule})`
     case 'blank':
       return 'the page shows nothing'
     case 'timeout':
@@ -256,22 +273,47 @@ export function describeProblem(problem: Problem): string {
 }
 
 /**
- * The report as text: a line on what was checked and what was found, then each story, HTML design
- * and file with problems, followed by its problems, a level padded to 6 columns first. Those that
- * fail the check come first and those with notes alone after, so the first lines say what to fix.
+ * The report as text: a line on what was checked and what was found, then each file, story and HTML
+ * design with problems, followed by its problems, a level padded to 6 columns first. Files come first,
+ * as a fix there can fix many stories. What has notes alone comes last, so the first lines say what to
+ * fix.
  */
 export function formatCheck(report: CheckReport): string {
-  const lines = [wrap(headline(report)).replaceAll(WHOLE, ' ')]
-  const found = [
-    ...report.stories.map((story) => {
-      const all = story.frames.map(({ size, theme }) => ({ size, theme }))
-      return { name: story.story, problems: story.problems, lines: story.problems.map((problem) => problemLine(problem, whereText(all, problem.at))) }
-    }),
-    ...report.designs.map((design) => ({ name: design.file, problems: design.problems, lines: design.problems.map((problem) => problemLine(problem, '')) })),
-    ...report.files.map((file) => ({ name: file.file, problems: file.problems, lines: file.problems.map((problem) => problemLine(problem, '')) })),
-  ].filter((each) => each.problems.length > 0)
-  for (const each of [...found.filter((one) => failing(one.problems)), ...found.filter((one) => !failing(one.problems))]) lines.push('', each.name, ...each.lines)
-  return lines.join('\n')
+  const sections = [...report.files.map(fileSection), ...report.stories.map(storySection), ...report.designs.map(designSection)]
+  const failed = sections.filter((section) => failing(section.problems))
+  const noted = sections.filter((section) => onlyNotes(section.problems))
+  const paragraphs = [...failed, ...noted].map(({ heading, lines }) => [heading, ...lines].join('\n'))
+  return [wrap(headline(report)).replaceAll(WHOLE, ' '), ...paragraphs].join('\n\n')
+}
+
+/** What the text lists of a file, a story or an HTML design: its name, and its problems' lines. */
+interface Section {
+  heading: string
+  problems: readonly Problem[]
+  lines: string[]
+}
+
+/** A file's problems. What a rule says of several places is one line: "5:23, 6:23 and 7:23: on:click is Svelte 4's. …" */
+function fileSection(file: FileReport): Section {
+  const lines = [...Map.groupBy(file.problems, describeProblem)].map(([what, same]) => {
+    const places = same.flatMap((problem) => (problem.kind === 'rule' ? [`${problem.line}:${problem.column}`] : []))
+    return problemLine(same[0]!.level, places.length === 0 ? what : `${listed(places, MOST_PLACES)}: ${what}`)
+  })
+  return { heading: fileHeading(file), problems: file.problems, lines }
+}
+
+/** A story's problems, each with the frames it was found in, unless it's in them all: '[dark] console.error: …' */
+function storySection(story: StoryReport): Section {
+  const frames = story.frames.map(({ size, theme }) => ({ size, theme }))
+  const lines = story.problems.map((problem) => {
+    const where = whereText(frames, problem.at)
+    return problemLine(problem.level, `${where === '' ? '' : `[${where}] `}${describeProblem(problem)}`)
+  })
+  return { heading: story.story, problems: story.problems, lines }
+}
+
+function designSection(design: DesignReport): Section {
+  return { heading: design.file, problems: design.problems, lines: design.problems.map((problem) => problemLine(problem.level, describeProblem(problem))) }
 }
 
 /** 1 when a problem isn't a note, the files' problems included; 0 otherwise. */
@@ -297,19 +339,19 @@ function headline(report: CheckReport): string {
   const failingStories = report.stories.filter((story) => failing(story.problems)).length
   const failingDesigns = report.designs.filter((design) => failing(design.problems)).length
   const problems = [
+    ...(report.files.length > 0 ? [count(report.files.length, 'file')] : []),
     ...(failingStories > 0 ? [count(failingStories, 'story', 'stories')] : []),
     ...(failingDesigns > 0 ? [count(failingDesigns, 'HTML design')] : []),
-    ...(report.files.length > 0 ? [count(report.files.length, 'file')] : []),
   ]
   const found = problems.length === 0 ? 'no problems found' : `${list(problems)} with problems`
   const noted = report.summary.noted > 0 ? `, ${report.summary.noted} with notes` : ''
   return `Checked ${list(checked)}${browser}, ${server}: ${found}${noted}.`
 }
 
-/** '  error  [dark] console.error: …', its message's other lines under it. */
-function problemLine(problem: Problem, where: string): string {
-  const [first = '', ...rest] = describeProblem(problem).split('\n')
-  return [`  ${problem.level.padEnd(6)} ${where === '' ? '' : `[${where}] `}${first}`, ...rest.map((line) => `${INDENT}${line}`)].join('\n')
+/** '  error  console.error: …', the text's other lines under it. */
+function problemLine(level: Level, text: string): string {
+  const [first = '', ...rest] = text.split('\n')
+  return [`  ${level.padEnd(6)} ${first}`, ...rest.map((line) => `${INDENT}${line}`)].join('\n')
 }
 
 /** A message and what follows it, which goes on its first line: '(in src/List.svelte)'. */
@@ -321,6 +363,10 @@ function withSource(message: string, after: string): string {
 
 function failing(problems: readonly { level: string }[]): boolean {
   return problems.some((problem) => problem.level !== 'note')
+}
+
+function onlyNotes(problems: readonly { level: string }[]): boolean {
+  return problems.length > 0 && !failing(problems)
 }
 
 function sorted<T extends { level: string; kind: string }>(problems: T[]): T[] {
