@@ -105,6 +105,10 @@ describe('each-key', () => {
     expect(await broken(withMarkup(`{#each ${list} as item}<button>{item}</button>{/each}`))).toEqual([])
   })
 
+  test("leaves a list alone when it's made of one that stays, with JavaScript's own", async () => {
+    expect(await broken(view("const SIZES = new Map([['s', 'Small']])", '{#each [...SIZES.keys()] as size}<button>{size}</button>{/each}'))).toEqual([])
+  })
+
   test("flags Svelte 4's props too", async () => {
     expect(await broken('<script>export let tags = []</script>{#each tags as tag}<button>{tag}</button>{/each}')).toContain('each-key')
   })

@@ -26,19 +26,21 @@ export function changingLists(view: ReadView): Node[] {
 
 /**
  * `plain` and `fixed` are the names the page doesn't follow. `plain`: the variables that aren't Svelte's state. `fixed`: the names
- * whose parts stay the same too, which are JavaScript's own, what's imported, and the variables written in place. What a function
- * or a class makes can change inside, like `const chat = new Chat()`, and so can what a .svelte.ts file exports. `derived` are
- * those of `$derived(…)`, with what's in it.
+ * whose parts stay the same too, which are JavaScript's own, what's imported, and the variables written in place or made of those,
+ * like `new Map([['s', 'Small']])`. What any other function or class makes can change inside, like `const chat = new Chat()`, and so
+ * can what a .svelte.ts file exports. `derived` are those of `$derived(…)`, with what's in it.
  */
 function namesOf(view: ReadView): { plain: Set<string>; fixed: Set<string>; derived: Map<string, Node> } {
   const [plain, fixed, derived] = [new Set<string>(), new Set(GLOBALS), new Map<string, Node>()]
-  for (const [name, from] of view.reading.imported) if (!/\.svelte(\.[jt]s)?$/.test(from)) fixed.add(name)
   for (const { id, init } of variablesIn(view.body)) {
     if (id.name && init && bare(init).callee?.name === '$derived') derived.set(id.name, bare(init).arguments[0])
     if (isState(init)) continue
     addBound(id, plain)
-    if (init && ['ArrayExpression', 'ObjectExpression', 'Literal'].includes(bare(init).type)) addBound(id, fixed)
+    const isInPlace = init && ['ArrayExpression', 'ObjectExpression', 'Literal'].includes(bare(init).type)
+    if (isInPlace || (init && readsOnly(init, fixed))) addBound(id, fixed)
   }
+  // After the variables, since what an imported function makes can change
+  for (const [name, from] of view.reading.imported) if (!/\.svelte(\.[jt]s)?$/.test(from)) fixed.add(name)
   return { plain, fixed, derived }
 }
 
