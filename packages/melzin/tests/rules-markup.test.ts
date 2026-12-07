@@ -30,13 +30,27 @@ describe('link-props', () => {
     '<svg><use href="/icons.svg#tick" /></svg>',
   ])('leaves %s alone', async (markup) => expect(await broken(withMarkup(markup))).toEqual([]))
 
+  const inScript = (script: string) => view(`interface Link { href: string; label: string }\nlet { id, links = [{ href: '/', label: 'Home' }] }: { id: string; links?: Link[] } = $props()\n${script}`, '{#each links as { href, label } (href)}<a {href}>{label}</a>{/each}')
+
+  test.each(["const more = [{ href: '/polls', label: 'Polls' }]", "const more = { 'href': '/polls' }", 'const linkTo = (poll: string) => ({ href: `/polls/${poll}` })'])('flags %s, in the script', async (script) => {
+    expect(await broken(inScript(script))).toEqual(['link-props'])
+  })
+
+  test.each(["const more = [{ href: 'https://svelte.dev', label: 'Svelte' }]", "const more = { path: '/polls' }", 'const more = { href: links[0]?.href }'])("leaves %s alone, and a prop's default", async (script) => {
+    expect(await broken(inScript(script))).toEqual([])
+  })
+
   test("leaves a view alone while it takes no props: it's still being explored", async () => {
     expect(await broken('<a href="/polls">Polls</a>')).toEqual([])
   })
 
   test('the message has the fix', async () => {
-    expect((await findings(withMarkup('<a\n  href={`/polls/${id}`}>Poll</a>'))).map((each) => each.message)).toEqual([
+    const said = async (source: string) => (await findings(source)).map((each) => each.message)
+    expect(await said(withMarkup('<a\n  href={`/polls/${id}`}>Poll</a>'))).toEqual([
       "href={`/polls/${id}`} is an address of the app, and only the host knows the app's pages. Take the whole link as a prop, like href: string. In a list, give each item its own.",
+    ])
+    expect(await said(inScript("const more = [{ href: '/polls', label: 'Polls' }]"))).toEqual([
+      "The href in this object is an address of the app, and only the host knows the app's pages. Take the list of links as a prop, like links: { href: string; label: string }[].",
     ])
   })
 })

@@ -29,3 +29,8 @@ export function namesIn(roots: readonly unknown[]): Set<string> {
   }
   return names
 }
+
+/** Whether something is in a prop's default: `let { now = new Date() } = $props()`, or `export let now = new Date()`. */
+export function isInDefault({ read }: ReadView, { start, end }: { start: number; end: number }): boolean {
+  return [read.call?.declarator.id, ...read.props.map((each) => each.at)].some((each) => each && each.start <= start && end <= each.end)
+}

@@ -1,21 +1,26 @@
 // link-props and each-key: the links and the lists in a view's markup.
 
 import type { Finding } from '../../types.ts'
-import { oneLine, type ReadView } from '../../svelte.ts'
+import { keyName, oneLine, type ReadView } from '../../svelte.ts'
 import { addBound, bare, has, walkTree, type Node } from '../script/tree.ts'
+import { codeOf, isInDefault } from './code.ts'
 import { changingLists } from './lists.ts'
 
 // ---------------------------------------------------------------- link-props
 
-/** The links to the app's own pages written in the view: href="/polls", href={`/polls/${id}`}, on <a>, <area> and components. */
-export function appLinks({ ast, reading }: ReadView): Finding[] {
+/**
+ * The links to the app's own pages written in the view: href="/polls" and href={`/polls/${id}`}, on <a>, <area> and components, and
+ * { href: '/polls' } in a list of them. Not in a prop's default, which a host can change.
+ */
+export function appLinks(view: ReadView): Finding[] {
   const found: Finding[] = []
-  walkTree(ast.fragment, (node) => {
-    if (node.type !== 'Component' && !(node.type === 'RegularElement' && ['a', 'area'].includes(node.name))) return
-    const href = (node.attributes as Node[]).find((each) => each.type === 'Attribute' && each.name === 'href')
-    if (href === undefined || !isAppPath(href.value)) return
-    const message = `${oneLine({ node: href, source: reading.source })} is an address of the app, and only the host knows the app's pages. Take the whole link as a prop, like href: string. In a list, give each item its own.`
-    found.push({ rule: 'link-props', start: href.start, end: href.end, message })
+  walkTree(codeOf(view), (node, parent) => {
+    const isAttribute = node.type === 'Attribute' && (parent?.type === 'Component' || ['a', 'area'].includes(parent?.name))
+    if (!isAttribute && node.type !== 'Property') return
+    if ((node.name ?? keyName(node.key)) !== 'href' || !isAppPath(node.value) || isInDefault(view, node)) return
+    const what = isAttribute ? oneLine({ node, source: view.reading.source }) : 'The href in this object'
+    const fix = isAttribute ? 'Take the whole link as a prop, like href: string. In a list, give each item its own.' : 'Take the list of links as a prop, like links: { href: string; label: string }[].'
+    found.push({ rule: 'link-props', start: node.start, end: node.end, message: `${what} is an address of the app, and only the host knows the app's pages. ${fix}` })
   })
   return found
 }
@@ -24,7 +29,7 @@ export function appLinks({ ast, reading }: ReadView): Finding[] {
 function isAppPath(value: true | Node | readonly Node[]): boolean {
   const [first] = [value].flat() as (true | Node | undefined)[]
   if (first === undefined || first === true) return false
-  const addresses = first.type === 'Text' ? [first] : outcomes(first.expression)
+  const addresses = first.type === 'Text' ? [first] : outcomes(first.type === 'ExpressionTag' ? first.expression : first)
   return addresses.length > 0 && addresses.every((each) => isPath(startOf(each)))
 }
 

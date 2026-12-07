@@ -7,7 +7,7 @@ import { appImports, valueImports } from '../script/imports.ts'
 import { clock, globalFindings } from '../script/globals.ts'
 import { networkFindings } from '../script/network.ts'
 import { walkTree } from '../script/tree.ts'
-import { codeOf, namesIn } from './code.ts'
+import { codeOf, isInDefault, namesIn } from './code.ts'
 import { appLinks, unkeyedLists } from './markup.ts'
 import { callbacksNotObjects, takesProps, untypedProps } from './props.ts'
 import { outerStyles } from './styles.ts'
@@ -33,11 +33,10 @@ export function viewFindings(view: ReadView, file: string): Finding[] {
 }
 
 /** With what a Svelte view can do about it. */
-function inSvelte({ read }: ReadView, found: Finding): Finding {
-  const isIn = (place: { start: number; end: number } | undefined) => place !== undefined && place.start <= found.start && found.end <= place.end
-  const isDefault = isIn(read.call?.declarator.id) || read.props.some((each) => isIn(each.at))
+function inSvelte(view: ReadView, found: Finding): Finding {
   const id = found.rule === 'no-random' ? " For an element's id, use $props.id()." : ''
-  return { ...found, message: `${found.message}${id}${isDefault ? " It's in a prop's default: leave that out, and make the prop required." : ''}` }
+  const required = isInDefault(view, found) ? " It's in a prop's default: leave that out, and make the prop required." : ''
+  return { ...found, message: found.message + id + required }
 }
 
 /** `new SvelteDate()`, from svelte/reactivity: a Date, so it reads the clock too. */
