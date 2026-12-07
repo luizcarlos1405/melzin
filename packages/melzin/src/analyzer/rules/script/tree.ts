@@ -30,3 +30,124 @@ export function walkTree(root: unknown, visit: Visit): void {
   }
   go(root, undefined, undefined)
 }
+
+/** Adds the names a pattern binds: `a`, `{ a, b: [c] }`, `...rest`. */
+export function addBound(pattern: Node | null | undefined, names: Set<string>): void {
+  switch (pattern?.type) {
+    case 'Identifier':
+      names.add(pattern.name)
+      break
+    case 'ObjectPattern':
+      for (const each of pattern.properties) addBound(each.type === 'RestElement' ? each : each.value, names)
+      break
+    case 'ArrayPattern':
+      for (const each of pattern.elements) addBound(each, names)
+      break
+    case 'AssignmentPattern':
+      addBound(pattern.left, names)
+      break
+    case 'RestElement':
+      addBound(pattern.argument, names)
+      break
+    case 'TSParameterProperty':
+      addBound(pattern.parameter, names)
+      break
+  }
+}
+
+/**
+ * Every name the trees declare or import, in any scope. A global whose name is among them is taken for
+ * the file's own: a `location` prop hides the browser's. It can miss a global, and never makes one up.
+ */
+export function declaredNames(roots: readonly unknown[]): Set<string> {
+  const names = new Set<string>()
+  for (const root of roots) {
+    walkTree(root, (node) => {
+      if (node.type === 'VariableDeclarator') addBound(node.id, names)
+      else if (/^(Arrow)?Function|^TSDeclareFunction/.test(node.type)) {
+        addBound(node.id, names)
+        for (const each of node.params ?? []) addBound(each, names)
+      } else if (/^(Class|TSEnum|TSModule)/.test(node.type)) addBound(node.id, names)
+      else if (node.type === 'CatchClause') addBound(node.param, names)
+      else if (/^Import\w*Specifier$/.test(node.type)) addBound(node.local, names)
+    })
+  }
+  return names
+}
+
+/** A use of one of the browser's globals: `location.hash` is ['location', 'hash'], and so is `window.location.hash`. */
+export interface GlobalRead {
+  path: readonly [string, ...string[]]
+  node: Node
+  parent: Node | undefined
+  key: string | undefined
+}
+
+/** Every use of a global, each with its whole path. `declared`: the names that aren't globals here. `typeof x` uses nothing. */
+export function globalReads(roots: readonly unknown[], declared: ReadonlySet<string>): GlobalRead[] {
+  const found: GlobalRead[] = []
+  for (const root of roots) {
+    walkTree(root, (node, parent, key) => {
+      if (node.type !== 'Identifier' && node.type !== 'MemberExpression') return
+      if (node.type === 'Identifier' && !isValue(parent, key)) return
+      // From the outermost part: location.hash.slice, not location
+      if (parent?.type === 'MemberExpression' && key === 'object') return
+      if (parent?.type === 'UnaryExpression' && parent.operator === 'typeof') return
+      const path = pathOf(node, declared)
+      if (path !== undefined) found.push({ path, node, parent, key })
+    })
+  }
+  return found
+}
+
+/** The path from a global, or undefined when it starts with anything else. */
+function pathOf(node: Node, declared: ReadonlySet<string>): GlobalRead['path'] | undefined {
+  let path: string[] = []
+  for (let at = bare(node); ; at = bare(at.object)) {
+    if (at.type === 'Identifier') {
+      if (declared.has(at.name)) return undefined
+      path.unshift(at.name)
+      while (path.length > 1 && ['window', 'globalThis', 'self'].includes(path[0]!)) path.shift()
+      return path as [string, ...string[]]
+    }
+    if (at.type !== 'MemberExpression') return undefined
+    const name = !at.computed ? at.property.name : typeof at.property.value === 'string' ? at.property.value : undefined
+    // What it's indexed by isn't known, so what's read is what it's in: localStorage[key]
+    path = name === undefined ? [] : [name, ...path]
+  }
+}
+
+export function isFunction(node: Node | null | undefined): node is Node & { params: Node[] } {
+  return /^(ArrowFunctionExpression|FunctionExpression|FunctionDeclaration)$/.test(node?.type ?? '')
+}
+
+/** An expression without what changes nothing in it: parentheses, the chain of `a?.b`, `as` and `!`. */
+export function bare(node: Node): Node {
+  let at = node
+  while (/^(ChainExpression|ParenthesizedExpression|TSNonNullExpression|TSAsExpression|TSSatisfiesExpression|TSTypeAssertion)$/.test(at.type)) at = at.expression
+  return at
+}
+
+/** Whether an identifier there stands for a value, rather than being a key, a member's name, a label or a type's. */
+export function isValue(parent: Node | undefined, key: string | undefined): boolean {
+  if (parent === undefined) return true
+  switch (parent.type) {
+    case 'MemberExpression':
+      return key === 'object' || parent.computed
+    case 'Property':
+    case 'PropertyDefinition':
+    case 'MethodDefinition':
+      return key === 'value' || parent.computed
+    case 'LabeledStatement':
+    case 'BreakStatement':
+    case 'ContinueStatement':
+    case 'ImportSpecifier':
+    case 'ImportDefaultSpecifier':
+    case 'ImportNamespaceSpecifier':
+    case 'ExportSpecifier':
+    case 'MetaProperty':
+      return false
+    default:
+      return !parent.type.startsWith('TS') || (/^TS(As|NonNull|Satisfies|Instantiation)Expression$|^TS(TypeAssertion|EnumMember|ExportAssignment)$/.test(parent.type) && key !== 'id')
+  }
+}

@@ -1,8 +1,9 @@
 // Only the analyzer knows Svelte's compiler (decision 11): src/analyzer/svelte.ts is the one module in
-// src/ that loads svelte/compiler, and the analyzer's index loads it only when a view is read. The
-// renderer compiles views through vite-plugin-svelte, and the catalog reads them through the
-// analyzer's index, knowing no Svelte: the analyzer says which files are views, and which icon
-// packages are made for them.
+// src/ that loads svelte/compiler. With the rules about how Svelte writes a component
+// (analyzer/rules/svelte/), it's loaded by the analyzer's index, only when a view is read. The rules
+// about plain JavaScript (analyzer/rules/script/) need none of it. The renderer compiles views through
+// vite-plugin-svelte, and the catalog and the isolation check read them through the analyzer's index,
+// knowing no Svelte: the analyzer says which files are views, and which icon packages are made for them.
 
 import { describe, expect, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -32,6 +33,7 @@ function imports(file: string, text: string): { to: string; dynamic: boolean }[]
   for (const [pattern, dynamic] of patterns) {
     for (const match of text.matchAll(pattern)) {
       const specifier = match[1]!
+      if (specifier.includes('${')) continue // in a rule's message, which says what to import
       const to = specifier.startsWith('.') ? relative(SRC, resolve(dirname(file), specifier)).split(sep).join('/') : specifier
       found.push({ to, dynamic })
     }
@@ -54,26 +56,40 @@ describe("Svelte's compiler", () => {
     expect(loading).toEqual(['analyzer/svelte.ts'])
   })
 
-  test("which only the analyzer's index imports, and only when a view is read", () => {
-    const importing = sources.flatMap((source) => source.imports.filter((each) => each.to === 'analyzer/svelte.ts').map((each) => `${source.file}${each.dynamic ? '' : ' (static)'}`))
-    expect(importing).toEqual(['analyzer/index.ts'])
+  test("what knows Svelte is loaded by the analyzer's index alone, only when a view is read", () => {
+    const importing = sources
+      .filter((source) => !knowsSvelte(source.file))
+      .flatMap((source) => source.imports.filter((each) => knowsSvelte(each.to)).map((each) => `${source.file}${each.dynamic ? '' : ' (static)'}`))
+    expect([...new Set(importing)].sort()).toEqual(['analyzer/index.ts'])
   })
 
-  test("the catalog knows no Svelte: it reads views through the analyzer's index and types", () => {
-    const crossed = sources
-      .filter((source) => source.file.startsWith('catalog/'))
-      .flatMap((source) =>
-        source.imports
-          .filter((each) => /^svelte($|\/)/.test(each.to) || (each.to.startsWith('analyzer/') && !['analyzer/index.ts', 'analyzer/types.ts'].includes(each.to)))
-          .map((each) => `${source.file} → ${each.to}`),
-      )
+  test('the rules about plain JavaScript import only each other and the types', () => {
+    const script = sources.filter((source) => source.file.startsWith('analyzer/rules/') && !knowsSvelte(source.file))
+    expect(script.map((source) => source.file)).toEqual(expect.arrayContaining(['analyzer/rules/comments.ts', 'analyzer/rules/script/globals.ts', 'analyzer/rules/script/network.ts']))
+    const own = new Set(['analyzer/types.ts', ...script.map((source) => source.file)])
+    expect(script.flatMap((source) => source.imports.filter((each) => !own.has(each.to)).map((each) => `${source.file} → ${each.to}`))).toEqual([])
+  })
+})
+
+/** The analyzer's modules about Svelte. */
+function knowsSvelte(file: string): boolean {
+  return file === 'analyzer/svelte.ts' || file.startsWith('analyzer/rules/svelte/')
+}
+
+describe('the catalog and the isolation check', () => {
+  const FILES = /^(catalog\/|rules\/|views\.ts$|(routes|commands)\/(catalog|rules(-report)?)\.ts$)/
+  const readers = sources.filter((source) => FILES.test(source.file))
+
+  test('know no Svelte: they read views through the analyzer', () => {
+    expect(readers.map((source) => source.file)).toEqual(
+      expect.arrayContaining(['catalog/build.ts', 'catalog/icons.ts', 'views.ts', 'rules/build.ts', 'rules/follow.ts', 'routes/catalog.ts', 'routes/rules.ts', 'commands/catalog.ts']),
+    )
+    const crossed = readers.flatMap((source) => source.imports.filter((each) => /^svelte($|\/)/.test(each.to) || knowsSvelte(each.to)).map((each) => `${source.file} → ${each.to}`))
     expect(crossed).toEqual([])
   })
 
-  test("nor does it name Svelte: what's a view, and the icon packages for its views, come from the analyzer", () => {
-    const catalog = sources.filter((source) => source.file.startsWith('catalog/') || ['routes/catalog.ts', 'commands/catalog.ts'].includes(source.file))
-    expect(catalog.map((source) => source.file)).toEqual(expect.arrayContaining(['catalog/build.ts', 'catalog/icons.ts', 'routes/catalog.ts', 'commands/catalog.ts']))
-    const naming = catalog.flatMap((source) => source.text.split('\n').filter((line) => /svelte/i.test(line)).map((line) => `${source.file}: ${line.trim()}`))
+  test("nor do they name it: what's a view, and the icon packages for its views, come from the analyzer", () => {
+    const naming = readers.flatMap((source) => source.text.split('\n').filter((line) => /svelte/i.test(line)).map((line) => `${source.file}: ${line.trim()}`))
     expect(naming).toEqual([])
   })
 })

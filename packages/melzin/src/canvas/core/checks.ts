@@ -1,8 +1,8 @@
 // What `melzin check` finds in a design's page, framework-free: the same for stories and HTML
 // designs. A problem has a level (an error, a broken layout, or a note, which doesn't fail the check)
 // and a kind, which says what its other fields are. The report lists problems in KINDS' order.
-// Kinds will come later (isolation rules, drift from the baselines): whatever reads problems has to
-// take kinds it doesn't know, by their level.
+// Kinds will come later (drift from the baselines): whatever reads problems has to take kinds it
+// doesn't know, by their level.
 //
 // The page's facts are what the browser saw of it from outside: its exceptions, console errors and
 // failed requests, as the server's pages (server/pages.ts) gather them. factsProblems turns them into
@@ -16,6 +16,7 @@ export const LEVELS: readonly Level[] = ['error', 'layout', 'note']
 
 export const KINDS = [
   'file',
+  'rule',
   'blank',
   'timeout',
   'check',
@@ -39,6 +40,8 @@ export type Kind = (typeof KINDS)[number]
 export type Problem =
   /** A story file Melzin can't read, or a size or theme it names that isn't there. */
   | { level: 'error'; kind: 'file'; message: string }
+  /** A file that breaks one of the project's rules, named as the linter names it, at a line and a column from 1. */
+  | { level: 'error'; kind: 'rule'; rule: string; line: number; column: number; message: string }
   /** The page shows nothing. */
   | { level: 'error'; kind: 'blank' }
   /** Not done after `seconds`: checked as it was. `while`: where a Melzin frame was, loading, rendering or playing. */

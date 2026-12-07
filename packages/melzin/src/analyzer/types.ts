@@ -69,6 +69,34 @@ export interface ViewInfo {
   stage: Stage
 }
 
+/** The rules, by the names ESLint and `melzin check` call them, after `melzin/`. The README says what each is for. */
+export const RULES = [
+  'typed-props',
+  'callback-object',
+  'link-props',
+  'no-app-imports',
+  'no-network',
+  'no-storage',
+  'no-location',
+  'no-clock',
+  'no-random',
+  'no-machine-locale',
+  'no-outer-styles',
+  'each-key',
+  'no-svelte-4',
+] as const
+export type RuleName = (typeof RULES)[number]
+
+/** What breaks a rule in a file. */
+export interface Finding {
+  rule: RuleName
+  /** Its place in the file's text. */
+  start: number
+  end: number
+  /** What's wrong, why, and what to write instead: full sentences, on one line. */
+  message: string
+}
+
 /** An icon package made for the views' framework. */
 export interface IconPackage {
   /** The name views import it by: '@lucide/svelte'. */

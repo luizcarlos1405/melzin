@@ -3,7 +3,11 @@
 // icon packages made for them. Only Svelte's analyzer exists (decision 11): it's loaded when a view
 // needs it, so nothing else loads Svelte's compiler.
 
-import type { IconPackage, ViewInfo, ViewProblem } from './types.ts'
+import { parseSync } from 'vite'
+import { valueImports, type ValueImport } from './rules/script/imports.ts'
+import { exportedFunctions, type ModuleExports } from './rules/script/network.ts'
+import type { Node } from './rules/script/tree.ts'
+import type { Finding, IconPackage, ViewInfo, ViewProblem } from './types.ts'
 
 export type { IconPackage, ViewInfo, ViewProblem }
 
@@ -44,6 +48,43 @@ export async function analyzeView(file: string, source: string, root: string): P
     return analyzeSvelte(compiler, source, file)
   } catch (error) {
     return { problem: messageOf(error) }
+  }
+}
+
+/** A file of the project's as the rules read it: a component, or a module of plain JavaScript or TypeScript. */
+export interface SourceRead {
+  source: string
+  /** What breaks the rules in a component, if it's a view. Empty for a module: what counts there is what it loads and exports. */
+  findings: Finding[]
+  /** What it loads. */
+  imports: ValueImport[]
+  /** What a module's functions do, for who imports them. */
+  exports?: ModuleExports
+}
+
+/**
+ * Reads a file for the rules. `file`: its path, for its name in a fix. `root`: whose Svelte reads it.
+ * Undefined for a file that isn't code, or doesn't parse: a story that shows it says why.
+ */
+export async function readSource(file: string, source: string, root: string): Promise<SourceRead | undefined> {
+  if (isView(file)) {
+    const [{ loadCompiler, readView }, { codeOf, viewFindings }] = await Promise.all([import('./svelte.ts'), import('./rules/svelte/index.ts')])
+    const compiler = await loadCompiler(root)
+    const view = parsed(() => readView(compiler, source, file))
+    return view && { source: view.reading.source, findings: viewFindings(view, file), imports: valueImports(codeOf(view)) }
+  }
+  if (!/\.[cm]?[jt]sx?$/.test(file)) return undefined
+  const module = parsed(() => parseSync(file, source))
+  if (module === undefined || module.errors.length > 0) return undefined
+  return { source, findings: [], imports: valueImports([module.program]), exports: exportedFunctions(module.program as unknown as Node) }
+}
+
+/** What a parser makes of a file, undefined when it can't. Only the parser's errors: a rule's own would be a bug. */
+function parsed<T>(parse: () => T): T | undefined {
+  try {
+    return parse()
+  } catch {
+    return undefined
   }
 }
 

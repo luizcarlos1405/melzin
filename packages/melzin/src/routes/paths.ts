@@ -11,3 +11,5 @@ export const SHOT_PATH = '/__melzin/shot'
 export const INSPECT_PATH = '/__melzin/inspect'
 /** melzin catalog: what the views share. */
 export const CATALOG_PATH = '/__melzin/catalog.json'
+/** melzin check: what breaks the isolation rules, by file. */
+export const RULES_PATH = '/__melzin/rules.json'
