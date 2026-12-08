@@ -300,6 +300,15 @@ describe.skipIf(BROWSER_PATH === undefined)('the page checks', () => {
       expect(await checkPage({ '/': page })).toEqual([])
     })
 
+    test('letters on a path: the empty space above them may go past their box, the letters may not', async () => {
+      const seal = (name: string, radius: number, size: number) => `<svg class="${name}" style="display: block" width="200" viewBox="0 0 200 200">
+          <path id="${name}" fill="none" d="M100 100m-${radius} 0a${radius} ${radius} 0 1 1 ${2 * radius} 0a${radius} ${radius} 0 1 1-${2 * radius} 0"/>
+          <text font-size="${size}"><textPath href="#${name}" textLength="${Math.floor(2 * Math.PI * radius) - 8}">Put your event on the calendar</textPath></text>
+        </svg>`
+      const page = `<body style="margin: 0; font: 16px/24px sans-serif">${seal('fits', 85, 20)}${seal('tight', 96, 18)}</body>`
+      expect(await checkPage({ '/': page })).toEqual([{ level: 'layout', kind: 'cut', selector: 'svg.tight', overflow: 'hidden', text: 'Put your event on the calendar' }])
+    })
+
     test('what a closed <details> holds is hidden, and an open one is checked', async () => {
       const page = `<body style="margin: 0; background: #ffffff; font: 16px/24px sans-serif">
         <details><summary>When does voting end?</summary>On Friday.<p style="color: #eeeeee">At noon.</p><svg width="900" height="900"></svg></details>

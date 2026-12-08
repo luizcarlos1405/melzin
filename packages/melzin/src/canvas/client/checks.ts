@@ -134,6 +134,8 @@ type Axis = 'x' | 'y'
 /** Where a text or a box starts and ends, each way. */
 const SIDES = { x: ['left', 'right'], y: ['top', 'bottom'] } as const
 type Edges = Record<(typeof SIDES)[Axis][number], number>
+/** How many px past a box still count as inside it, each way. */
+type Slack = Record<Axis, number>
 
 /**
  * Where a page's layout goes wrong, by element. Each text is measured against the boxes around it,
@@ -179,8 +181,9 @@ export function layoutProblems(win: Window, doc: Document, measures: Measures = 
       top: Math.min(...lines.map((r) => r.top)),
       bottom: Math.max(...lines.map((r) => r.bottom)),
     }
-    // A line's box is taller than its line when the line height is small: that much isn't overflow
-    const slack = parseFloat(style(parent).fontSize) * 0.35 + 1 || 6
+    // A line's box is taller than its letters: that much isn't overflow, in any direction on a path
+    const tall = parseFloat(style(parent).fontSize) * 0.35 + 1 || 6
+    const slack = { x: parent.closest('textPath') === null ? 1 : tall, y: tall }
     const found = textLayout(text, slack, parent, body, measures)
     if (found.cut !== undefined) note(cut, found.cut.el, node, { overflow: found.cut.overflow })
     if (found.spill !== undefined) note(spilled, found.spill, node, {})
@@ -212,7 +215,7 @@ export function layoutProblems(win: Window, doc: Document, measures: Measures = 
  * `kept`: a box keeps the text inside it, or the text was found wrong, so it doesn't count for where
  * the page's content ends.
  */
-function textLayout(text: Edges, slack: number, parent: Element, body: Element, measures: Measures): { cut?: { el: Element; overflow: string }; spill?: Element; kept: boolean } {
+function textLayout(text: Edges, slack: Slack, parent: Element, body: Element, measures: Measures): { cut?: { el: Element; overflow: string }; spill?: Element; kept: boolean } {
   const { style, rect, keeps } = measures
   /** The first box the text goes past that shows what goes past it, and which ways. */
   let spill: { el: Element; past: Axis[] } | undefined
@@ -256,12 +259,11 @@ function textLayout(text: Edges, slack: number, parent: Element, body: Element, 
   return { ...spilt(), kept: spill !== undefined }
 }
 
-/** Which ways a text or a box goes past a box: by more than 1 px, or `slack` down. */
-function waysPast(inner: Edges, outer: Edges, slack = 1): Axis[] {
+/** Which ways a text or a box goes past a box by more than `slack`. */
+function waysPast(inner: Edges, outer: Edges, slack: Slack = { x: 1, y: 1 }): Axis[] {
   return (['x', 'y'] as const).filter((axis) => {
     const [start, end] = SIDES[axis]
-    const room = axis === 'y' ? slack : 1
-    return inner[start] < outer[start] - room || inner[end] > outer[end] + room
+    return inner[start] < outer[start] - slack[axis] || inner[end] > outer[end] + slack[axis]
   })
 }
 
@@ -274,14 +276,14 @@ function waysPast(inner: Edges, outer: Edges, slack = 1): Axis[] {
  *   - Down, it's on another slide in something that moves: a counter's digits. A block below the edge
  *     that doesn't move is most often one that didn't fit.
  */
-function putOutside(text: Edges, slack: number, parent: Element, hider: Element, axis: Axis, { style, rect }: Measures): boolean {
+function putOutside(text: Edges, slack: Slack, parent: Element, hider: Element, axis: Axis, { style, rect }: Measures): boolean {
   const [start, end] = SIDES[axis]
   // A box hides what's past the inside of its border
   const border = parseFloat(style(hider)[axis === 'x' ? 'borderLeftWidth' : 'borderTopWidth']) || 0
   const from = rect(hider)[start] + border
   const to = rect(hider)[end] - border
   const outside = (r: Edges, room: number) => r[start] >= to - room || r[end] <= from + room
-  if (!outside(text, axis === 'y' ? slack : 1)) return false
+  if (!outside(text, slack[axis])) return false
   let slide = false
   let moves = false
   for (let el: Element | null = parent; el !== null && el !== hider; el = el.parentElement) {
