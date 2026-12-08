@@ -1,10 +1,10 @@
 // Pictures made out of sight. The browser the server opens (server/makers.ts) runs this page at
-// /__melzin/maker?maker=<n>&engine=<chromium|firefox>, which asks the server for a design to picture,
-// then the next, for as long as it runs. Each design loads afresh in a frame of its size (open.ts),
-// in its own system mode, else the one the canvas shows; once it has settled, Chromium's tab is shot
-// by the server (the frame is at its top left, the only thing in it), and Firefox draws it as the
-// canvas would (picture.ts) and sends it, reading each file once for all its pictures until files
-// are saved.
+// /__melzin/maker?maker=<n>&browser=<n>&engine=<chromium|firefox>, which asks the server for a design
+// to picture, then the next, for as long as it runs. Each design loads afresh in a frame of its size
+// (open.ts), in its own system mode, else the one the canvas shows; once it has settled, Chromium's
+// tab is shot by the server (the frame is at its top left, the only thing in it), and Firefox draws it
+// as the canvas would (picture.ts) and sends it, reading each file once for all its pictures until
+// files are saved.
 
 import { START_HEIGHT } from '../core/layout.ts'
 import type { Design } from '../core/types.ts'
@@ -42,7 +42,7 @@ async function makeNext(maker: number, engine: Engine): Promise<void> {
   for (;;) {
     let job: Job | null = null
     try {
-      const response = await fetch(`${PICTURES_PATH}/next?maker=${maker}`, { method: 'POST' })
+      const response = await fetch(`${PICTURES_PATH}/next${location.search}`, { method: 'POST' }) // as which maker, of which browser
       if (response.status === 200) job = (await response.json()) as Job
       else if (response.status !== 204) await wait(RETRY_MS)
     } catch {

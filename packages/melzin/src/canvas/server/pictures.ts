@@ -225,7 +225,7 @@ export interface PictureQueue {
   done(id: string, ok: boolean, options?: { fresh?: boolean }): Job | null
   /** A job handed out that its maker couldn't take: waiting again, first. */
   giveBack(job: Job): void
-  /** The makers are gone (their browser quit): what they were making waits again, as a try that failed. */
+  /** The makers are gone (their browser quit): the ones waiting get nothing, and what the others were making waits again, as a try that failed. */
   stopAll(): void
   /** Drops what's waiting (no browser can make it). */
   clear(): void
@@ -245,7 +245,7 @@ export function pictureQueue({ onChange = () => {} }: { onChange?: (progress: { 
   const working = new Map<string, Job>()
   const tries = new Map<string, number>() // picture key → pictures that couldn't be made
   const again = new Map<string, number>() // picture key → made again in a row, its files changing meanwhile
-  const waiting = new Set<(job: Job) => void>() // makers waiting for a job
+  const waiting = new Set<(job: Job | null) => void>() // makers waiting for a job
   let count = 0
   let done = 0
   let total = 0
@@ -282,7 +282,6 @@ export function pictureQueue({ onChange = () => {} }: { onChange?: (progress: { 
   function serve(): void {
     for (const maker of [...waiting]) {
       if (pending.length === 0) break
-      waiting.delete(maker)
       maker(take()!)
     }
   }
@@ -338,17 +337,14 @@ export function pictureQueue({ onChange = () => {} }: { onChange?: (progress: { 
         return Promise.resolve(job)
       }
       return new Promise((resolve) => {
-        const maker = (found: Job) => {
+        const maker = (found: Job | null) => {
           clearTimeout(timer)
           signal?.removeEventListener('abort', stop)
-          changed()
+          waiting.delete(maker)
+          if (found !== null) changed()
           resolve(found)
         }
-        const stop = () => {
-          clearTimeout(timer)
-          waiting.delete(maker)
-          resolve(null)
-        }
+        const stop = () => maker(null)
         const timer = setTimeout(stop, ms)
         signal?.addEventListener('abort', stop, { once: true })
         waiting.add(maker)
@@ -370,6 +366,7 @@ export function pictureQueue({ onChange = () => {} }: { onChange?: (progress: { 
     },
 
     stopAll() {
+      for (const maker of [...waiting]) maker(null)
       for (const id of [...working.keys()]) finish(id, false, { quiet: true })
     },
 

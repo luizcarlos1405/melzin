@@ -57,8 +57,8 @@ function executable(dir: string, name: string, content = '#!/bin/sh\n'): string 
   return file
 }
 
-/** The lines a stand-in browser wrote in its log: `{ pid, args }` as it started, `{ method, params }` for each DevTools call. */
-type Logged = { pid?: number; args?: string[]; method?: string; params?: Record<string, unknown>; sessionId?: string }
+/** The lines a stand-in browser wrote in its log: `{ pid, args }` as it started, `{ method, params }` for each DevTools call, `{ quitting }` once told to quit. */
+type Logged = { pid?: number; args?: string[]; method?: string; params?: Record<string, unknown>; sessionId?: string; quitting?: boolean }
 const logged = (log: string): Logged[] =>
   existsSync(log)
     ? readFileSync(log, 'utf8')
@@ -73,8 +73,9 @@ const logged = (log: string): Logged[] =>
  * picture, then the next. Chromium's tabs ask the server to shoot theirs, and its DevTools pipe (fd 3
  * in, fd 4 out, messages ending in NUL) answers the server, each call noted in `log`; Firefox's page
  * sends the picture it drew. `exit`: it quits at once with that code, as a browser that can't start.
+ * `quitMs`: told to quit, it notes it and takes that long, its pages still connected but doing nothing.
  */
-function fakeBrowser(dir: string, engine: FoundBrowser['engine'], log: string, exit?: number): FoundBrowser {
+function fakeBrowser(dir: string, engine: FoundBrowser['engine'], log: string, { exit, quitMs = 0 }: { exit?: number; quitMs?: number } = {}): FoundBrowser {
   const script = `#!/usr/bin/env node
 const fs = require('node:fs');
 const note = (entry) => fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(entry) + '\\n');
@@ -84,15 +85,24 @@ const PNG = '${PNG_BASE64}';
 const page = new URL(process.argv.at(-1));
 const at = (path) => new URL(path, page);
 setInterval(() => {}, 60000); // until it's quit
+let quitting = false;
+function quit() {
+  if (quitting) return;
+  quitting = true;
+  note({ quitting });
+  setTimeout(() => process.exit(0), ${quitMs});
+}
+process.on('SIGTERM', quit);
 async function make(url, picture) {
   const maker = url.searchParams.get('maker');
   for (;;) {
     let response;
     try {
-      response = await fetch(at('${PICTURES_PATH}/next?maker=' + maker), { method: 'POST' });
+      response = await fetch(at('${PICTURES_PATH}/next' + url.search), { method: 'POST' });
     } catch {
       return; // the server is gone
     }
+    if (quitting) return;
     if (response.status !== 200) continue;
     const job = await response.json();
     const report = { job: job.id, width: job.design.width, height: job.design.height || 700, files: [at(job.design.url).href, at('/styles.css').href] };
@@ -125,7 +135,7 @@ if (${JSON.stringify(engine)} === 'firefox') {
         out.write(JSON.stringify({ id, result }) + '\\0');
       }
     })
-    .on('end', () => process.exit(0))
+    .on('end', quit)
     .on('error', () => {});
   make(page, shoot);
 }
@@ -333,6 +343,16 @@ describe('the pictures to make', () => {
     expect(queue.idle()).toBe(true)
   })
 
+  test('a browser that quits while its makers wait: the next picture is for the next browser', async () => {
+    const queue = pictureQueue()
+    queue.want([job(1)])
+    await queue.next(10)
+    const idle = queue.next(10_000)
+    queue.stopAll()
+    expect(await idle).toBeNull() // not even the picture the other maker had in hand
+    expect((await queue.next(10))?.key).toBe('k1')
+  })
+
   test('one handed to a maker that had gone waits again, first', async () => {
     const queue = pictureQueue()
     queue.want([job(1), job(2)])
@@ -499,7 +519,7 @@ describe('pictures made out of sight', () => {
       const tabs = calls.filter((call) => call.method === 'Target.createTarget')
       expect(tabs).toHaveLength(PICTURE_MAKERS - 1)
       for (const tab of tabs) {
-        expect(String(tab.params!.url)).toMatch(new RegExp(`${MAKER_PATH}\\?maker=\\d+&engine=chromium$`))
+        expect(String(tab.params!.url)).toMatch(new RegExp(`${MAKER_PATH}\\?maker=\\d+&browser=1&engine=chromium$`))
         expect(tab.params!.newWindow).toBe(true) // a tab behind another isn't drawn
       }
 
@@ -514,7 +534,7 @@ describe('pictures made out of sight', () => {
 
       // A while without pictures to make, it quits; the next ones open it again
       const [first] = logged(log).filter((entry) => entry.pid !== undefined) as [{ pid: number; args: string[] }]
-      expect(first.args.at(-1)).toBe(`${server.url}${MAKER_PATH}?maker=0&engine=chromium`)
+      expect(first.args.at(-1)).toBe(`${server.url}${MAKER_PATH}?maker=0&browser=1&engine=chromium`)
       expect(await until(() => !alive(first.pid))).toBe(true)
       writeFileSync(join(dir, 'about.html'), page('About, again'))
       expect((await postJson(`${server.url}${PICTURES_PATH}/wanted`, { ...dark, designs: KEYS })).queued).toBe(1)
@@ -553,10 +573,30 @@ describe('pictures made out of sight', () => {
     }
   })
 
+  test('a picture asked for while the idle browser quits is made by the next one', async () => {
+    project()
+    const log = join(fakes, 'quitting.log')
+    const server = await serveCanvas(dir, fakeBrowser(fakes, 'chromium', log, { quitMs: 500 }), 100)
+    const events = listen(server.url)
+    await events.ready
+    const want = (key: string) => postJson(`${server.url}${PICTURES_PATH}/wanted`, { designs: [key] })
+    try {
+      expect(await want(KEYS[0]!)).toEqual({ maker: true, queued: 1 })
+      expect(await until(() => events.picture.length === 1)).toBe(true)
+      expect(await until(() => logged(log).some((entry) => entry.quitting))).toBe(true)
+      expect(await want(KEYS[1]!)).toEqual({ maker: true, queued: 1 })
+      expect(await until(() => events.picture.length === 2)).toBe(true)
+      expect(logged(log).filter((entry) => entry.pid !== undefined)).toHaveLength(2)
+    } finally {
+      events.stop()
+      await server.close()
+    }
+  })
+
   test("a browser that can't start: the canvases are told to make the pictures themselves", async () => {
     project()
     const log = join(fakes, 'broken.log')
-    const server = await serveCanvas(dir, fakeBrowser(fakes, 'chromium', log, 3))
+    const server = await serveCanvas(dir, fakeBrowser(fakes, 'chromium', log, { exit: 3 }))
     const events = listen(server.url)
     await events.ready
     try {

@@ -8,7 +8,7 @@
 //
 //   GET  /__melzin/pictures?scheme&scale    the pictures kept, whether a browser makes them, how far they've got
 //   POST /__melzin/pictures/wanted          the pictures a canvas wants: the ones missing or out of date are made
-//   POST /__melzin/pictures/next?maker=N    a maker asks for a picture to make
+//   POST /__melzin/pictures/next?maker=N    a maker asks for a picture to make (browser=N: of which browser)
 //   POST /__melzin/pictures[?shoot&maker=N] a picture made, to keep (or for the server to shoot), or a failure
 //   GET  /__melzin/images/<name>            a picture's image, for good: a picture made again gets another name
 
@@ -97,6 +97,8 @@ export function pictureMakers(options: MakersOptions): PictureMakers {
     idle: undefined as ReturnType<typeof setTimeout> | undefined,
     /** Resolves the ones waiting for its first maker to ask for a picture. */
     waiting: new Set<() => void>(),
+    /** Which browser it is, in its pages' URL: the pages of one that quits are given nothing more. */
+    number: 1,
   }
   const pictures = {
     queue: pictureQueue({ onChange: (progress) => progressOf(progress) }),
@@ -126,7 +128,7 @@ export function pictureMakers(options: MakersOptions): PictureMakers {
   }
 
   function makerUrl(maker: number, engine: FoundBrowser['engine']): string {
-    return new URL(`${MAKER_PATH}?maker=${maker}&engine=${engine}`, options.origin()).href
+    return new URL(`${MAKER_PATH}?maker=${maker}&browser=${headless.number}&engine=${engine}`, options.origin()).href
   }
 
   function openHeadless(): Promise<void> {
@@ -181,8 +183,10 @@ export function pictureMakers(options: MakersOptions): PictureMakers {
     return running === null ? Promise.resolve() : running.close()
   }
 
-  // The browser out of sight quit: what its pages were making waits for the next one
+  // The browser out of sight quit, or was told to, which takes it a moment: its pages are given nothing
+  // more, and what they were making waits for the next one
   function stopMakers(): void {
+    headless.number++
     pictures.sessions.clear()
     pictures.tabs = false
     pictures.queue.stopAll()
@@ -253,7 +257,11 @@ export function pictureMakers(options: MakersOptions): PictureMakers {
   }
 
   // A maker asks for a picture to make: given one as soon as there is one
-  async function givePicture(response: ServerResponse): Promise<void> {
+  async function givePicture(response: ServerResponse, params: URLSearchParams): Promise<void> {
+    if (Number(params.get('browser')) !== headless.number) {
+      json(response, 410, { error: 'Another browser makes the pictures now' })
+      return
+    }
     for (const resolve of headless.waiting) resolve() // the browser has opened its maker page
     headless.waiting.clear()
     const stop = new AbortController()
@@ -427,7 +435,7 @@ export function pictureMakers(options: MakersOptions): PictureMakers {
         return true
       }
       if (pathname === `${PICTURES_PATH}/next` && method === 'POST') {
-        givePicture(response).catch(failure(response))
+        givePicture(response, url.searchParams).catch(failure(response))
         return true
       }
       if (pathname === PICTURES_PATH && method === 'POST') {
