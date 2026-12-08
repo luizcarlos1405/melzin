@@ -1,76 +1,88 @@
+<script lang="ts">
+  import AddChore from './AddChore.svelte'
+  import { PRIORITIES, type Priority } from './priorities.ts'
+
+  interface Chore {
+    /** Unique in the list: the rows are keyed by it. */
+    id: string
+    title: string
+    done: boolean
+    priority: Priority
+  }
+
+  interface Props {
+    /** The week's chores, in the order to show them. Keep their places when they're done: a row would move away from the pointer. */
+    chores: readonly Chore[]
+    /** Which chores the list shows at first. From there, the view's own buttons change it. */
+    show?: 'all' | 'open' | 'done'
+  }
+
+  let { chores, show = 'all' }: Props = $props()
+
+  const FILTERS = [
+    { id: 'all', label: 'All' },
+    { id: 'open', label: 'Open' },
+    { id: 'done', label: 'Done' },
+  ] as const
+
+  const shown = $derived(chores.filter((chore) => show === 'all' || chore.done === (show === 'done')))
+
+  const progress = $derived.by(() => {
+    const done = chores.filter((chore) => chore.done).length
+    if (chores.length === 0) return 'Nothing to do yet'
+    return done === chores.length ? 'All done' : `${done} of ${chores.length} done`
+  })
+
+  /** What shows instead of the list when it has no rows. */
+  const empty = $derived.by(() => {
+    if (chores.length === 0) return 'No chores yet. Add the first one below.'
+    return show === 'done' ? 'Nothing done yet' : 'Nothing left to do'
+  })
+</script>
+
 <main class="page">
   <header class="head">
     <h1 class="heading">Chores this week</h1>
     <div class="progress">
-      <div class="dots" aria-hidden="true">
-        <span class="dot done"></span>
-        <span class="dot"></span>
-        <span class="dot done"></span>
-        <span class="dot"></span>
-        <span class="dot"></span>
-      </div>
-      <p class="label">2 of 5 done</p>
+      {#if chores.length > 0}
+        <div class="dots" aria-hidden="true">
+          {#each chores as { id, done } (id)}
+            <span class="dot" class:done></span>
+          {/each}
+        </div>
+      {/if}
+      <!-- A status, so a screen reader says how the week is going after each change. -->
+      <p class="label" role="status">{progress}</p>
     </div>
   </header>
 
   <div class="filters" role="group" aria-label="Show">
-    <button type="button" class="filter" aria-pressed="true">All</button>
-    <button type="button" class="filter" aria-pressed="false">Open</button>
-    <button type="button" class="filter" aria-pressed="false">Done</button>
+    {#each FILTERS as { id, label }}
+      <button type="button" class="filter" aria-pressed={id === show} onclick={() => (show = id)}>{label}</button>
+    {/each}
   </div>
 
-  <ul class="chores">
-    <li class="chore" data-priority="normal">
-      <button type="button" class="toggle" aria-pressed="true">
-        <span class="tick">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" /></svg>
-        </span>
-        <span class="title">Water the plants</span>
-      </button>
-      <span class="badge">This week</span>
-    </li>
-    <li class="chore" data-priority="high">
-      <button type="button" class="toggle" aria-pressed="false">
-        <span class="tick">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" /></svg>
-        </span>
-        <span class="title">Take the bins out</span>
-      </button>
-      <span class="badge">Today</span>
-    </li>
-    <li class="chore" data-priority="normal">
-      <button type="button" class="toggle" aria-pressed="true">
-        <span class="tick">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" /></svg>
-        </span>
-        <span class="title">Do the laundry</span>
-      </button>
-      <span class="badge">This week</span>
-    </li>
-    <li class="chore" data-priority="normal">
-      <button type="button" class="toggle" aria-pressed="false">
-        <span class="tick">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" /></svg>
-        </span>
-        <span class="title">Clean the bathroom</span>
-      </button>
-      <span class="badge">This week</span>
-    </li>
-    <li class="chore" data-priority="low">
-      <button type="button" class="toggle" aria-pressed="false">
-        <span class="tick">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" /></svg>
-        </span>
-        <span class="title">Buy groceries</span>
-      </button>
-      <span class="badge">Whenever</span>
-    </li>
-  </ul>
+  <div class="list">
+    {#if shown.length > 0}
+      <ul class="chores">
+        {#each shown as chore (chore.id)}
+          <li class="chore" data-priority={chore.priority}>
+            <button type="button" class="toggle" aria-pressed={chore.done}>
+              <span class="tick">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" /></svg>
+              </span>
+              <span class="title">{chore.title}</span>
+            </button>
+            <span class="badge">{PRIORITIES[chore.priority]}</span>
+          </li>
+        {/each}
+      </ul>
+    {:else}
+      <p class="empty">{empty}</p>
+    {/if}
 
-  <button type="button" class="add">
-    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
-    Add a chore
-  </button>
+    <AddChore />
+  </div>
 </main>
 
 <style>
@@ -165,6 +177,12 @@
     box-shadow:
       0 1px 3px 0 rgb(0 0 0 / 0.1),
       0 1px 2px -1px rgb(0 0 0 / 0.1);
+  }
+
+  .list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
   }
 
   .chores {
@@ -284,44 +302,21 @@
     color: var(--sky-700);
   }
 
-  /* Its icon and text line up with the rows' ticks and titles. */
-  .add {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    margin-top: -0.75rem;
-    cursor: pointer;
-    border: 0;
-    border-radius: 0.75rem;
-    padding: 0.75rem 0.75rem 0.75rem 1rem;
-    background: transparent;
-    color: var(--brand-700);
-    font: inherit;
-    font-size: 0.9375rem;
-    font-weight: 500;
-    text-align: left;
-    transition: background-color 150ms;
-  }
-
-  .add svg {
-    width: 1.5rem;
-    height: 1.5rem;
-    padding: 0.25rem;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 2;
-    stroke-linecap: round;
-  }
-
-  .add:hover {
-    background: var(--brand-100);
-  }
-
   .filter:focus-visible,
-  .toggle:focus-visible,
-  .add:focus-visible {
+  .toggle:focus-visible {
     outline: 2px solid var(--brand-600);
     outline-offset: 2px;
+  }
+
+  .empty {
+    margin: 0;
+    border: 1px dashed var(--zinc-300);
+    border-radius: 0.75rem;
+    padding: 2.5rem 1rem;
+    color: var(--zinc-600);
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    text-align: center;
   }
 
   /* From 40rem (640px), wider than a phone. */
@@ -334,8 +329,7 @@
   @media (prefers-reduced-motion: reduce) {
     .dot,
     .filter,
-    .tick,
-    .add {
+    .tick {
       transition: none;
     }
   }
