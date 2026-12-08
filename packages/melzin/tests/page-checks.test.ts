@@ -229,10 +229,10 @@ describe.skipIf(BROWSER_PATH === undefined)('the page checks', () => {
         </div>
       </body>`
       // The toast is fixed to the window, and the flag placed by a box outside the frame: neither is
-      // cut. The tip's word spills out of the tip, and the card cuts its menu's first item off and
-      // hides the other.
+      // cut. The tip's word spills out of the tip, and the card cuts its menu off: the first item in
+      // part, the other whole.
       expect(await checkPage({ '/': page })).toEqual([
-        { level: 'layout', kind: 'cut', selector: '.card', overflow: 'hidden', text: 'Newest first' },
+        { level: 'layout', kind: 'cut', selector: '.card', overflow: 'hidden', text: 'Newest first', count: 2 },
         { level: 'layout', kind: 'spill', selector: 'p.tip', text: 'Supercalifragilistic' },
       ])
     })
@@ -253,6 +253,51 @@ describe.skipIf(BROWSER_PATH === undefined)('the page checks', () => {
         { level: 'layout', kind: 'cut', selector: '.peek', overflow: 'hidden', text: 'Tacos and more' },
         { level: 'layout', kind: 'spill', selector: '.card', text: 'Supercalifragilistic' },
       ])
+    })
+
+    test('a box cuts off what it has no room for, also when none of it shows', async () => {
+      const lines = '<div>Design Systems</div><div>$249.00</div><div>One-time payment</div>'
+      const page = `<style>
+          body { margin: 0; font: 16px/24px sans-serif }
+          .card, .overlaid, .viewport { height: 48px; overflow: hidden }
+          .overlaid { position: relative }
+          .toolbar { display: flex; width: 210px; overflow: hidden }
+          .toolbar button { flex: none; width: 100px }
+        </style>
+        <div class="card">${lines}</div>
+        <div class="toolbar"><button>Save</button><button>Share</button><button>Delete</button></div>
+        <div class="overlaid"><div style="position: absolute; inset: 0">${lines}</div></div>
+        <div class="viewport"><div style="display: flex; transform: translateX(0)"><div style="flex: 0 0 100%">${lines}</div></div></div>`
+      // The edge falls between two lines, or two buttons: the last one is gone. In the carousel, the
+      // track moves sideways, not down to the line.
+      expect(await checkPage({ '/': page })).toEqual([
+        { level: 'layout', kind: 'cut', selector: '.card', overflow: 'hidden', text: 'One-time payment' },
+        { level: 'layout', kind: 'cut', selector: '.toolbar', overflow: 'hidden', text: 'Delete' },
+        { level: 'layout', kind: 'cut', selector: '.overlaid', overflow: 'hidden', text: 'One-time payment' },
+        { level: 'layout', kind: 'cut', selector: '.viewport', overflow: 'hidden', text: 'One-time payment' },
+      ])
+    })
+
+    test("text that something put outside the box that hides it: a carousel's other cards, a ticker's next words, a counter's other digits, a closed drawer", async () => {
+      const cards = ['Pizza', 'Tacos', 'Sushi', 'Pasta', 'Salad'].map((card) => `<div class="item">${card}</div>`).join('')
+      const page = `<style>
+          @keyframes pass { to { transform: translateX(-50%) } }
+          body { margin: 0; font: 16px/24px sans-serif }
+          .viewport { width: 270px; overflow: hidden }
+          .track { display: flex }
+          .item { flex: none; width: 90px }
+          .ticker { animation: pass 20s linear infinite }
+          .digit { width: 16px; height: 24px; overflow: hidden }
+          .app { position: relative; height: 120px; border: 4px solid; overflow: hidden }
+          .drawer { position: absolute; top: 0; left: 100%; width: 160px }
+        </style>
+        <div class="viewport"><div class="track" style="transform: translateX(-90px)">${cards}</div></div>
+        <div class="viewport"><div class="track ticker">${cards}${cards}</div></div>
+        <div class="digit"><div style="transform: translateY(-48px)"><div>0</div><div>1</div><div>2</div><div>3</div></div></div>
+        <div class="app"><p>Votes</p><nav class="drawer">Settings</nav></div>`
+      // The first carousel has moved by a card, so it shows cards past its track's own edge too. The
+      // ticker is at rest, where it starts.
+      expect(await checkPage({ '/': page })).toEqual([])
     })
 
     test('the boxes listed for a problem are at most `most`, and the rest are counted', async () => {

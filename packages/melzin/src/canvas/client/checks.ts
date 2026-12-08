@@ -121,13 +121,11 @@ export interface Layout {
   bottom: number
 }
 
-/** A way text can go past a box: across or down. */
+/** A way a text or a box can go past another: across or down. */
 type Axis = 'x' | 'y'
-const AXES: readonly Axis[] = ['x', 'y']
-/** What a box does with what goes past it, one way: shows it, hides it, or scrolls to it. */
-type Overflow = 'show' | 'hide' | 'scroll'
-/** Where text is, one way, in a box: inside it, partly past its edge, or wholly outside it. */
-type Place = 'in' | 'past' | 'out'
+/** Where a text or a box starts and ends, each way. */
+const SIDES = { x: ['left', 'right'], y: ['top', 'bottom'] } as const
+type Edges = Record<(typeof SIDES)[Axis][number], number>
 
 /**
  * Where a page's layout goes wrong, by element. Each text is measured against the boxes around it,
@@ -191,9 +189,10 @@ export function layoutProblems(win: Window, doc: Document, measures: Measures = 
  * What the boxes around a text do to it, from the nearest out:
  *
  *   - It spills out of the first box it goes past that shows what goes past it, unless a box further
- *     out hides or scrolls that part.
- *   - A box that hides what goes past it cuts the text off when the text is partly past its edge.
- *     Text wholly outside it is hidden on purpose, like a carousel's other slides.
+ *     out hides or scrolls that part, or shows it in a track moved past its own edge: a carousel at
+ *     its second slide.
+ *   - A box that hides what goes past it cuts the text off, in part or whole. Text that something put
+ *     wholly outside it is hidden on purpose, like a carousel's other slides (putOutside).
  *   - A box that scrolls shows what goes past it when scrolled to, like chips in a row that scrolls
  *     sideways. Text that spills the other way spills all the same: out of a card below the fold.
  *   - A box positioned absolutely or fixed goes where it's put, past the boxes around it: a count on
@@ -205,20 +204,12 @@ export function layoutProblems(win: Window, doc: Document, measures: Measures = 
  * `kept`: a box keeps the text inside it, or the text was found wrong, so it doesn't count for where
  * the page's content ends.
  */
-function textLayout(
-  text: { left: number; right: number; top: number; bottom: number },
-  slack: number,
-  parent: Element,
-  body: Element,
-  { style, rect, keeps }: Measures,
-): { cut?: { el: Element; overflow: string }; spill?: Element; kept: boolean } {
-  const place = (r: DOMRect): Record<Axis, Place> => ({
-    x: text.left >= r.left - 1 && text.right <= r.right + 1 ? 'in' : text.right <= r.left + 1 || text.left >= r.right - 1 ? 'out' : 'past',
-    y: text.top >= r.top - slack && text.bottom <= r.bottom + slack ? 'in' : text.bottom <= r.top + slack || text.top >= r.bottom - slack ? 'out' : 'past',
-  })
+function textLayout(text: Edges, slack: number, parent: Element, body: Element, measures: Measures): { cut?: { el: Element; overflow: string }; spill?: Element; kept: boolean } {
+  const { style, rect, keeps } = measures
   /** The first box the text goes past that shows what goes past it, and which ways. */
-  let spill: { el: Element } & Record<Axis, boolean> | undefined
-  const spilt = () => (spill === undefined ? {} : { spill: spill.el })
+  let spill: { el: Element; past: Axis[] } | undefined
+  /** The spill, unless it's one of these ways. */
+  const spilt = (except: Axis[] = []) => (spill === undefined || spill.past.some((axis) => except.includes(axis)) ? {} : { spill: spill.el })
   /** Past a box positioned absolutely or fixed: only boxes that hide or scroll what goes past them count. */
   let loose = false
   /** Its containing block: the boxes before it don't clip it. Null: none around it do. */
@@ -232,23 +223,20 @@ function textLayout(
     if (own.display === 'inline' || own.display === 'contents') continue
     if (!loose || keeps(el)) {
       const r = rect(el)
-      const at = place(r)
-      const past = (axis: Axis) => at[axis] !== 'in'
-      if (!past('x') && !past('y')) {
-        if (keeps(el)) return { ...spilt(), kept: true }
+      const past = waysPast(text, r, slack)
+      if (past.length === 0) {
+        // It shows here: a box it goes past on the way, moved past this one's edge, is a track
+        if (keeps(el)) return { ...spilt(spill && waysPast(rect(spill.el), r)), kept: true }
       } else {
         const meant = own.textOverflow === 'ellipsis' || (Boolean(own.webkitLineClamp) && own.webkitLineClamp !== 'none') || r.width <= 2 || r.height <= 2
         if (meant) return { kept: true }
-        const flow: Record<Axis, Overflow> = { x: overflowOf(own.overflowX), y: overflowOf(own.overflowY) }
-        if (AXES.every((axis) => !past(axis) || flow[axis] === 'show')) {
-          if (!loose) spill ??= { el, x: past('x'), y: past('y') }
-        } else {
-          if (AXES.some((axis) => at[axis] === 'out' && flow[axis] === 'hide')) return { kept: true }
-          const cuts = AXES.find((axis) => past(axis) && flow[axis] === 'hide')
-          if (cuts !== undefined) return { cut: { el, overflow: cuts === 'x' ? own.overflowX : own.overflowY }, kept: true }
-          const scrolled = AXES.some((axis) => spill?.[axis] === true && past(axis) && flow[axis] === 'scroll')
-          return { ...(scrolled ? {} : spilt()), kept: true }
-        }
+        const overflow: Record<Axis, string> = { x: own.overflowX, y: own.overflowY }
+        const hides = past.filter((axis) => CLIPS.has(overflow[axis]))
+        if (hides.some((axis) => putOutside(text, slack, parent, el, axis, measures))) return { kept: true }
+        if (hides[0] !== undefined) return { cut: { el, overflow: overflow[hides[0]] }, kept: true }
+        const scrolls = past.filter((axis) => SCROLLS.has(overflow[axis]))
+        if (scrolls.length > 0) return { ...spilt(scrolls), kept: true }
+        if (!loose) spill ??= { el, past }
       }
     }
     if (own.position === 'absolute' || own.position === 'fixed') {
@@ -260,8 +248,52 @@ function textLayout(
   return { ...spilt(), kept: spill !== undefined }
 }
 
-function overflowOf(value: string): Overflow {
-  return CLIPS.has(value) ? 'hide' : SCROLLS.has(value) ? 'scroll' : 'show'
+/** Which ways a text or a box goes past a box: by more than 1 px, or `slack` down. */
+function waysPast(inner: Edges, outer: Edges, slack = 1): Axis[] {
+  return (['x', 'y'] as const).filter((axis) => {
+    const [start, end] = SIDES[axis]
+    const room = axis === 'y' ? slack : 1
+    return inner[start] < outer[start] - room || inner[end] > outer[end] + room
+  })
+}
+
+/**
+ * Whether text past a box that hides it, one way, is wholly outside because something put it there:
+ *
+ *   - It's in a box positioned absolutely or fixed that is wholly outside too: a closed drawer.
+ *   - Across, it's on another slide, about as wide as the box that hides it, or in a row that moves: a
+ *     carousel's track, a ticker.
+ *   - Down, it's on another slide in something that moves: a counter's digits. A block below the edge
+ *     that doesn't move is most often one that didn't fit.
+ */
+function putOutside(text: Edges, slack: number, parent: Element, hider: Element, axis: Axis, { style, rect }: Measures): boolean {
+  const [start, end] = SIDES[axis]
+  // A box hides what's past the inside of its border
+  const border = parseFloat(style(hider)[axis === 'x' ? 'borderLeftWidth' : 'borderTopWidth']) || 0
+  const from = rect(hider)[start] + border
+  const to = rect(hider)[end] - border
+  const outside = (r: Edges, room: number) => r[start] >= to - room || r[end] <= from + room
+  if (!outside(text, axis === 'y' ? slack : 1)) return false
+  let slide = false
+  let moves = false
+  for (let el: Element | null = parent; el !== null && el !== hider; el = el.parentElement) {
+    const own = style(el)
+    if (own.display === 'inline' || own.display === 'contents') continue
+    const r = rect(el)
+    if ((own.position === 'absolute' || own.position === 'fixed') && outside(r, 1)) return true
+    slide ||= r[end] - r[start] > (to - from) * 0.75 && outside(r, (to - from) * 0.25)
+    moves ||= moving(own)
+  }
+  return axis === 'x' ? slide || moves : slide && moves
+}
+
+/** A box that is moved, or will be: transformed, or animated without an end, which is stopped by now (rest.ts). */
+function moving(own: CSSStyleDeclaration): boolean {
+  return (
+    [own.transform, own.translate].some((value) => value !== '' && value !== 'none') ||
+    /\b(?:transform|translate)\b/.test(own.willChange) ||
+    (own.animationName !== 'none' && /\binfinite\b/.test(own.animationIterationCount))
+  )
 }
 
 /**
