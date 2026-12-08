@@ -54,7 +54,7 @@ import { generatedPattern, selectorOf, textOf } from './elements.ts'
 import { FilterMenus } from './filters.ts'
 import { copiesImages, copyPng, download, imageName, pngOf, saveFolder, savesInFolders, writePng, type Png } from './image.ts'
 import { wire } from './input.ts'
-import { listenKeys } from './keys.ts'
+import { keepKeyboard, listenKeys } from './keys.ts'
 import { ListPanel } from './list.ts'
 import { base64, filesOf } from './open.ts'
 import { drawDesign, forgetFiles } from './picture.ts'
@@ -333,6 +333,7 @@ async function start(): Promise<void> {
   byId('copy-image').addEventListener('click', () => copyImage(actionsFor(state)))
   byId('save-image').addEventListener('click', (event) => saveImage(actionsFor(state), event.shiftKey))
 
+  keepKeyboard()
   listenKeys((command) => {
     const now = performance.now()
     switch (command) {

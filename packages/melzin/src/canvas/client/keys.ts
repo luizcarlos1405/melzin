@@ -1,6 +1,6 @@
 // The canvas's keys (see core/keys.ts), but for the ones typed in a field, pressed with Alt, Ctrl
-// or ⌘, or taken by what has the focus: Enter on a button or a link is theirs. A key pressed in a
-// design's page stays in its frame.
+// or ⌘, or taken by what has the focus: Enter on a button or a link is theirs. The designs' pages get
+// none: the keyboard stays on the canvas.
 
 import { commandOf, type Command } from '../core/keys.ts'
 
@@ -14,4 +14,30 @@ export function listenKeys(run: (command: Command) => boolean): void {
     if (command === null || (command === 'open' && target?.closest('button, a'))) return
     if (run(command)) event.preventDefault()
   })
+}
+
+/**
+ * Keeps the keyboard on the canvas. The designs' pages have a focus of their own (focus.ts), but the
+ * browser still gives one the tab's by itself, as when a dialog opens in it: the page's own goes where
+ * the browser put it, and what had the tab's on the canvas gets it back.
+ */
+export function keepKeyboard(): void {
+  // Where the tab's focus is in a page, whose own document.activeElement says where the page's is
+  const tabsIn = Object.getOwnPropertyDescriptor(Document.prototype, 'activeElement')!.get as (this: Document) => HTMLElement | null
+  let had = document.activeElement as HTMLElement | null
+  // Once the focus has moved: while it does, nothing has it
+  const check = () =>
+    queueMicrotask(() => {
+      const has = document.activeElement as HTMLElement | null
+      if (!(has instanceof HTMLIFrameElement)) {
+        had = has
+        return
+      }
+      const page = has.contentDocument // null for another site's
+      if (page !== null) tabsIn.call(page)?.focus({ preventScroll: true })
+      window.focus()
+      had?.focus({ preventScroll: true })
+    })
+  window.addEventListener('focus', check, true)
+  window.addEventListener('blur', check, true)
 }

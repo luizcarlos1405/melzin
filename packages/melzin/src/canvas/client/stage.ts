@@ -337,11 +337,12 @@ export class Stage {
     this.#named.delete(frame.design.id)
   }
 
-  /** Loads a design's page in its frame, in its system mode if it has one. */
+  /** Loads a design's page in its frame, in its system mode if it has one, with a focus of its own (focus.ts). */
   #load(frame: Frame): void {
     const iframe = element('iframe')
     iframe.title = frame.design.name
     iframe.tabIndex = -1
+    iframe.dataset.focus = 'own'
     iframe.setAttribute('scrolling', 'no')
     if (frame.design.scheme !== undefined) iframe.style.colorScheme = frame.design.scheme
     iframe.addEventListener('load', () => {

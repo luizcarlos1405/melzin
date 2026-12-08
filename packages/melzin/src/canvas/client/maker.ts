@@ -69,7 +69,7 @@ async function make(job: Job, maker: number, engine: Engine): Promise<void> {
     const page = await openDesign(
       { url: design.url, width: design.width, height: design.height, frameHeight: design.height ?? design.startHeight ?? START_HEIGHT },
       box,
-      { grow: true, scheme: design.scheme ?? job.scheme },
+      { grow: true, scheme: design.scheme ?? job.scheme, ownFocus: engine === 'firefox' },
     )
     if (page.doc === null || page.win === null) throw new Error('the page shows nothing')
     const height = Number.parseFloat(page.frame.style.height)

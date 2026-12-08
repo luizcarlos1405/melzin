@@ -52,13 +52,19 @@ export interface OpenedPage {
 /**
  * A design's page loaded afresh in a frame of its size in `box`, once it has settled. With `grow`, a
  * design without a height of its own gets a frame as tall as its page, as the canvas shows it.
- * `scheme`: the system mode its page sees (prefers-color-scheme). The caller removes the frame.
+ * `scheme`: the system mode its page sees (prefers-color-scheme). `ownFocus`: for a page that isn't
+ * alone in its tab (focus.ts). The caller removes the frame.
  */
-export async function openDesign(design: OpenDesign, box: HTMLElement, { grow = false, scheme = 'light' }: { grow?: boolean; scheme?: 'light' | 'dark' } = {}): Promise<OpenedPage> {
+export async function openDesign(
+  design: OpenDesign,
+  box: HTMLElement,
+  { grow = false, scheme = 'light', ownFocus = false }: { grow?: boolean; scheme?: 'light' | 'dark'; ownFocus?: boolean } = {},
+): Promise<OpenedPage> {
   const frame = document.createElement('iframe')
   frame.setAttribute('scrolling', 'no')
   frame.style.cssText = `position: absolute; left: 0; top: 0; border: 0; width: ${design.width}px; height: ${design.frameHeight}px;`
   frame.style.colorScheme = scheme
+  if (ownFocus) frame.dataset.focus = 'own'
   const loaded = new Promise<boolean>((resolve) => frame.addEventListener('load', () => resolve(true), { once: true }))
   frame.src = design.url
   box.append(frame)

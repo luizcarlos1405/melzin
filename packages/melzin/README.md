@@ -297,7 +297,9 @@ file's, then the preview file's.
   frame's console as `[melzin] vote { optionId: 'pizza' }` instead of failing. A prop that starts with `on` and a
   letter is a callback, so name other props differently.
 - **`play` runs after mount,** with the `canvas` (Testing Library's queries) and `userEvent` that Storybook passes,
-  and `step`.
+  and `step`. On Melzin's canvas each page has a focus of its own, so stories that type side by side don't take it
+  from each other, nor the keyboard from you. The browser doesn't know of it: styles for `:focus` show in `melzin shot`
+  and in the pictures zoomed out, but not in the pages zoomed in.
 - **The clock is frozen and randomness seeded,** so a story renders the same on every load. `Date.now()`, `new Date()`
   and `Temporal.Now` show 2026-01-15T12:00:00Z, or the instant the story says with `now: '2030-05-01T08:00:00Z'`, next
   to its `args` (or its file's default export, or the preview file, for all of their stories). Timers keep running.

@@ -162,7 +162,7 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas, as files are saved', ()
     root = await makeProject(PROJECT)
     server = await serveProject(root)
     browser = await launchBrowser()
-    canvas = await browser.newPage({ viewport: { width: 1600, height: 1000 } })
+    canvas = await (await browser.newContext({ viewport: { width: 1600, height: 1000 } })).newPage()
     await canvas.goto(server.url)
     // Every page loaded, and the stories ready
     await canvas.waitForFunction(() => {
@@ -221,6 +221,59 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas, as files are saved', ()
     await rm(join(root, 'src', 'Second.stories.js'))
     await eventually(async () => expect(await names()).toEqual(['About', 'Clicked', 'Plain', 'Typical', 'Welcome']))
     expect(await loadedAgain()).not.toContain('canvas')
+  })
+
+  test('stories that type at the same time each keep all of their text, and whoever searches the canvas keeps the keyboard', async () => {
+    const field = (label: string) => `<label>${label} <input></label><dialog><input></dialog>\n`
+    await writeFile(join(root, 'src', 'Field.svelte'), field('Email'))
+    await writeFile(
+      join(root, 'src', 'Field.stories.js'),
+      "import Field from './Field.svelte'\nexport default { component: Field }\nconst play = ({ canvas, userEvent }) => userEvent.type(canvas.getByRole('textbox'), 'ana@example.com')\n" +
+        'export const One = { play }\nexport const Other = { play }\n',
+    )
+    const pages = ['One', 'Other'].map((name) => canvas.frameLocator(`iframe[title="${name}"]`))
+    /** Each one's label, what's typed in it, and whether its page says the field has the focus. */
+    const typed = () =>
+      Promise.all(
+        pages.map((page) =>
+          page.locator('label').evaluate((label) => {
+            const input = label.querySelector('input')!
+            return `${label.textContent.trim()}: ${input.value}${document.activeElement === input ? ', focused' : ''}`
+          }),
+        ),
+      )
+    await eventually(async () => expect(await typed()).toEqual(Array(2).fill('Email: ana@example.com, focused')))
+    // Saved, they type again at once
+    await canvas.locator('#search').focus()
+    await writeFile(join(root, 'src', 'Field.svelte'), field('Address'))
+    await canvas.keyboard.type('other', { delay: 60 })
+    await eventually(async () => expect(await typed()).toEqual(Array(2).fill('Address: ana@example.com, focused')))
+    await canvas.keyboard.type(' one')
+    expect(await canvas.locator('#search').inputValue()).toBe('other one')
+    await canvas.locator('#search').fill('')
+  })
+
+  test("a dialog that opens in a page gets the page's focus, not the keyboard, whether the canvas's window is in use or not", async () => {
+    const open = async (name: string) => {
+      const dialog = canvas.frameLocator(`iframe[title="${name}"]`).locator('dialog')
+      await dialog.evaluate((dialog) => (dialog as HTMLDialogElement).showModal())
+      return dialog.locator('input').evaluate((input) => document.activeElement === input)
+    }
+    const keyboard = () => canvas.evaluate(() => `${document.activeElement?.id}, ${document.hasFocus() ? 'in use' : 'not in use'}`)
+    await canvas.locator('#search').focus()
+    expect(await open('One')).toBe(true)
+    expect(await keyboard()).toBe('search, in use')
+    // As beside an editor: the browser sends no focus events then
+    const devtools = await canvas.context().newCDPSession(canvas)
+    await devtools.send('Emulation.setFocusEmulationEnabled', { enabled: false })
+    const editor = await canvas.context().newPage()
+    await editor.bringToFront()
+    await eventually(async () => expect(await keyboard()).toBe('search, not in use'))
+    expect(await open('Other')).toBe(true)
+    expect(await keyboard()).toBe('search, not in use')
+    await editor.close()
+    await devtools.send('Emulation.setFocusEmulationEnabled', { enabled: true })
+    await devtools.detach()
   })
 
   test('zoomed out, the picture of a design whose files were saved is made again', async () => {
