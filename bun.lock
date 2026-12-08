@@ -8,6 +8,7 @@
     "examples/chores": {
       "name": "melzin-example-chores",
       "dependencies": {
+        "bun-plugin-svelte": "0.0.6",
         "melzin": "workspace:*",
         "svelte": "^5.59.2",
       },
@@ -15,6 +16,7 @@
         "@types/bun": "^1.4.5",
         "eslint": "^10.16.0",
         "eslint-plugin-svelte": "^3.24.1",
+        "playwright-core": "^1.65.1",
         "svelte-check": "^4.7.9",
         "typescript": "~6.0.3",
         "typescript-eslint": "^8.74.0",
