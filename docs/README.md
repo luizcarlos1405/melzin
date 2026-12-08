@@ -78,7 +78,7 @@ Pages come after the React renderer, in [#20](https://github.com/luizcarlos1405/
 | [1](decisions/001-the-ai-is-the-main-author.md) | The AI is the main author | accepted |
 | [2](decisions/002-views-are-svelte-components.md) | Views are Svelte 5 components | accepted, partly superseded by [14](decisions/014-views-can-be-plain-html-pages.md) |
 | [3](decisions/003-design-in-three-stages.md) | Design happens in three stages | accepted |
-| [4](decisions/004-isolation-instead-of-purity.md) | Isolation instead of purity | accepted |
+| [4](decisions/004-isolation-instead-of-purity.md) | Isolation instead of purity | accepted, partly superseded by [15](decisions/015-melzin-checks-the-isolation-rules-itself.md) |
 | [5](decisions/005-states-are-stories.md) | States are stories in Storybook's format | accepted, partly superseded by [13](decisions/013-melzin-replaces-storybook.md) |
 | [6](decisions/006-melzin-has-its-own-canvas.md) | Melzin has its own canvas, built from htmlboard's code | accepted |
 | [7](decisions/007-plain-svelte-and-its-own-vite-server.md) | Plain Svelte, on Melzin's own Vite server | accepted |
@@ -89,6 +89,7 @@ Pages come after the React renderer, in [#20](https://github.com/luizcarlos1405/
 | [12](decisions/012-functional-core-imperative-shell.md) | A functional core with an imperative shell | accepted |
 | [13](decisions/013-melzin-replaces-storybook.md) | Melzin replaces Storybook instead of staying compatible with it | accepted |
 | [14](decisions/014-views-can-be-plain-html-pages.md) | Views can also be plain HTML pages | accepted |
+| [15](decisions/015-melzin-checks-the-isolation-rules-itself.md) | Melzin checks the isolation rules itself | accepted |
 
 A decision gets a record when it's hard to reverse, or when someone would otherwise argue it again. Smaller choices
 live in the code and the issues. An accepted record isn't rewritten: a change gets a new record, and the old one

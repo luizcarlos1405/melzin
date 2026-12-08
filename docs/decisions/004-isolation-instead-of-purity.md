@@ -1,6 +1,7 @@
 # 4. Isolation instead of purity
 
-- **Status:** accepted
+- **Status:** accepted. How the rules are checked is superseded by
+  [15](015-melzin-checks-the-isolation-rules-itself.md).
 - **Date:** 2026-11-29
 - **Replaces:** P1 and P7 in the directive version's [SPEC.md][spec]. Keeps the ideas of P3, P4 and P6, and of D14,
   D15, D23 and D35.
