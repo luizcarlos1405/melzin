@@ -30,3 +30,36 @@ jobs:
       - run: bun run lint
       - run: bun run typecheck
       - run: bun scripts/check-packed-install.ts
+
+  # Publishes melzin once the tests pass, when packages/melzin/package.json has a version npm doesn't have
+  # yet, so a version bump pushed to main is a release. There is no token: npm trusts this file by name
+  # (Trusted Publisher in the package's settings on npmjs.com). Renaming it means changing the name there.
+  publish:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # A later push waits for this one, so two runs can't publish the same version.
+    concurrency: publish
+    permissions:
+      contents: read
+      id-token: write # how npm knows this run comes from this repository and file
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24 # trusted publishing needs npm 11.5.1 or later
+          registry-url: https://registry.npmjs.org
+      - name: Publish if npm doesn't have this version
+        working-directory: packages/melzin
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if npm view "melzin@$version" version > /dev/null 2>&1; then
+            echo "melzin@$version is already on npm: nothing to publish."
+          else
+            bun install --frozen-lockfile
+            npm publish
+          fi
