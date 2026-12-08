@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "canvas": "melzin",
+    "test": "bun test",
     "typecheck": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
     "check": "melzin check",
     "lint": "eslint . --max-warnings 0"
