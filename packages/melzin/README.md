@@ -111,7 +111,9 @@ src/Noisy.stories.ts:Default
   that stops answering, like one whose script is stuck in a loop.
 - **Isolation rules** broken in the stories' views, or in what those import, with the line, the column and what to
   write instead. A file that several views import is listed once. A story that a rule keeps from loading points to it.
-- **Layout:** content cut at the frame's right edge, and text cut off or spilling out of its box.
+- **Layout:** content cut at the frame's right edge, and text cut off or spilling out of its box. What's past its box
+  on purpose is left alone, such as a dropdown, a tooltip or a carousel's other slides. A list that goes on past its
+  edge needs `overflow: auto`: with `hidden`, the rows it hides count as cut off.
 - **Notes,** which don't fail the check: content below a fullscreen story's frame, and text too close in color to its
   background (WCAG AA). `--quiet` leaves them out.
 
