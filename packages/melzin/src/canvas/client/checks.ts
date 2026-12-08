@@ -81,29 +81,37 @@ export async function checkPage(win: Window, doc: Document, { fixedHeight, most 
   return problems
 }
 
-/** A page's measures, each taken once: an element's computed style, its box, whether it's hidden. */
+/** A page's measures, each taken once: an element's computed style and box, whether it or a text is hidden. */
 export interface Measures {
   style(el: Element): CSSStyleDeclaration
   rect(el: Element): DOMRect
-  /** It's hidden, or in something hidden: visibility, or no opacity. */
-  hidden(el: Element): boolean
+  /**
+   * It's hidden, or in something hidden: by visibility, no opacity, or a closed <details>, whose content
+   * the browser gives a size and a place all the same.
+   */
+  hidden(node: Element | Text): boolean
   /** It hides or scrolls what overflows it. */
   keeps(el: Element): boolean
 }
 
 export function measurer(win: Window, doc: Document): Measures {
-  const cache = <T>(measure: (el: Element) => T) => {
-    const known = new Map<Element, T>()
-    return (el: Element): T => {
-      if (!known.has(el)) known.set(el, measure(el))
-      return known.get(el)!
+  const cache = <K, T>(measure: (key: K) => T) => {
+    const known = new Map<K, T>()
+    return (key: K): T => {
+      if (!known.has(key)) known.set(key, measure(key))
+      return known.get(key)!
     }
   }
-  const style = cache((el) => win.getComputedStyle(el))
-  const rect = cache((el) => el.getBoundingClientRect())
-  const hidden: (el: Element) => boolean = cache((el) => {
-    const own = style(el)
-    return own.visibility !== 'visible' || own.opacity === '0' || (el.parentElement !== null && el.parentElement !== doc.documentElement && hidden(el.parentElement))
+  const style = cache((el: Element) => win.getComputedStyle(el))
+  const rect = cache((el: Element) => el.getBoundingClientRect())
+  const hidden: (node: Element | Text) => boolean = cache((node) => {
+    const own = 'localName' in node ? style(node) : undefined
+    if (own !== undefined && (own.visibility !== 'visible' || own.opacity === '0')) return true
+    const up = node.parentElement
+    if (up === null || up === doc.documentElement) return false
+    const summary = 'localName' in node && node.localName === 'summary'
+    const closed = up.localName === 'details' && !(up as HTMLDetailsElement).open && !summary
+    return closed || style(up).contentVisibility === 'hidden' || hidden(up)
   })
   const keeps = (el: Element) => style(el).overflowX !== 'visible' || style(el).overflowY !== 'visible'
   return { style, rect, hidden, keeps }
@@ -161,7 +169,7 @@ export function layoutProblems(win: Window, doc: Document, measures: Measures = 
   const range = doc.createRange()
   for (let node = walker.nextNode() as Text | null; node !== null; node = walker.nextNode() as Text | null) {
     const parent = node.parentElement
-    if (!node.data.trim() || parent === null || NOT_TEXT.has(parent.localName) || hidden(parent)) continue
+    if (!node.data.trim() || parent === null || NOT_TEXT.has(parent.localName) || hidden(node)) continue
     range.selectNodeContents(node)
     const lines = [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0)
     if (lines.length === 0) continue
@@ -358,7 +366,7 @@ export function lowContrast(win: Window, doc: Document, measures: Measures = mea
   const range = doc.createRange()
   for (let node = walker.nextNode() as Text | null; node !== null; node = walker.nextNode() as Text | null) {
     const el = node.parentElement
-    if (!node.data.trim() || el === null || seen.has(el) || NOT_TEXT.has(el.localName) || hidden(el)) continue
+    if (!node.data.trim() || el === null || seen.has(el) || NOT_TEXT.has(el.localName) || hidden(node)) continue
     seen.add(el)
     if (el.closest('svg, [aria-hidden="true"], :disabled, [aria-disabled="true"], [inert]') !== null) continue
     const ink = color(style(el).webkitTextFillColor || style(el).color)

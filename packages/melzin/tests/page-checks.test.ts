@@ -300,6 +300,15 @@ describe.skipIf(BROWSER_PATH === undefined)('the page checks', () => {
       expect(await checkPage({ '/': page })).toEqual([])
     })
 
+    test('what a closed <details> holds is hidden, and an open one is checked', async () => {
+      const page = `<body style="margin: 0; background: #ffffff; font: 16px/24px sans-serif">
+        <details><summary>When does voting end?</summary>On Friday.<p style="color: #eeeeee">At noon.</p><svg width="900" height="900"></svg></details>
+        <div hidden="until-found">On Saturday.<p>At night.</p></div>
+        <details open><summary>What is it?</summary><p class="answer" style="width: 60px">Supercalifragilistic</p></details>
+      </body>`
+      expect(await checkPage({ '/': page })).toEqual([{ level: 'layout', kind: 'spill', selector: 'p.answer', text: 'Supercalifragilistic' }])
+    })
+
     test('the boxes listed for a problem are at most `most`, and the rest are counted', async () => {
       const tiles = Array.from({ length: 7 }, (_, index) => `<div class="tile" style="width: 20px">Tile${index}withalongname</div>`).join('')
       expect(await checkPage({ '/': `<body>${tiles}</body>` }, { most: 2 })).toEqual([
