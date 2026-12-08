@@ -131,7 +131,7 @@
 
   .head {
     padding: 1.5rem 1.5rem 1.75rem;
-    background-image: linear-gradient(to bottom right in oklab, var(--brand-500), var(--brand-600), var(--brand-700));
+    background-image: linear-gradient(to bottom right in oklab, var(--brand-600), var(--brand-700));
     color: white;
   }
 
@@ -142,9 +142,8 @@
     margin: 0;
     border-radius: 9999px;
     padding: 0.25rem 0.75rem;
-    background: rgb(255 255 255 / 0.15);
+    background: color-mix(in oklab, var(--brand-900) 25%, transparent);
     box-shadow: 0 0 0 1px rgb(255 255 255 / 0.2);
-    color: var(--brand-50);
     font-size: 0.75rem;
     line-height: 1rem;
     font-weight: 600;
@@ -171,7 +170,6 @@
 
   .hint {
     margin: 0.5rem 0 0;
-    color: var(--brand-100);
     font-size: 0.875rem;
     line-height: 1.25rem;
   }
@@ -336,7 +334,7 @@
   }
 
   .vote:hover {
-    background: var(--brand-500);
+    background: var(--brand-700);
   }
 
   .vote:focus-visible {
@@ -372,7 +370,7 @@
     align-items: center;
     gap: 0.375rem;
     margin: 0;
-    color: var(--stone-400);
+    color: var(--stone-500);
     font-size: 0.75rem;
     line-height: 1rem;
   }
