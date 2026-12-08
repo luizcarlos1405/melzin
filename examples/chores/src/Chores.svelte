@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { SvelteMap } from 'svelte/reactivity'
   import AddChore from './AddChore.svelte'
   import { PRIORITIES, type Priority } from './priorities.ts'
 
@@ -15,9 +16,17 @@
     chores: readonly Chore[]
     /** Which chores the list shows at first. From there, the view's own buttons change it. */
     show?: 'all' | 'open' | 'done'
+    /**
+     * Ticks a chore off, or puts it back: `done` is what it should become. Settles once the host has
+     * saved it and sent the chores again, so a row never shows a tick that didn't count. If it
+     * rejects, the row says so.
+     */
+    ontoggle: (change: { choreId: string; done: boolean }) => Promise<void>
+    /** Adds a chore, not done yet. Settles once it's one of the chores, and rejects if it couldn't be added. */
+    onadd: (chore: { title: string; priority: Priority }) => Promise<void>
   }
 
-  let { chores, show = 'all' }: Props = $props()
+  let { chores, show = 'all', ontoggle, onadd }: Props = $props()
 
   const FILTERS = [
     { id: 'all', label: 'All' },
@@ -38,6 +47,27 @@
     if (chores.length === 0) return 'No chores yet. Add the first one below.'
     return show === 'done' ? 'Nothing done yet' : 'Nothing left to do'
   })
+
+  /**
+   * The changes that couldn't be saved, by the chore's id: what `done` should have become. Once it
+   * has, as when a second click worked, the row says nothing.
+   */
+  const unsaved = new SvelteMap<string, boolean>()
+
+  async function toggle({ id, done }: Chore) {
+    unsaved.delete(id)
+    try {
+      await ontoggle({ choreId: id, done: !done })
+    } catch {
+      unsaved.set(id, !done)
+    }
+  }
+
+  async function add(chore: { title: string; priority: Priority }) {
+    await onadd(chore)
+    // It isn't done yet, so a list of only the done ones wouldn't show it.
+    if (show === 'done') show = 'all'
+  }
 </script>
 
 <main class="page">
@@ -67,13 +97,16 @@
       <ul class="chores">
         {#each shown as chore (chore.id)}
           <li class="chore" data-priority={chore.priority}>
-            <button type="button" class="toggle" aria-pressed={chore.done}>
+            <button type="button" class="toggle" aria-pressed={chore.done} onclick={() => toggle(chore)}>
               <span class="tick">
                 <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" /></svg>
               </span>
               <span class="title">{chore.title}</span>
             </button>
             <span class="badge">{PRIORITIES[chore.priority]}</span>
+            {#if unsaved.get(chore.id) === !chore.done}
+              <p class="problem" role="alert">That didn't save. Try again.</p>
+            {/if}
           </li>
         {/each}
       </ul>
@@ -81,7 +114,7 @@
       <p class="empty">{empty}</p>
     {/if}
 
-    <AddChore />
+    <AddChore onadd={add} />
   </div>
 </main>
 
@@ -196,8 +229,9 @@
 
   .chore {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 0.75rem;
+    column-gap: 0.75rem;
     border: 1px solid var(--zinc-200);
     border-left: 4px solid var(--zinc-300);
     border-radius: 0.75rem;
@@ -302,10 +336,25 @@
     color: var(--sky-700);
   }
 
+  /* On a line of its own, under the title. */
+  .problem {
+    flex-basis: 100%;
+    margin: 0;
+    padding: 0 0 0.75rem 3rem;
+    color: var(--red-700);
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+  }
+
   .filter:focus-visible,
   .toggle:focus-visible {
     outline: 2px solid var(--brand-600);
     outline-offset: 2px;
+  }
+
+  /* Inside the row, which the button fills. */
+  .toggle:focus-visible {
+    outline-offset: -2px;
   }
 
   .empty {

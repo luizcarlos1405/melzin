@@ -46,6 +46,15 @@ export const Adding: Story = {
   },
 }
 
+/** A tick the host couldn't save: the row stays as it was, and says so. */
+export const NotSaved: Story = {
+  args: { ...AsDesigned.args, ontoggle: () => Promise.reject(new Error('HTTP 500')) },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByRole('button', { name: 'Take the bins out' }))
+    await canvas.findByRole('alert')
+  },
+}
+
 /** More dots than fit on a phone's line. */
 export const ManyChores: Story = {
   args: {

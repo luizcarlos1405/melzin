@@ -1,17 +1,23 @@
 <script lang="ts">
   import { tick } from 'svelte'
-  import { PRIORITIES } from './priorities.ts'
+  import { PRIORITIES, type Priority } from './priorities.ts'
 
   interface Props {
     /** Whether the form shows at first. From there, the view's own buttons open and close it. */
     open?: boolean
+    /**
+     * Adds a chore, its title trimmed and never empty. Settles once the host has it: the form then
+     * clears for the next one. If it rejects, the form says so and keeps what was typed.
+     */
+    onadd: (chore: { title: string; priority: Priority }) => Promise<void>
   }
 
-  let { open = false }: Props = $props()
+  let { open = false, onadd }: Props = $props()
   const id = $props.id()
 
-  /** Whether the reader tried to add a chore without saying what it is. */
-  let missing = $state(false)
+  /** What stopped the last try: it had no title, or the host couldn't add it. */
+  let problem = $state<'no title' | 'not added'>()
+  let sending = $state(false)
   let opener = $state<HTMLButtonElement>()
   let titleField = $state<HTMLInputElement>()
 
@@ -23,16 +29,33 @@
 
   async function closeForm() {
     open = false
-    missing = false
+    problem = undefined
     await tick()
     opener?.focus()
   }
 
-  function submit(event: SubmitEvent & { currentTarget: HTMLFormElement }) {
+  async function submit(event: SubmitEvent & { currentTarget: HTMLFormElement }) {
     event.preventDefault()
-    const { title } = Object.fromEntries(new FormData(event.currentTarget)) as { title: string }
-    missing = title.trim() === ''
-    if (missing) titleField?.focus()
+    if (sending) return
+    const form = event.currentTarget
+    // Its named controls: the title, and the value of the priority picked.
+    const { title, priority } = Object.fromEntries(new FormData(form)) as { title: string; priority: Priority }
+    if (title.trim() === '') {
+      problem = 'no title'
+      titleField?.focus()
+      return
+    }
+    problem = undefined
+    sending = true
+    try {
+      await onadd({ title: title.trim(), priority })
+      form.reset()
+      titleField?.focus()
+    } catch {
+      problem = 'not added'
+    } finally {
+      sending = false
+    }
   }
 </script>
 
@@ -47,12 +70,13 @@
         name="title"
         required
         autocomplete="off"
-        aria-invalid={missing}
-        aria-describedby={missing ? `${id}-problem` : undefined}
-        oninput={() => (missing = false)}
+        readonly={sending}
+        aria-invalid={problem === 'no title'}
+        aria-describedby={problem === 'no title' ? `${id}-problem` : undefined}
+        oninput={() => (problem = undefined)}
         bind:this={titleField}
       />
-      {#if missing}
+      {#if problem === 'no title'}
         <p class="problem" id="{id}-problem" role="alert">Say what needs doing first.</p>
       {/if}
     </div>
@@ -66,9 +90,14 @@
       {/each}
     </fieldset>
 
+    {#if problem === 'not added'}
+      <p class="problem" role="alert">That didn't get added. Try again.</p>
+    {/if}
+
     <div class="actions">
-      <button type="button" class="button cancel" onclick={closeForm}>Cancel</button>
-      <button class="button submit">Add chore</button>
+      <button type="button" class="button cancel" disabled={sending} onclick={closeForm}>Cancel</button>
+      <!-- aria-disabled, not disabled, which would take the focus off the button just pressed. -->
+      <button class="button submit" aria-disabled={sending}>{sending ? 'Adding…' : 'Add chore'}</button>
     </div>
   </form>
 {:else}
@@ -147,10 +176,14 @@
   }
 
   .problem {
-    margin: 0.375rem 0 0;
+    margin: 0;
     color: var(--red-700);
     font-size: 0.875rem;
     line-height: 1.25rem;
+  }
+
+  .input + .problem {
+    margin-top: 0.375rem;
   }
 
   .priorities {
@@ -239,13 +272,21 @@
     background: var(--zinc-100);
   }
 
+  /* About as wide as "Add chore", so it stays as it is while it says "Adding…". */
   .submit {
+    min-width: 6.25rem;
     background: var(--brand-700);
     color: white;
   }
 
   .submit:hover {
     background: var(--brand-800);
+  }
+
+  .cancel:disabled,
+  .submit[aria-disabled='true'] {
+    cursor: default;
+    opacity: 0.6;
   }
 
   .open:focus-visible,
