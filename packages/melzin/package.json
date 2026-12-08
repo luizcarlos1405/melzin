@@ -16,7 +16,7 @@
     "node": ">=22.12"
   },
   "bin": {
-    "melzin": "./bin/melzin.js"
+    "melzin": "bin/melzin.js"
   },
   "exports": {
     ".": {

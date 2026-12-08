@@ -40,6 +40,10 @@ run(['bun', 'pm', 'pack', '--quiet', '--destination', join(work, 'pack')], { cwd
 const tarball = join(work, 'pack', (await readdir(join(work, 'pack'))).find((name) => name.endsWith('.tgz'))!)
 const packed = run(['tar', 'xzOf', tarball, 'package/package.json'])
 if (packed.includes('workspace:')) throw new Error(`the packed package.json still has a workspace: range:\n${packed}`)
+// npm publish drops a command whose path starts with ./, with only a warning, and `bun pm pack` keeps it.
+for (const [name, path] of Object.entries<string>(JSON.parse(packed).bin ?? {})) {
+  if (path.startsWith('./')) throw new Error(`npm publish would drop the ${name} command: write its path in "bin" as ${path.slice(2)}`)
+}
 const files = run(['tar', 'tzf', tarball]).split('\n')
 for (const needed of ['package/bin/melzin.js', 'package/client.d.ts', 'package/dist/cli.js', 'package/dist/index.d.ts', 'package/dist/define-config.js', 'package/dist/eslint.js', 'package/dist/client/frame.js', 'package/dist/client/Frame.svelte', 'package/dist/client/Layer.svelte', 'package/dist/canvas/client/canvas.js', 'package/dist/canvas/client/canvas.css', 'package/dist/canvas/client/inspector.js', 'package/README.md']) {
   if (!files.includes(needed)) throw new Error(`the tarball has no ${needed}`)
