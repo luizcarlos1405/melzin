@@ -5,6 +5,21 @@
     "": {
       "name": "melzin-workspace",
     },
+    "examples/chores": {
+      "name": "melzin-example-chores",
+      "dependencies": {
+        "melzin": "workspace:*",
+        "svelte": "^5.59.2",
+      },
+      "devDependencies": {
+        "@types/bun": "^1.4.5",
+        "eslint": "^10.16.0",
+        "eslint-plugin-svelte": "^3.24.1",
+        "svelte-check": "^4.7.9",
+        "typescript": "~6.0.3",
+        "typescript-eslint": "^8.74.0",
+      },
+    },
     "examples/poll": {
       "name": "melzin-example-poll",
       "dependencies": {
@@ -378,6 +393,8 @@
 
     "melzin": ["melzin@workspace:packages/melzin"],
 
+    "melzin-example-chores": ["melzin-example-chores@workspace:examples/chores"],
+
     "melzin-example-poll": ["melzin-example-poll@workspace:examples/poll"],
 
     "minimatch": ["minimatch@11.0.10", "", { "dependencies": { "@isaacs/nonrecursive-glob-match": "^1.1.0", "brace-expansion": "^5.0.12" } }, "sha512-L3/cjhQ5E6lft0VCp/2mO3Ic74RnutKy3rz7iGwp/6w1hKcO262g2rbfacFyw6eBig5OdI0nu5PpuA0/WQs9Tw=="],
@@ -501,6 +518,8 @@
     "@typescript-eslint/typescript-estree/typescript": ["typescript@6.0.3", "", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
 
     "@typescript-eslint/utils/typescript": ["typescript@6.0.3", "", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+
+    "melzin-example-chores/typescript": ["typescript@6.0.3", "", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
 
     "melzin-example-poll/typescript": ["typescript@6.0.3", "", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
 

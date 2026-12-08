@@ -1,0 +1,11 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    // svelte-check reads a .svelte file without <script lang="ts">, as a view is until it gets its
+    // props, as JavaScript: allowJs gives it a type, where strict mode would fail with TS7016, and
+    // checkJs checks its markup's expressions as it checks the others'.
+    "allowJs": true,
+    "checkJs": true
+  },
+  "include": ["*.ts", "src", "tests"]
+}

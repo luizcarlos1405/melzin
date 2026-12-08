@@ -1,0 +1,50 @@
+/* The chores app's global styles: its colors and font, and a few base rules. The app's page and
+   melzin.preview.ts both load this file, so a story looks on the canvas as it does in the app. Each
+   view styles itself in its own <style>, with these properties. */
+
+:root {
+  /* A fresh leaf green for the brand. White text needs 700 behind it, for WCAG AA. */
+  --brand-50: oklch(0.982 0.018 155);
+  --brand-100: oklch(0.95 0.045 156);
+  --brand-500: oklch(0.69 0.16 157);
+  --brand-600: oklch(0.6 0.145 157);
+  --brand-700: oklch(0.51 0.12 158);
+  --brand-800: oklch(0.43 0.095 159);
+
+  /* Cool grays for text, lines and quiet backgrounds: Tailwind's zinc, which the old view used. */
+  --zinc-100: oklch(0.967 0.001 286.375);
+  --zinc-200: oklch(0.92 0.004 286.32);
+  --zinc-300: oklch(0.871 0.006 286.286);
+  --zinc-500: oklch(0.552 0.016 285.938);
+  --zinc-600: oklch(0.442 0.017 285.786);
+  --zinc-900: oklch(0.21 0.006 285.885);
+
+  /* Red for what's due today and for what went wrong, blue for what can wait. */
+  --red-50: oklch(0.971 0.013 17.38);
+  --red-500: oklch(0.637 0.237 25.331);
+  --red-700: oklch(0.505 0.213 27.518);
+  --sky-50: oklch(0.977 0.013 236.62);
+  --sky-300: oklch(0.828 0.111 230.318);
+  --sky-700: oklch(0.5 0.134 242.749);
+
+  /* The page's background and its default text color. */
+  --page: oklch(0.982 0.006 150);
+  --ink: oklch(0.22 0.012 160);
+
+  --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+*,
+::before,
+::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background-color: var(--page);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}

@@ -1,0 +1,24 @@
+{
+  "name": "melzin-example-chores",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "canvas": "melzin",
+    "typecheck": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
+    "check": "melzin check",
+    "lint": "eslint . --max-warnings 0"
+  },
+  "dependencies": {
+    "melzin": "workspace:*",
+    "svelte": "^5.59.2"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "eslint": "^10.16.0",
+    "eslint-plugin-svelte": "^3.24.1",
+    "svelte-check": "^4.7.9",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.74.0"
+  }
+}
