@@ -21,8 +21,8 @@ component the app renders. Nothing gets handed off or translated.
 > runtime, and it's moving to Svelte. The steps are the sub-issues of
 > [#2](https://github.com/luizcarlos1405/melzin/issues/2). The first ones are in: the [`melzin`](packages/melzin/)
 > package shows every story on a canvas, and [a poll](examples/poll/) goes from a static design to a small app. To
-> try both, follow the poll's [Run it](examples/poll/README.md#run-it). Version 0.2 of melzin isn't on npm yet: npm's
-> melzin 0.1 is the old directive version, whose code and docs are kept at the
+> try both, follow the poll's [Run it](examples/poll/README.md#run-it). On npm, melzin 0.2 is the first version on
+> Svelte. Version 0.1 was the old directive version, whose code and docs are kept at the
 > [`directives-final`](https://github.com/luizcarlos1405/melzin/tree/directives-final) tag. Ideas, questions and
 > critique are very welcome in [issues](https://github.com/luizcarlos1405/melzin/issues).
 

@@ -18,7 +18,7 @@ npm install --save-dev melzin     # or: pnpm add -D melzin, bun add -d melzin
 npx melzin                        # or: pnpm exec melzin, bunx --bun melzin
 ```
 
-Version 0.2 isn't on npm yet: npm's melzin 0.1 is the old directive version, which has no `melzin` command.
+Version 0.1 was the old directive version, which has no `melzin` command.
 
 It needs Svelte 5 in the project (`svelte` is a peer dependency, so frames compile with the project's own), and
 Node 22.12 or later, or Bun 1.4 or later. Run it from the project's root:

@@ -21,7 +21,7 @@ melzin. Then, from `examples/poll/`:
 | `bun run lint` | ESLint on the components, with eslint-plugin-svelte's rules, and Melzin's on the views |
 
 Use `bun run canvas` rather than `npx melzin` or `bunx melzin`: npx needs Node, and when the local melzin isn't
-linked, both can fetch npm's melzin 0.1, the old directive version, which has no command.
+linked, both can fetch npm's melzin instead of this repository's.
 
 Open the app in two tabs and vote in one: the other picks up the new counts in about 3 seconds. Votes live in memory,
 so restarting the server resets the poll.
