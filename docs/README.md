@@ -14,8 +14,9 @@ This is the plan the rebuild follows. So far, Melzin's own Vite server renders e
 canvas shows them at each size and in each theme, and `melzin check` renders every story out of sight, checks the
 isolation rules in their views and says what's wrong, with `shot`, `inspect`, `state` and `catalog` for an agent to
 see its work ([packages/melzin](../packages/melzin/README.md)). ESLint can check the same rules.
-[A poll](../examples/poll/README.md) goes through the three stages into a small app, and CI checks its stories and its
-views. Alternatives in `explore/` and baselines aren't built yet.
+[A poll](../examples/poll/README.md) and [a list of chores](../examples/chores/README.md) each go through the three
+stages into a small app, and CI checks their stories and their views. Alternatives in `explore/` and baselines aren't
+built yet.
 
 1. **Explore.** A design starts as a `.svelte` file with only HTML and `<style>`. Alternatives live in `explore/`,
    and the canvas shows them side by side.

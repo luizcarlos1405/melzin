@@ -7,6 +7,7 @@ poll's [Run it](poll/README.md#run-it) says: the install links melzin's command,
 | Example | What it shows |
 |---|---|
 | [poll](poll/) | a meetup poll taken through the three stages, from a static design to a view with props, stories and an `onvote` callback; a Bun server whose page, built by Bun, mounts it with a `$state` props object; and contract, API and page tests |
+| [chores](chores/) | a list of chores whose view keeps its own state: a filter, and a form that reads its named controls into the callback's payload; callbacks that return promises, so the view can say what's being sent and what failed; stories whose `play` types and clicks to get there; and the same kind of server, page and tests |
 
 ## Adding an example
 

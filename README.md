@@ -20,11 +20,11 @@ component the app renders. Nothing gets handed off or translated.
 > **Being rebuilt on Svelte 5.** Melzin started as its own UI framework, with Vue-like `m-` directives and a
 > runtime, and it's moving to Svelte. The steps are the sub-issues of
 > [#2](https://github.com/luizcarlos1405/melzin/issues/2). The first ones are in: the [`melzin`](packages/melzin/)
-> package shows every story on a canvas, and [a poll](examples/poll/) goes from a static design to a small app. To
-> try both, follow the poll's [Run it](examples/poll/README.md#run-it). On npm, melzin 0.2 is the first version on
-> Svelte. Version 0.1 was the old directive version, whose code and docs are kept at the
-> [`directives-final`](https://github.com/luizcarlos1405/melzin/tree/directives-final) tag. Ideas, questions and
-> critique are very welcome in [issues](https://github.com/luizcarlos1405/melzin/issues).
+> package shows every story on a canvas, and [a poll](examples/poll/) and [a list of chores](examples/chores/) each go
+> from a static design to a small app. To try them, start with the poll's [Run it](examples/poll/README.md#run-it). On
+> npm, melzin 0.2 is the first version on Svelte. Version 0.1 was the old directive version, whose code and docs are
+> kept at the [`directives-final`](https://github.com/luizcarlos1405/melzin/tree/directives-final) tag. Ideas, questions
+> and critique are very welcome in [issues](https://github.com/luizcarlos1405/melzin/issues).
 
 ## Why
 
@@ -96,7 +96,7 @@ with htmlboard's list, search, links and keys ([packages/melzin](packages/melzin
 agent check its own work from the terminal: `melzin check` renders every story out of sight, checks the rules its
 view has to follow and says what's wrong, and `shot`, `inspect`, `state` and `catalog` take a picture of a story,
 measure its elements, say what's selected on the canvas and sum up the project. ESLint can check the same rules.
-Baselines come next.
+Alternatives in `explore/` and the pictures of approved designs aren't built yet.
 
 1. **Explore.** Write designs as static `.svelte` files, with alternatives in `explore/`. The canvas shows them side
    by side.
@@ -121,7 +121,7 @@ behind it.
 docs/             how Melzin works, and the decisions behind it, one file each
 packages/melzin/  the melzin command, which renders every story in a frame and checks it, the types for stories,
                   and the rules for views, for ESLint too
-examples/         apps that use Melzin as a project would, so far a meetup poll
+examples/         apps that use Melzin as a project would: a meetup poll and a list of chores
 assets/           the logo, the icon and Zin, the mascot
 ```
 
