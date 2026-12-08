@@ -19,7 +19,7 @@ import type { InPageProblem } from '../core/checks.ts'
 import { colorsBehind, imagesBehind, needs, rgbOf, shownRatio, worstContrast, type Rgba } from '../core/contrast.ts'
 import type { CheckOptions } from '../core/inspector.ts'
 import { generatedPattern, selectorOf } from './elements.ts'
-import { toRest } from './rest.ts'
+import { toRest, travelOf } from './rest.ts'
 
 /** Elements listed for a problem; the rest are counted. */
 const MOST = 5
@@ -243,7 +243,7 @@ function textLayout(text: Edges, slack: Slack, parent: Element, body: Element, m
         if (meant) return { kept: true }
         const overflow: Record<Axis, string> = { x: own.overflowX, y: own.overflowY }
         const hides = past.filter((axis) => CLIPS.has(overflow[axis]))
-        if (hides.some((axis) => putOutside(text, slack, parent, el, axis, measures))) return { kept: true }
+        if (hides.some((axis) => putOutside(text, slack, parent, el, axis, measures) || passesThrough(text, parent, el, axis, measures))) return { kept: true }
         if (hides[0] !== undefined) return { cut: { el, overflow: overflow[hides[0]] }, kept: true }
         const scrolls = past.filter((axis) => SCROLLS.has(overflow[axis]))
         if (scrolls.length > 0) return { ...spilt(scrolls), kept: true }
@@ -271,8 +271,8 @@ function waysPast(inner: Edges, outer: Edges, slack: Slack = { x: 1, y: 1 }): Ax
  * Whether text past a box that hides it, one way, is wholly outside because something put it there:
  *
  *   - It's in a box positioned absolutely or fixed that is wholly outside too: a closed drawer.
- *   - Across, it's on another slide, about as wide as the box that hides it, or in a row that moves: a
- *     carousel's track, a ticker.
+ *   - Across, it's on another slide, about as wide as the box that hides it, or in a row that has
+ *     moved, or is about to: a carousel's track.
  *   - Down, it's on another slide in something that moves: a counter's digits. A block below the edge
  *     that doesn't move is most often one that didn't fit.
  */
@@ -292,18 +292,25 @@ function putOutside(text: Edges, slack: Slack, parent: Element, hider: Element, 
     const r = rect(el)
     if ((own.position === 'absolute' || own.position === 'fixed') && outside(r, 1)) return true
     slide ||= r[end] - r[start] > (to - from) * 0.75 && outside(r, (to - from) * 0.25)
-    moves ||= moving(own)
+    moves ||= [own.transform, own.translate].some((value) => value !== '' && value !== 'none') || /\b(?:transform|translate)\b/.test(own.willChange)
   }
   return axis === 'x' ? slide || moves : slide && moves
 }
 
-/** A box that is moved, or will be: transformed, or animated without an end, which is stopped by now (rest.ts). */
-function moving(own: CSSStyleDeclaration): boolean {
-  return (
-    [own.transform, own.translate].some((value) => value !== '' && value !== 'none') ||
-    /\b(?:transform|translate)\b/.test(own.willChange) ||
-    (own.animationName !== 'none' && /\binfinite\b/.test(own.animationIterationCount))
-  )
+/**
+ * Whether text past a box that hides it, one way, shows in turn: an endless animation, stopped by now
+ * (rest.ts), moves it by as much as it's past the box, or through more than half of the box. A ticker,
+ * words that take turns on a line, a long title that slides to its end; not a label that wiggles.
+ */
+function passesThrough(text: Edges, parent: Element, hider: Element, axis: Axis, { rect }: Measures): boolean {
+  const [start, end] = SIDES[axis]
+  const box = rect(hider)
+  const past = Math.max(box[start] - text[start], text[end] - box[end])
+  const enough = Math.min(past, (box[end] - box[start]) / 2)
+  for (let el: Element | null = parent; el !== null && el !== hider; el = el.parentElement) {
+    if (travelOf(el, start) > enough - 1) return true
+  }
+  return false
 }
 
 /**

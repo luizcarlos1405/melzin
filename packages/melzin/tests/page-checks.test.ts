@@ -278,26 +278,50 @@ describe.skipIf(BROWSER_PATH === undefined)('the page checks', () => {
       ])
     })
 
-    test("text that something put outside the box that hides it: a carousel's other cards, a ticker's next words, a counter's other digits, a closed drawer", async () => {
+    test("text that something put outside the box that hides it: a carousel's other cards, a counter's other digits, a closed drawer", async () => {
       const cards = ['Pizza', 'Tacos', 'Sushi', 'Pasta', 'Salad'].map((card) => `<div class="item">${card}</div>`).join('')
       const page = `<style>
-          @keyframes pass { to { transform: translateX(-50%) } }
           body { margin: 0; font: 16px/24px sans-serif }
           .viewport { width: 270px; overflow: hidden }
           .track { display: flex }
           .item { flex: none; width: 90px }
-          .ticker { animation: pass 20s linear infinite }
           .digit { width: 16px; height: 24px; overflow: hidden }
           .app { position: relative; height: 120px; border: 4px solid; overflow: hidden }
           .drawer { position: absolute; top: 0; left: 100%; width: 160px }
         </style>
         <div class="viewport"><div class="track" style="transform: translateX(-90px)">${cards}</div></div>
-        <div class="viewport"><div class="track ticker">${cards}${cards}</div></div>
         <div class="digit"><div style="transform: translateY(-48px)"><div>0</div><div>1</div><div>2</div><div>3</div></div></div>
         <div class="app"><p>Votes</p><nav class="drawer">Settings</nav></div>`
-      // The first carousel has moved by a card, so it shows cards past its track's own edge too. The
-      // ticker is at rest, where it starts.
+      // The carousel has moved by a card, so it shows cards past its track's own edge too
       expect(await checkPage({ '/': page })).toEqual([])
+    })
+
+    test("text that an endless animation shows in turn: a ticker's words, words that share a line, a long title that slides to its end; not a label that wiggles", async () => {
+      const words = ['Pizza', 'Tacos', 'Sushi'].map((word) => `<div class="item">${word}</div>`).join('')
+      const page = `<style>
+          @keyframes pass { to { transform: translateX(-50%) } }
+          @keyframes turn { 0%, 30% { translate: 0 0 } 35%, 65% { translate: 0 -24px } 70%, 100% { translate: 0 -48px } }
+          @keyframes reveal { to { transform: translateX(calc(120px - 100%)) } }
+          @keyframes wiggle { 50% { transform: translateX(4px) } }
+          body { margin: 0; font: 16px/24px sans-serif }
+          .viewport, .label { overflow: hidden }
+          .track { display: flex; width: max-content }
+          .track .item { flex: none; width: 185px }
+          .ticker { animation: pass 20s linear infinite }
+          .line { height: 24px }
+          .words { animation: turn 6s infinite }
+          .short, .label { width: 120px }
+          .title { width: max-content; margin: 0; animation: reveal 4s infinite alternate }
+          .label .title { animation: wiggle 1s infinite }
+        </style>
+        <div class="viewport"><div class="track ticker">${words}${words}</div></div>
+        <div class="viewport"><div class="track scripted">${words}${words}</div></div>
+        <div class="viewport line"><div class="words">${words}</div></div>
+        <div class="viewport short"><p class="title">Pepperoni with extra cheese</p></div>
+        <div class="label"><p class="title">Pepperoni with extra cheese</p></div>
+        <script>document.querySelector('.scripted').animate([{ transform: 'none' }, { transform: 'translateX(-50%)' }], { duration: 20_000, iterations: Infinity })</script>`
+      // At rest, the frame's edge crosses the tickers' third word
+      expect(await checkPage({ '/': page })).toEqual([{ level: 'layout', kind: 'cut', selector: '.label', overflow: 'hidden', text: 'Pepperoni with extra cheese' }])
     })
 
     test('letters on a path: the empty space above them may go past their box, the letters may not', async () => {
