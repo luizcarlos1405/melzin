@@ -1,0 +1,297 @@
+---
+name: melzin
+description: Design and build Svelte 5 views with Melzin, where the design is the component that ships. A view starts as a static .svelte design, gets typed props and a story for each state, then callbacks and a host in the app, and the melzin commands check it and show it. Use in a project with melzin in its package.json, *.stories.ts files or a melzin.preview.ts, when asked to design a screen or a component, add its states or stories, wire a view into the app, make a component a view, or fix what melzin check reports.
+---
+
+# Melzin
+
+In Melzin, a design is a Svelte 5 component, and the file the user approves is the component the app ships: nothing
+is handed off or translated. Its states are stories, in a file next to it. Melzin's canvas shows every story at each
+size and in each theme, in a real browser, and follows each save. You write the files, the user watches the canvas
+and steers you, and the commands tell you what's wrong and show you the result, as a picture or as text.
+
+A **view** is a component that a stories file names as its `component`. Only views follow Melzin's rules, so an app
+can adopt it one component at a time.
+
+Read these when the task needs them:
+
+- [references/rules.md](references/rules.md): the isolation rules, each with what to write instead, and how to
+  silence one. Before giving a view props or callbacks, and when `melzin check` reports a rule.
+- [references/hosts.md](references/hosts.md): the app code that renders a view, with a `mount` call or a SvelteKit
+  page, and types that follow the view's props. For stage 3.
+- [references/setup.md](references/setup.md): adding Melzin to a project, the preview file, the config (SvelteKit,
+  Tailwind, themes), type checks, ESLint and CI. When the project has no Melzin yet, or a story looks bare or doesn't
+  load.
+
+## The canvas
+
+Start it once, in the background, from the project's root, and give the user its URL:
+
+```sh
+npx melzin        # or pnpm exec melzin, bunx --bun melzin, or the project's script for it
+```
+
+- It prints the URL, `http://localhost:4321/`, or the next free port. Another `npx melzin` starts a second canvas,
+  so don't start one when the user has one open.
+- Story files show up by themselves, and a save shows without a reload.
+- A link with a story's id after `#` opens on it: `http://localhost:4321/#src-lib-membercard--as-designed` for the
+  `AsDesigned` story in `src/lib/MemberCard.stories.ts`.
+- The commands don't need it: each one uses the Melzin running for the project, or starts one out of sight.
+
+The commands below are written `npx melzin`; run them as the project runs its packages.
+
+## The three stages
+
+A view grows through three stages, in the same file. Each is a place to stop. Show the user each stage and wait
+for their approval before the next, unless they asked for the view done. `melzin catalog` says each view's stage.
+
+### 1. Exploration: a static design
+
+The view is markup and a `<style>`, with no `<script>`, and its sample content written in:
+
+```svelte
+<!-- src/lib/MemberCard.svelte -->
+<article class="member">
+  <span class="avatar" aria-hidden="true">AS</span>
+  <div class="text">
+    <h3 class="name">Ana Souza</h3>
+    <p class="role">Product designer · São Paulo</p>
+  </div>
+  <button class="follow" type="button">Follow</button>
+</article>
+
+<style>
+  .member { display: flex; align-items: center; gap: 0.75rem; }
+  /* … */
+</style>
+```
+
+The canvas shows only views with stories, so a static design gets a stories file with one story:
+
+```ts
+// src/lib/MemberCard.stories.ts
+import type { Meta, StoryObj } from 'melzin'
+import MemberCard from './MemberCard.svelte'
+
+const meta = { component: MemberCard } satisfies Meta<typeof MemberCard>
+export default meta
+type Story = StoryObj<typeof meta>
+
+export const AsDesigned: Story = {}
+```
+
+- Run `npx melzin catalog` before writing a view. It lists the global styles (variables, classes, fonts), the views
+  with their props and stories, and the icons, in a few lines. Use what fits, and open a file only for what it
+  doesn't say.
+- Write real content in the user's language, not lorem ipsum.
+- Style with the project's global styles and the view's own `<style>`, in whatever the project uses. Style each
+  state with a class or an attribute, like `.following` or `[aria-expanded='true']`, so the same CSS works once a
+  prop sets it.
+- Stories show at mobile (390 × 844), tablet (768 × 1024) and desktop (1280 × 800), and in each theme of the CSS
+  the preview file loads. A story is as tall as it renders. A whole screen fills each size's height with
+  `parameters: { layout: 'fullscreen' }` in the default export. A part that's never wide, like a form, can show at
+  fewer sizes: `sizes: ['mobile']`.
+- A view that needs no data, like a static header, can stop here and ship.
+- To compare directions, write each one as a static view of its own, with its `AsDesigned` story, in
+  `explore/<direction>/` at the path it would have (`explore/compact/src/lib/MemberCard.svelte`). The canvas shows
+  each as a section of its own. Once the user picks one, move it into place and delete `explore/`. Don't overwrite
+  a design to try another.
+
+### 2. States: typed props, and a story for each state
+
+Once the user approves the design, the same file gets typed props, and its sample content moves out of the markup
+into `AsDesigned`'s args. The markup keeps no sample text.
+
+```svelte
+<script lang="ts">
+  interface Member {
+    handle: string
+    name: string
+    /** Like "AS", for the avatar. */
+    initials: string
+    /** Like "Product designer · São Paulo". */
+    role?: string
+  }
+
+  interface Props {
+    member: Member
+    following?: boolean
+  }
+
+  let { member, following = false }: Props = $props()
+</script>
+
+<article class="member">
+  <span class="avatar" aria-hidden="true">{member.initials}</span>
+  <div class="text">
+    <h3 class="name">{member.name}</h3>
+    {#if member.role}<p class="role">{member.role}</p>{/if}
+  </div>
+  <button class={['follow', { following }]} type="button">{following ? 'Following' : 'Follow'}</button>
+</article>
+```
+
+```ts
+/** The approved design's sample content. */
+export const AsDesigned: Story = {
+  args: { member: { handle: 'ana', name: 'Ana Souza', initials: 'AS', role: 'Product designer · São Paulo' } },
+}
+export const Following: Story = { args: { ...AsDesigned.args, following: true } }
+export const NoRole: Story = { args: { member: { ...AsDesigned.args.member, role: undefined } } }
+export const LongName: Story = {
+  args: { member: { ...AsDesigned.args.member, name: 'Maria Aparecida dos Santos Albuquerque de Oliveira' } },
+}
+```
+
+- **Props are shaped for the screen.** A prop holds what the view shows, ready to show: `votes: '1,284,031'`,
+  `share: '36%'`, `when: '3 days ago'`. The host makes it from the app's data, so the view doesn't dig through
+  domain objects, or format numbers and dates for itself.
+- **A default is what production shows** when a value is missing, like `following = false`. Sample content lives
+  only in stories.
+- **AsDesigned** has the approved design's sample content. The other stories spread it and change what they're
+  about, and each is named after what it shows.
+- **Hostile states go next to the typical ones,** since they find a design's limits before users do: no items, one
+  item, more items than fit; long text, text with no place to break (a pasted link, a long name), huge numbers;
+  every optional prop missing.
+- **State the view keeps itself,** like a filter or whether a form is open, is a prop with a default that the
+  view's own buttons change: `let { show = 'all' }: Props = $props()`, and `onclick={() => (show = 'done')}`. A story
+  can then start anywhere: `args: { ...AsDesigned.args, show: 'done' }`.
+- **A state that takes interaction** gets there with `play`, as a person would, and ends by finding what the story
+  is named after, so that `melzin check` fails the story when that stops showing:
+
+  ```ts
+  export const Adding: Story = {
+    args: { ...AsDesigned.args },
+    play: async ({ canvas, userEvent }) => {
+      await userEvent.click(canvas.getByRole('button', { name: 'Add a chore' }))
+      await canvas.findByLabelText('What needs doing?')
+    },
+  }
+  ```
+
+  `canvas` has Testing Library's queries: find elements by their role, label or text. A `play` can't change the
+  args, so a state the host brings, like the counts after a vote, is a story with those props.
+- `sizes`, `themes` and `now` go at the top of a story or of the default export, next to `args`, written out as
+  lists and strings: `sizes: ['mobile', 'desktop']`, `themes: ['dark']`, `now: '2030-05-01T08:00:00Z'`.
+
+### 3. Contracts: callbacks, and a host
+
+The view gets a callback prop for each thing it sends out, and the app renders it from a host.
+
+- A callback is named `on` and what happened, in lower case, and takes one object with named fields:
+  `onfollow: (event: { handle: string }) => void`, called as `onfollow({ handle: member.handle })`. A prop whose name
+  starts with `on` and a letter is a callback, so name other props differently.
+- When the view needs to know how it went, its callback returns a promise, like
+  `onadd: (chore: { title: string }) => Promise<void>`. The view then shows what's on its way and what failed, and
+  stories reach those states with a promise that never settles, `onadd: () => new Promise(() => {})`, and one that
+  fails, `onadd: () => Promise.reject(new Error('HTTP 500'))`. Write `await onadd(…)`, not `.then`: on the canvas, a
+  callback that no story sets returns nothing.
+- A callback that no story sets is logged in the frame's console, as `[melzin] follow { handle: 'ana' }`.
+- Links to the app's pages come in as props, `href: string`, one for each item of a list: only the host knows the
+  app's routes.
+- The **host** is app code with no stories, like a `mount` call, a SvelteKit page or a container component. It
+  fetches, subscribes, routes and calls the server, turns the app's data into the view's props and handles its
+  callbacks. [references/hosts.md](references/hosts.md) has the recipes.
+
+To make a component the app already has into a view, give it a stories file: from then on, `melzin check` holds it
+to the rules. Move what reaches outside it, like fetching, stores and routing, up into its host, and pass the data
+in as props.
+
+## Check your work
+
+Before you report back:
+
+1. **Check it.** `npx melzin check src/lib/MemberCard.svelte`, or a stories file, a story, a folder, or nothing for
+   all of them. It renders each story at each size and in each theme out of sight, and lists what's wrong: a story
+   that doesn't load or throws, a `play` that fails, script errors, missing files, fonts that didn't load, text cut
+   off or spilling out of its box, and broken isolation rules. Each finding says what to write instead. Fix them,
+   and check again until it passes. Notes don't fail the check: raise the contrast of text it calls too faint, unless
+   it's meant to be, like a placeholder.
+2. **Look at it,** the hostile stories too: `npx melzin shot src/lib/MemberCard.stories.ts:LongName` saves a PNG
+   and prints where. An image costs you by its area: `-s .member` shoots one element, and `--max 1000` makes a
+   smaller image. `--size desktop` and `--theme dark` pick the frame.
+3. **Measure it** rather than look: `npx melzin inspect src/lib/MemberCard.stories.ts:AsDesigned .member --styles
+   gap,font-size` prints a row per element, with the selector that finds it (for `shot -s`), its box, its text and
+   those styles.
+4. **Type-check it** with the project's check, like `npx svelte-check`, when it has one: `melzin check` doesn't
+   check types, and the types are what tie the stories and the host to the view's props.
+5. **Run Svelte's autofixer** on each `.svelte` file you wrote ([Svelte 5](#svelte-5)).
+
+Once a design is approved, the later stages keep it as it was: shoot `AsDesigned` before and after you bind it, and
+compare.
+
+When the user says "this" or "the selected one", run `npx melzin state`: it prints the story selected on the
+canvas, at its size and theme, and the element they clicked in it, as a selector that `shot -s` takes.
+
+A command exits with 0 when all is well, 1 when it found problems, and 2 when it couldn't run, and says why: a story
+it doesn't know, say, or no Chrome, Chromium or Edge to drive (`MELZIN_BROWSER` names one).
+
+## The isolation rules
+
+A view works the same on the canvas and in the app because it's isolated: its data comes in as typed props, what
+happens in it goes out through callbacks, and the same props always show the same. `melzin check` checks it, and
+ESLint too when the project lints with `melzin/eslint`. In short, a view:
+
+- types each prop: `interface Props` and `let { … }: Props = $props()` (`melzin/typed-props`);
+- has callbacks that take one object (`callback-object`), and takes its links to the app's pages as props
+  (`link-props`);
+- imports no `$app/*`, `$env/*`, `meteor/*`, Node module or server code (`no-app-imports`), and makes no network
+  call, not even through a function of the project's (`no-network`);
+- doesn't use `localStorage`, `sessionStorage`, cookies or IndexedDB (`no-storage`), nor `location` or `history`
+  (`no-location`);
+- doesn't read the clock (`no-clock`) or use randomness (`no-random`): the time is a prop or comes from context, and
+  an element's id comes from `$props.id()`;
+- formats dates and numbers in a locale it's given (`no-machine-locale`);
+- looks the same wherever it's put, so no `:global(.sidebar.open) .menu` (`no-outer-styles`);
+- keys an `{#each}` whose list can change, when its rows have a button, a field or a link, by something that stays
+  with each item, like its id (`each-key`);
+- is written in Svelte 5's syntax (`no-svelte-4`).
+
+What a view imports only has to load on the canvas and leave the network to the host.
+[references/rules.md](references/rules.md) has an example of each rule, and the comments that silence one, with a
+reason.
+
+## Svelte 5
+
+Write Svelte 5, with runes, and never Svelte 4's syntax, which models write out of habit: `$props()`, not
+`export let`; `$state` and `$derived`, not plain variables and `$:`; `onclick`, not `on:click`; callback props, not
+`createEventDispatcher`; snippets with `{@render children?.()}`, not `<slot>`. `melzin check` reports Svelte 4's
+syntax, and Svelte's own tools check the rest:
+
+- **Svelte's autofixer:** run it on each `.svelte` file you write, and again after each fix, until it reports no
+  issues: `npx @sveltejs/mcp svelte-autofixer src/lib/MemberCard.svelte --svelte-version <the project's Svelte>`, or
+  its `svelte-autofixer` tool when Svelte's MCP server is connected. Its suggestions are worth weighing, not
+  required. It asks for a key on every `{#each}`, while `melzin/each-key` asks only for a list that can change and
+  whose rows keep a state. A list that never changes, like a view's own filter buttons, can do without one, and a
+  key that isn't unique makes Svelte throw.
+- **Svelte's docs:** when you're unsure of an API, `npx @sveltejs/mcp list-sections`, then
+  `npx @sveltejs/mcp get-documentation "$state,$derived"`.
+- **Svelte's skills,** `svelte-code-writer` and `svelte-core-bestpractices`, go well with this one. The user can add
+  them, with the MCP server, with `npx sv add ai-tools`.
+
+## What the frames do
+
+- **The clock is frozen** at 2026-01-15T12:00:00Z in every story (`now` sets another instant), and randomness is
+  seeded, so a story looks the same on every load. The locale and the time zone are the machine's, so a view
+  formats dates with the locale and time zone it's given.
+- **The preview file,** `melzin.preview.ts` at the root, loads the app's global styles and fonts into every frame.
+  When a story looks bare, it's the first thing to check. Its `context` gives every story's components Svelte
+  contexts, like a locale.
+- **Errors show in the frame,** and `melzin check` reports them, with the first of the project's files in the stack.
+- **Each page on the canvas has a focus of its own,** which the browser doesn't know about, so `:focus`,
+  `:focus-visible` and `:focus-within` styles don't show there when zoomed in, nor what they open. `melzin shot`
+  shows them.
+- **Story args are plain data,** so a view that changes part of a `$bindable()` prop doesn't update on the canvas.
+  Keep what the view changes in its own `$state`, or in a prop with a default that the view sets.
+- **In a form that `form.reset()` clears,** set a radio's or a checkbox's first value with `defaultChecked={…}`: with
+  `checked={…}`, a reset leaves none picked.
+- **A `{` or `}` in a `.svelte` file's text** has to be escaped, since `{` starts an expression: write `{'{'}` and
+  `{'}'}`.
+
+## Working with the user
+
+- Say which files you created or changed and which stories to look at, with links to the canvas. The user is
+  watching it, not the code.
+- Keep each stage to what it decides: exploring needs no props, and states need no callbacks.
+- A view's props and callbacks are its contract with its host. When you change them, run the type check, and fix the
+  host and the stories it reports.
