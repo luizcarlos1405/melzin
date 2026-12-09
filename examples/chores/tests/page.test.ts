@@ -1,8 +1,8 @@
 // The page, end to end: the server's own build, in a headless Chrome the test starts itself (never a
 // browser of yours), once for the development build and once for the production one. What the view
 // keeps itself (the filter, the form and what's typed in it) and what it sends out work together with
-// the server's answers, whether the server says yes, says no or takes its time. A build's tests share
-// one server and one page, and run in order.
+// the server's answers, whether the server says yes, says no, takes its time or starts again. A
+// build's tests share one server and one page, and run in order.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { existsSync } from 'node:fs'
@@ -283,6 +283,34 @@ for (const development of [true, false]) {
       expect(await button('Sweep the balcony').getAttribute('aria-busy')).toBe('false')
       expect(posted.splice(0).map(([path]) => path)).toEqual(['/api/chores', '/api/chores/toggle'])
       expect([await title().inputValue(), await title().isEditable()]).toEqual(['', true])
+    }, TEST_TIMEOUT)
+
+    test("a tick the server doesn't answer fails after 10 seconds, and says so", async () => {
+      const waiting = await browser.newPage()
+      try {
+        await waiting.clock.install()
+        await waiting.goto(server.url.href)
+        await waiting.route('**/api/chores/toggle', () => {}) // never answered
+        await waiting.getByRole('button', { name: 'Water the plants', exact: true }).click()
+        await waiting.clock.runFor(9_000)
+        expect(await waiting.getByRole('alert').count()).toBe(0)
+        await waiting.clock.runFor(1_000)
+        expect(await waiting.getByRole('alert').textContent()).toBe("That didn't save. Try again.")
+      } finally {
+        await waiting.close()
+      }
+    }, TEST_TIMEOUT)
+
+    test('after the server starts again, with the chores it starts with, a change it refuses brings them', async () => {
+      const { port } = server
+      await server.stop(true)
+      server = await createChoresServer({ port, hostname: '127.0.0.1', development })
+      // A chore the server no longer has
+      await button('Mop the kitchen').click()
+      await until(rows, ['✓ Water the plants This week', '· Take the bins out Today', '✓ Do the laundry This week', '· Clean the bathroom This week', '· Buy groceries Whenever'])
+      expect([await page.getByRole('alert').count(), await status()]).toEqual([0, '2 of 5 done'])
+      expect(takeProblems()).toEqual(['Failed to load resource: the server responded with a status of 400 (Bad Request)', '[chores] Error: POST /api/chores/toggle: HTTP 400'])
+      posted.length = 0
     }, TEST_TIMEOUT)
 
     test(`runs Svelte's ${development ? 'development' : 'production'} build`, async () => {

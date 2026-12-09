@@ -21,7 +21,8 @@ melzin. Then, from `examples/chores/`:
 | `bun run lint` | ESLint on the components, with eslint-plugin-svelte's rules, and Melzin's on the views |
 
 The chores live in memory, so restarting the server brings back the five it starts with. To see a tick or a new chore
-fail, stop the server and keep its page open.
+fail, stop the server and keep its page open. After one fails, the page asks for the chores again, so once the server
+is back it shows what the server has.
 
 ## Files
 
@@ -74,6 +75,8 @@ tests/                 contract.test.ts, contract-types.ts, week.test.ts, api.te
   Each ends by finding what it's named after, so `melzin check` fails if that stops showing.
 - **A host that sends one change at a time.** Each answer has all the chores, so one that came late would put back what
   a newer one changed. `src/main.svelte.ts` posts what the view sends in order, each once the one before is answered.
+  It gives up on an answer after 10 seconds, so the view can say it failed, and after a failure it asks for the chores
+  again, since the server may have lost some, as in a restart.
 - **A functional core and an imperative shell**
   ([decision 12](../../docs/decisions/012-functional-core-imperative-shell.md)), as in the poll. `chores.ts` decides
   what a change does and what a request asks for, and `server.ts` keeps the chores and serves. The contract's tests
