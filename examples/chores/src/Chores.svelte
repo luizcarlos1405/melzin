@@ -2,6 +2,7 @@
   import { SvelteMap } from 'svelte/reactivity'
   import AddChore from './AddChore.svelte'
   import { PRIORITIES, type Priority } from './priorities.ts'
+  import { emptyText, progressText, shownChores } from './week.ts'
 
   interface Chore {
     /** Unique in the list: the rows are keyed by it. */
@@ -34,19 +35,9 @@
     { id: 'done', label: 'Done' },
   ] as const
 
-  const shown = $derived(chores.filter((chore) => show === 'all' || chore.done === (show === 'done')))
-
-  const progress = $derived.by(() => {
-    const done = chores.filter((chore) => chore.done).length
-    if (chores.length === 0) return 'Nothing to do yet'
-    return done === chores.length ? 'All done' : `${done} of ${chores.length} done`
-  })
-
-  /** What shows instead of the list when it has no rows. */
-  const empty = $derived.by(() => {
-    if (chores.length === 0) return 'No chores yet. Add the first one below.'
-    return show === 'done' ? 'Nothing done yet' : 'Nothing left to do'
-  })
+  const shown = $derived(shownChores(chores, show))
+  const progress = $derived(progressText(chores))
+  const empty = $derived(emptyText(chores, show))
 
   /**
    * The changes that couldn't be saved, by the chore's id: what `done` should have become. Once it

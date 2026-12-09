@@ -30,6 +30,7 @@ src/Chores.svelte      the week: how much is done, the filters, a row per chore,
 src/AddChore.svelte    the form, and the button that opens it
 src/*.stories.ts       the states of each, as stories
 src/priorities.ts      the three priorities, and what the screen calls them
+src/week.ts            what the view works out from the chores: which show, and how the week is going, all pure
 src/app.css            the app's global styles: its colors, its font and a few base rules
 melzin.preview.ts      loads app.css into every story's frame, as the page does
 src/contract.ts        what the API sends and takes, read from the view's props
@@ -39,7 +40,7 @@ index.html             the page
 src/main.svelte.ts     the page's script, the view's host
 src/env.d.ts           tells TypeScript that CSS imports exist, with melzin/client's types
 eslint.config.js       ESLint's config: one line of it turns on Melzin's isolation rules for the views
-tests/                 contract.test.ts, contract-types.ts, api.test.ts and page.test.ts
+tests/                 contract.test.ts, contract-types.ts, week.test.ts, api.test.ts and page.test.ts
 ```
 
 ## What it shows
@@ -57,7 +58,7 @@ tests/                 contract.test.ts, contract-types.ts, api.test.ts and page
   Which chores show is up to the reader, and the app has no use for it. So `show` is a prop with a default that the
   view's own buttons change: the host never hears of it, and a story can start with any filter, as `OnlyDone` does with
   `show: 'done'`. The form's `open` works the same way. The view also works out what follows from the chores, such as
-  "2 of 5 done", so the server only sends the chores themselves.
+  "2 of 5 done", with the functions in `src/week.ts`, so the server only sends the chores themselves.
 - **A form.** What's typed and picked stays in the form's own controls, with no copy of it in the component. On submit,
   `Object.fromEntries(new FormData(form))` reads the named controls, and that's what `onadd` gets, with the title
   trimmed. `form.reset()` then clears them for the next chore. A reset goes back to each control's default, so the
