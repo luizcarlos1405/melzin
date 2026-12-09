@@ -1,6 +1,7 @@
 # 14. Views can also be plain HTML pages
 
-- **Status:** accepted
+- **Status:** accepted. That a page counts only once a stories file names it is superseded by
+  [16](016-a-view-with-no-props-needs-no-stories-file.md).
 - **Date:** 2026-12-05
 - **Supersedes** the part of [2](002-views-are-svelte-components.md) that makes every view a Svelte component. Keeps
   [11](011-svelte-only-for-now.md): Svelte is still the only framework Melzin supports, and a React renderer still

@@ -20,8 +20,10 @@ project, and which takes the place of the directive version's authoring guide.
 stages into a small app, and CI checks their stories and their views. Alternatives in `explore/` and baselines aren't
 built yet.
 
-1. **Explore.** A design starts as a `.svelte` file with only HTML and `<style>`. Alternatives live in `explore/`,
-   and the canvas shows them side by side.
+1. **Explore.** A design starts as a `.svelte` file with only HTML and `<style>`. It needs no stories file: once the
+   config's `views` names it, the canvas shows it as it's written
+   ([16](decisions/016-a-view-with-no-props-needs-no-stories-file.md)). Alternatives live in `explore/`, and the
+   canvas shows them side by side.
 2. **States.** Once a design is approved, the same file gets typed props, and its states become stories in a file
    next to it: typical, empty, long text, many items. The canvas shows every story at each size and theme. Pictures
    of the approved design become a baseline that the component has to keep matching.
@@ -33,14 +35,18 @@ the approved pictures.
 
 A page that needs no framework, such as a landing page, can be a plain HTML file instead
 ([14](decisions/014-views-can-be-plain-html-pages.md)). It has no props, so it stays at exploration, and its stories
-reach their states with `play` steps. The canvas, the commands and the baselines work for it as for a component.
-Pages come after the React renderer, in [#20](https://github.com/luizcarlos1405/melzin/issues/20).
+reach their states with `play` steps. The canvas, the commands and the baselines work for it as for a component. A
+page that `views` names already shows as it's written, at each size and in each theme
+([16](decisions/016-a-view-with-no-props-needs-no-stories-file.md)). Its stories files come after the React
+renderer, in [#20](https://github.com/luizcarlos1405/melzin/issues/20).
 
 ## Terms
 
 - **View:** a Svelte component that follows the isolation rules ([4](decisions/004-isolation-instead-of-purity.md))
-  and has stories, or a plain HTML page that has stories ([14](decisions/014-views-can-be-plain-html-pages.md)). Only
-  files with stories count, so an existing app can adopt Melzin one component at a time.
+  and has stories, or a plain HTML page that has stories ([14](decisions/014-views-can-be-plain-html-pages.md)). A
+  component that takes no props, and a page, need no stories file once the config's `views` names them: each shows
+  as its own `AsDesigned` ([16](decisions/016-a-view-with-no-props-needs-no-stories-file.md)). Only these count, so
+  an existing app can adopt Melzin one component at a time.
 - **Story:** a named state of a view, with the props it gets, if it's a component, and any steps that bring it there
   ([5](decisions/005-states-are-stories.md)).
 - **Host:** the app code that renders a view, feeds it data and handles its callbacks.
@@ -82,7 +88,7 @@ Pages come after the React renderer, in [#20](https://github.com/luizcarlos1405/
 | [2](decisions/002-views-are-svelte-components.md) | Views are Svelte 5 components | accepted, partly superseded by [14](decisions/014-views-can-be-plain-html-pages.md) |
 | [3](decisions/003-design-in-three-stages.md) | Design happens in three stages | accepted |
 | [4](decisions/004-isolation-instead-of-purity.md) | Isolation instead of purity | accepted, partly superseded by [15](decisions/015-melzin-checks-the-isolation-rules-itself.md) |
-| [5](decisions/005-states-are-stories.md) | States are stories in Storybook's format | accepted, partly superseded by [13](decisions/013-melzin-replaces-storybook.md) |
+| [5](decisions/005-states-are-stories.md) | States are stories in Storybook's format | accepted, partly superseded by [13](decisions/013-melzin-replaces-storybook.md) and [16](decisions/016-a-view-with-no-props-needs-no-stories-file.md) |
 | [6](decisions/006-melzin-has-its-own-canvas.md) | Melzin has its own canvas, built from htmlboard's code | accepted |
 | [7](decisions/007-plain-svelte-and-its-own-vite-server.md) | Plain Svelte, on Melzin's own Vite server | accepted |
 | [8](decisions/008-styling-is-the-projects-choice.md) | Styling is the project's choice | accepted |
@@ -91,8 +97,9 @@ Pages come after the React renderer, in [#20](https://github.com/luizcarlos1405/
 | [11](decisions/011-svelte-only-for-now.md) | Svelte only for now, with other frameworks kept possible | accepted |
 | [12](decisions/012-functional-core-imperative-shell.md) | A functional core with an imperative shell | accepted |
 | [13](decisions/013-melzin-replaces-storybook.md) | Melzin replaces Storybook instead of staying compatible with it | accepted |
-| [14](decisions/014-views-can-be-plain-html-pages.md) | Views can also be plain HTML pages | accepted |
+| [14](decisions/014-views-can-be-plain-html-pages.md) | Views can also be plain HTML pages | accepted, partly superseded by [16](decisions/016-a-view-with-no-props-needs-no-stories-file.md) |
 | [15](decisions/015-melzin-checks-the-isolation-rules-itself.md) | Melzin checks the isolation rules itself | accepted |
+| [16](decisions/016-a-view-with-no-props-needs-no-stories-file.md) | A view with no props needs no stories file | accepted |
 
 A decision gets a record when it's hard to reverse, or when someone would otherwise argue it again. Smaller choices
 live in the code and the issues. An accepted record isn't rewritten: a change gets a new record, and the old one
