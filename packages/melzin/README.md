@@ -24,7 +24,7 @@ It needs Svelte 5 in the project (`svelte` is a peer dependency, so frames compi
 Node 22.12 or later, or Bun 1.4 or later. Run it from the project's root:
 
 ```
-Melzin 0.2.0, with Svelte 5.59.2
+Melzin 0.3.0, with Svelte 5.59.2
   4 stories in 1 file
   preview file: melzin.preview.ts
   sizes: mobile, tablet, desktop
