@@ -13,8 +13,9 @@ It needs Svelte 5 in the project, since the frames compile with the project's ow
 1.4 or later. `melzin check`, `shot` and `inspect` drive Chrome, Chromium or Edge out of sight, and
 `MELZIN_BROWSER` names one that isn't found.
 
-Then add the preview file, and a story for a first view. `npx melzin` prints what it found: the stories, the preview
-file, the sizes and the themes, and any problem with them.
+Then add the preview file, and a story for a first view, or name the views in the config. `npx melzin` prints what it
+found: the stories, the views with no stories file, the preview file, the sizes and the themes, and any problem with
+them.
 
 ## The preview file
 
@@ -67,9 +68,14 @@ export default defineConfig({
   phone and drops the tablet.
 - **Story files** are every `*.stories.ts` and `*.stories.js` outside `node_modules` and build folders. Others:
   `stories: ['src/**/*.stories.ts', '!src/legacy/**']`.
+- **Views with no stories file:** `views: ['src/**/*.svelte', 'pages/**/*.html']` names the components that need
+  none, and the plain HTML pages. Each component among them that takes no props shows as its own `AsDesigned` until a
+  stories file names it, and each whole page shows as written, at each size and in each theme. `!` globs leave some
+  out. None by default, so only files with stories count.
 - **The app's own Vite config** isn't loaded, since SvelteKit's and Meteor's bring plugins that need their framework.
   `viteConfig: true` loads it.
-- **HTML designs** from htmlboard show beside the stories with `html: 'design'`, read as htmlboard reads them.
+- **HTML designs** from htmlboard show beside the stories with `html: 'design'`, read as htmlboard reads them. A page
+  there that `views` names shows by Melzin's rules instead.
 
 ## Scripts and CI
 
@@ -114,8 +120,9 @@ export default defineConfig(
 ```
 
 The views are the components with a stories file of the same name beside them. When the stories live elsewhere,
-name the views: `melzin.views(svelte, ['src/ui/**'])`. ESLint reads one file at a time, so only `melzin check`
-follows what a view imports: run both in CI.
+name the views: `melzin.views(svelte, ['src/ui/**'])`. ESLint can't read Melzin's config, so with `views` there, give
+it the same globs: `melzin.views(svelte, ['src/**/*.svelte'])`. ESLint reads one file at a time, so only
+`melzin check` follows what a view imports: run both in CI.
 
 ## The skill
 

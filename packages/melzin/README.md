@@ -33,7 +33,7 @@ Melzin 0.3.0, with Svelte 5.59.2
   http://localhost:4321/
 ```
 
-`http://localhost:4321/` opens the canvas: a section per story file, with a row for each size and theme, and the
+`http://localhost:4321/` opens the canvas: a section per story file or view, with a row for each size and theme, and the
 file's stories side by side in each row. Drag or scroll to move it, Ctrl + scroll or pinch to zoom, and double-click a
 design to fit it. A click selects a design, and a click inside the design selected picks the element under the
 pointer, outlined with its selector, for `melzin state` to tell an AI agent what you mean; Escape lets go of it. The
@@ -225,7 +225,7 @@ Prints what the views share, so an agent learns the project in a few lines inste
 - the sizes and themes the stories show at;
 - the global styles: the stylesheets the preview file loads, with their variables, classes, `@keyframes` and fonts.
   A numbered scale, like `--brand-50` to `--brand-950`, takes one line;
-- each view a story file names as its `component`, with its stage
+- each view a story file names as its `component`, and each that shows with no stories file, with its stage
   ([decision 3](../../docs/decisions/003-design-in-three-stages.md)), its props, snippets and callbacks (their types,
   defaults and the first sentence of their docs), the types they use, and its stories;
 - the icons: what the views import from icon packages (Lucide, Tabler, Phosphor, Iconify, unplugin-icons,
@@ -236,7 +236,7 @@ $ npx melzin catalog
 melzin-example-poll: 12 stories of 2 views. Paths are from the project's root.
 …
 Views (the components the stories show; a component with no stories isn't listed)
-  src/Header.svelte · exploration (stage 1) · 1 story in src/Header.stories.ts: AsDesigned
+  src/Header.svelte · exploration (stage 1) · its own AsDesigned, with no stories file
   src/Poll.svelte · contracts (stage 3) · 11 stories in src/Poll.stories.ts: AsDesigned, Empty,
       OneOption, NoVotesYet, CloseRace, Landslide, ManyVotes, LongQuestion, LongLabels,
       UnbrokenLabel, AfterVoting
@@ -290,6 +290,23 @@ export const AfterVoting: Story = {
 - Melzin doesn't run `render`, `loaders` or `beforeEach` yet: a story that uses them says so in its frame.
   `.stories.svelte` files come later. Melzin replaces Storybook, so story files don't have to work in it
   ([decision 13](../../docs/decisions/013-melzin-replaces-storybook.md)).
+
+**A view with no props needs no stories file**
+([decision 16](../../docs/decisions/016-a-view-with-no-props-needs-no-stories-file.md)). The config's `views` names
+the components that may go without one, `views: 'src/**/*.svelte'`, and each of them that takes no props shows as its
+own `AsDesigned`: the design as it's written, at each size and in each theme. Once a stories file names it, that
+file's stories show instead. One that takes props shows only once a stories file gives them, so a view that gets its
+first props gets its stories file in the same change.
+
+`views` takes plain HTML pages too, `views: ['src/**/*.svelte', 'pages/**/*.html']`, and each whole page shows as its
+own `AsDesigned`, with the frozen clock and the seeded randomness. Its frame is the page itself, served as written at
+its own address with Melzin's setup at the top: `/pages/landing.html?melzin-story=AsDesigned`, and
+`&melzin-theme=dark` for a theme, which the page's CSS gets as `data-theme` on `<html>`. Its links to its own files
+work as they do when it's served alone, and its stylesheets are served as written, the ones they `@import` too, so a
+save to any of them loads the page again. The preview file is a component's: a page loads its own styles, and starts
+as tall as its size. A piece of a page, which doesn't start with `<!doctype html>`, is a problem, as it can't render
+alone. Pages get stories files of their own later
+([#20](https://github.com/luizcarlos1405/melzin/issues/20)).
 
 ## Sizes and themes
 
@@ -385,6 +402,7 @@ export default defineConfig({
 | Option | What it is | Default |
 |---|---|---|
 | `stories` | globs for story files, and `!` globs to leave some out | `**/*.stories.{ts,js}` |
+| `views` | globs for the views that need no stories file, `.svelte` files and HTML pages, and `!` globs ([Stories](#stories)) | none |
 | `preview` | the preview file | `melzin.preview.ts` or `.js` |
 | `html` | folders of HTML designs, shown as htmlboard shows them | none |
 | `sizes` | sizes by name, added to the three or changing one, or `false` to drop one | mobile, tablet, desktop |
@@ -406,7 +424,8 @@ writes, and installing a package can remove that one. When a story says "Failed 
 stories, so a project can move over a design at a time. `html: 'design'` names a folder inside the project, or a list
 of them, and every HTML file in it is a design, read as htmlboard reads it: its `<title>`, the size in its
 `<meta name="htmlboard">`, its folder as its section, and the folder's `designs.json`. Melzin serves their pages,
-scripts and stylesheets as they are, as htmlboard does.
+scripts and stylesheets as they are, as htmlboard does. A page there that `views` names moves to Melzin's rules: it
+shows as its own `AsDesigned`, at each size and in each theme.
 
 **Sizes** are in whole CSS px: `sizes: { phone: { width: 360, height: 740 }, tablet: false }` adds a phone after the
 three and drops the tablet.
@@ -501,7 +520,8 @@ export default defineConfig(
 ```
 
 - **The views** are the components with a story file of the same name beside them. When the stories live elsewhere, name
-  the views: `melzin.views(svelte, ['src/ui/**'])`.
+  the views: `melzin.views(svelte, ['src/ui/**'])`. ESLint can't read Melzin's config, so with `views` there, give it the
+  same globs: `melzin.views(svelte, ['src/**/*.svelte'])`.
 - **With `eslint --cache`,** a component that gets its first story is linted as a view from its next change on, since the
   cache only looks at the component's own file.
 - **ESLint reads one file at a time,** so only `melzin check` follows a view's imports, to a function that calls the

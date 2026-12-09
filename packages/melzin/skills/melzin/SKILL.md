@@ -10,8 +10,8 @@ is handed off or translated. Its states are stories, in a file next to it. Melzi
 size and in each theme, in a real browser, and follows each save. You write the files, the user watches the canvas
 and steers you, and the commands tell you what's wrong and show you the result, as a picture or as text.
 
-A **view** is a component that a stories file names as its `component`. Only views follow Melzin's rules, so an app
-can adopt it one component at a time.
+A **view** is a component that a stories file names as its `component`, or one that takes no props and that the
+config's `views` names. Only views follow Melzin's rules, so an app can adopt it one component at a time.
 
 Read these when the task needs them:
 
@@ -66,7 +66,10 @@ The view is markup and a `<style>`, with no `<script>`, and its sample content w
 </style>
 ```
 
-The canvas shows only views with stories, so a static design gets a stories file with one story:
+It needs no stories file when `melzin.config.ts` names the views, as in `views: 'src/**/*.svelte'`
+([references/setup.md](references/setup.md#the-config)): the canvas shows a view that takes no props as its own
+`AsDesigned`, as it's written, and `melzin check src/lib/MemberCard.svelte` checks it. Without `views`, the canvas
+shows only views with stories, so a static design gets a stories file with one story:
 
 ```ts
 // src/lib/MemberCard.stories.ts
@@ -92,15 +95,20 @@ export const AsDesigned: Story = {}
   `parameters: { layout: 'fullscreen' }` in the default export. A part that's never wide, like a form, can show at
   fewer sizes: `sizes: ['mobile']`.
 - A view that needs no data, like a static header, can stop here and ship.
-- To compare directions, write each one as a static view of its own, with its `AsDesigned` story, in
-  `explore/<direction>/` at the path it would have (`explore/compact/src/lib/MemberCard.svelte`). The canvas shows
+- A page that needs no framework, like a landing page, can be a plain HTML file instead: a whole page, from
+  `<!doctype html>`, with its own stylesheets and scripts. Once `views` names it (`'pages/**/*.html'`), the canvas
+  shows it as written, at each size and in each theme, and the commands take it by its file.
+- To compare directions, write each one as a static view of its own, with its `AsDesigned` story (or none, when
+  `views` names `explore/**/*.svelte` too), in `explore/<direction>/` at the path it would have
+  (`explore/compact/src/lib/MemberCard.svelte`). The canvas shows
   each as a section of its own. Once the user picks one, move it into place and delete `explore/`. Don't overwrite
   a design to try another.
 
 ### 2. States: typed props, and a story for each state
 
 Once the user approves the design, the same file gets typed props, and its sample content moves out of the markup
-into `AsDesigned`'s args. The markup keeps no sample text.
+into `AsDesigned`'s args. The markup keeps no sample text. A view that showed with no stories file leaves the canvas
+once it takes props, so write its stories file in the same change.
 
 ```svelte
 <script lang="ts">
@@ -193,8 +201,8 @@ The view gets a callback prop for each thing it sends out, and the app renders i
   fetches, subscribes, routes and calls the server, turns the app's data into the view's props and handles its
   callbacks. [references/hosts.md](references/hosts.md) has the recipes.
 
-To make a component the app already has into a view, give it a stories file: from then on, `melzin check` holds it
-to the rules. Move what reaches outside it, like fetching, stores and routing, up into its host, and pass the data
+To make a component the app already has into a view, give it a stories file, or a glob in `views` when it takes no
+props: from then on, `melzin check` holds it to the rules. Move what reaches outside it, like fetching, stores and routing, up into its host, and pass the data
 in as props.
 
 ## Check your work
