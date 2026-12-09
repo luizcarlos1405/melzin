@@ -101,7 +101,8 @@ the commands.
 Alternatives in `explore/` and the pictures of approved designs aren't built yet.
 
 1. **Explore.** Write designs as static `.svelte` files, with alternatives in `explore/`. The canvas shows them side
-   by side.
+   by side, with no story file once the config's `views` names them
+   ([decision 16](docs/decisions/016-a-view-with-no-props-needs-no-stories-file.md)).
 2. **States.** Add typed props and a story for each state. Approving the design saves pictures of it, and the
    component has to keep matching them.
 3. **Contracts.** Add the callbacks, and render the view from the app.
@@ -112,7 +113,8 @@ Alternatives in `explore/` and the pictures of approved designs aren't built yet
 
 A page that needs no framework, such as a landing page, can be a plain HTML file instead. It gets stories like a
 component's, which reach its states with `play` steps, and the same canvas, checks and baselines
-([decision 14](docs/decisions/014-views-can-be-plain-html-pages.md)).
+([decision 14](docs/decisions/014-views-can-be-plain-html-pages.md)). A page that `views` names already shows as
+it's written, at each size and in each theme, and its stories come later.
 
 [docs/](docs/README.md) describes it in more detail, and [docs/decisions/](docs/decisions/) records the decisions
 behind it.
