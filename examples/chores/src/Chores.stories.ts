@@ -43,6 +43,7 @@ export const Adding: Story = {
   args: { ...AsDesigned.args },
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(canvas.getByRole('button', { name: 'Add a chore' }))
+    await canvas.findByLabelText('What needs doing?')
   },
 }
 
@@ -51,7 +52,7 @@ export const NotSaved: Story = {
   args: { ...AsDesigned.args, ontoggle: () => Promise.reject(new Error('HTTP 500')) },
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(canvas.getByRole('button', { name: 'Take the bins out' }))
-    await canvas.findByRole('alert')
+    await canvas.findByText("That didn't save. Try again.")
   },
 }
 

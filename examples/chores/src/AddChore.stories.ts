@@ -21,6 +21,7 @@ export const FilledIn: Story = {
   play: async ({ canvas, userEvent }) => {
     await userEvent.type(canvas.getByLabelText('What needs doing?'), 'Call the landlord about the dripping kitchen tap')
     await userEvent.click(canvas.getByLabelText('Today'))
+    await canvas.findByDisplayValue('Call the landlord about the dripping kitchen tap')
   },
 }
 
@@ -28,7 +29,7 @@ export const NoTitle: Story = {
   args: { open: true },
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(canvas.getByRole('button', { name: 'Add chore' }))
-    await canvas.findByRole('alert')
+    await canvas.findByText('Say what needs doing first.')
   },
 }
 
@@ -48,6 +49,6 @@ export const NotAdded: Story = {
   play: async (context) => {
     await FilledIn.play?.(context)
     await context.userEvent.click(context.canvas.getByRole('button', { name: 'Add chore' }))
-    await context.canvas.findByRole('alert')
+    await context.canvas.findByText("That didn't get added. Try again.")
   },
 }
