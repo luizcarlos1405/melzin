@@ -36,13 +36,13 @@
 
   async function submit(event: SubmitEvent & { currentTarget: HTMLFormElement }) {
     event.preventDefault()
-    if (sending) return
     const form = event.currentTarget
     // Its named controls: the title, and the value of the priority picked.
     const { title, priority } = Object.fromEntries(new FormData(form)) as { title: string; priority: Priority }
+    // To the title, for the next chore or another try: now, since the reader may be elsewhere by the answer.
+    titleField?.focus()
     if (title.trim() === '') {
       problem = 'no title'
-      titleField?.focus()
       return
     }
     problem = undefined
@@ -50,7 +50,6 @@
     try {
       await onadd({ title: title.trim(), priority })
       form.reset()
-      titleField?.focus()
     } catch {
       problem = 'not added'
     } finally {
@@ -81,7 +80,7 @@
       {/if}
     </div>
 
-    <fieldset class="priorities">
+    <fieldset class="priorities" disabled={sending}>
       <legend class="label">When?</legend>
       {#each Object.entries(PRIORITIES) as [priority, label]}
         <label class="priority" data-priority={priority}>
@@ -96,8 +95,7 @@
 
     <div class="actions">
       <button type="button" class="button cancel" disabled={sending} onclick={closeForm}>Cancel</button>
-      <!-- aria-disabled, not disabled, which would take the focus off the button just pressed. -->
-      <button class="button submit" aria-disabled={sending}>{sending ? 'Adding…' : 'Add chore'}</button>
+      <button class="button submit" disabled={sending}>{sending ? 'Adding…' : 'Add chore'}</button>
     </div>
   </form>
 {:else}
@@ -283,8 +281,7 @@
     background: var(--brand-800);
   }
 
-  .cancel:disabled,
-  .submit[aria-disabled='true'] {
+  .button:disabled {
     cursor: default;
     opacity: 0.6;
   }

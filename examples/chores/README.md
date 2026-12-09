@@ -65,8 +65,8 @@ tests/                 contract.test.ts, contract-types.ts, week.test.ts, api.te
   priority picked at first is set with `defaultChecked={…}`. With `checked={…}`, a reset would leave none picked.
 - **Callbacks the view waits for.** `ontoggle` and `onadd` return a promise that settles once the host has the answer,
   so the view never shows something that didn't happen. A row shows its tick when the host sends the chores again, with
-  a dashed ring until then. The form says "Adding…" until its chore is in the list. If the promise rejects, the row or
-  the form says so, and what was typed is still there to send again.
+  a dashed ring until then. The form says "Adding…", and takes no changes and no second try, until its chore is in the
+  list. If the promise rejects, the row or the form says so, and what was typed is still there to send again.
 - **Stories that act** ([decision 5](../../docs/decisions/005-states-are-stories.md)). No prop says what was typed or
   what failed, so those stories get there as a reader does: their `play` types and clicks, and the promise they give
   the view decides the rest. `Sending` and `Saving` give one that never settles, and `NotAdded` and `NotSaved` one that

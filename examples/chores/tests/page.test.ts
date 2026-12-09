@@ -168,10 +168,14 @@ for (const development of [true, false]) {
       await until(async () => (await rows()).slice(4), ['· Buy groceries Whenever', '· Mop the kitchen Today'])
       expect([await status(), await showing()]).toEqual(['4 of 6 done', ['All']])
       // Cleared, with the focus in the title and the priority back where it starts.
-      await page.keyboard.type('Sweep the balcony')
+      expect([await title().inputValue(), await title().evaluate((field) => field === document.activeElement)]).toEqual(['', true])
+      // Under Open, where a new chore shows: the list stays as it is.
+      await button('Open').click()
+      await title().fill('Sweep the balcony')
       await page.keyboard.press('Enter')
-      await until(async () => (await rows()).slice(5), ['· Mop the kitchen Today', '· Sweep the balcony This week'])
-      expect(await title().inputValue()).toBe('')
+      await until(rows, ['· Buy groceries Whenever', '· Mop the kitchen Today', '· Sweep the balcony This week'])
+      expect([await title().inputValue(), await showing()]).toEqual(['', ['Open']])
+      await button('All').click()
       expect(posted.splice(0)).toEqual([
         ['/api/chores', { title: 'Mop the kitchen', priority: 'high' }],
         ['/api/chores', { title: 'Sweep the balcony', priority: 'normal' }],
@@ -179,10 +183,11 @@ for (const development of [true, false]) {
     }, TEST_TIMEOUT)
 
     test('a chore with no title stays in the form, which says what is missing until it isn’t', async () => {
-      await page.keyboard.type('  ')
-      await page.keyboard.press('Enter')
+      await title().fill('  ')
+      await button('Add chore').click()
       const alert = page.getByRole('alert')
       expect(await alert.textContent()).toBe('Say what needs doing first.')
+      // The focus goes to the title, from the button
       expect(await title().evaluate((field) => [field === document.activeElement, field.getAttribute('aria-invalid'), document.getElementById(field.getAttribute('aria-describedby') ?? '')?.textContent])).toEqual([
         true,
         'true',
@@ -193,9 +198,14 @@ for (const development of [true, false]) {
       await button('Cancel').click()
       expect(await button('Add a chore').evaluate((opener) => opener === document.activeElement)).toBe(true)
       expect(posted).toEqual([])
-      // Cancelled, what was typed is gone.
+      // Cancelled, what was typed is gone, and so is what was missing.
       await button('Add a chore').click()
       expect(await title().inputValue()).toBe('')
+      await page.keyboard.press('Enter')
+      expect(await alert.count()).toBe(1)
+      await button('Cancel').click()
+      await button('Add a chore').click()
+      expect(await alert.count()).toBe(0)
     }, TEST_TIMEOUT)
 
     test('a tick that fails leaves the row as it was, and it says so until a try works', async () => {
@@ -260,9 +270,9 @@ for (const development of [true, false]) {
         await page.keyboard.press('Enter')
         await button('Adding…').waitFor()
         await page.keyboard.press('Enter')
-        await button('Adding…').click({ force: true }) // whatever aria-disabled says
         await button('Sweep the balcony').click()
-        expect([await title().isEditable(), await button('Cancel').isDisabled(), await title().inputValue()]).toEqual([false, true, 'Clean the oven'])
+        const disabled = async (name: string) => page.getByRole(name === 'Today' ? 'radio' : 'button', { name, exact: true }).isDisabled()
+        expect([await title().isEditable(), await disabled('Adding…'), await disabled('Cancel'), await disabled('Today'), await title().inputValue()]).toEqual([false, true, true, true, 'Clean the oven'])
         await Bun.sleep(200) // a second chore, or the tick, would have gone out by now
         expect(posted).toEqual([['/api/chores', { title: 'Clean the oven', priority: 'normal' }]])
         // The tick waits, and its row shows it's on its way.
