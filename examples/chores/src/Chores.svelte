@@ -204,7 +204,9 @@
     color: var(--zinc-900);
   }
 
+  /* The outline shows only in forced colors, which leave out the background. */
   .filter[aria-pressed='true'] {
+    outline: 2px solid transparent;
     background: white;
     color: var(--zinc-900);
     box-shadow:

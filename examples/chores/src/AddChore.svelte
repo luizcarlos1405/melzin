@@ -225,7 +225,9 @@
     color: var(--zinc-900);
   }
 
+  /* The outline shows only in forced colors, which leave out the background. */
   .priority:has(:checked) {
+    outline: 2px solid transparent;
     border-color: var(--zinc-600);
     background: var(--zinc-100);
     color: var(--zinc-900);

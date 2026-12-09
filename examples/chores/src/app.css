@@ -4,7 +4,6 @@
 
 :root {
   /* A fresh leaf green for the brand. White text needs 700 behind it, for WCAG AA. */
-  --brand-50: oklch(0.982 0.018 155);
   --brand-100: oklch(0.95 0.045 156);
   --brand-500: oklch(0.69 0.16 157);
   --brand-600: oklch(0.6 0.145 157);
