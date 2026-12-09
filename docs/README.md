@@ -13,7 +13,9 @@ in [decisions/](decisions/). The work to get there is planned in the issues, sta
 This is the plan the rebuild follows. So far, Melzin's own Vite server renders every story in a frame of its own, the
 canvas shows them at each size and in each theme, and `melzin check` renders every story out of sight, checks the
 isolation rules in their views and says what's wrong, with `shot`, `inspect`, `state` and `catalog` for an agent to
-see its work ([packages/melzin](../packages/melzin/README.md)). ESLint can check the same rules.
+see its work ([packages/melzin](../packages/melzin/README.md)). ESLint can check the same rules. An agent learns all
+of it from [Melzin's skill](../packages/melzin/skills/melzin/SKILL.md), which `melzin skills install` puts in a
+project, and which takes the place of the directive version's authoring guide.
 [A poll](../examples/poll/README.md) and [a list of chores](../examples/chores/README.md) each go through the three
 stages into a small app, and CI checks their stories and their views. Alternatives in `explore/` and baselines aren't
 built yet.

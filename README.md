@@ -95,7 +95,9 @@ the project's own files, and shows them on a canvas at each size and in each the
 with htmlboard's list, search, links and keys ([packages/melzin](packages/melzin/README.md)). Its commands let an
 agent check its own work from the terminal: `melzin check` renders every story out of sight, checks the rules its
 view has to follow and says what's wrong, and `shot`, `inspect`, `state` and `catalog` take a picture of a story,
-measure its elements, say what's selected on the canvas and sum up the project. ESLint can check the same rules.
+measure its elements, say what's selected on the canvas and sum up the project. ESLint can check the same rules. And
+`melzin skills install` gives a project's agents a skill that teaches them the stages, the stories, the rules and
+the commands.
 Alternatives in `explore/` and the pictures of approved designs aren't built yet.
 
 1. **Explore.** Write designs as static `.svelte` files, with alternatives in `explore/`. The canvas shows them side
@@ -120,7 +122,7 @@ behind it.
 ```
 docs/             how Melzin works, and the decisions behind it, one file each
 packages/melzin/  the melzin command, which renders every story in a frame and checks it, the types for stories,
-                  and the rules for views, for ESLint too
+                  the rules for views, for ESLint too, and the skill that teaches an AI agent to use it all
 examples/         apps that use Melzin as a project would: a meetup poll and a list of chores
 assets/           the logo, the icon and Zin, the mascot
 ```
