@@ -276,6 +276,19 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas, as files are saved', ()
     await devtools.detach()
   })
 
+  test("a field that asks for the focus as its page loads gets the page's, and the canvas keeps the keyboard for its keys", async () => {
+    await canvas.locator('#search').blur() // nothing on the canvas has it, or the browser would leave the field alone
+    await writeFile(join(root, 'src', 'Asking.svelte'), '<label>Title <input autofocus></label>\n')
+    await writeFile(join(root, 'src', 'Asking.stories.js'), "import Asking from './Asking.svelte'\nexport default { component: Asking }\nexport const Asks = {}\n")
+    const field = canvas.frameLocator('iframe[title="Asks"]').locator('input')
+    await eventually(async () => expect(await field.evaluate((input) => document.activeElement === input)).toBe(true))
+    await eventually(async () => expect(await canvas.evaluate(() => document.activeElement?.localName)).toBe('body'))
+    await canvas.keyboard.press('?')
+    expect(await canvas.locator('#help').isVisible()).toBe(true)
+    await canvas.keyboard.press('Escape')
+    await rm(join(root, 'src', 'Asking.stories.js'))
+  })
+
   test('zoomed out, the picture of a design whose files were saved is made again', async () => {
     const board = (await (await fetch(new URL(BOARD_PATH, server.url))).json()) as Board
     const typical = canvas.locator(`.frame[data-id=${JSON.stringify(board.designs.find((design) => design.name === 'Typical')!.id)}]`)

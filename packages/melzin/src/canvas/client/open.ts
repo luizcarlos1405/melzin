@@ -11,11 +11,14 @@ const DONE = new Set(['ready', 'error'])
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
-/** A box out of sight, for the frames that load designs afresh; the caller removes it. */
+/**
+ * A box out of sight, for the frames that load designs afresh; the caller removes it. Not visibility:
+ * hidden, which would keep the focus from what's in it: nothing in its pages could take it.
+ */
 export function hiddenBox(): HTMLDivElement {
   const box = document.createElement('div')
   box.setAttribute('aria-hidden', 'true')
-  box.style.cssText = 'position: fixed; left: 0; top: 0; width: 0; height: 0; overflow: hidden; visibility: hidden; pointer-events: none;'
+  box.style.cssText = 'position: fixed; left: 0; top: 0; width: 0; height: 0; overflow: hidden; pointer-events: none;'
   document.body.append(box)
   return box
 }

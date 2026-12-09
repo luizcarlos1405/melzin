@@ -4,11 +4,17 @@
 //
 // So in a frame that says so (data-focus="own": the canvas's, and those Firefox draws a few at once
 // out of sight), a page's scripts leave the tab's focus alone. focus() and blur() move one the page
-// keeps, with the events a browser sends, and document.activeElement says what has it. The browser can
-// still move the tab's into a frame by itself, as into a dialog that opens: the canvas takes it back,
-// and moves the page's own there instead (client/keys.ts).
+// keeps, with the events a browser sends, and document.activeElement says what has it.
 //
-// :focus is the browser's to match, so such a page doesn't show its styles for it.
+// The browser still moves the tab's focus by itself: to a field with autofocus, into a dialog that
+// opens, back to what opened it as it closes. Since the page's scripts never move it, whatever has it
+// got it from the browser: the page's own focus goes there, and the tab's back to the canvas
+// (client/keys.ts keeps what had it there). In a tab that isn't in use, as beside an editor, the
+// browser moves it without a word: the page's own follows as soon as the page asks where it is or
+// moves it, and as a dialog or a popover opens or closes.
+//
+// :focus, :focus-visible and :focus-within are the browser's to match, so such a page doesn't show
+// its styles for them, nor what they show, as a menu that :focus-within opens.
 
 /** Gives the page its own focus, as a script's text, for the top of a page's <head>. */
 export function focusScript(): string {
@@ -17,11 +23,8 @@ export function focusScript(): string {
 
 // Runs in the page, from its text alone: it can't use anything from this module.
 function ownFocus(): void {
-  try {
-    if ((window.frameElement as HTMLElement | null)?.dataset.focus !== 'own') return
-  } catch {
-    return // Another site's frame
-  }
+  // null in another site's frame, as in no frame
+  if ((window.frameElement as HTMLElement | null)?.dataset.focus !== 'own') return
 
   const TAKES_FOCUS = 'a[href], area[href], button, details > summary, dialog, iframe, input, select, textarea, [contenteditable]:not([contenteditable="false"]), [tabindex]'
   let focused: Element | null = null
@@ -29,14 +32,37 @@ function ownFocus(): void {
   const able = (el: Element) => el.checkVisibility({ visibilityProperty: true }) && !el.matches(':disabled, [inert], [inert] *')
   const active = () => (focused !== null && able(focused) ? focused : null)
 
+  // The browser's own, kept before the page's replace them
+  const browsers = {
+    html: { focus: HTMLElement.prototype.focus, blur: HTMLElement.prototype.blur },
+    svg: { focus: SVGElement.prototype.focus, blur: SVGElement.prototype.blur },
+    activeIn: {
+      document: Object.getOwnPropertyDescriptor(Document.prototype, 'activeElement')!.get as (this: Document) => Element | null,
+      shadow: Object.getOwnPropertyDescriptor(ShadowRoot.prototype, 'activeElement')!.get as (this: ShadowRoot) => Element | null,
+    },
+  }
+  const browsersFor = (el: Element) => (el instanceof SVGElement ? browsers.svg : browsers.html)
+  /** What has the browser's focus in this page, in a shadow root too, if anything does. */
+  const browsersFocus = () => {
+    let el = browsers.activeIn.document.call(document)
+    while (el?.shadowRoot) {
+      const inside = browsers.activeIn.shadow.call(el.shadowRoot)
+      if (inside === null) break
+      el = inside
+    }
+    return el === document.body ? null : el
+  }
+
   const tell = (type: string, target: Element, relatedTarget: Element | null) => {
     // A page out of sight isn't told by its browser, so user-event tells it itself
     if (document.hidden) return
     target.dispatchEvent(new FocusEvent(type, { relatedTarget, bubbles: type === 'focusin' || type === 'focusout', composed: true, view: window }))
   }
-  const move = (to: Element | null) => {
-    const from = active()
+  /** Moves the page's focus to `to`, from what has it (or had it, as the browser moves it from what it just hid). */
+  const move = (to: Element | null, from = active()) => {
     if (from === to) return
+    // The browser's focus, if it was lent to it (below), goes too
+    if (focused !== null) browsersFor(focused).blur.call(focused as HTMLElement & SVGElement)
     focused = null
     if (from !== null) {
       tell('blur', from, to)
@@ -48,21 +74,39 @@ function ownFocus(): void {
     if (active() === to) tell('focusin', to, from)
   }
 
+  /** Where the browser put its focus, the page's own goes, and the browser's is let go. */
+  const follow = () => {
+    const to = browsersFocus()
+    if (to === null || to === focused) return
+    browsersFor(to).blur.call(to as HTMLElement & SVGElement)
+    // From what had it, even as a dialog that closed hides it
+    move(to, focused)
+  }
+
   for (const { prototype } of [HTMLElement, SVGElement]) {
     prototype.focus = function (this: (HTMLElement | SVGElement) & { scrollIntoViewIfNeeded?(): void }, options?: FocusOptions) {
+      follow()
+      // A shadow root that delegates the focus passes it on to the first of its elements that can take it
+      const delegate = this.shadowRoot?.delegatesFocus ? [...this.shadowRoot.querySelectorAll<HTMLElement>(TAKES_FOCUS)].find(able) : undefined
+      if (delegate !== undefined) return delegate.focus(options)
       if (!this.matches(TAKES_FOCUS) || !able(this)) return
       move(this)
+      // Text that's written in gets the caret, at its start, unless it has it already
+      const selection = getSelection()
+      if (active() === this && (this as HTMLElement).isContentEditable && !this.contains(selection?.anchorNode ?? null)) selection?.collapse(this.firstChild ?? this, 0)
       if (options?.preventScroll === true) return
       if (this.scrollIntoViewIfNeeded !== undefined) this.scrollIntoViewIfNeeded() // what Chromium's focus() does
       else this.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     }
     prototype.blur = function (this: HTMLElement | SVGElement) {
+      follow()
       if (active() === this) move(null)
     }
   }
 
   // Outside a shadow root, what has the focus in it is its host
   const activeIn = (root: Node) => {
+    follow()
     let el = active()
     while (el !== null && el.getRootNode() !== root) el = (el.getRootNode() as Partial<ShadowRoot>).host ?? null
     return el
@@ -76,6 +120,43 @@ function ownFocus(): void {
   })
   document.hasFocus = () => true
 
+  // A dialog or a popover that opens notes what has the browser's focus, to give it back as it
+  // closes: so the browser's goes where the page's is first, and the page's then follows where the
+  // browser moves it, before another page can take it.
+  addEventListener(
+    'beforetoggle',
+    () => {
+      follow()
+      const lent = active()
+      if (lent !== null) browsersFor(lent).focus.call(lent as HTMLElement & SVGElement, { preventScroll: true })
+      queueMicrotask(follow)
+    },
+    true,
+  )
+
+  // What has the focus loses it for good once it can't have it, or is taken out, as in a browser
+  new MutationObserver((records) => {
+    const lost = focused
+    if (lost === null) return
+    const removed = records.some((record) => [...record.removedNodes].some((node) => node.contains(lost)))
+    if (!removed && able(lost)) return
+    focused = null
+    // Firefox doesn't say when it's taken out (and has no scrollIntoViewIfNeeded, which Chromium has)
+    if (removed && !('scrollIntoViewIfNeeded' in lost)) return
+    tell('blur', lost, null)
+    tell('focusout', lost, null)
+  }).observe(document, { subtree: true, childList: true, attributes: true })
+
+  // The tab's focus goes back to the canvas, however the browser brought it here
+  addEventListener(
+    'focus',
+    (event) => {
+      if (!event.isTrusted) return
+      follow()
+      setTimeout(() => parent.focus())
+    },
+    true,
+  )
   // The page hears of its own focus only, not of the tab's coming and going
   for (const type of ['focus', 'focusin', 'blur', 'focusout']) {
     addEventListener(type, (event) => event.isTrusted && event.stopImmediatePropagation(), true)
