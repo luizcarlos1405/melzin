@@ -82,6 +82,8 @@ for (const development of [true, false]) {
         items.map((item) => [item.querySelector('button')?.getAttribute('aria-pressed') === 'true' ? '✓' : '·', ...[...item.children].map((part) => part.textContent?.trim())].join(' ')),
       )
     const status = () => page.getByRole('status').textContent()
+    /** The week's dots, done or not, whatever the list shows. */
+    const dots = () => page.locator('.dot').evaluateAll((all) => all.map((dot) => (dot.classList.contains('done') ? '●' : '○')).join(''))
     /** The filter pressed. */
     const showing = () => page.getByRole('group', { name: 'Show' }).locator('[aria-pressed=true]').allTextContents()
     /** Answers the next posts to `path` with `answer` while `run` does. */
@@ -100,7 +102,7 @@ for (const development of [true, false]) {
 
     test("mounts the view with the server's chores, its own styles and the app's", async () => {
       expect(await rows()).toEqual(['✓ Water the plants This week', '· Take the bins out Today', '✓ Do the laundry This week', '· Clean the bathroom This week', '· Buy groceries Whenever'])
-      expect([await status(), await showing()]).toEqual(['2 of 5 done', ['All']])
+      expect([await status(), await dots(), await showing()]).toEqual(['2 of 5 done', '●○●○○', ['All']])
       const styles = await page.evaluate(() => {
         const style = (selector: string) => getComputedStyle(document.querySelector(selector)!)
         const tick = document.querySelector('[aria-pressed=true] .tick') as HTMLElement
@@ -132,14 +134,22 @@ for (const development of [true, false]) {
       await button('Open').click()
       expect([await rows(), await showing()]).toEqual([['· Take the bins out Today', '· Clean the bathroom This week', '· Buy groceries Whenever'], ['Open']])
       expect(posted).toEqual([])
-      // Ticked off under Open, a chore leaves the list, until none is left. The focus goes with it, not
-      // to the chore that takes its place, which another press would tick off.
-      for (const name of ['Take the bins out', 'Clean the bathroom', 'Buy groceries']) {
+      // Ticked off under Open, a chore leaves the list, until none is left. A double click ticks off
+      // one, not the chore that takes its place before the second click.
+      const { x, y, width, height } = (await button('Take the bins out').boundingBox())!
+      await page.mouse.click(x + width / 2, y + height / 2)
+      await button('Take the bins out').waitFor({ state: 'detached' })
+      // The second click, where the first was
+      await page.mouse.down({ clickCount: 2 })
+      await page.mouse.up({ clickCount: 2 })
+      // The focus goes with it too, not to the chore that takes its place, which another press would tick off.
+      for (const name of ['Clean the bathroom', 'Buy groceries']) {
         await button(name).press('Space')
         await button(name).waitFor({ state: 'detached' })
         expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true)
       }
-      expect([await page.getByText('Nothing left to do').count(), await status(), await showing()]).toEqual([1, 'All done', ['Open']])
+      expect(posted.splice(0).map(([, body]) => (body as { choreId: string }).choreId)).toEqual(['bins', 'bathroom', 'groceries'])
+      expect([await page.getByText('Nothing left to do').count(), await status(), await dots(), await showing()]).toEqual([1, 'All done', '●●●●●', ['Open']])
       await button('Done').click()
       expect((await rows()).length).toBe(5)
       await button('Buy groceries').click()
@@ -205,9 +215,19 @@ for (const development of [true, false]) {
 
     test('clicked twice, with only the first click failing, the chore is done and the row says nothing', async () => {
       let tries = 0
-      await answering('/api/chores/toggle', (route) => (++tries === 1 ? fails(route) : route.continue()), async () => {
-        await button('Buy groceries').dblclick()
-        await until(async () => [tries, (await rows())[4]], [2, '✓ Buy groceries Whenever'])
+      let clicked = () => {}
+      const bothClicked = new Promise<void>((resolve) => (clicked = resolve))
+      let answer = () => {}
+      const released = new Promise<void>((resolve) => (answer = resolve))
+      const busy = () => button('Buy groceries').getAttribute('aria-busy')
+      await answering('/api/chores/toggle', async (route) => (++tries === 1 ? bothClicked.then(() => fails(route)) : released.then(() => route.continue())), async () => {
+        await button('Buy groceries').click()
+        await button('Buy groceries').click()
+        clicked()
+        // The first has failed, and the second is on its way
+        await until(async () => [tries, (await rows())[4], await busy()], [2, "· Buy groceries Whenever That didn't save. Try again.", 'true'])
+        answer()
+        await until(async () => [(await rows())[4], await busy()], ['✓ Buy groceries Whenever', 'false'])
       })
       const tick = ['/api/chores/toggle', { choreId: 'groceries', done: true }]
       expect(posted.splice(0) as unknown[]).toEqual([tick, tick])
@@ -245,9 +265,12 @@ for (const development of [true, false]) {
         expect([await title().isEditable(), await button('Cancel').isDisabled(), await title().inputValue()]).toEqual([false, true, 'Clean the oven'])
         await Bun.sleep(200) // a second chore, or the tick, would have gone out by now
         expect(posted).toEqual([['/api/chores', { title: 'Clean the oven', priority: 'normal' }]])
+        // The tick waits, and its row shows it's on its way.
+        expect(await button('Sweep the balcony').getAttribute('aria-busy')).toBe('true')
         answer()
         await until(async () => (await rows()).slice(6), ['✓ Sweep the balcony This week', '· Water the neighbour’s plants Whenever', '· Clean the oven This week'])
       })
+      expect(await button('Sweep the balcony').getAttribute('aria-busy')).toBe('false')
       expect(posted.splice(0).map(([path]) => path)).toEqual(['/api/chores', '/api/chores/toggle'])
       expect([await title().inputValue(), await title().isEditable()]).toEqual(['', true])
     }, TEST_TIMEOUT)

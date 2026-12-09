@@ -40,17 +40,25 @@
   const empty = $derived(emptyText(chores, show))
 
   /**
-   * The changes that couldn't be saved, by the chore's id: what `done` should have become. Once it
-   * has, as when a second click worked, the row says nothing.
+   * The last change to each chore that couldn't be saved, by the chore's id: what `done` should have
+   * become. The row says so while it isn't. Another click forgets it, and so does a change that's
+   * saved, as when a click made before the answer came worked.
    */
   const unsaved = new SvelteMap<string, boolean>()
 
+  /** How many changes to each chore are on their way, by the chore's id. */
+  const saving = new SvelteMap<string, number>()
+
   async function toggle({ id, done }: Chore) {
     unsaved.delete(id)
+    saving.set(id, (saving.get(id) ?? 0) + 1)
     try {
       await ontoggle({ choreId: id, done: !done })
+      unsaved.delete(id)
     } catch {
       unsaved.set(id, !done)
+    } finally {
+      saving.set(id, (saving.get(id) ?? 1) - 1)
     }
   }
 
@@ -88,7 +96,8 @@
       <ul class="chores">
         {#each shown as chore (chore.id)}
           <li class="chore" data-priority={chore.priority}>
-            <button type="button" class="toggle" aria-pressed={chore.done} onclick={() => toggle(chore)}>
+            <!-- Not a double click's second click: under Open or Done, another chore may have taken this one's place by then. -->
+            <button type="button" class="toggle" aria-pressed={chore.done} aria-busy={(saving.get(chore.id) ?? 0) > 0} onclick={(event) => event.detail < 2 && toggle(chore)}>
               <span class="tick">
                 <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" /></svg>
               </span>
@@ -293,6 +302,14 @@
 
   .toggle[aria-pressed='true'] svg {
     opacity: 1;
+  }
+
+  /* While its change is on its way, the ring is dashed, and stands off a ticked one's green. */
+  .toggle[aria-busy='true'] .tick {
+    border-style: dashed;
+    border-color: var(--brand-600);
+    padding: 2px;
+    background-clip: content-box;
   }
 
   .title {

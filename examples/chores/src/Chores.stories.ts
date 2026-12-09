@@ -47,6 +47,15 @@ export const Adding: Story = {
   },
 }
 
+/** A tick on its way to the host: a promise that never settles keeps the story here. */
+export const Saving: Story = {
+  args: { ...AsDesigned.args, ontoggle: () => new Promise(() => {}) },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByRole('button', { name: 'Take the bins out' }))
+    await canvas.findByRole('button', { name: 'Take the bins out', busy: true })
+  },
+}
+
 /** A tick the host couldn't save: the row stays as it was, and says so. */
 export const NotSaved: Story = {
   args: { ...AsDesigned.args, ontoggle: () => Promise.reject(new Error('HTTP 500')) },

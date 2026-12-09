@@ -64,12 +64,13 @@ tests/                 contract.test.ts, contract-types.ts, week.test.ts, api.te
   trimmed. `form.reset()` then clears them for the next chore. A reset goes back to each control's default, so the
   priority picked at first is set with `defaultChecked={…}`. With `checked={…}`, a reset would leave none picked.
 - **Callbacks the view waits for.** `ontoggle` and `onadd` return a promise that settles once the host has the answer,
-  so the view never shows something that didn't happen. A row shows its tick when the host sends the chores again. The
-  form says "Adding…" until its chore is in the list. If the promise rejects, the row or the form says so, and what was
-  typed is still there to send again.
+  so the view never shows something that didn't happen. A row shows its tick when the host sends the chores again, with
+  a dashed ring until then. The form says "Adding…" until its chore is in the list. If the promise rejects, the row or
+  the form says so, and what was typed is still there to send again.
 - **Stories that act** ([decision 5](../../docs/decisions/005-states-are-stories.md)). No prop says what was typed or
   what failed, so those stories get there as a reader does: their `play` types and clicks, and the promise they give
-  the view decides the rest. `Sending` gives one that never settles, and `NotAdded` and `NotSaved` one that rejects.
+  the view decides the rest. `Sending` and `Saving` give one that never settles, and `NotAdded` and `NotSaved` one that
+  rejects.
   Each ends by finding what it's named after, so `melzin check` fails if that stops showing.
 - **A host that sends one change at a time.** Each answer has all the chores, so one that came late would put back what
   a newer one changed. `src/main.svelte.ts` posts what the view sends in order, each once the one before is answered.
