@@ -5,7 +5,7 @@
 import { join } from 'node:path'
 import { SveltePlugin } from 'bun-plugin-svelte'
 import { addChore, changeChore, readChange, readNewChore, STARTING_CHORES } from './chores.ts'
-import type { Chore, ChoresData } from './src/contract.ts'
+import type { ChoresData } from './src/contract.ts'
 
 /** The page, built: index.html, and the script and stylesheet it names, by path. */
 interface Page {
@@ -14,7 +14,7 @@ interface Page {
 }
 
 /** Builds the page in memory. The poll's server has the same build, and says why it isn't an HTML import. */
-async function buildPage(development: boolean): Promise<Page> {
+export async function buildPage(development: boolean): Promise<Page> {
   const result = await Bun.build({
     entrypoints: [join(import.meta.dir, 'index.html')],
     target: 'browser',
@@ -38,10 +38,10 @@ export interface ChoresServerOptions {
   port?: number
   /** Defaults to localhost, so only this machine reaches it. */
   hostname?: string
-  /** The chores to start from. Defaults to STARTING_CHORES. */
-  chores?: readonly Chore[]
   /** Builds the page for development, and again on each load of it. Defaults to NODE_ENV !== 'production'. */
   development?: boolean
+  /** What builds the page: buildPage, unless a test counts the builds with its own. */
+  buildPage?: (development: boolean) => Promise<Page>
 }
 
 function json(body: ChoresData | { error: string }, status = 200): Response {
@@ -50,9 +50,10 @@ function json(body: ChoresData | { error: string }, status = 200): Response {
 
 /** Builds the page, then starts the server, so a page that's broken fails before it listens. */
 export async function createChoresServer(options: ChoresServerOptions = {}) {
-  let chores = options.chores ?? STARTING_CHORES
+  let chores = STARTING_CHORES
   const development = options.development ?? process.env.NODE_ENV !== 'production'
-  let page = await buildPage(development)
+  const build = options.buildPage ?? buildPage
+  let page = await build(development)
 
   return Bun.serve({
     port: options.port ?? 3000,
@@ -62,7 +63,7 @@ export async function createChoresServer(options: ChoresServerOptions = {}) {
       '/': {
         GET: async () => {
           // In development, loading the page builds it again from the files as they are now.
-          if (development) page = await buildPage(development)
+          if (development) page = await build(development)
           return new Response(page.html, { headers: { 'Cache-Control': 'no-cache' } })
         },
       },
@@ -88,7 +89,7 @@ export async function createChoresServer(options: ChoresServerOptions = {}) {
     // The page's files, whose names change with their content, so a browser can keep them for good.
     fetch: (request) => {
       const file = page.files.get(new URL(request.url).pathname)
-      if (file === undefined) return new Response('Not found', { status: 404 })
+      if (file === undefined || (request.method !== 'GET' && request.method !== 'HEAD')) return new Response('Not found', { status: 404 })
       return new Response(file, { headers: { 'Cache-Control': development ? 'no-cache' : 'public, max-age=31536000, immutable' } })
     },
   })

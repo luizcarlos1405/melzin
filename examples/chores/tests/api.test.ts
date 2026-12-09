@@ -2,6 +2,7 @@
 // with the production build, so the chores don't depend on the tests' order.
 
 import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { networkInterfaces } from 'node:os'
 import { STARTING_CHORES } from '../chores.ts'
 import { createChoresServer } from '../server.ts'
 import type { ChoresData } from '../src/contract.ts'
@@ -77,4 +78,51 @@ test("/ serves the built page, and its script and stylesheet are kept for good; 
     expect(file.headers.get('content-type')).toContain(path.endsWith('.js') ? 'javascript' : 'text/css')
   }
   for (const path of ['/index.html', '/server.ts', '/src/main.svelte.ts', '/nope']) expect({ path, status: (await get(path)).status }).toEqual({ path, status: 404 })
+  // HEAD goes where GET does, and no other method does
+  for (const path of ['/', '/api/chores', ...files]) {
+    const head = await fetch(new URL(path, server.url), { method: 'HEAD' })
+    expect({ path, status: head.status, body: await head.text() }).toEqual({ path, status: 200, body: '' })
+  }
+  for (const path of files) {
+    for (const method of ['POST', 'PUT', 'DELETE']) expect({ path, method, status: (await fetch(new URL(path, server.url), { method })).status }).toEqual({ path, method, status: 404 })
+  }
+})
+
+test('in development, each load of the page builds it again; in production, the first build serves', async () => {
+  for (const development of [true, false]) {
+    let builds = 0
+    const counted = await createChoresServer({
+      port: 0,
+      hostname: '127.0.0.1',
+      development,
+      buildPage: async () => ({ html: new Blob([`build ${++builds}`], { type: 'text/html' }), files: new Map() }),
+    })
+    try {
+      const loads = [await (await fetch(counted.url)).text(), await (await fetch(counted.url)).text()]
+      expect({ development, builds, loads }).toEqual(development ? { development, builds: 3, loads: ['build 2', 'build 3'] } : { development, builds: 1, loads: ['build 1', 'build 1'] })
+    } finally {
+      await counted.stop(true)
+    }
+  }
+})
+
+test('listens on localhost only, unless told where', async () => {
+  const local = await createChoresServer({ port: 0, development: false })
+  try {
+    expect(local.url.hostname).toBe('localhost')
+    expect((await fetch(new URL('/api/chores', local.url))).status).toBe(200)
+    // At another of this machine's addresses, as another machine would ask: nothing listens there.
+    const address = Object.values(networkInterfaces())
+      .flat()
+      .find((info) => info?.family === 'IPv4' && !info.internal)?.address
+    if (address !== undefined) {
+      const reached = await fetch(`http://${address}:${local.port}/api/chores`).then(
+        () => true,
+        () => false,
+      )
+      expect({ address, reached }).toEqual({ address, reached: false })
+    }
+  } finally {
+    await local.stop(true)
+  }
 })
