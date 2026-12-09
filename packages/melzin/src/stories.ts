@@ -64,6 +64,11 @@ export interface StoryFile {
   file: string
   title: string
   /**
+   * Set when the file is a view with no stories file, which shows as its own `AsDesigned` story
+   * (view-index.ts): a `.svelte` file that takes no props, or a plain HTML page.
+   */
+  view?: 'component' | 'page'
+  /**
    * The component its default export names, when it's imported in the file: the name it's imported
    * as, the import's specifier as written, and the name the module exports it by, like
    * `{ name: 'Poll', specifier: './Poll.svelte', imported: 'default' }`.
@@ -162,6 +167,19 @@ export function indexStoryFile(file: string, source: string): StoryFile {
   return component === undefined ? { file, title, stories, problems } : { file, title, component, stories, problems }
 }
 
+/** The story a view with no stories file shows as, the design as it's written. */
+export const AS_DESIGNED = 'AsDesigned'
+
+/**
+ * A view's own stories, for a view with no stories file: its `AsDesigned`, under the title and id that a
+ * stories file beside it would give it, so a link to it still works once it has one.
+ */
+export function ownStories(file: string, view: NonNullable<StoryFile['view']>): StoryFile {
+  const title = autoTitle(file)
+  const story: StoryEntry = { id: toId(title, AS_DESIGNED), file, story: AS_DESIGNED, name: storyNameFromExport(AS_DESIGNED), title }
+  return { file, title, view, stories: [story], problems: [] }
+}
+
 /** What the preview file says for the canvas, from its source: its parameters.layout. Never throws. */
 export function indexPreview(file: string, source: string): PreviewEntry {
   let program: Program
@@ -183,12 +201,17 @@ export function indexPreview(file: string, source: string): PreviewEntry {
   return layout === undefined ? { problems } : { layout, problems }
 }
 
-/** The project's story files and their stories, kept up to date as files change. */
+/**
+ * The project's story files and their stories, kept up to date as files change, with the views that
+ * show as their own `AsDesigned` (ownStories), which the server keeps up to date (view-index.ts).
+ */
 export class StoryIndex {
   readonly root: string
   readonly patterns: readonly string[]
   readonly ignore: readonly string[]
   readonly #files = new Map<string, StoryFile>()
+  /** The views with no stories file, by path. */
+  #views = new Map<string, StoryFile>()
   readonly #matches: (file: string) => boolean
 
   constructor(root: string, patterns: readonly string[], ignore: readonly string[]) {
@@ -213,9 +236,7 @@ export class StoryIndex {
 
   /** The file's path from the root, with forward slashes, or undefined when it's outside the root. */
   relative(path: string): string | undefined {
-    const from = relative(this.root, resolve(this.root, path))
-    if (from === '' || from === '..' || from.startsWith(`..${sep}`) || isAbsolute(from)) return undefined
-    return from.split(sep).join('/')
+    return fromRoot(this.root, path)
   }
 
   /**
@@ -230,13 +251,24 @@ export class StoryIndex {
     return true
   }
 
+  /** A story file, or a view that shows as its own AsDesigned, by its path from the root. */
   get(file: string): StoryFile | undefined {
-    return this.#files.get(file)
+    return this.#files.get(file) ?? this.#views.get(file)
   }
 
-  /** Every story file, by path. */
+  /** Every story file, and every view that shows as its own AsDesigned, by path. */
   files(): StoryFile[] {
-    return [...this.#files.values()].sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0))
+    return [...this.#files.values(), ...this.#views.values()].sort(byFile)
+  }
+
+  /** The story files alone, by path. */
+  storyFiles(): StoryFile[] {
+    return [...this.#files.values()].sort(byFile)
+  }
+
+  /** The views that show as their own AsDesigned, as they are now (ownStories): they replace those before. */
+  setViews(views: readonly StoryFile[]): void {
+    this.#views = new Map(views.filter((view) => !this.#files.has(view.file)).map((view) => [view.file, view]))
   }
 
   stories(): StoryEntry[] {
@@ -265,6 +297,17 @@ export class StoryIndex {
     }
     this.#files.set(file, indexStoryFile(file, source))
   }
+}
+
+/** A path from the root, with forward slashes, or undefined when it's outside the root (or the root itself). */
+export function fromRoot(root: string, path: string): string | undefined {
+  const from = relative(root, resolve(root, path))
+  if (from === '' || from === '..' || from.startsWith(`..${sep}`) || isAbsolute(from)) return undefined
+  return from.split(sep).join('/')
+}
+
+function byFile(a: StoryFile, b: StoryFile): number {
+  return a.file < b.file ? -1 : a.file > b.file ? 1 : 0
 }
 
 // The few ESTree shapes the index reads, loosely typed: Vite's parser returns oxc's ESTree.

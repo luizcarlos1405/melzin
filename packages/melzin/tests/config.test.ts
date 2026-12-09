@@ -26,6 +26,8 @@ describe('resolveConfig', () => {
       root: app,
       stories: DEFAULT_STORIES,
       ignore: IGNORED,
+      views: [],
+      viewsIgnore: IGNORED,
       preview: join(app, 'melzin.preview.ts'),
       previewIsDefault: true,
       alias: [],
@@ -60,6 +62,11 @@ describe('resolveConfig', () => {
     expect(resolveConfig(configured, { stories: 'x/*.stories.ts', publicDir: false }).publicDir).toBe(false)
   })
 
+  test('views need no stories file only once the config names them, with ! globs of their own', () => {
+    expect(resolveConfig(app, { views: './src/**/*.svelte' })).toMatchObject({ views: ['src/**/*.svelte'], viewsIgnore: IGNORED, stories: DEFAULT_STORIES, ignore: IGNORED })
+    expect(resolveConfig(app, { views: ['src/**/*.svelte', 'pages/**/*.html', '!src/drafts/**'] })).toMatchObject({ views: ['src/**/*.svelte', 'pages/**/*.html'], viewsIgnore: [...IGNORED, 'src/drafts/**'] })
+  })
+
   test('takes folders of HTML designs inside the root, once each', () => {
     expect(resolveConfig(configured, {}).html).toEqual([])
     expect(resolveConfig(configured, { html: ['static', './static/'] }).html).toEqual([join(configured, 'static')])
@@ -83,10 +90,12 @@ describe('resolveConfig', () => {
   })
 
   test('names the option that is wrong, and how to write it', () => {
-    expect(configError({ storys: [] })).toBe('melzin.config.ts: there\'s no option "storys". Melzin\'s options are stories, preview, html, sizes, themes, alias, publicDir, viteConfig, vite.')
+    expect(configError({ storys: [] })).toBe('melzin.config.ts: there\'s no option "storys". Melzin\'s options are stories, views, preview, html, sizes, themes, alias, publicDir, viteConfig, vite.')
     expect(configError({ stories: [] })).toContain('has only ! globs')
     expect(configError({ stories: ['!a/**'] })).toContain('has only ! globs')
     expect(configError({ stories: [42] })).toContain('"stories" must be a glob or a list of globs')
+    expect(configError({ views: [] })).toBe('melzin.config.ts: "views" has only ! globs, which leave files out: add one that finds them, like "src/**/*.svelte"')
+    expect(configError({ views: true })).toBe('melzin.config.ts: "views" must be a glob or a list of globs, like "src/**/*.svelte"')
     expect(configError({ preview: 'nope.ts' })).toBe("melzin.config.ts: the preview file nope.ts doesn't exist")
     expect(configError({ alias: ['src'] })).toContain('"alias" must be an object')
     expect(configError({ alias: { $lib: 1 } })).toContain('the alias "$lib" must be a path')

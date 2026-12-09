@@ -124,6 +124,18 @@ describe('what it says when it starts', () => {
       await server.close()
     }
   }, 60_000)
+
+  test('counts the views with no stories file, and the pages of an html folder among them once', async () => {
+    const server = await serve('views')
+    try {
+      const said = banner(server)
+      expect(said).toContain('  1 story in 1 file\n  5 views with no stories file, each as its own AsDesigned\n  1 HTML design in board/\n')
+      expect(said).toContain('  themes: light, dark, as the config says\n')
+      expect(said).toContain("\nProblems:\n  pages/piece.html: it isn't a whole page")
+    } finally {
+      await server.close()
+    }
+  }, 60_000)
 })
 
 describe('when it cannot start', () => {
@@ -149,7 +161,7 @@ describe('when it cannot start', () => {
     await writeFile(join(root, 'bad.config.js'), 'export default { storys: ["**/*.stories.ts"] }\n')
     const result = await failure(root, ['--config', 'bad.config.js'])
     expect(result.code).toBe(1)
-    expect(result.stderr).toBe(`melzin: bad.config.js: there's no option "storys". Melzin's options are stories, preview, html, sizes, themes, alias, publicDir, viteConfig, vite.`)
+    expect(result.stderr).toBe(`melzin: bad.config.js: there's no option "storys". Melzin's options are stories, views, preview, html, sizes, themes, alias, publicDir, viteConfig, vite.`)
     expect(await failure(root, ['--config', 'missing.config.js'])).toEqual({ code: 1, stderr: "melzin: the config file missing.config.js doesn't exist" })
   }, 60_000)
 })

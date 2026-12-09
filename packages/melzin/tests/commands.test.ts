@@ -19,7 +19,7 @@ import { getJson, HttpError, postJson, postLines, Unreachable } from '../src/com
 import { chooseServers, findServers, projectRoot, readKnown, withServer, type Health } from '../src/commands/project.ts'
 import { count, cut, list, slug, wrap } from '../src/commands/text.ts'
 import { CommandError, exitCode, UsageError, type CommandContext } from '../src/commands/types.ts'
-import { frameUrl } from '../src/html.ts'
+import { frameUrl, pageUrl } from '../src/html.ts'
 import { VERSION } from '../src/package.ts'
 import { lines, readJson, sendJson } from '../src/routes/http.ts'
 import { commandRoutes, fromItsPages, fromThisMachine, sendsJson, type RoutesContext } from '../src/routes/index.ts'
@@ -315,10 +315,12 @@ describe('names of stories', () => {
 
     test("a file or folder that's there, and that no story shows, has none: a component's go beside it", () => {
       const there = (arg: string, cwd = ROOT, more = {}) => resolveTargets([arg], { ...known, views, onDisk: [arg], ...more }, cwd)
-      expect(there('src/Card.svelte')).toEqual({ error: 'src/Card.svelte has no stories. Write some in src/Card.stories.ts', exit: 2 })
+      expect(there('src/Card.svelte')).toEqual({ error: `src/Card.svelte has no stories. Write some in src/Card.stories.ts, or, if it takes no props, name it in the config's "views"`, exit: 2 })
       // It doesn't parse, so nothing says whose its stories are
       expect(there('Broken.svelte', join(ROOT, 'src'))).toEqual({ error: 'Broken.svelte has no stories. Did you mean src/Broken.stories.ts?', exit: 2 })
       for (const other of ['src/clock.ts', 'public', '.github']) expect(there(other)).toEqual({ error: `${other} has no stories`, exit: 2 })
+      // A plain HTML page shows when views names it, or in an html folder
+      expect(there('design/draft.html')).toEqual({ error: `design/draft.html isn't on the canvas: name it in the config's "views", or keep it in a folder that "html" names`, exit: 2 })
       // With the views unknown, it can have some
       expect(there('src/Card.svelte', ROOT, { views: undefined })).toEqual({ error: "there's no story file or folder src/Card.svelte", exit: 2 })
     })
@@ -327,6 +329,30 @@ describe('names of stories', () => {
       expect(named('src/Pol.svelte')).toEqual({ error: "there's no story file, view or folder src/Pol.svelte. Did you mean src/Poll.svelte?", exit: 2 })
       expect(named('lib/iu')).toEqual({ error: "there's no story file, view or folder lib/iu. Did you mean lib/ui?", exit: 2 })
     })
+  })
+
+  test("a view with no stories file goes by its file, as a story file does, and a page's frames are a story's", () => {
+    const HEADER: IndexStory = { id: 'src-header--as-designed', file: 'src/Header.svelte', story: 'AsDesigned', name: 'As Designed', title: 'src/Header', url: frameUrl('src/Header.svelte', 'AsDesigned') }
+    const LANDING: IndexStory = { id: 'design-landing--as-designed', file: 'design/landing.html', story: 'AsDesigned', name: 'As Designed', title: 'design/landing', url: pageUrl('design/landing.html', 'AsDesigned') }
+    const landing = SIZES.flatMap((size) =>
+      THEMES.map((theme) => ({ id: `${LANDING.id}:${size}:${theme}`, url: pageUrl(LANDING.file, LANDING.story, theme), name: LANDING.name, section: `stories:${LANDING.file}`, width: 390, column: LANDING.id, size, theme })),
+    )
+    const views = knownOf(
+      ROOT,
+      { stories: [POLL, HEADER, LANDING], problems: [{ file: 'design/piece.html' }], sizes: [{ name: 'mobile' }, { name: 'desktop' }], themes: { values: THEMES } },
+      { designs: [...designsOf(POLL), ...designsOf(HEADER), ...landing, HOME] },
+    )
+    expect(views.storyFiles).toEqual(['design/landing.html', 'design/piece.html', 'src/Header.svelte', 'src/Poll.stories.ts'])
+    expect(landing.map((design) => storyOf(design, views))).toEqual([LANDING, LANDING, LANDING, LANDING])
+    expect(landing.map(htmlFileOf)).toEqual([undefined, undefined, undefined, undefined])
+    const named = (args: string[], wanted = {}) => resolveTargets(args, views, ROOT, wanted)
+    expect(named(['src/Header.svelte'])).toEqual({ designs: designsOf(HEADER), files: ['src/Header.svelte'] })
+    expect(named(['design/landing.html'])).toEqual({ designs: landing, files: ['design/landing.html'] })
+    expect(named(['design/landing.html:AsDesigned'], { one: true, themes: ['dark'] })).toEqual({ designs: [landing[1]!], files: [] })
+    // Narrowed by size and theme, as a story's are, where an HTML design stays
+    expect(named(['design'], { sizes: ['desktop'] })).toEqual({ designs: [...landing.slice(2), HOME], files: ['design/landing.html', 'design/piece.html'] })
+    // A piece of a page shows nothing, but has its problem
+    expect(named(['design/piece.html'])).toEqual({ designs: [], files: ['design/piece.html'] })
   })
 
   test("a design's story, file and name", () => {

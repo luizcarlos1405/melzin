@@ -192,6 +192,7 @@ describe('formatCatalog', () => {
         { file: 'node_modules/@fontsource/inter/index.css', variables: [], classes: [], keyframes: [], fonts: [], imports: [], package: '@fontsource/inter' },
       ],
       views: [
+        { file: 'src/Badge.svelte', stories: ['src/Badge.svelte:AsDesigned'], stage: 1, stageName: 'exploration' },
         { file: 'src/Broken.svelte', stories: ['src/Broken.stories.ts:Default'], problem: "it doesn't parse at 2:32: Unexpected token" },
         viewOf(
           'src/Cart.svelte',
@@ -223,7 +224,7 @@ describe('formatCatalog', () => {
       },
       problems: [{ file: 'src/Untitled.stories.ts', message: "its default export names no component it imports, so the catalog can't find its view" }],
     })
-    expect(formatCatalog(catalog)).toBe(`shop: 3 stories of 2 views. Paths are from the project's root.
+    expect(formatCatalog(catalog)).toBe(`shop: 3 stories of 3 views. Paths are from the project's root.
 
 Sizes: mobile 390 × 844, desktop 1280 × 800
 Themes: light and dark, as data-theme on <html> (found in src/app.css)
@@ -241,6 +242,7 @@ Global styles (melzin.preview.ts loads them)
   node_modules/@fontsource/inter/index.css, from the package @fontsource/inter: not read
 
 Views (the components the stories show; a component with no stories isn't listed)
+  src/Badge.svelte · exploration (stage 1) · its own AsDesigned, with no stories file
   src/Broken.svelte · 1 story in src/Broken.stories.ts: Default
     not read: it doesn't parse at 2:32: Unexpected token
   src/Cart.svelte · contracts (stage 3) · 2 stories in src/Cart.stories.ts: Empty, Full
@@ -275,7 +277,7 @@ Problems
       '',
       'Global styles: none, as there is no preview file to load them (melzin.preview.ts)',
       '',
-      'Views: none yet. A view is a component a story file names: export default { component: Poll }',
+      "Views: none yet. A view is a component a story file names, export default { component: Poll }, or one that takes no props and the config's views names",
       '',
       'Icons: none imported.',
       '',

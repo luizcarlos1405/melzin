@@ -15,6 +15,13 @@ export interface MelzinConfig {
    */
   stories?: string | string[]
   /**
+   * Views that need no stories file: globs from the project's root of `.svelte` files and HTML pages,
+   * and `!`-prefixed globs to leave some out. A `.svelte` file among them that takes no props shows on
+   * the canvas as its `AsDesigned` story until a stories file names it, and so does each HTML page among
+   * them, so a stage-1 design needs no stories file. Default: none, so only files with stories count.
+   */
+  views?: string | string[]
+  /**
    * The preview file, like Storybook's `preview.ts`: it imports the app's global styles and fonts,
    * and its default export sets what every story gets. Default: melzin.preview.ts or .js at the root.
    */
@@ -63,6 +70,10 @@ export interface ResolvedConfig {
   stories: string[]
   /** Globs never searched: dependencies, build output, and the config's `!` globs. */
   ignore: string[]
+  /** Globs for views that need no stories file. None: only files with stories count. */
+  views: string[]
+  /** Globs never searched for those: dependencies, build output, and the `!` globs of `views`. */
+  viewsIgnore: string[]
   preview?: string
   /** True when the preview file is the default one, so one created later is picked up. */
   previewIsDefault: boolean
@@ -105,7 +116,7 @@ export const DEFAULT_SIZES: readonly NamedSize[] = [
 export const THEME_ATTRIBUTE = 'data-theme'
 
 export const PREVIEW_FILES = ['melzin.preview.ts', 'melzin.preview.js']
-const OPTIONS = ['stories', 'preview', 'html', 'sizes', 'themes', 'alias', 'publicDir', 'viteConfig', 'vite'] as const
+const OPTIONS = ['stories', 'views', 'preview', 'html', 'sizes', 'themes', 'alias', 'publicDir', 'viteConfig', 'vite'] as const
 /** A size's name: it's part of each of its designs' ids. */
 const SIZE_NAME = /^[\w-]+$/
 /** An attribute's name, as HTML allows it in a tag. */
@@ -138,13 +149,8 @@ export function resolveConfig(root: string, config: MelzinConfig, configFile?: s
     if (!(OPTIONS as readonly string[]).includes(key)) fail(`there's no option "${key}". Melzin's options are ${OPTIONS.join(', ')}.`)
   }
 
-  const globs = config.stories ?? DEFAULT_STORIES
-  const list = typeof globs === 'string' ? [globs] : globs
-  if (!Array.isArray(list) || list.some((glob) => typeof glob !== 'string' || glob.trim() === '')) fail('"stories" must be a glob or a list of globs, like "src/**/*.stories.ts"')
-  const clean = (glob: string) => glob.trim().replace(/^\.\//, '')
-  const stories = list.filter((glob) => !glob.startsWith('!')).map(clean)
-  const excluded = list.filter((glob) => glob.startsWith('!')).map((glob) => clean(glob.slice(1)))
-  if (stories.length === 0) fail('"stories" has only ! globs, which leave files out: add one that finds them, like "src/**/*.stories.ts"')
+  const stories = globsOf(config.stories ?? DEFAULT_STORIES, 'stories', 'src/**/*.stories.ts', fail)
+  const views = config.views === undefined ? { found: [], excluded: [] } : globsOf(config.views, 'views', 'src/**/*.svelte', fail)
 
   let preview: string | undefined
   let previewIsDefault = false
@@ -210,8 +216,10 @@ export function resolveConfig(root: string, config: MelzinConfig, configFile?: s
 
   const resolved: ResolvedConfig = {
     root,
-    stories,
-    ignore: [...IGNORED, ...excluded],
+    stories: stories.found,
+    ignore: [...IGNORED, ...stories.excluded],
+    views: views.found,
+    viewsIgnore: [...IGNORED, ...views.excluded],
     previewIsDefault,
     html,
     sizes,
@@ -225,6 +233,17 @@ export function resolveConfig(root: string, config: MelzinConfig, configFile?: s
   if (preview !== undefined) resolved.preview = preview
   if (config.vite !== undefined) resolved.vite = config.vite
   return resolved
+}
+
+/** An option's globs from the root: those that find files, and the `!` ones that leave some out, without their `!`. */
+function globsOf(globs: unknown, option: string, example: string, fail: (message: string) => never): { found: string[]; excluded: string[] } {
+  const list = typeof globs === 'string' ? [globs] : globs
+  if (!Array.isArray(list) || list.some((glob) => typeof glob !== 'string' || glob.trim() === '')) fail(`"${option}" must be a glob or a list of globs, like "${example}"`)
+  const clean = (glob: string) => glob.trim().replace(/^\.\//, '')
+  const found = (list as string[]).filter((glob) => !glob.startsWith('!')).map(clean)
+  const excluded = (list as string[]).filter((glob) => glob.startsWith('!')).map((glob) => clean(glob.slice(1)))
+  if (found.length === 0) fail(`"${option}" has only ! globs, which leave files out: add one that finds them, like "${example}"`)
+  return { found, excluded }
 }
 
 /** Melzin's sizes, with the config's merged over them in its order: a new one goes last, `false` drops one. */

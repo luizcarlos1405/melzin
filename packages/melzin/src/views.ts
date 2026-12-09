@@ -1,6 +1,7 @@
 // The views: the components the story files show, found where the server knows how Vite resolves a
 // story file's imports, as its frames do (the config's aliases, $lib, tsconfig paths, Meteor's
-// /imports). For the catalog and for the rules.
+// /imports), and the components with no stories file that show as their own AsDesigned. For the
+// catalog and for the rules. A plain HTML page has neither yet: the analyzer reads Svelte only.
 
 import { readFile } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
@@ -32,11 +33,18 @@ export function pathsFrom(context: RoutesContext): Paths {
   }
 }
 
-/** The views the story files show, by file (absolute), each with its stories as `file:Export`. */
+/** The views the story files show, and those with no stories file, by file (absolute), each with its stories as `file:Export`. */
 export async function findViews(context: RoutesContext, vite: ViteDevServer, paths: Paths, problems: { file: string; message: string }[]): Promise<Map<string, string[]>> {
   const views = new Map<string, string[]>()
   for (const storyFile of context.index.files()) {
     if (storyFile.stories.length === 0) continue // the index says what's wrong with it
+    if (storyFile.view === 'page') continue // the analyzer reads Svelte only (#20)
+    const stories = storyFile.stories.map((story) => `${story.file}:${story.story}`)
+    if (storyFile.view === 'component') {
+      const path = join(paths.root, storyFile.file)
+      views.set(path, [...(views.get(path) ?? []), ...stories])
+      continue
+    }
     const { component } = storyFile
     if (component === undefined) {
       problems.push({ file: storyFile.file, message: "its default export names no component it imports, so the catalog can't find its view" })
@@ -52,9 +60,14 @@ export async function findViews(context: RoutesContext, vite: ViteDevServer, pat
       problems.push({ file: storyFile.file, message })
       continue
     }
-    views.set(path, [...(views.get(path) ?? []), ...storyFile.stories.map((story) => `${story.file}:${story.story}`)])
+    views.set(path, [...(views.get(path) ?? []), ...stories])
   }
   return views
+}
+
+/** The component a story file shows, resolved as its frames resolve it: its file, absolute, or undefined when it names none that resolves. */
+export async function storyComponent(vite: ViteDevServer, root: string, storyFile: StoryFile): Promise<string | undefined> {
+  return storyFile.component === undefined ? undefined : componentFile(vite, storyFile.component, join(root, storyFile.file))
 }
 
 /**

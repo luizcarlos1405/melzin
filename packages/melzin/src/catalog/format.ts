@@ -119,7 +119,7 @@ function declaration(name: string, value: string, room: number): string {
 }
 
 function viewLines(views: readonly CatalogView[]): string[] {
-  if (views.length === 0) return ['Views: none yet. A view is a component a story file names: export default { component: Poll }']
+  if (views.length === 0) return ["Views: none yet. A view is a component a story file names, export default { component: Poll }, or one that takes no props and the config's views names"]
   const lines = ["Views (the components the stories show; a component with no stories isn't listed)"]
   for (const view of views) lines.push(...viewOf(view))
   return lines
@@ -127,7 +127,7 @@ function viewLines(views: readonly CatalogView[]): string[] {
 
 function viewOf(view: CatalogView): string[] {
   const stage = view.stage === undefined ? [] : [`${view.stageName} (stage ${view.stage})`]
-  const lines = [wrap([`  ${view.file}`, ...stage, storiesText(view.stories)].join(' · '), COLUMNS, '      ')]
+  const lines = [wrap([`  ${view.file}`, ...stage, storiesText(view.stories, view.file)].join(' · '), COLUMNS, '      ')]
   if (view.problem !== undefined) lines.push(wrap(`    not read: ${view.problem}`, COLUMNS, '      '))
   const info = view.info
   if (info === undefined) return lines
@@ -143,14 +143,19 @@ function viewOf(view: CatalogView): string[] {
   return lines
 }
 
-/** '11 stories in src/Poll.stories.ts: AsDesigned, Empty, …', for each story file. */
-function storiesText(stories: readonly string[]): string {
+/**
+ * '11 stories in src/Poll.stories.ts: AsDesigned, Empty, …', for each story file, or 'its own AsDesigned, with no
+ * stories file' for a view that shows as its own story (the config's views).
+ */
+function storiesText(stories: readonly string[], view: string): string {
   const byFile = new Map<string, string[]>()
   for (const story of stories) {
     const at = story.lastIndexOf(':')
     const file = story.slice(0, at)
     byFile.set(file, [...(byFile.get(file) ?? []), story.slice(at + 1)])
   }
+  const own = byFile.get(view)
+  if (own !== undefined && byFile.size === 1) return `its own ${shown(own).join(', ')}, with no stories file`
   const files = [...byFile].map(([file, names]) => `${file}: ${shown(names).join(', ')}`)
   return `${count(stories.length, 'story', 'stories')} in ${files.join('; ')}`
 }

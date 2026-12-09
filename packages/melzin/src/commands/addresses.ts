@@ -7,7 +7,7 @@
 
 import { isAbsolute, posix, relative, resolve, sep } from 'node:path'
 import type { Design } from '../canvas/core/types.ts'
-import { FRAME_PATH } from '../html.ts'
+import { storyAt } from '../html.ts'
 import { list } from './text.ts'
 
 /** A story as GET /__melzin/index.json gives it. */
@@ -134,7 +134,7 @@ export function addressOf(story: Pick<IndexStory, 'file' | 'story'>): string {
   return `${story.file}:${story.story}`
 }
 
-/** An HTML design's file, from its url (encodeURI('/' + file)); undefined for a story design. */
+/** An HTML design's file, from its url (encodeURI('/' + file)); undefined for a story design, a page's that shows as a view too. */
 export function htmlFileOf(design: Design): string | undefined {
   if (frameOf(design) !== undefined) return undefined
   let file: string
@@ -248,12 +248,15 @@ const COMPONENT = /(?<=[^/])\.(?![cm]?[jt]s$)\w+$/
 
 /**
  * What to say of a file or folder that's there, and that no story shows. A component's stories go in a file beside it. When that
- * file is there, they can't be read, or not whose they are.
+ * file is there, they can't be read, or not whose they are. One that takes no props needs none, when the config's views names it,
+ * and a plain HTML page shows when views names it, or when it's in a folder that html names.
  */
 function withoutStories(arg: string, paths: readonly string[], storyFiles: readonly string[]): string {
+  if (/\.html?$/i.test(arg)) return `${arg} isn't on the canvas: name it in the config's "views", or keep it in a folder that "html" names`
   if (!COMPONENT.test(arg)) return `${arg} has no stories`
   const beside = storyFiles.filter((file) => paths.some((path) => file.startsWith(path.replace(COMPONENT, '.stories.'))))
-  return `${arg} has no stories${beside.length > 0 ? didYouMean(beside) : `. Write some in ${arg.replace(COMPONENT, '.stories.ts')}`}`
+  if (beside.length > 0) return `${arg} has no stories${didYouMean(beside)}`
+  return `${arg} has no stories. Write some in ${arg.replace(COMPONENT, '.stories.ts')}, or, if it takes no props, name it in the config's "views"`
 }
 
 /** The stories of these views, wherever their files are. */
@@ -302,11 +305,9 @@ function namesOf(designs: readonly Design[], kind: 'size' | 'theme'): string[] {
   return [...new Set(designs.flatMap((design) => (design[kind] === undefined ? [] : [design[kind]])))]
 }
 
-/** A story design's file and export, from its frame's address. */
+/** A story design's file and export, from its frame's address: a story's frame, or a page's that shows as a view. */
 function frameOf(design: Design): { file: string; story: string } | undefined {
-  if (!design.url.startsWith(`${FRAME_PATH}?`)) return undefined
-  const params = new URL(design.url, 'http://melzin.invalid').searchParams
-  return { file: params.get('file') ?? '', story: params.get('story') ?? '' }
+  return storyAt(design.url)
 }
 
 /** A path as given, from the cwd and from the root: both from the root, with forward slashes ('' for the root). */

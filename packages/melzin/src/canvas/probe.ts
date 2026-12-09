@@ -27,7 +27,11 @@ export function probeTag(): string {
 
 /** Puts the probe at the top of a page: just after <head>, else <html>, else <!doctype>, else first. */
 export function withProbe(page: string): string {
-  const tag = probeTag()
+  return atTop(page, probeTag())
+}
+
+/** Puts a tag at the top of a page, where it runs before anything else: just after <head>, else <html>, else <!doctype>, else first. */
+export function atTop(page: string, tag: string): string {
   for (const pattern of [/<head\b[^>]*>/i, /<html\b[^>]*>/i, /<!doctype\b[^>]*>/i]) {
     const match = pattern.exec(page)
     if (match !== null) {

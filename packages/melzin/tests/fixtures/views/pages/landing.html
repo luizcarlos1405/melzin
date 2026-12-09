@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Landing</title>
+    <link rel="stylesheet" href="landing.css">
+  </head>
+  <body>
+    <h1>Plans for every team</h1>
+    <p id="today"></p>
+    <p id="lucky"></p>
+    <script>
+      document.getElementById('today').textContent = new Date().toISOString().slice(0, 10)
+      document.getElementById('lucky').textContent = String(Math.random())
+    </script>
+  </body>
+</html>

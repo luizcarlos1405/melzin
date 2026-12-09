@@ -1,5 +1,6 @@
 // The pages Melzin's server writes for stories: a story's frame, and the frame for a file that isn't
-// a story file. The canvas's own page is in canvas/server/page.ts.
+// a story file; and the addresses of the frames, a story's and a plain HTML page's (page-views.ts
+// serves those). The canvas's own page is in canvas/server/page.ts.
 
 import type { FrameState } from './frame-state.ts'
 
@@ -12,6 +13,36 @@ export const INDEX_JSON_PATH = '/__melzin/index.json'
  */
 export function frameUrl(file: string, story: string, theme?: string): string {
   return `${FRAME_PATH}?file=${encodeQuery(file)}&story=${encodeQuery(story)}${theme === undefined ? '' : `&theme=${encodeQuery(theme)}`}`
+}
+
+/** The query a page's frame takes at the page's own address: its story, and its theme. Melzin's names, so as not to take the page's own. */
+export const PAGE_STORY_PARAM = 'melzin-story'
+export const PAGE_THEME_PARAM = 'melzin-theme'
+
+/**
+ * A plain HTML page's frame, for one of its stories: the page at its own address, so its links to its
+ * own files work as they do when it's served on its own, `/pages/landing.html?melzin-story=AsDesigned`.
+ */
+export function pageUrl(file: string, story: string, theme?: string): string {
+  const query = `${PAGE_STORY_PARAM}=${encodeQuery(story)}${theme === undefined ? '' : `&${PAGE_THEME_PARAM}=${encodeQuery(theme)}`}`
+  return `/${file.split('/').map(encodeURIComponent).join('/')}?${query}`
+}
+
+/** The story a frame's address shows, a story's frame (frameUrl) or a page's (pageUrl), and its theme; undefined for any other address. */
+export function storyAt(address: string): { file: string; story: string; theme?: string } | undefined {
+  const url = new URL(address, 'http://melzin.invalid')
+  const params = url.searchParams
+  const at = (file: string, story: string, theme: string | null) => (theme === null || theme === '' ? { file, story } : { file, story, theme })
+  if (url.pathname === FRAME_PATH) return at(params.get('file') ?? '', params.get('story') ?? '', params.get('theme'))
+  const story = params.get(PAGE_STORY_PARAM)
+  if (story === null) return undefined
+  let file: string
+  try {
+    file = decodeURIComponent(url.pathname)
+  } catch {
+    return undefined
+  }
+  return at(file.replace(/^\/+/, ''), story, params.get(PAGE_THEME_PARAM))
 }
 
 /** Encodes a query value, keeping `/` readable. */

@@ -1,0 +1,9 @@
+:root {
+  --page: rgb(255, 255, 255);
+  --ink: rgb(17, 17, 17);
+}
+
+[data-theme='dark'] {
+  --page: rgb(17, 17, 17);
+  --ink: rgb(240, 240, 240);
+}

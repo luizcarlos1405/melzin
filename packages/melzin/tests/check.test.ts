@@ -221,7 +221,7 @@ describe.skipIf(BROWSER_PATH === undefined)('melzin check on a running Melzin, w
     for (const name of ['stories/Today.stories.ts:Default', 'stories/Today.stories.ts', 'src/ui/Today.svelte']) expect(await found(name)).toEqual(today)
     expect(await found('src/ui/Title.svelte')).toEqual({ code: 0, stories: ['stories/Title.stories.ts:Default'], files: [] })
     expect(await found('src/ui')).toEqual({ code: 1, stories: ['stories/Title.stories.ts:Default', ...today.stories], files: today.files })
-    expect(await check('src/ui/Card.svelte')).toEqual({ code: 2, out: '', err: 'melzin check: src/ui/Card.svelte has no stories. Write some in src/ui/Card.stories.ts' })
+    expect(await check('src/ui/Card.svelte')).toEqual({ code: 2, out: '', err: `melzin check: src/ui/Card.svelte has no stories. Write some in src/ui/Card.stories.ts, or, if it takes no props, name it in the config's "views"` })
   })
 
   test("checks the stories when the rules can't be had, says why, and doesn't pass", async () => {

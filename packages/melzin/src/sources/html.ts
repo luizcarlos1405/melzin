@@ -1,6 +1,6 @@
 // HTML designs, as htmlboard shows them: every HTML file in the folders the config names in `html` is
 // a design on the canvas, with its size, name and section read the way htmlboard reads them (see
-// htmlboard.ts).
+// htmlboard.ts). A page there that `views` names shows as a view instead (page-views.ts).
 //
 // Their pages, scripts and stylesheets are served as they are, as htmlboard serves them, with the
 // canvas's probe in the pages it shows in frames. Not through Vite's transforms: those turn
@@ -28,10 +28,11 @@ export interface HtmlDesigns {
 }
 
 /**
- * The designs in the HTML folders (absolute paths inside `root`), in order. Their ids don't take
- * the ones in `taken`, which holds every id given so far and gets theirs.
+ * The designs in the HTML folders (absolute paths inside `root`), in order, but for the pages that show
+ * as views (`isView`, by their files from the root): Melzin's rules take those over. Their ids don't
+ * take the ones in `taken`, which holds every id given so far and gets theirs.
  */
-export function htmlDesigns(root: string, folders: readonly string[], taken: Set<string> = new Set()): HtmlDesigns {
+export function htmlDesigns(root: string, folders: readonly string[], taken: Set<string> = new Set(), isView: (file: string) => boolean = () => false): HtmlDesigns {
   const sections: Section[] = []
   const designs: Design[] = []
   const problems: string[] = []
@@ -39,10 +40,12 @@ export function htmlDesigns(root: string, folders: readonly string[], taken: Set
     const name = relative(root, folder).split(sep).join('/') || '.'
     const manifest = loadManifest(folder, root, (problem) => problems.push(`${name}: ${problem}`))
     for (const section of manifest.sections) {
-      if (section.artboards.length === 0) continue
+      // A page's variants go with it: they're its file with a query
+      const artboards = section.artboards.filter((artboard) => !isView(artboard.file.replace(/[?#].*$/, '')))
+      if (artboards.length === 0) continue
       const id = `html:${name}:${section.id}`
       sections.push(section.description === undefined ? { id, name: section.name } : { id, name: section.name, description: section.description })
-      for (const artboard of section.artboards) {
+      for (const artboard of artboards) {
         const design: Design = {
           id: unique(artboard.id, taken),
           url: encodeURI(`/${artboard.file}`),

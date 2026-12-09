@@ -6,6 +6,11 @@
 //   /__melzin/board.json   what the canvas shows, as data
 //   /__melzin/index.json   every story, with its frame's URL
 //   /__melzin/frame?file=src/Poll.stories.ts&story=AsDesigned   one story, in a page of its own
+//   /pages/landing.html?melzin-story=AsDesigned                 a plain HTML page's, at its own address
+//
+// A view that the config's `views` names needs no stories file: a component that takes no props, and
+// a plain HTML page, show as their own AsDesigned (view-index.ts), a component in a frame like any
+// story's, and a page as itself, served as written (page-views.ts).
 //
 // The canvas's other routes, for the pictures of the designs, are in canvas/server/routes.ts. The
 // pictures are kept in Melzin's cache, by default node_modules/.cache/melzin/pictures. The commands'
@@ -31,6 +36,7 @@ import {
   type PluginOption,
   type ViteDevServer,
 } from 'vite'
+import { analyzeView } from './analyzer/index.ts'
 import type { Board } from './canvas/core/types.ts'
 import { probeScript } from './canvas/probe.ts'
 import type { FoundBrowser } from './canvas/server/browser.ts'
@@ -38,13 +44,17 @@ import { canvasRoutes, type CanvasRoutes } from './canvas/server/routes.ts'
 import { display, loadConfig, PREVIEW_FILES, resolveConfig, THEME_ATTRIBUTE, type MelzinConfig, type ResolvedConfig } from './config.ts'
 import { installDeterminism } from './determinism.ts'
 import { MelzinError } from './errors.ts'
-import { FRAME_PATH, INDEX_JSON_PATH, frameErrorHtml, frameHtml, frameUrl, scriptJson } from './html.ts'
+import { FRAME_PATH, INDEX_JSON_PATH, frameErrorHtml, frameHtml, frameUrl, pageUrl, scriptJson } from './html.ts'
 import { DEFAULT_PORT, PACKAGE_ROOT, VERSION } from './package.ts'
+import { servePageViews } from './page-views.ts'
 import { commandRoutes, type CommandRoutes } from './routes/index.ts'
 import { htmlDesigns, serveHtmlFolders } from './sources/html.ts'
+import { isPage } from './sources/htmlboard.ts'
 import { storyDesigns } from './sources/stories.ts'
-import { indexPreview, StoryIndex, type PreviewEntry, type StoryEntry } from './stories.ts'
+import { AS_DESIGNED, fromRoot, indexPreview, StoryIndex, type PreviewEntry, type StoryFile } from './stories.ts'
 import { findThemes } from './themes.ts'
+import { isPageFile, ownViews, ViewIndex, type ViewRead } from './view-index.ts'
+import { storyComponent } from './views.ts'
 
 export { DEFAULT_PORT, FRAME_PATH, INDEX_JSON_PATH, VERSION, frameUrl }
 
@@ -123,7 +133,18 @@ export interface Themes {
 
 interface State {
   config: ResolvedConfig
+  /** The project's root with its links followed, as Vite names the files it resolves. */
+  realRoot: string
   index: StoryIndex
+  /** The files the config's `views` names, as last read. */
+  views: ViewIndex
+  /**
+   * The component each story file shows, from the root (undefined when it names none that resolves),
+   * once Vite can resolve them: until then, no component shows as its own AsDesigned.
+   */
+  components: Map<string, string | undefined> | null
+  /** What keeps a view that `views` names off the canvas. */
+  viewProblems: { file: string; message: string }[]
   preview: string | undefined
   /** What the preview file says for the canvas: its parameters.layout. */
   previewEntry: PreviewEntry
@@ -142,16 +163,22 @@ export async function startServer(options: ServerOptions = {}): Promise<MelzinSe
     throw new MelzinError(`the frame runtime and the canvas aren't built: run "bun run build" in ${PACKAGE_ROOT}`)
   }
   const index = new StoryIndex(root, config.stories, config.ignore)
-  await index.build()
+  const views = new ViewIndex(root, config.views, config.viewsIgnore, (file, source) => readViewFile(root, file, source))
+  await Promise.all([index.build(), views.build()])
   const state: State = {
     config,
+    realRoot: realPath(root),
     index,
+    views,
+    components: null,
+    viewProblems: [],
     preview: config.preview,
     previewEntry: await readPreview(config.preview),
     project: projectName(root),
     themes: configuredThemes(config),
     themeFiles: new Set(),
   }
+  showViews(state) // the pages: the components wait for Vite
   const cacheDir = options.cacheDir ?? join(root, 'node_modules', '.cache', 'melzin')
 
   let vite: ViteDevServer | undefined
@@ -199,9 +226,10 @@ export async function startServer(options: ServerOptions = {}): Promise<MelzinSe
   }
   const server = vite
   // Once it listens, as Vite's dependencies are then ready for the frames: what the themes need
-  // compiled, the frames get from Vite's cache. A canvas that was quicker, left open as Melzin
-  // started again, hears of the board in its themes.
-  await findStoryThemes(state, server)
+  // compiled, the frames get from Vite's cache, and the story files' components resolve as the frames'
+  // do. A canvas that was quicker, left open as Melzin started again, hears of the board in its themes,
+  // with the components that show as their own AsDesigned.
+  await Promise.all([findStoryThemes(state, server), findComponents(state, server)])
   canvas.changed([])
   return {
     url,
@@ -249,10 +277,45 @@ async function readPreview(preview: string | undefined): Promise<PreviewEntry> {
   }
 }
 
-/** What's wrong: in the story files, in the sizes and themes they name, and in the preview file. */
+/** What's wrong: in the story files, in the sizes and themes they name, in the views `views` names and in the preview file. */
 function problemsOf(state: State): { file: string; message: string }[] {
   const preview = state.preview === undefined ? [] : state.previewEntry.problems.map((message) => ({ file: display(state.config.root, state.preview!), message }))
-  return [...state.index.problems(), ...storyDesigns(state.index.files(), storySettings(state)).problems, ...preview]
+  return [...state.index.problems(), ...storyDesigns(state.index.files(), storySettings(state)).problems, ...state.viewProblems, ...preview]
+}
+
+/** What a file that `views` names is: a page, whole or not, or a component that takes props or doesn't. */
+async function readViewFile(root: string, file: string, source: string): Promise<ViewRead> {
+  if (isPageFile(file)) return { kind: 'page', whole: isPage(source) }
+  const view = await analyzeView(file, source, root)
+  // One the analyzer can't read still shows, and its frame says what's wrong
+  return { kind: 'component', takesProps: !('problem' in view) && view.stage > 1 }
+}
+
+/**
+ * Puts in the index the views that show as their own AsDesigned, as they are now: the whole pages, and
+ * the components that take no props and that no story file shows, once that's known.
+ */
+function showViews(state: State): void {
+  const storied = new Set([...(state.components?.values() ?? [])].filter((file): file is string => file !== undefined))
+  const own = ownViews(state.views.read(), storied)
+  state.index.setViews(state.components === null ? own.stories.filter((view) => view.view === 'page') : own.stories)
+  state.viewProblems = own.problems
+}
+
+/** Resolves the component each story file shows, so a component that `views` names shows once, through its stories when it has some. */
+async function findComponents(state: State, vite: ViteDevServer): Promise<void> {
+  const components = new Map<string, string | undefined>()
+  if (state.config.views.length > 0) {
+    await Promise.all(state.index.storyFiles().map(async (file) => components.set(file.file, await componentOf(state, vite, file))))
+  }
+  state.components = components
+  showViews(state)
+}
+
+/** The component a story file shows, from the root; undefined when it names none that resolves, or one outside the root. */
+async function componentOf(state: State, vite: ViteDevServer, storyFile: StoryFile): Promise<string | undefined> {
+  const path = await storyComponent(vite, state.config.root, storyFile).catch(() => undefined)
+  return path === undefined ? undefined : (fromRoot(state.config.root, path) ?? fromRoot(state.realRoot, path))
 }
 
 /**
@@ -276,7 +339,9 @@ export function findSvelte(root: string): string {
 async function viteConfigFor(state: State, options: ServerOptions, cacheDir: string, canvas: CanvasRoutes, commands: CommandRoutes): Promise<InlineConfig> {
   const { config, index } = state
   const root = config.root
-  const entries = index.files().map((file) => file.file)
+  // The story files and the components `views` names: pages load their scripts as they're written
+  const components = [...state.views.read()].filter(([, view]) => view.kind === 'component').map(([file]) => file)
+  const entries = [...index.storyFiles().map((file) => file.file), ...components]
   if (config.preview !== undefined) entries.push(display(root, config.preview))
   const melzin: InlineConfig = {
     configFile: false,
@@ -332,6 +397,15 @@ async function flatPlugins(option: PluginOption): Promise<Plugin[]> {
 function melzinPlugin(state: State, canvas: CanvasRoutes, commands: CommandRoutes): Plugin {
   let vite: ViteDevServer
   let themesTimer: ReturnType<typeof setTimeout> | undefined
+  const pages = {
+    root: state.config.root,
+    page: (file: string) => {
+      const entry = state.index.get(file)
+      return entry?.view === 'page' ? entry : undefined
+    },
+    themeAttribute: () => state.themes.attribute,
+    now: DEFAULT_NOW,
+  }
   // After Vite has seen the change too, so the CSS is read as it is now; then the canvases see the
   // stories in the themes found
   const findAgain = () => {
@@ -359,7 +433,7 @@ function melzinPlugin(state: State, canvas: CanvasRoutes, commands: CommandRoute
       vite = server
       server.httpServer?.on('close', () => clearTimeout(themesTimer))
       server.middlewares.use((request, response, next) => {
-        if (canvas.handle(request, response) || commands.handle(request, response) || serveHtmlFolders(state.config.root, state.config.html, request, response)) return
+        if (canvas.handle(request, response) || commands.handle(request, response) || servePageViews(request, response, pages) || serveHtmlFolders(state.config.root, state.config.html, request, response)) return
         route(state, vite, request, response).then((handled) => handled || next(), next)
       })
       // The stories and the themes as they are now; then the canvases hear of the file, and of the
@@ -395,9 +469,17 @@ async function route(state: State, vite: ViteDevServer, request: IncomingMessage
     send(response, 404, 'text/html; charset=utf-8', frameErrorHtml(notAStoryFile(state, file)))
     return true
   }
+  const theme = url.searchParams.get('theme') || undefined
+  if (entry.view === 'page') {
+    // A page's frame is the page itself, at its own address, where its links to its own files work
+    response.statusCode = 302
+    response.setHeader('Location', pageUrl(entry.file, story, theme))
+    response.setHeader('Cache-Control', 'no-store')
+    response.end()
+    return true
+  }
   const found = entry.stories.find((candidate) => candidate.story === story)
   const title = found === undefined ? `${story || 'No story'} · ${entry.title}` : `${found.name} · ${found.title}`
-  const theme = url.searchParams.get('theme') || undefined
   // A theme named light or dark is the system's mode too, wherever the frame is opened
   const scheme = theme === 'light' || theme === 'dark' ? theme : undefined
   const html = frameHtml({
@@ -413,10 +495,12 @@ async function route(state: State, vite: ViteDevServer, request: IncomingMessage
 }
 
 function notAStoryFile(state: State, file: string): string {
-  const files = state.index.files().map((candidate) => candidate.file)
+  const files = state.index.storyFiles().map((candidate) => candidate.file)
   const known = files.length === 0 ? 'There are no story files yet.' : `The story files are: ${files.join(', ')}.`
-  const asked = file === '' ? "The frame's address names no story file (?file=…)." : `${file} isn't a story file.`
-  return `${asked} Story files match ${state.config.stories.join(', ')}. ${known}`
+  const { views } = state.config
+  const asked = file === '' ? "The frame's address names no story file (?file=…)." : `${file} isn't a story file${views.length === 0 ? '' : ', nor a view with no stories file'}.`
+  const shown = views.length === 0 ? '' : ` Views with no stories file match ${views.join(', ')}, and a component among them shows while it takes no props.`
+  return `${asked} Story files match ${state.config.stories.join(', ')}.${shown} ${known}`
 }
 
 /**
@@ -427,8 +511,12 @@ function notAStoryFile(state: State, file: string): string {
 function frameModule(state: State, file: string): string {
   const { root } = state.config
   // Only story files: the frame page checks too, but a file can go between the page and its module.
-  if (state.index.get(file) === undefined) return `throw new Error(${JSON.stringify(notAStoryFile(state, file))});\n`
+  const entry = state.index.get(file)
+  if (entry === undefined || entry.view === 'page') return `throw new Error(${JSON.stringify(notAStoryFile(state, file))});\n`
   const preview = state.preview === undefined ? 'null' : `() => import(${JSON.stringify(specifier(root, state.preview))})`
+  const module = JSON.stringify(specifier(root, resolve(root, file)))
+  // A component with no stories file is its own story file: it renders as it's written, its AsDesigned
+  const stories = entry.view === 'component' ? `import(${module}).then((view) => ({ default: { component: view.default }, ${JSON.stringify(AS_DESIGNED)}: {} }))` : `import(${module})`
   return [
     `import { mount, unmount, tick } from "svelte";`,
     `import Frame from ${JSON.stringify(specifier(root, join(CLIENT_DIR, 'Frame.svelte')))};`,
@@ -437,7 +525,7 @@ function frameModule(state: State, file: string): string {
     `  svelte: { mount, unmount, tick },`,
     `  Frame,`,
     `  file: ${JSON.stringify(file)},`,
-    `  stories: () => import(${JSON.stringify(specifier(root, resolve(root, file)))}),`,
+    `  stories: () => ${stories},`,
     `  preview: ${preview},`,
     `  hot: import.meta.hot,`,
     `  url: import.meta.url,`,
@@ -466,8 +554,8 @@ function specifier(root: string, path: string): string {
 }
 
 /**
- * Keeps the index and the preview file up to date with a file that changed. Resolves to true when it
- * was the preview file: its layout and the CSS it loads may have changed.
+ * Keeps the index, the views and the preview file up to date with a file that changed. Resolves to true
+ * when it was the preview file: its layout and the CSS it loads may have changed.
  */
 async function fileChanged(state: State, vite: ViteDevServer, path: string, removed: boolean): Promise<boolean> {
   const { config } = state
@@ -489,11 +577,22 @@ async function fileChanged(state: State, vite: ViteDevServer, path: string, remo
     state.previewEntry = await readPreview(state.preview)
     return true
   }
+  if (await state.views.update(path, removed)) {
+    showViews(state)
+    return false
+  }
   const before = state.index.get(state.index.relative(path) ?? '')?.problems.join('\n')
   if (!(await state.index.update(path, removed))) return false
   const file = state.index.relative(path) ?? path
-  const after = state.index.get(file)?.problems ?? []
+  const entry = state.index.get(file)
+  const after = entry?.problems ?? []
   if (after.join('\n') !== (before ?? '')) for (const problem of after) vite.config.logger.warn(`melzin: ${file}: ${problem}`, { timestamp: true })
+  // The component it shows now, which then doesn't show as its own AsDesigned
+  if (state.components !== null && state.config.views.length > 0) {
+    if (entry === undefined) state.components.delete(file)
+    else state.components.set(file, await componentOf(state, vite, entry))
+    showViews(state)
+  }
   return false
 }
 
@@ -501,7 +600,7 @@ async function fileChanged(state: State, vite: ViteDevServer, path: string, remo
 export function boardOf(state: Pick<State, 'index' | 'config' | 'project' | 'themes' | 'previewEntry'>): Board {
   const taken = new Set<string>()
   const stories = storyDesigns(state.index.files(), storySettings(state), taken)
-  const html = htmlDesigns(state.config.root, state.config.html, taken)
+  const html = htmlDesigns(state.config.root, state.config.html, taken, (file) => state.index.get(file)?.view === 'page')
   return {
     title: state.project,
     sections: [...stories.sections, ...html.sections],
@@ -528,7 +627,7 @@ export function indexJson(state: State) {
     preview: state.preview === undefined ? null : display(state.config.root, state.preview),
     sizes: state.config.sizes,
     themes: { attribute, values },
-    stories: state.index.stories().map((story: StoryEntry) => ({ ...story, url: frameUrl(story.file, story.story) })),
+    stories: state.index.files().flatMap((file) => file.stories.map((story) => ({ ...story, url: file.view === 'page' ? pageUrl(story.file, story.story) : frameUrl(story.file, story.story) }))),
     problems: problemsOf(state),
   }
 }

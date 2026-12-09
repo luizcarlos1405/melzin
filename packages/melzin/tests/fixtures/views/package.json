@@ -1,0 +1,6 @@
+{
+  "name": "fixture-views",
+  "private": true,
+  "type": "module",
+  "description": "Views with no stories file, for Melzin's tests: components that take no props, and plain HTML pages"
+}

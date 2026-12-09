@@ -1,15 +1,17 @@
 // Stories as designs on the canvas: a section per story file, and in it a design for each story at
-// each of its sizes, in each of its themes, whose page is its frame in that theme.
+// each of its sizes, in each of its themes, whose page is its frame in that theme. A view with no
+// stories file has a section of its own too, with its AsDesigned (view-index.ts).
 //
 // A section has a row for each size and theme, grouped by size, so a story's frame in one theme sits
 // right above the same frame in the next. Its stories go left to right in every row, each in a column
 // of its own, so a story that skips a size or a theme leaves its place empty and the columns line up.
 // A story with parameters.layout 'fullscreen' fills each size's height; any other is as tall as it
-// renders at that width.
+// renders at that width. A plain HTML page starts as tall as its size and grows with what it shows:
+// the preview file's settings are a component's, and a page loads its own styles.
 
 import type { Design, Row, Section } from '../canvas/core/types.ts'
 import type { NamedSize } from '../config.ts'
-import { frameUrl } from '../html.ts'
+import { frameUrl, pageUrl } from '../html.ts'
 import type { StoryFile } from '../stories.ts'
 import { SCHEMES } from '../themes.ts'
 import { unique } from './html.ts'
@@ -60,23 +62,25 @@ export function storyDesigns(files: readonly StoryFile[], settings: StorySetting
       const themes = narrowed(story.themes, settings.themes, (name) =>
         tell(`there's no theme "${name}": ${themed ? `the themes are ${settings.themes.join(', ')}` : "stories have none, as the preview's CSS has none and the config names none"}`),
       )
-      const fullscreen = (story.layout ?? settings.layout) === 'fullscreen'
+      const page = file.view === 'page'
+      const fullscreen = !page && (story.layout ?? settings.layout) === 'fullscreen'
       for (const size of settings.sizes.filter((each) => sizes.includes(each.name))) {
         for (const theme of themed ? settings.themes.filter((each) => themes.includes(each)) : [undefined]) {
           const design: Design = {
             id: unique([story.id, size.name, ...(theme === undefined ? [] : [theme])].join(':'), taken),
-            url: frameUrl(story.file, story.story, theme),
+            url: page ? pageUrl(story.file, story.story, theme) : frameUrl(story.file, story.story, theme),
             name: [story.name, ...(named.size ? [size.name] : []), ...(named.theme && theme !== undefined ? [theme] : [])].join(' · '),
             section,
             width: size.width,
             row: rowOf(size.name, theme),
             column: story.id,
             size: size.name,
-            // Vite's hot reload renders it again when its modules are saved (client/frame.ts)
-            updatesItself: true,
           }
+          // Vite's hot reload renders a story again when its modules are saved (client/frame.ts). A page
+          // is loaded again, as it's served as written
+          if (!page) design.updatesItself = true
           if (fullscreen) design.height = size.height
-          else design.startHeight = START_HEIGHT
+          else design.startHeight = page ? size.height : START_HEIGHT
           if (theme !== undefined) {
             design.theme = theme
             if (SCHEMES.includes(theme)) design.scheme = theme as 'light' | 'dark'
