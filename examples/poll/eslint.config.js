@@ -9,7 +9,8 @@ import ts from 'typescript-eslint'
 export default defineConfig(
   svelte.configs.recommended,
   { files: ['**/*.svelte', '**/*.svelte.ts'], languageOptions: { parserOptions: { parser: ts.parser } } },
-  melzin.views(svelte),
+  // The views: those of melzin.config.ts, so Header.svelte, which has no stories file, is one too
+  melzin.views(svelte, ['src/**/*.svelte']),
   // Svelte drops the space a tag starts with, so Poll.svelte writes it as {' '}
   { files: ['src/Poll.svelte'], rules: { 'svelte/no-useless-mustaches': 'off' } },
 )

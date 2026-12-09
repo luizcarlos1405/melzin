@@ -31,9 +31,10 @@ so restarting the server resets the poll.
 ```
 src/Poll.svelte         the poll: the question, a row per option with its votes, share and Vote button, the total
 src/Poll.stories.ts     its states, as stories
-src/Header.svelte       a static view, at stage 1 for good, with its stories file next to it
+src/Header.svelte       a static view, at stage 1 for good: it takes no props, so it needs no stories file
 src/app.css             the app's global styles: its colors, its font and a few base rules
 melzin.preview.ts       loads app.css into every story's frame, as the page does
+melzin.config.ts        names the views, so the canvas shows Header.svelte with no stories file
 src/contract.ts         the view's data and vote, read from Poll's props: what the API sends and takes
 poll.ts                 the core: the poll, its counts, the adapter and the vote rules, all pure
 server.ts               the shell: Bun.serve with the API, and the page, built by Bun
@@ -50,7 +51,9 @@ tests/                  contract.test.ts, contract-types.ts, api.test.ts and pag
 - **The three stages, in the view's history** ([decision 3](../../docs/decisions/003-design-in-three-stages.md)).
   The view's first three commits walk them (`git log --reverse -- src/Poll.svelte`):
   1. [Start the poll example as a static Svelte design][stage-1]: HTML and a `<style>`, with the sample content
-     written in. Its stories file has only `AsDesigned`, since the canvas shows story files.
+     written in. Its stories file has only `AsDesigned`, since the canvas then showed story files only: now a
+     view that takes no props needs none, once `views` names it, as Header.svelte does
+     ([decision 16](../../docs/decisions/016-a-view-with-no-props-needs-no-stories-file.md)).
   2. [Give the poll typed props, and a story for each of its states][stage-2]: props shaped for the screen, the
      sample content moved into `AsDesigned`'s args, and a story for each state.
   3. [Send each vote out through onvote, and mark the option voted for][stage-3]: the callback, and a mark on the
@@ -58,7 +61,8 @@ tests/                  contract.test.ts, contract-types.ts, api.test.ts and pag
      it's now a prop, `votedId`, that the host sets once the vote has counted.
 
   Then the host: `server.ts` and `src/main.svelte.ts`. `Header.svelte` has no props, and ships as it was designed:
-  a view that needs no data can stop at the first stage.
+  a view that needs no data can stop at the first stage, with no stories file. The canvas shows it as its own
+  `AsDesigned`, since `melzin.config.ts` names the views.
 - **The adapter.** The backend defines the poll (`MEETUP_POLL` in `poll.ts`: the question, and options with an id,
   a label and an emoji) and stores plain counts by option id. `toPollData` turns them into exactly what the view
   shows: the options in the poll's order, never sorted by votes, so a row doesn't move away from the pointer about

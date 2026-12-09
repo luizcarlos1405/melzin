@@ -513,8 +513,9 @@ describe.skipIf(BROWSER_PATH === undefined)("the stories, on Melzin's own server
     return (await (await fetch(new URL('/__melzin/index.json', base))).json()) as Awaited<ReturnType<typeof index>>
   }
 
-  test('lists every story the stories files export, with no problems', async () => {
-    const exported: string[] = []
+  test('lists every story the stories files export, and the header as its own AsDesigned, with no problems', async () => {
+    // The header takes no props, and melzin.config.ts names it in views, so it needs no stories file
+    const exported = ['src/Header.svelte AsDesigned']
     for await (const file of new Bun.Glob('src/**/*.stories.ts').scan(EXAMPLE)) {
       const source = await Bun.file(join(EXAMPLE, file)).text()
       for (const [, name] of source.matchAll(/^export const (\w+)/gm)) exported.push(`${file} ${name}`)
