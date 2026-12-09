@@ -27,7 +27,7 @@ describe('arguments', () => {
   })
 
   test('unknown commands and unknown options are mistakes', async () => {
-    const commands = "The commands are check, shot, inspect, state and catalog (melzin --help)."
+    const commands = "The commands are check, shot, inspect, state, catalog and skills (melzin --help)."
     expect(await run(['nope'])).toEqual({ code: 2, out: '', err: `melzin: there's no command 'nope'. ${commands}` })
     expect(await run(['--port', '4400', 'nope'])).toEqual({ code: 2, out: '', err: `melzin: there's no command 'nope'. ${commands}` })
     expect((await run(['--port', '4400', 'check'])).err).toBe('melzin: the command goes first: melzin check [arguments] [options] (melzin check --help)')

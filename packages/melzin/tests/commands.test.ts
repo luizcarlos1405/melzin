@@ -122,7 +122,7 @@ describe('exit codes', () => {
       expect(await runCli([name, '--bogus'])).toEqual({ code: 2, out: '', err: `melzin ${name}: Unknown option '--bogus' (melzin ${name} --help)` })
     }
     expect((await runCli(['state', '--config', 'x.ts'])).err).toBe("melzin state: Unknown option '--config' (melzin state --help)")
-    expect(await runCli(['nope'])).toEqual({ code: 2, out: '', err: "melzin: there's no command 'nope'. The commands are check, shot, inspect, state and catalog (melzin --help)." })
+    expect(await runCli(['nope'])).toEqual({ code: 2, out: '', err: "melzin: there's no command 'nope'. The commands are check, shot, inspect, state, catalog and skills (melzin --help)." })
   })
 })
 

@@ -1,10 +1,10 @@
 # melzin
 
 [Melzin](https://github.com/luizcarlos1405/melzin) is a design tool for AI authors, where the design is the Svelte
-component you ship. This package is its command, `melzin`, and the types for its stories. The command starts
-Melzin's own Vite server, whose canvas shows every story of the project in a frame of its own. It uses the project's
-own component files, its own Svelte and its global styles, whatever builds the app: Vite, Rspack in Meteor 3.4 and
-later, Bun or SvelteKit.
+component you ship. This package is its command, `melzin`, the types for its stories, and [a skill](#the-agent-skill)
+that teaches an AI agent to design with it. The command starts Melzin's own Vite server, whose canvas shows every
+story of the project in a frame of its own. It uses the project's own component files, its own Svelte and its global
+styles, whatever builds the app: Vite, Rspack in Meteor 3.4 and later, Bun or SvelteKit.
 
 > Melzin is being rebuilt on Svelte 5. Its canvas ([#6](https://github.com/luizcarlos1405/melzin/issues/6)) shows
 > every story at each size and in each theme, follows saves, lists the designs beside it, with a search, links to
@@ -71,12 +71,41 @@ story uses a module that changed: a component, the story file or the preview fil
 without rendering the stories again. An HTML design's page loads again when a file it used is saved. Story files and
 HTML designs added, renamed or removed show as they are, and the pictures of what changed are made again.
 
+## The agent skill
+
+Melzin ships a skill, in the [Agent Skills](https://agentskills.io) format, that teaches an AI agent to design with
+it: how a view grows through the three stages, the stories its states need, the isolation rules, the commands, and
+the hosts that render a view in the app, with a `mount` call or a SvelteKit page. It points the agent to Svelte's own
+tools too: its autofixer and its docs. An agent keeps only the skill's description in mind, and reads the rest when a
+task calls for it. Install it in the project:
+
+```bash
+npx melzin skills install
+```
+
+It writes the skill in `.claude/skills/melzin`, for Claude Code, and in `.agents/skills/melzin`, for Codex and the
+other agents that read `.agents/skills`. Commit both, so everyone working on the project gets it, and start a new
+agent session to load it.
+
+```bash
+npx melzin skills install --agent claude   # for one agent only: claude, agents or all, the default
+npx melzin skills install --global         # in ~/.claude/skills and ~/.agents/skills, for every project
+npx melzin skills install --force          # replace a copy that was changed
+npx melzin skills uninstall                # remove it; takes --agent and --global too
+```
+
+Running `install` again after upgrading Melzin updates the skill. Beside each copy, a `.melzin-lock.json` records
+the version that wrote it and the sha256 of each file it wrote: commit it with the skill. A copy whose files differ
+from those was changed, so it's kept unless `--force` says otherwise, and so is a copy with no lock, and one that a
+newer Melzin installed.
+
 ## Commands
 
 `melzin <command>` lets an AI agent, or CI, see and check the stories without a browser window. check, shot, inspect
 and catalog use the Melzin running for the project, or start one out of sight and stop it after; state reads the
 canvas open in a browser. Each prints short plain text, or JSON with `--json`, and exits as ESLint does: 0 when all is
-well, 1 for problems found, 2 when it couldn't run. `melzin <command> --help` says what it takes.
+well, 1 for problems found, 2 when it couldn't run. `melzin <command> --help` says what it takes. The last command,
+`melzin skills`, installs [the agent skill](#the-agent-skill).
 
 ### melzin check
 

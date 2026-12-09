@@ -1,8 +1,8 @@
 // `melzin`: starts Melzin's own Vite server, with the canvas and a frame for every story, and keeps
 // it running until it's stopped. `melzin <command>` runs one of the commands, for an AI agent or CI
-// to see and check the stories. Each command is a module of its own, loaded only when it runs, so
-// `melzin` never loads them, and a command that needs no server of its own never loads Vite. The
-// output is short and plain, for a person or an agent to read.
+// to see and check the stories, or to install the agent's skill. Each command is a module of its
+// own, loaded only when it runs, so `melzin` never loads them, and a command that needs no server of
+// its own never loads Vite. The output is short and plain, for a person or an agent to read.
 
 import { parseArgs } from 'node:util'
 import { list, wrap } from './commands/text.ts'
@@ -21,6 +21,7 @@ export const COMMANDS: Readonly<Record<string, { summary: string; load(): Promis
   inspect: { summary: "prints a story's elements: their selectors, boxes, text and styles", load: () => import('./commands/inspect.ts') },
   state: { summary: 'says what the canvas shows: the story selected and the element picked in it', load: () => import('./commands/state.ts') },
   catalog: { summary: 'lists what the views share: the global styles, the views with their props, the icons', load: () => import('./commands/catalog.ts') },
+  skills: { summary: "installs Melzin's skill for AI agents, in .claude/skills and .agents/skills", load: () => import('./commands/skills.ts') },
 }
 
 export const HELP = `Usage: melzin [options]
@@ -36,7 +37,8 @@ Options:
   -v, --version    print Melzin's version
   -h, --help       print this help
 
-Commands, for an AI agent or CI to see and check the stories (melzin <command> --help says more):
+Commands, for an AI agent or CI to see and check the stories, and to install the agent's skill
+(melzin <command> --help says more):
 ${Object.entries(COMMANDS)
   .map(([name, { summary }]) => wrap(`  ${name.padEnd(10)}${summary}`, 100, ' '.repeat(12)))
   .join('\n')}`

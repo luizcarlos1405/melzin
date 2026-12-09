@@ -63,7 +63,7 @@ describe('the bin', () => {
       }
       // And an error of 70 KB on stderr
       const name = 'x'.repeat(70 * 1024)
-      expect(piped('2>&1 >/dev/null', [name], PACKAGE)).toBe(`melzin: there's no command '${name}'. The commands are check, shot, inspect, state and catalog (melzin --help).\n`)
+      expect(piped('2>&1 >/dev/null', [name], PACKAGE)).toBe(`melzin: there's no command '${name}'. The commands are check, shot, inspect, state, catalog and skills (melzin --help).\n`)
     },
     60_000,
   )
@@ -76,7 +76,7 @@ describe('the bin', () => {
     expect(run(runtime, [BIN, 'nope'])).toEqual({
       code: 2,
       out: '',
-      err: "melzin: there's no command 'nope'. The commands are check, shot, inspect, state and catalog (melzin --help).\n",
+      err: "melzin: there's no command 'nope'. The commands are check, shot, inspect, state, catalog and skills (melzin --help).\n",
     })
     for (const name of Object.keys(COMMANDS)) {
       const command = run(runtime, [BIN, name, '--help'])

@@ -4,8 +4,8 @@
 // Each project is a copy of the Meteor fixture. Its views have to pass the isolation rules, and one of
 // its stories has to render in a browser (when there's none, the frame's modules have to load instead).
 // Then Ctrl+C has to stop it. A command has to load too, `melzin check --help`, and so does the plugin
-// for ESLint, with no ESLint there. Every step has a time limit, and says what it's doing, so CI shows
-// where it stopped. Never publishes.
+// for ESLint, with no ESLint there, and `melzin skills install` has to install the agent's skill. Every
+// step has a time limit, and says what it's doing, so CI shows where it stopped. Never publishes.
 //
 // Usage: bun scripts/check-packed-install.ts [work folder]
 
@@ -45,7 +45,7 @@ for (const [name, path] of Object.entries<string>(JSON.parse(packed).bin ?? {}))
   if (path.startsWith('./')) throw new Error(`npm publish would drop the ${name} command: write its path in "bin" as ${path.slice(2)}`)
 }
 const files = run(['tar', 'tzf', tarball]).split('\n')
-for (const needed of ['package/bin/melzin.js', 'package/client.d.ts', 'package/dist/cli.js', 'package/dist/index.d.ts', 'package/dist/define-config.js', 'package/dist/eslint.js', 'package/dist/client/frame.js', 'package/dist/client/Frame.svelte', 'package/dist/client/Layer.svelte', 'package/dist/canvas/client/canvas.js', 'package/dist/canvas/client/canvas.css', 'package/dist/canvas/client/inspector.js', 'package/README.md']) {
+for (const needed of ['package/bin/melzin.js', 'package/client.d.ts', 'package/dist/cli.js', 'package/dist/index.d.ts', 'package/dist/define-config.js', 'package/dist/eslint.js', 'package/dist/client/frame.js', 'package/dist/client/Frame.svelte', 'package/dist/client/Layer.svelte', 'package/dist/canvas/client/canvas.js', 'package/dist/canvas/client/canvas.css', 'package/dist/canvas/client/inspector.js', 'package/skills/melzin/SKILL.md', 'package/skills/melzin/references/rules.md', 'package/README.md']) {
   if (!files.includes(needed)) throw new Error(`the tarball has no ${needed}`)
 }
 console.log(`packed ${tarball}`)
@@ -55,6 +55,9 @@ const managers = [
   { name: 'pnpm', runtime: 'Node', install: ['pnpm', 'add', '--save-dev'], start: ['pnpm', 'exec', 'melzin'] },
   { name: 'bun', runtime: 'Bun', install: ['bun', 'add', '--dev'], start: ['bun', 'x', '--bun', 'melzin'] },
 ]
+
+/** The skill as the package ships it, which `melzin skills install` has to copy as it is. */
+const skill = await readFile(join(repo, 'packages/melzin/skills/melzin/SKILL.md'), 'utf8')
 
 const browser = BROWSER_PATH === undefined ? undefined : await launchBrowser()
 if (browser === undefined) console.log('no browser: checking that the frame modules load, not that they render')
@@ -71,11 +74,17 @@ for (const manager of managers) {
     step('running melzin check --help')
     const help = run([...manager.start, 'check', '--help'], { cwd: project, timeout: START_MS })
     if (!help.startsWith('Usage: melzin check')) throw new Error(`melzin check --help printed:\n${help}`)
+    step('installing the skill')
+    run([...manager.start, 'skills', 'install'], { cwd: project, timeout: START_MS })
+    for (const folder of ['.claude/skills/melzin', '.agents/skills/melzin']) {
+      if ((await readFile(join(project, folder, 'SKILL.md'), 'utf8')) !== skill) throw new Error(`${folder}/SKILL.md isn't the one the package ships`)
+      if (!(await readdir(join(project, folder))).includes('.melzin-lock.json')) throw new Error(`${folder} has no .melzin-lock.json`)
+    }
     step('loading the plugin for ESLint')
     const rules = run([manager.runtime.toLowerCase(), '--eval', PRINT_RULES], { cwd: project, timeout: START_MS }).trim()
     if (rules !== RULES.join()) throw new Error(`the rules in melzin/eslint are ${rules}, not ${RULES.join()}`)
     await check(manager.start, project, step)
-    step(`installs, renders a story under ${manager.runtime}, stops on Ctrl+C, and loads a command and the plugin for ESLint`)
+    step(`installs, renders a story under ${manager.runtime}, stops on Ctrl+C, loads a command and the plugin for ESLint, and installs the skill`)
   } catch (error) {
     failed = true
     console.error(`${manager.name}: ${error instanceof Error ? error.message : String(error)}`)
