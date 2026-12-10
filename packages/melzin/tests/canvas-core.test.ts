@@ -23,7 +23,7 @@ import { gridOf, labels, NAME_SPACE, TITLE_FONT, TITLE_MIN, TITLE_SPACE } from '
 import { FRAME_GAP, layout, readingOrder, ROW_GAP, SECTION_GAP, START_HEIGHT } from '../src/canvas/core/layout.ts'
 import { commandOf, steppedTo } from '../src/canvas/core/keys.ts'
 import { linkedDesign, linkFilters, linkOf } from '../src/canvas/core/links.ts'
-import { firstFound, listOf } from '../src/canvas/core/list.ts'
+import { firstFound, listOf, listShownAtStart, NARROW } from '../src/canvas/core/list.ts'
 import { KEEP_PAGES, keepPages, LOADING_AT_ONCE, loadingPage, pageLoaded, type Page } from '../src/canvas/core/pages.ts'
 import {
   designKey,
@@ -871,6 +871,18 @@ describe('filters', () => {
 })
 
 describe('the list', () => {
+  test('shows when the canvas opens as it did last time, else unless the screen is narrow', () => {
+    expect([true, false].map((kept) => [listShownAtStart(kept, 390), listShownAtStart(kept, 1280)])).toEqual([
+      [true, true],
+      [false, false],
+    ])
+    // Nothing kept, or what the canvas couldn't have kept
+    expect([null, 'shown'].map((kept) => [listShownAtStart(kept, NARROW - 1), listShownAtStart(kept, NARROW)])).toEqual([
+      [false, true],
+      [false, true],
+    ])
+  })
+
   /** A story file's two stories at one size in both themes, then two HTML files. */
   const story = (id: string, theme: 'light' | 'dark') =>
     design(`${id}:mobile:${theme}`, 'stories', 390, { size: 'mobile', theme, row: `mobile:${theme}`, column: id, height: 600, name: `${id} · mobile · ${theme}` })

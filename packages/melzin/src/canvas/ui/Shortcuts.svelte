@@ -1,6 +1,7 @@
 <!--
   The shortcuts, which ? shows above the toolbar's right end. A static design: it takes no props, so
-  Melzin shows it as it's written (decision 16), and the canvas shows or hides it.
+  Melzin shows it as it's written (decision 16), and the canvas's page (Canvas.svelte) has it while
+  it shows.
 -->
 <section class="help" id="help" aria-label="Shortcuts">
   <h2>Shortcuts</h2>

@@ -19,9 +19,10 @@
 // The address follows the design selected and the filters (see core/links.ts), so it links to what
 // the canvas shows: opened, it shows that, and a hash changed by hand goes to the design it names.
 //
-// The list and the toolbar are Svelte views (ui/, which chrome.svelte.ts mounts): the shell sets what
-// they show from the core's state, and turns their buttons into the core's events. Keys (keys.ts) do
-// what the toolbar's buttons do, and more: ? lists them.
+// The canvas's page is a Svelte view (ui/Canvas.svelte, which chrome.svelte.ts mounts), with the list
+// and the toolbar in it: the shell sets what it shows from the core's state, and turns its buttons into
+// the core's events. The stage stays plain DOM, in the places the page gives it. Keys (keys.ts) do what
+// the toolbar's buttons do, and more: ? lists them.
 //
 // A design is copied or saved as an image (image.ts) from the buttons over it, or with C and S: the
 // core loads its page first, and says once it's ready to draw (state.exporting).
@@ -34,7 +35,7 @@
 import { MAX_ZOOM, MIN_ZOOM, ZOOM_STEP } from '../core/camera.ts'
 import { keptFilters } from '../core/filters.ts'
 import { linkFilters, linkOf } from '../core/links.ts'
-import { listOf } from '../core/list.ts'
+import { listOf, listShownAtStart } from '../core/list.ts'
 import { escapeOf, stateReport, type PageElement, type Picking } from '../core/pick.ts'
 import { designKey, pictureAsk, pictureParams, sameAsk, type KeptPicture, type PictureAsk } from '../core/pictures.ts'
 import {
@@ -53,7 +54,7 @@ import {
 } from '../core/state.ts'
 import { filterMenuOf, picturesNote } from '../core/toolbar.ts'
 import type { Board, Design, View } from '../core/types.ts'
-import { mountList, mountShortcuts, mountToolbar } from './chrome.svelte.ts'
+import { mountCanvas, writeNow } from './chrome.svelte.ts'
 import { generatedPattern, selectorOf, textOf } from './elements.ts'
 import { copiesImages, copyPng, download, imageName, pngOf, saveFolder, savesInFolders, writePng, type Png } from './image.ts'
 import { wire } from './input.ts'
@@ -81,20 +82,15 @@ const byId = (id: string): HTMLElement => {
 }
 
 async function start(): Promise<void> {
-  const app = byId('app')
+  // The page shows before the designs come, and its buttons work once they have
+  const chrome = mountCanvas(document.body)
   const viewport = byId('viewport')
-  const notice = byId('notice')
-  const toastBox = byId('toast')
-  // The list and the toolbar show before the designs come, and work once they have
-  const sidebar = mountList(app, viewport)
   const search = byId('search') as HTMLInputElement
-  const toolbar = mountToolbar(viewport, toastBox)
   let board: Board
   try {
     board = await fetchBoard()
   } catch (error) {
-    notice.textContent = `The designs couldn't load: ${error instanceof Error ? error.message : String(error)}. Is Melzin still running?`
-    notice.hidden = false
+    chrome.notice = `The designs couldn't load: ${error instanceof Error ? error.message : String(error)}. Is Melzin still running?`
     return
   }
   document.title = board.title === '' ? 'Melzin' : `${board.title} · Melzin`
@@ -109,11 +105,10 @@ async function start(): Promise<void> {
   const listKey = `melzin:${board.title}:list`
   const names = (value: unknown) => (Array.isArray(value) ? value.filter((name): name is string => typeof name === 'string') : [])
 
-  // The list shows, unless it was hidden, or the screen is narrow
-  const listShown = readStore(listKey)
-  if (listShown === false || (listShown === null && innerWidth < 720)) {
-    app.classList.add('is-collapsed')
-    toolbar.listShown = false
+  // The list shows as it did last time, else unless the screen is narrow
+  if (!listShownAtStart(readStore(listKey), innerWidth)) {
+    chrome.listShown = false
+    writeNow() // before the canvas is measured
   }
 
   // A link's filters, else the tab's
@@ -159,34 +154,26 @@ async function start(): Promise<void> {
       following: (id) => followsPage(state, id),
     },
   )
-  // Over the canvas, when it shows nothing: why, and the way back
-  const empty = byId('empty')
-  const emptyText = byId('empty-text')
-  byId('empty-show').addEventListener('click', () => dispatch({ type: 'hide', ids: sidebar.list.all, hidden: false, now: performance.now() }))
-
   /** Shows or hides the list; what's on the canvas stays where it is on the screen. */
   function showList(shown: boolean): void {
     const before = viewport.getBoundingClientRect().left
-    app.classList.toggle('is-collapsed', !shown)
-    toolbar.listShown = shown
+    chrome.listShown = shown
+    writeNow()
     writeStore(listKey, shown)
     dispatch({ type: 'pan', dx: before - viewport.getBoundingClientRect().left, dy: 0, now: performance.now() })
   }
 
-  const help = mountShortcuts(viewport, toastBox)
   let toastTimer: ReturnType<typeof setTimeout> | undefined
 
   /** Says what was just done, for a moment. */
   function toast(text: string): void {
-    toastBox.textContent = text
-    toastBox.classList.add('is-on')
+    chrome.toast = { text, shown: true }
     clearTimeout(toastTimer)
-    toastTimer = setTimeout(() => toastBox.classList.remove('is-on'), 1800)
+    toastTimer = setTimeout(() => (chrome.toast = { text, shown: false }), 1800)
   }
 
   function showHelp(shown: boolean): void {
-    help.hidden = !shown
-    toolbar.help = shown
+    chrome.help = shown
   }
 
   /** Fetches the board again and loads every page again, as after a save of every file. */
@@ -297,9 +284,6 @@ async function start(): Promise<void> {
     })()
   }
 
-  byId('copy-image').addEventListener('click', () => copyImage(actionsFor(state)))
-  byId('save-image').addEventListener('click', (event) => saveImage(actionsFor(state), event.shiftKey))
-
   keepKeyboard()
   listenKeys((command) => {
     const now = performance.now()
@@ -342,20 +326,20 @@ async function start(): Promise<void> {
         void reloadAll()
         return true
       case 'search':
-        if (!toolbar.listShown) showList(true)
+        if (!chrome.listShown) showList(true)
         search.focus()
         search.select()
         return true
       case 'list':
-        showList(!toolbar.listShown)
+        showList(!chrome.listShown)
         return true
       case 'help':
-        showHelp(!toolbar.help)
+        showHelp(!chrome.help)
         return true
       case 'escape':
         // One thing at a time, and not while a menu is open: Escape closes it
         if (document.querySelector('.menu:popover-open') !== null) return false
-        switch (escapeOf(state, { help: toolbar.help })) {
+        switch (escapeOf(state, { help: chrome.help })) {
           case 'help':
             showHelp(false)
             return true
@@ -450,22 +434,19 @@ async function start(): Promise<void> {
       after.search !== before.search ||
       after.selected !== before.selected
     ) {
-      const list = listOf(after)
-      sidebar.list = list
-      empty.hidden = list.empty === null
-      if (list.empty !== null && emptyText.textContent !== list.empty) emptyText.textContent = list.empty
+      chrome.list = listOf(after)
     }
     if (after.hidden !== before.hidden) writeStore(hiddenKey, [...after.hidden])
     if (after.folded !== before.folded) writeStore(foldedKey, [...after.folded])
-    if (after.progress !== before.progress) toolbar.pictures = picturesNote(after.progress)
+    if (after.progress !== before.progress) chrome.pictures = picturesNote(after.progress)
     if (after.filters !== before.filters || after.board !== before.board) {
-      toolbar.sizes = filterMenuOf(after.board, after.filters, 'sizes')
-      toolbar.themes = filterMenuOf(after.board, after.filters, 'themes')
+      chrome.sizes = filterMenuOf(after.board, after.filters, 'sizes')
+      chrome.themes = filterMenuOf(after.board, after.filters, 'themes')
     }
     if (after.filters !== before.filters) writeStore(filtersKey, after.filters, () => sessionStorage)
     if (after.selected !== before.selected || after.board !== before.board) {
       const design = after.selected === null ? undefined : after.designs.get(after.selected)
-      toolbar.open = design?.url ?? null
+      chrome.open = design?.url ?? null
     }
     if (after.selected !== before.selected || after.filters !== before.filters || after.board !== before.board) {
       const link = linkOf(after)
@@ -508,7 +489,7 @@ async function start(): Promise<void> {
   function paint(shown: CanvasState): void {
     const drawn = overlay(shown)
     stage.paint(drawn)
-    toolbar.zoom = drawn.zoom
+    chrome.zoom = drawn.zoom
   }
 
   /** Tells the core the time when it asks: on the next frame, or at the moment it gave. */
@@ -722,20 +703,22 @@ async function start(): Promise<void> {
     if (name !== '') dispatch({ type: 'link', name, open: false, now: performance.now() })
   })
   wire({ viewport }, dispatch)
-  // The list's buttons and search, and the toolbar's buttons, which did nothing until now
-  sidebar.onGo = ({ id }) => dispatch({ type: 'go', id, now: performance.now() })
-  sidebar.onFold = ({ ids, folded }) => dispatch({ type: 'fold', ids, folded, now: performance.now() })
-  sidebar.onHide = ({ ids, hidden }) => dispatch({ type: 'hide', ids, hidden, now: performance.now() })
-  sidebar.onSolo = ({ id }) => dispatch({ type: 'solo', id, now: performance.now() })
-  sidebar.onSearch = ({ text }) => dispatch({ type: 'search', text, now: performance.now() })
-  toolbar.onToggleList = () => showList(!toolbar.listShown)
-  toolbar.onFilter = ({ kind, name, shown }) => dispatch({ type: 'filter', kind, name, shown, now: performance.now() })
-  toolbar.onZoomOut = () => dispatch({ type: 'zoom', factor: 1 / ZOOM_STEP, now: performance.now() })
-  toolbar.onActualSize = () => dispatch({ type: 'actual-size', now: performance.now() })
-  toolbar.onZoomIn = () => dispatch({ type: 'zoom', factor: ZOOM_STEP, now: performance.now() })
-  toolbar.onFitAll = () => dispatch({ type: 'fit', target: 'all', now: performance.now() })
-  toolbar.onReload = () => void reloadAll()
-  toolbar.onHelp = () => showHelp(!toolbar.help)
+  // The page's buttons and the list's search, which did nothing until now
+  chrome.onGo = ({ id }) => dispatch({ type: 'go', id, now: performance.now() })
+  chrome.onFold = ({ ids, folded }) => dispatch({ type: 'fold', ids, folded, now: performance.now() })
+  chrome.onHide = ({ ids, hidden }) => dispatch({ type: 'hide', ids, hidden, now: performance.now() })
+  chrome.onSolo = ({ id }) => dispatch({ type: 'solo', id, now: performance.now() })
+  chrome.onSearch = ({ text }) => dispatch({ type: 'search', text, now: performance.now() })
+  chrome.onToggleList = () => showList(!chrome.listShown)
+  chrome.onFilter = ({ kind, name, shown }) => dispatch({ type: 'filter', kind, name, shown, now: performance.now() })
+  chrome.onZoomOut = () => dispatch({ type: 'zoom', factor: 1 / ZOOM_STEP, now: performance.now() })
+  chrome.onActualSize = () => dispatch({ type: 'actual-size', now: performance.now() })
+  chrome.onZoomIn = () => dispatch({ type: 'zoom', factor: ZOOM_STEP, now: performance.now() })
+  chrome.onFitAll = () => dispatch({ type: 'fit', target: 'all', now: performance.now() })
+  chrome.onReload = () => void reloadAll()
+  chrome.onHelp = () => showHelp(!chrome.help)
+  chrome.onCopy = () => copyImage(actionsFor(state))
+  chrome.onSave = ({ choose }) => saveImage(actionsFor(state), choose)
 
   listen(
     {

@@ -22,7 +22,7 @@ packages/melzin/
     core/                  pure: the canvas's state, update(state, event), and what to show
     client/                the browser side: the DOM, the pictures, and the inspector the commands inject
     server/                its routes, the picture store, and the browser out of sight
-    ui/                    its controls, as Svelte views with stories: Melzin designs its own canvas
+    ui/                    its page and controls, as Svelte views with stories: Melzin designs its own canvas
   melzin.config.ts         the config that shows those views on Melzin's own canvas
   src/sources/             turn stories and htmlboard's HTML folders into the canvas's designs
   src/analyzer/            reads a view's file: its props, its callbacks and the isolation rules
@@ -71,10 +71,12 @@ CI runs everything in the table on every push and pull request, on Bun 1.4.2 and
   and asks the core what to do. The core gets unit tests, and the shell a few tests against a real browser or
   server. A shell function that starts making decisions is the sign to split it.
 - **The canvas imports nothing outside `src/canvas/`.** Its core imports only the core, its client runs in a
-  browser with no Node, and its client and server don't reach into each other. Its stage is plain DOM code, and its
-  controls are Svelte views in `ui/`, with stories, so Melzin designs its own canvas
-  ([17](docs/decisions/017-melzin-designs-its-own-canvas.md)). Only the views and `client/chrome.svelte.ts`, which
-  mounts them, import Svelte. `tests/canvas-boundary.test.ts` checks this.
+  browser with no Node, and its client and server don't reach into each other. Its page and controls are Svelte
+  views in `ui/`, with stories, so Melzin designs its own canvas
+  ([17](docs/decisions/017-melzin-designs-its-own-canvas.md)), and its stage is plain DOM code, in the places the page
+  leaves for it. Only the views and `client/chrome.svelte.ts`, which mounts the page, import Svelte.
+  `tests/canvas-boundary.test.ts` checks this. The page shows a change to its props a microtask later, so the shell
+  calls `writeNow()` before it measures what the change moves.
 - **Only the renderer, the analyzer and the canvas's views know Svelte** ([11](docs/decisions/011-svelte-only-for-now.md),
   [17](docs/decisions/017-melzin-designs-its-own-canvas.md)). `src/analyzer/svelte.ts` is the one module in `src/`
   that loads `svelte/compiler`, and `tests/analyzer-boundary.test.ts` checks it. The canvas's views are compiled by

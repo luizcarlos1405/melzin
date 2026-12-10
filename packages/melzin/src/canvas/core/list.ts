@@ -73,6 +73,14 @@ export const LOADING_LIST: List = {
   empty: null,
 }
 
+/** A screen narrower than this, as a phone's, starts with the list put away: the canvas needs the room. */
+export const NARROW = 720
+
+/** Whether the list shows when the canvas opens: as it did last time (`kept`, when that's known), else unless the screen is narrow. */
+export function listShownAtStart(kept: unknown, width: number): boolean {
+  return typeof kept === 'boolean' ? kept : width >= NARROW
+}
+
 /** Whether a board's sections can be folded and hidden: it has more than one. */
 export function isGrouped(board: Board): boolean {
   return board.sections.length > 1

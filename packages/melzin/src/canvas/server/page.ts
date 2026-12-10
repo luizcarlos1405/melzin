@@ -1,5 +1,6 @@
-// The canvas's page, which the client (client/canvas.ts) fills with the board's designs, and the page
-// the browser out of sight makes pictures in (client/maker.ts).
+// The canvas's page, which the client (client/canvas.ts) fills: with the page's view (ui/Canvas.svelte),
+// and the board's designs on its stage. And the page the browser out of sight makes pictures in
+// (client/maker.ts).
 
 import { ASSETS_PATH } from '../paths.ts'
 
@@ -8,13 +9,6 @@ const MARK = `<defs><linearGradient id="honey" x1="0" y1="0" x2="0" y2="1"><stop
 
 /** The mark as the tab's icon: brackets in cream on a dark tab bar, else in brown. */
 const FAVICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><style>.b{stroke:#6B3410}@media (prefers-color-scheme:dark){.b{stroke:#FFF3D6}}</style>${MARK}</svg>`
-
-const ICONS = {
-  copy: '<rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
-  save: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>',
-}
-
-const icon = (name: keyof typeof ICONS) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`
 
 export function canvasHtml(): string {
   return `<!doctype html>
@@ -27,31 +21,7 @@ export function canvasHtml(): string {
 <link rel="stylesheet" href="${ASSETS_PATH}canvas.css">
 <script type="module" src="${ASSETS_PATH}canvas.js"></script>
 </head>
-<body>
-<div class="app" id="app">
-<main class="viewport" id="viewport" tabindex="-1" aria-label="Canvas">
-  <div class="world" id="world"></div>
-  <div class="overlay" id="overlay" aria-hidden="true">
-    <div class="labels" id="labels"></div>
-    <div class="outline outline--hover" id="hover" hidden></div>
-    <div class="outline outline--selected" id="selection" hidden></div>
-    <div class="size" id="size" hidden></div>
-    <div class="outline outline--picked" id="picked" hidden></div>
-    <div class="picked-name" id="picked-name" hidden></div>
-  </div>
-  <div class="actions" id="actions" role="toolbar" aria-label="The design" hidden>
-    <button class="mini" id="copy-image" type="button" title="Copy as an image (C)" aria-label="Copy as an image">${icon('copy')}</button>
-    <button class="mini" id="save-image" type="button" title="Save as an image (S); Shift + click: choose the folder" aria-label="Save as an image">${icon('save')}</button>
-  </div>
-  <div class="toast" id="toast" role="status"></div>
-  <div class="empty" id="empty" hidden>
-    <p id="empty-text"></p>
-    <button class="empty-show" id="empty-show" type="button">Show every section</button>
-  </div>
-  <div class="notice" id="notice" role="alert" hidden></div>
-</main>
-</div>
-</body>
+<body></body>
 </html>
 `
 }
