@@ -46,7 +46,7 @@
     },
     "packages/melzin": {
       "name": "melzin",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "bin": {
         "melzin": "bin/melzin.js",
       },

@@ -1,6 +1,6 @@
 {
   "name": "melzin",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "A design tool for AI authors where the design is the Svelte component you ship: every story in its own frame, on Melzin's own Vite server",
   "license": "MIT",
   "repository": {
