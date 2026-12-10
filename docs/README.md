@@ -94,12 +94,13 @@ renderer, in [#20](https://github.com/luizcarlos1405/melzin/issues/20).
 | [8](decisions/008-styling-is-the-projects-choice.md) | Styling is the project's choice | accepted |
 | [9](decisions/009-alternatives-live-in-explore.md) | Alternatives live in `explore/` | accepted |
 | [10](decisions/010-baselines-and-a-ci-gate.md) | Approved designs are baselines, and CI renders every story | accepted |
-| [11](decisions/011-svelte-only-for-now.md) | Svelte only for now, with other frameworks kept possible | accepted |
+| [11](decisions/011-svelte-only-for-now.md) | Svelte only for now, with other frameworks kept possible | accepted, partly superseded by [17](decisions/017-melzin-designs-its-own-canvas.md) |
 | [12](decisions/012-functional-core-imperative-shell.md) | A functional core with an imperative shell | accepted |
 | [13](decisions/013-melzin-replaces-storybook.md) | Melzin replaces Storybook instead of staying compatible with it | accepted |
 | [14](decisions/014-views-can-be-plain-html-pages.md) | Views can also be plain HTML pages | accepted, partly superseded by [16](decisions/016-a-view-with-no-props-needs-no-stories-file.md) |
 | [15](decisions/015-melzin-checks-the-isolation-rules-itself.md) | Melzin checks the isolation rules itself | accepted |
 | [16](decisions/016-a-view-with-no-props-needs-no-stories-file.md) | A view with no props needs no stories file | accepted |
+| [17](decisions/017-melzin-designs-its-own-canvas.md) | Melzin designs its own canvas | accepted |
 
 A decision gets a record when it's hard to reverse, or when someone would otherwise argue it again. Smaller choices
 live in the code and the issues. An accepted record isn't rewritten: a change gets a new record, and the old one
