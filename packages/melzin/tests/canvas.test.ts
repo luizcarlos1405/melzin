@@ -450,6 +450,74 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas', () => {
       expect(await large.locator('#size').textContent()).toStartWith('768 × ')
     })
 
+    test("the list's sections, folded, shown alone and all hidden; and the list scrolls to the design selected", async () => {
+      const board = await openStories(large)
+      const total = board.designs.length
+      const out = (count: number) => large.waitForFunction((count) => document.querySelectorAll('.frame.is-out').length === count, count)
+      const folded = (count: number) => large.waitForFunction((count) => document.querySelectorAll('#list .group.is-folded').length === count, count)
+      const groups = large.locator('#list .group')
+      // A section's title folds it, kept for good, and the buttons for every section fold and unfold them all
+      await groups.first().locator('.group-toggle').click()
+      await folded(1)
+      expect(await groups.first().locator('.group-toggle').getAttribute('aria-expanded')).toBe('false')
+      expect(await large.evaluate(() => localStorage.getItem('melzin:fixture-app:folded'))).toBe(JSON.stringify([board.sections[0]!.id]))
+      await large.locator('#fold-all').click()
+      await folded(board.sections.length)
+      expect(await large.locator('#fold-all').isDisabled()).toBe(true)
+      await large.locator('#unfold-all').click()
+      await folded(0)
+      expect(await large.locator('#unfold-all').isDisabled()).toBe(true)
+      // Alt + a section's eye shows it alone on the canvas, and again shows every section
+      const second = board.designs.filter((design) => design.section === board.sections[1]!.id).length
+      await groups.nth(1).locator('.group-head').hover()
+      await groups.nth(1).locator('.group-eye').click({ modifiers: ['Alt'] })
+      await out(total - second)
+      expect(await large.locator('#count').textContent()).toBe(`${second} of ${total}`)
+      await groups.nth(1).locator('.group-eye').click({ modifiers: ['Alt'] })
+      await out(0)
+      // Every section hidden, the canvas says why it shows nothing, and its button shows them again
+      await large.locator('#hide-all').click()
+      await out(total)
+      expect(await large.locator('#empty').isVisible()).toBe(true)
+      expect(await large.locator('#empty-text').textContent()).toBe('Every section is hidden.')
+      expect(await large.locator('#hide-all').isDisabled()).toBe(true)
+      await large.locator('#empty-show').click()
+      await out(0)
+      expect(await large.locator('#empty').isVisible()).toBe(false)
+      // A design selected from outside the list scrolls the list to it: to its row, or to its section's title while that's
+      // folded. The list scrolls by whole pixels, so what it scrolls to can end a fraction of one past its edge.
+      const shown = (selector: string) =>
+        large.waitForFunction((selector) => {
+          const element = document.querySelector(selector)
+          const list = document.getElementById('list')!.getBoundingClientRect()
+          const box = element?.getBoundingClientRect()
+          return box !== undefined && box.top > list.top - 1 && box.bottom < list.bottom + 1
+        }, selector)
+      const last = board.designs.filter((design) => design.section === board.sections.at(-1)!.id)
+      await large.evaluate((id) => (location.hash = id), last.at(-1)!.id)
+      await shown('#list .item[aria-current="true"]')
+      expect(await large.locator('#list').evaluate((list) => list.scrollTop)).toBeGreaterThan(0)
+      await groups.last().locator('.group-toggle').click()
+      await folded(1)
+      await large.locator('#list').evaluate((list) => (list.scrollTop = 0))
+      await large.evaluate((id) => (location.hash = id), last[0]!.id)
+      await shown('#list .group.has-selection .group-toggle')
+    })
+
+    test("the list and the toolbar show before the designs come, and the canvas says when they can't", async () => {
+      await large.route(`**${BOARD_PATH}`, (route) => route.fulfill({ status: 503 }))
+      try {
+        await large.goto(server.url)
+        await large.locator('#notice').waitFor()
+        expect(await large.locator('#notice').textContent()).toBe(`The designs couldn't load: ${BOARD_PATH} answered 503. Is Melzin still running?`)
+        expect(await large.locator('#title').textContent()).toBe('Designs')
+        expect(await large.locator('#count').textContent()).toBe('')
+        expect(await large.locator('#zoom').textContent()).toBe('100%')
+      } finally {
+        await large.unroute(`**${BOARD_PATH}`)
+      }
+    })
+
     test('the address links to what the canvas shows: the design selected, and the sizes and themes shown', async () => {
       const board = await openStories(large)
       const idOf = (name: string) => board.designs.find((design) => design.name === name)!.id
