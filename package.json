@@ -9,6 +9,7 @@
   ],
   "scripts": {
     "build": "bun run --cwd packages/melzin build",
+    "canvas": "bun run build && bun run --cwd packages/melzin canvas",
     "test": "bun run build && bun test",
     "typecheck": "bun run --filter '*' typecheck && svelte-check --tsconfig packages/melzin/tsconfig.svelte.json --fail-on-warnings",
     "check": "bun run --filter '*' check",

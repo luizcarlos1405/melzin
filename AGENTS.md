@@ -44,6 +44,7 @@ From the repository's root:
 |---|---|
 | `bun install` | installs the workspace and links the `melzin` command |
 | `bun run build` | builds packages/melzin into `dist/`; the tests, the examples and the command all use the build |
+| `bun run canvas` | builds, then opens Melzin's own canvas, with the canvas's views (packages/melzin's `bun run canvas`) |
 | `bun run test` | builds, then runs every test, the examples' too (`bun test` runs them on the last build) |
 | `bun run typecheck` | `tsc` in packages/melzin, `svelte-check` in the examples and on the canvas's views |
 | `bun run check` | `melzin check` in packages/melzin and each example: renders every story, and checks the isolation rules in its views |
@@ -52,7 +53,7 @@ From the repository's root:
 
 In packages/melzin, `bun run benchmark` opens the same designs in htmlboard's canvas and in Melzin's and compares
 them. Run it after a change that could slow the canvas down. To see the canvas, build, then run `bun run canvas` in
-an example, or in packages/melzin to see the canvas's own views.
+an example; `bun run canvas` at the root builds and shows the canvas's own views.
 
 svelte-check doesn't run on TypeScript 7, which packages/melzin uses, so the workspace's root has TypeScript 6 for it:
 `bun run typecheck` runs it from there on the canvas's views (packages/melzin/tsconfig.svelte.json).
