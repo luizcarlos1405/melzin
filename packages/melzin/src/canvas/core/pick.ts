@@ -7,13 +7,17 @@
 // shows, asks for the element at a point of that page (`picking`, in the page's px), and the shell
 // answers with what it found there (a `picked` event). A pick lasts while its design stays selected.
 // It follows its element by its selector: once the page has loaded or built itself again, the shell
-// finds the element again and says where it is now, or that it's gone.
+// finds the element again and says where it is now, or that it's gone. A story's frame also says
+// where the element is written (`source`), and the report says it too.
 
 import { toCanvas, toScreen } from './camera.ts'
 import { optionsOf } from './filters.ts'
 import { hiddenOn } from './list.ts'
 import type { CanvasState } from './state.ts'
 import type { Point, Rect } from './types.ts'
+
+/** The longest path a page can say an element is written in. */
+const MOST_PATH = 500
 
 /** An element of a design's page, as the shell found it: named as `melzin inspect` names it. */
 export interface PageElement {
@@ -23,6 +27,15 @@ export interface PageElement {
   text: string
   /** Its box, in the page's px. */
   box: Rect
+  /** Where it's written, when its page says. */
+  source?: Source
+}
+
+/** Where an element is written, as its page says: a file from the project's root (or whole), and a line and column from 1. */
+export interface Source {
+  file: string
+  line: number
+  column: number
 }
 
 /** The element picked, in a design's page. */
@@ -41,8 +54,8 @@ export interface Picking {
 export interface StateReport {
   /** The design selected, with its frame's size now (a page's measured height). */
   selected: { id: string; url: string; name: string; size?: string; theme?: string; width: number; height: number } | null
-  /** The element picked in it. */
-  element: { selector: string; text: string } | null
+  /** The element picked in it, and where it's written (`src/Poll.svelte:47:5`) when its page says. */
+  element: { selector: string; text: string; source?: string } | null
   /** The search's words, as it looks for them: in lower case, without accents. */
   search: string
   /** The sizes and themes the filters hide, and the sections hidden from the canvas, by id: in the board's order. */
@@ -78,7 +91,7 @@ export function pagePoint(state: CanvasState, id: string, point: Point): Point |
  */
 export function withPicked(state: CanvasState, id: string, element: PageElement | null): CanvasState {
   if (id !== state.selected || (state.picking?.id !== id && state.picked?.id !== id)) return state
-  const picked = element === null ? null : { id, selector: element.selector, text: element.text, box: element.box }
+  const picked = element === null ? null : { id, selector: element.selector, text: element.text, box: element.box, ...(element.source === undefined ? {} : { source: element.source }) }
   if (state.picking === null && samePicked(picked, state.picked)) return state
   return { ...state, picking: null, picked }
 }
@@ -120,7 +133,10 @@ export function stateReport(state: CanvasState): StateReport {
   const hidden = hiddenOn(state.hidden, board)
   return {
     selected,
-    element: picked === null || picked.id !== selected?.id ? null : { selector: picked.selector, text: picked.text },
+    element:
+      picked === null || picked.id !== selected?.id
+        ? null
+        : { selector: picked.selector, text: picked.text, ...(picked.source === undefined ? {} : { source: sourceName(picked.source) }) },
     search: state.query.join(' '),
     hidden: {
       sizes: optionsOf(board, 'sizes').filter((name) => state.filters.sizes.includes(name)),
@@ -142,6 +158,23 @@ export function escapeOf(state: CanvasState, { help }: { help: boolean }): Escap
   return null
 }
 
+/** A place in a file as editors and agents name it: `src/Poll.svelte:47:5`. */
+export function sourceName({ file, line, column }: Source): string {
+  return `${file}:${line}:${column}`
+}
+
+/**
+ * What a page says of where an element is written, if it's a place: a file, with nothing that would
+ * break the line it's named on, and a line and column from 1. A page can say anything.
+ */
+export function sourceSaid(value: unknown): Source | null {
+  if (value === null || typeof value !== 'object') return null
+  const { file, line, column } = value as Record<string, unknown>
+  if (typeof file !== 'string' || file === '' || file.length > MOST_PATH || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(file)) return null
+  if (typeof line !== 'number' || typeof column !== 'number' || !Number.isInteger(line) || !Number.isInteger(column) || line < 1 || column < 1) return null
+  return { file, line, column }
+}
+
 function samePicked(a: Picked | null, b: Picked | null): boolean {
   if (a === null || b === null) return a === b
   return (
@@ -151,6 +184,9 @@ function samePicked(a: Picked | null, b: Picked | null): boolean {
     a.box.x === b.box.x &&
     a.box.y === b.box.y &&
     a.box.width === b.box.width &&
-    a.box.height === b.box.height
+    a.box.height === b.box.height &&
+    a.source?.file === b.source?.file &&
+    a.source?.line === b.source?.line &&
+    a.source?.column === b.source?.column
   )
 }

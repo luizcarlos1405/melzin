@@ -1,6 +1,6 @@
 // `melzin state`: says what the canvas open in a browser shows, for an AI agent to know what the
-// person means by "this": the story selected, at its size and theme, the element picked in it, the
-// search, and the sizes, themes and files hidden. Each canvas tells its server what it shows (see
+// person means by "this": the story selected, at its size and theme, the element picked in it and
+// where it's written, the search, and the sizes, themes and files hidden. Each canvas tells its server what it shows (see
 // canvas/server/tabs.ts), and with several open, the one used last answers, whichever of the
 // Melzins running for the project it's on. It never starts a server: only a canvas the person has
 // open can say what they're looking at.
@@ -20,8 +20,8 @@ import { CommandError, EXIT, exitCode, type Command } from './types.ts'
 const HELP = `Usage: melzin state [options]
 
 Prints what the canvas shows in the browser: the story selected, with its size and theme; the
-element picked in it (a click inside the selected design picks the element under the pointer); the
-search; and the sizes, themes and files hidden. It's for an AI agent to know what the person means
+element picked in it (a click inside the selected design picks the element under the pointer), and
+the line it's written on; the search; and the sizes, themes and files hidden. It's for an AI agent to know what the person means
 by "this" or "the selected one". With several tabs open, it reads the one used last, on any of the
 Melzins running for the project.
 
@@ -59,7 +59,8 @@ export interface StateResult {
     width: number
     height: number
   } | null
-  element: { selector: string; text: string } | null
+  /** The element picked, and where it's written (`src/Poll.svelte:47:5`), or null when its page doesn't say, as an HTML design's doesn't. */
+  element: { selector: string; text: string; source: string | null } | null
   /** The search's words, in lower case and without accents. */
   search: string
   /** The sizes and themes the menus hide, and the files (an HTML design's section, by its name) hidden from the canvas. */
@@ -141,7 +142,7 @@ export function stateResult(url: string, open: number, report: StateReport, know
     url,
     open,
     selected: shown,
-    element: report.element,
+    element: report.element === null ? null : { selector: report.element.selector, text: report.element.text, source: report.element.source ?? null },
     search: report.search,
     hidden: { sizes: report.hidden.sizes, themes: report.hidden.themes, sections: report.hidden.sections.map((id) => sectionName(id, known, board)) },
   }
@@ -151,7 +152,7 @@ export function stateResult(url: string, open: number, report: StateReport, know
  * What the canvas shows, in a few lines:
  *
  *   selected: src/Poll.stories.ts:LongQuestion at mobile (390 × 712)
- *   element: .question "What should we have for the team lunch…"
+ *   element: .question "What should we have for the team lunch…" (src/Poll.svelte:47:5)
  *   search: "long" · hidden: tablet
  */
 export function formatState(result: StateResult): string {
@@ -164,7 +165,7 @@ export function formatState(result: StateResult): string {
     const at = selected.story !== null && frame !== '' ? ` at ${frame}` : ''
     lines.push(`selected: ${selected.story ?? selected.file ?? selected.design}${at} (${selected.width} × ${selected.height})`)
   }
-  if (element !== null) lines.push(`element: ${element.selector}${element.text === '' ? '' : ` "${element.text}"`}`)
+  if (element !== null) lines.push(`element: ${element.selector}${element.text === '' ? '' : ` "${element.text}"`}${element.source === null ? '' : ` (${element.source})`}`)
   const hidden = [...result.hidden.sizes, ...result.hidden.themes, ...result.hidden.sections]
   const narrowed = [...(result.search === '' ? [] : [`search: "${result.search}"`]), ...(hidden.length === 0 ? [] : [`hidden: ${list(hidden)}`])]
   if (narrowed.length > 0) lines.push(narrowed.join(' · '))

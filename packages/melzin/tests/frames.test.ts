@@ -1,10 +1,12 @@
 // Frames in a real browser: each story from its URL, built from the fixture's own component files
-// with its preview file, on Melzin's own Vite server.
+// with its preview file, on Melzin's own Vite server. A frame also says where an element is written.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
+import { rm } from 'node:fs/promises'
+import { join } from 'node:path'
 import type { Browser, Page } from 'playwright-core'
-import type { MelzinServer } from '../src/server.ts'
-import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, launchBrowser, openFrame, readFrame, serve, styleOf } from './helpers.ts'
+import { startServer, type MelzinServer } from '../src/server.ts'
+import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, launchBrowser, makeProject, openFrame, readFrame, serve, styleOf } from './helpers.ts'
 
 // A cold CI runner takes seconds to start a browser, and Vite to prebundle Svelte for a fixture.
 setDefaultTimeout(TEST_TIMEOUT)
@@ -257,6 +259,66 @@ describe.skipIf(BROWSER_PATH === undefined)('frames', () => {
       } finally {
         await server.close()
       }
+    })
+  })
+
+  describe('where an element is written', () => {
+    // A view that uses a package's component and shows HTML it's given, and a story of the package's
+    // component on its own
+    const PROJECT = {
+      'melzin.config.js': 'export default {}\n',
+      'src/Card.svelte': [
+        '<script>',
+        "  import Badge from '../node_modules/ui-kit/Badge.svelte'",
+        '  let { title, note } = $props()',
+        '</script>',
+        '',
+        '<article class="card">',
+        '  <h2 class="title">{title}</h2>',
+        '  <Badge label="New" />',
+        '  <div class="note">{@html note}</div>',
+        '</article>',
+        '',
+      ].join('\n'),
+      'src/Card.stories.js': `import Card from './Card.svelte'\n\nexport default { component: Card, args: { title: 'Lunch', note: '<p class="said">On <b>Friday</b></p>' } }\n\nexport const Typical = {}\n`,
+      'src/Badge.stories.js': "import Badge from '../node_modules/ui-kit/Badge.svelte'\n\nexport default { component: Badge, args: { label: 'New' } }\n\nexport const Typical = {}\n",
+      'node_modules/ui-kit/package.json': '{ "name": "ui-kit", "type": "module" }\n',
+      'node_modules/ui-kit/Badge.svelte': '<script>\n  let { label } = $props()\n</script>\n\n<span class="badge"><b>{label}</b></span>\n',
+    }
+    let root: string
+    let server: MelzinServer
+    beforeAll(async () => {
+      root = await makeProject(PROJECT)
+      server = await startServer({ root, port: 0, logLevel: 'silent', cacheDir: join(root, 'node_modules', '.cache', 'melzin'), browser: null })
+    }, HOOK_TIMEOUT)
+    afterAll(async () => {
+      await server?.close()
+      if (root !== undefined) await rm(root, { recursive: true, force: true })
+    }, HOOK_TIMEOUT)
+
+    /** Where the frame says the first element a selector matches is written, as `file:line:column`. */
+    const writtenAt = (selector: string) =>
+      page.evaluate((selector) => {
+        const place = window.__melzin.sourceOf?.(document.querySelector(selector)!)
+        return place == null ? null : `${place.file}:${place.line}:${place.column}`
+      }, selector)
+
+    test("an element's own line, from the root; one from a package's component, where the view uses it; one from {@html}, where that is", async () => {
+      expect((await openFrame(page, server, 'src/Card.stories.js', 'Typical')).status).toBe('ready')
+      expect(await writtenAt('article.card')).toBe('src/Card.svelte:6:1')
+      expect(await writtenAt('h2.title')).toBe('src/Card.svelte:7:3')
+      expect(await writtenAt('.badge')).toBe('src/Card.svelte:8:3')
+      expect(await writtenAt('.badge b')).toBe('src/Card.svelte:8:3')
+      // Svelte marks the top of what {@html} adds with its place, and nothing deeper: the nearest mark counts
+      expect(await writtenAt('p.said')).toBe('src/Card.svelte:9:21')
+      expect(await writtenAt('p.said b')).toBe('src/Card.svelte:9:21')
+      // Outside the story, nothing wrote it
+      expect(await writtenAt('#melzin-root')).toBeNull()
+    })
+
+    test("a package's component shown on its own is written nowhere in the project, nor in Melzin's own components that show it", async () => {
+      expect((await openFrame(page, server, 'src/Badge.stories.js', 'Typical')).status).toBe('ready')
+      expect(await writtenAt('.badge')).toBeNull()
     })
   })
 })

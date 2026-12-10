@@ -1,7 +1,8 @@
 // Renders one story in its frame: `/__melzin/frame?file=src/Poll.stories.ts&story=AsDesigned`. The
 // server's frame module calls `renderFrame` with the story file and the preview file to load. The
 // frame mounts the story's component with the merged args inside its decorators, runs `play`, and
-// reports where it is on `window.__melzin` and `<html data-melzin-status>`.
+// reports where it is on `window.__melzin` and `<html data-melzin-status>`. `window.__melzin` also
+// says where an element is written (source.ts), for the canvas to name the element picked.
 //
 // A save renders the story again, in place, through Vite's hot reload: the frame module takes the
 // update of every module the story uses, and runs anew with them (Melzin's Svelte doesn't swap
@@ -16,6 +17,7 @@ import { eventName, withCallbackLoggers } from './callbacks.ts'
 import { composeStory, type ComposedStory } from './compose.ts'
 import { decorateStory, type Layer } from './decorate.ts'
 import { StoryError, describeError, describeLoadError } from './errors.ts'
+import { sourceOf } from './source.ts'
 
 type Module = Record<string, unknown>
 
@@ -33,6 +35,8 @@ export interface FrameOptions {
   hot?: Hot | undefined
   /** The frame module's address (`import.meta.url`). */
   url?: string
+  /** The folder of Melzin's own components, as Svelte names its files: no element is written there for the project. */
+  runtime?: string
 }
 
 /** What the frame uses of Vite's `import.meta.hot`. */
@@ -66,6 +70,7 @@ let startClock: number | undefined
 
 export async function renderFrame(options: FrameOptions): Promise<void> {
   window.addEventListener('pagehide', () => current?.abort(), { once: true })
+  window.__melzin.sourceOf = (element) => sourceOf(element, options.runtime)
   // A module the story uses took its own update in this frame: it reloads. The frame module renders
   // the story again by running anew, and a stylesheet changes the page as it is.
   if (options.hot !== undefined) {

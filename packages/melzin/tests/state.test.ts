@@ -51,10 +51,10 @@ describe('what it says', () => {
   }
   const KNOWN = knownOf('/project', INDEX, BOARD)
 
-  test('the story selected, at its size, the element picked in it, the search and what the menus hide', () => {
+  test('the story selected, at its size, the element picked in it, where that is written, the search and what the menus hide', () => {
     const report: StateReport = {
       selected: { id: 'src-poll--long-question:mobile', url: POLL, name: 'Long Question · mobile', size: 'mobile', width: 390, height: 712 },
-      element: { selector: '.question', text: 'What should we have for the team lunch…' },
+      element: { selector: '.question', text: 'What should we have for the team lunch…', source: 'src/Poll.svelte:12:5' },
       search: 'long',
       hidden: { sizes: ['tablet'], themes: [], sections: [] },
     }
@@ -72,12 +72,16 @@ describe('what it says', () => {
         width: 390,
         height: 712,
       },
-      element: { selector: '.question', text: 'What should we have for the team lunch…' },
+      element: { selector: '.question', text: 'What should we have for the team lunch…', source: 'src/Poll.svelte:12:5' },
       search: 'long',
       hidden: { sizes: ['tablet'], themes: [], sections: [] },
     })
     expect(formatState(result)).toBe(
-      ['selected: src/Poll.stories.ts:LongQuestion at mobile (390 × 712)', 'element: .question "What should we have for the team lunch…"', 'search: "long" · hidden: tablet'].join('\n'),
+      [
+        'selected: src/Poll.stories.ts:LongQuestion at mobile (390 × 712)',
+        'element: .question "What should we have for the team lunch…" (src/Poll.svelte:12:5)',
+        'search: "long" · hidden: tablet',
+      ].join('\n'),
     )
   })
 
@@ -92,6 +96,8 @@ describe('what it says', () => {
   test('an HTML design by its file, a story in a theme, and one gone since the canvas told', () => {
     const html = stateResult(AT, 1, { ...NOTHING, selected: { id: 'design/screens/home', url: '/design/01-screens/home.html', name: 'Home', width: 1280, height: 820 }, element: { selector: 'img.logo', text: '' } }, KNOWN, BOARD)
     expect(html.selected).toEqual({ story: null, file: 'design/01-screens/home.html', design: 'design/screens/home', name: 'Home', size: null, theme: null, width: 1280, height: 820 })
+    // Its page doesn't say where an element is written
+    expect(html.element).toEqual({ selector: 'img.logo', text: '', source: null })
     expect(formatState(html)).toBe('selected: design/01-screens/home.html (1280 × 820)\nelement: img.logo')
     const dark = { id: 'src-clock--typical:mobile:dark', url: CLOCK, name: 'Typical · mobile · dark', size: 'mobile', theme: 'dark', width: 390, height: 300 }
     expect(formatState(stateResult(AT, 1, { ...NOTHING, selected: dark }, KNOWN, BOARD))).toBe('selected: src/Clock.stories.ts:Typical at mobile · dark (390 × 300)')
@@ -252,7 +258,7 @@ describe.skipIf(BROWSER_PATH === undefined)('in a browser', () => {
           const json = await state('--json')
           expect(json).toMatchObject({ code: 0, err: '' })
           const told = JSON.parse(json.out) as StateResult
-          expect(told.element).toEqual({ selector: 'h1.title', text: 'Lunch' })
+          expect(told.element).toEqual({ selector: 'h1.title', text: 'Lunch', source: 'src/Note.svelte:6:3' })
           return told
         })
         const height = result.selected?.height ?? 0
@@ -260,12 +266,12 @@ describe.skipIf(BROWSER_PATH === undefined)('in a browser', () => {
           url: at(),
           open: 1,
           selected: { story: 'src/Note.stories.js:Typical', file: 'src/Note.stories.js', design: mobile.id, name: mobile.name, size: 'mobile', theme: null, width: 390, height },
-          element: { selector: 'h1.title', text: 'Lunch' },
+          element: { selector: 'h1.title', text: 'Lunch', source: 'src/Note.svelte:6:3' },
           search: '',
           hidden: { sizes: [], themes: [], sections: [] },
         })
         expect(height).toBe(await page.locator(`.frame[data-id="${mobile.id}"]`).evaluate((frame) => Number.parseFloat((frame as HTMLElement).style.height)))
-        const picked = `selected: src/Note.stories.js:Typical at mobile (390 × ${height})\nelement: h1.title "Lunch"`
+        const picked = `selected: src/Note.stories.js:Typical at mobile (390 × ${height})\nelement: h1.title "Lunch" (src/Note.svelte:6:3)`
         expect(await state()).toEqual({ code: 0, out: picked, err: '' })
         // As installed, on its own: it finds this Melzin and asks it
         if (existsSync(join(import.meta.dir, '..', 'dist', 'cli.js'))) {

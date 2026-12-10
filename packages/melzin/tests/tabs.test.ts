@@ -19,7 +19,7 @@ const NOTHING: StateReport = { selected: null, element: null, search: '', hidden
 const HOME: StateReport = { ...NOTHING, selected: { id: 'home', url: '/home.html', name: 'Home', width: 390, height: 844 } }
 const POLL: StateReport = {
   selected: { id: 'poll--typical:mobile:light', url: '/__melzin/frame?file=src%2FPoll.stories.ts&story=Typical', name: 'Typical · mobile · light', size: 'mobile', theme: 'light', width: 390, height: 712 },
-  element: { selector: 'p.question', text: 'What should we have for lunch?' },
+  element: { selector: 'p.question', text: 'What should we have for lunch?', source: 'src/Poll.svelte:12:5' },
   search: 'typical',
   hidden: { sizes: ['tablet'], themes: ['dark'], sections: ['stories:src/Clock.stories.ts'] },
 }
@@ -106,10 +106,15 @@ describe('a report as a canvas sends it', () => {
     })
     expect(reportOf({ element: { selector: '', text: 'Hello' } })?.element).toBeNull()
     expect(reportOf({ element: { selector: 'h1', text: 3 } })?.element).toEqual({ selector: 'h1', text: '' })
+    // Where an element is written is text too, and left out when it isn't
+    for (const source of [3, '', null]) expect(reportOf({ element: { selector: 'h1', text: 'Hi', source } })?.element).toEqual({ selector: 'h1', text: 'Hi' })
     expect(reportOf({ search: 7, hidden: { sizes: ['tablet', 3, null], themes: 'dark' } })).toEqual({ ...NOTHING, hidden: { sizes: ['tablet'], themes: [], sections: [] } })
     // And to the sizes of one
     const long = 'x'.repeat(5000)
-    expect(reportOf({ search: long, element: { selector: long, text: long } })).toMatchObject({ search: 'x'.repeat(2000), element: { selector: 'x'.repeat(2000), text: 'x'.repeat(2000) } })
+    expect(reportOf({ search: long, element: { selector: long, text: long, source: long } })).toMatchObject({
+      search: 'x'.repeat(2000),
+      element: { selector: 'x'.repeat(2000), text: 'x'.repeat(2000), source: 'x'.repeat(2000) },
+    })
     expect(reportOf({ hidden: { sections: Array.from({ length: 1500 }, (_, index) => `s${index}`) } })?.hidden.sections).toHaveLength(1000)
   })
 

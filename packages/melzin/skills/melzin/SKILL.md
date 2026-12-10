@@ -229,7 +229,8 @@ Once a design is approved, the later stages keep it as it was: shoot `AsDesigned
 compare.
 
 When the user says "this" or "the selected one", run `npx melzin state`: it prints the story selected on the
-canvas, at its size and theme, and the element they clicked in it, as a selector that `shot -s` takes.
+canvas, at its size and theme, and the element they clicked in it, as a selector that `shot -s` takes, followed by
+the file, line and column it's written at, like `(src/Poll.svelte:47:7)`.
 
 A command exits with 0 when all is well, 1 when it found problems, and 2 when it couldn't run, and says why: a story
 it doesn't know, say, or no Chrome, Chromium or Edge to drive (`MELZIN_BROWSER` names one).

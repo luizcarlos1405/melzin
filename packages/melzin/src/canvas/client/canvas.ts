@@ -30,14 +30,15 @@
 //
 // A click inside the design selected picks the element under the pointer (core/pick.ts): the core
 // says where (state.picking), and the canvas reads the page there, as it finds the element again by
-// its selector once the page has loaded or built itself again. The canvas tells the server what it
-// shows, for `melzin state`: when that changes, when the tab gets the focus, and when it connects.
+// its selector once the page has loaded or built itself again. A story's frame also says where the
+// element is written. The canvas tells the server what it shows, for `melzin state`: when that
+// changes, when the tab gets the focus, and when it connects.
 
 import { MAX_ZOOM, MIN_ZOOM, ZOOM_STEP } from '../core/camera.ts'
 import { keptFilters } from '../core/filters.ts'
 import { linkFilters, linkOf } from '../core/links.ts'
 import { listOf, listShownAtStart } from '../core/list.ts'
-import { escapeOf, stateReport, type PageElement, type Picking } from '../core/pick.ts'
+import { escapeOf, sourceSaid, stateReport, type PageElement, type Picking, type Source } from '../core/pick.ts'
 import { designKey, pictureAsk, pictureParams, sameAsk, type KeptPicture, type PictureAsk } from '../core/pictures.ts'
 import {
   actionsFor,
@@ -784,11 +785,26 @@ function uses(iframe: HTMLIFrameElement, paths: ReadonlySet<string>): boolean {
 
 /**
  * An element of a page as the canvas names it: a selector that finds it alone, without the classes
- * the build makes up (`generated`, the board's), a bit of its text, and its box in the page's px.
+ * the build makes up (`generated`, the board's), a bit of its text, its box in the page's px, and
+ * where it's written, when the page says.
  */
 function described(el: Element, generated: RegExp | undefined): PageElement {
   const { x, y, width, height } = el.getBoundingClientRect()
-  return { selector: selectorOf(el, generated), text: textOf(el), box: { x, y, width, height } }
+  const source = writtenAt(el)
+  return { selector: selectorOf(el, generated), text: textOf(el), box: { x, y, width, height }, ...(source === null ? {} : { source }) }
+}
+
+/**
+ * Where an element is written, as its page says on `window.__melzin`: a story's frame does, through
+ * its renderer. Null when the page doesn't say, or says something that isn't a place.
+ */
+function writtenAt(el: Element): Source | null {
+  try {
+    const said = (el.ownerDocument.defaultView as (Window & { __melzin?: { sourceOf?: unknown } }) | null)?.__melzin
+    return typeof said?.sourceOf === 'function' ? sourceSaid(said.sourceOf(el)) : null
+  } catch {
+    return null // the page's own code failed
+  }
 }
 
 /** What the address's hash names, decoded, without `#`. */

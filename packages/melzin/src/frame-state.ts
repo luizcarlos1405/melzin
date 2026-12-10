@@ -31,6 +31,18 @@ export interface FrameState {
   seed: string
   setClock(now: number): void
   reseed(seed: string): void
+  /**
+   * Where an element of the page is written, when the renderer can tell: the canvas names the element
+   * picked with it. A story's frame has it, a plain HTML page's doesn't yet.
+   */
+  sourceOf?(element: Element): SourceLocation | null
+}
+
+/** A place in a file: its path from the project's root (or whole, outside it), and its line and column, from 1. */
+export interface SourceLocation {
+  file: string
+  line: number
+  column: number
 }
 
 /** The attribute on `<html>` that mirrors `status`, for CSS and selectors: `html[data-melzin-status="ready"]`. */

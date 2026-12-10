@@ -368,7 +368,8 @@ async function viteConfigFor(state: State, options: ServerOptions, cacheDir: str
 
   // Svelte swaps a saved component in place, but its swap doesn't reach a story file loaded again:
   // the frames render their story again instead, with every module that changed (client/frame.ts).
-  const melzinSvelte = () => svelte({ compilerOptions: { hmr: false } })
+  // It names the files it marks elements with from the root, wherever Melzin runs from.
+  const melzinSvelte = () => svelte({ compilerOptions: { hmr: false, rootDir: root } })
   let merged: InlineConfig
   if (config.viteConfig === false) {
     merged = mergeConfig(melzin, { plugins: [melzinSvelte()] })
@@ -529,6 +530,7 @@ function frameModule(state: State, file: string): string {
     `  preview: ${preview},`,
     `  hot: import.meta.hot,`,
     `  url: import.meta.url,`,
+    `  runtime: ${JSON.stringify(svelteName(root, CLIENT_DIR))},`,
     `});`,
     `if (import.meta.hot) import.meta.hot.accept();`,
     '',
@@ -551,6 +553,13 @@ function specifier(root: string, path: string): string {
   if (from !== '' && from !== '..' && !from.startsWith(`..${sep}`) && !isAbsolute(from)) return `/${from.split(sep).join('/')}`
   const absolute = normalizePath(path)
   return `/@fs${absolute.startsWith('/') ? '' : '/'}${absolute}`
+}
+
+/** How Svelte names a file where it marks the elements it makes, from its `rootDir`: from the root when it's inside, else whole. */
+function svelteName(root: string, path: string): string {
+  const from = relative(root, path)
+  const inside = from !== '' && from !== '..' && !from.startsWith(`..${sep}`) && !isAbsolute(from)
+  return normalizePath(inside ? from : path)
 }
 
 /**

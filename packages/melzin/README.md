@@ -208,16 +208,19 @@ story that stopped with an error or isn't done in time.
 ### melzin state
 
 Says what the canvas open in the browser shows, for an AI agent to know what you mean by "this": the story selected,
-at its size and theme, the element picked in it, the search, and the sizes, themes and files hidden.
+at its size and theme, the element picked in it and where it's written, the search, and the sizes, themes and files
+hidden.
 
 ```
 selected: src/Poll.stories.ts:LongQuestion at mobile (390 × 712)
-element: p.question "What should we have for the team lunch…"
+element: h1.question "What should we eat at the next team mee…" (src/Poll.svelte:47:7)
 search: "long" · hidden: tablet
 ```
 
 A click inside the design selected picks the element under the pointer. Its selector finds it alone in its page, so
-it goes straight into `melzin shot -s`. With several tabs open, the one used last answers, even when two Melzins run
+it goes straight into `melzin shot -s`. After it comes the file, line and column the element is written at. An
+element of a component from a package gives the place in the project's files that uses that component, and an
+element of a plain HTML page has none. With several tabs open, the one used last answers, even when two Melzins run
 for the project. It never starts a Melzin: it exits with 2 when none runs for the project, or no canvas is open in a
 browser.
 

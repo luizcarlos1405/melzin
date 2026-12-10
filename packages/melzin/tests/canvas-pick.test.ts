@@ -4,7 +4,7 @@
 
 import { describe, expect, test } from 'bun:test'
 import { toScreen } from '../src/canvas/core/camera.ts'
-import { escapeOf, stateReport, type PageElement } from '../src/canvas/core/pick.ts'
+import { escapeOf, sourceSaid, stateReport, type PageElement } from '../src/canvas/core/pick.ts'
 import { DRAWN_MS, PICTURE_ZOOM } from '../src/canvas/core/pictures.ts'
 import { DOUBLE_MS, initialState, overlay, SETTLE_MS, update, type CanvasEvent, type CanvasState } from '../src/canvas/core/state.ts'
 import type { Board, Design, Point } from '../src/canvas/core/types.ts'
@@ -236,9 +236,40 @@ describe('the state report', () => {
     expect(JSON.stringify(stateReport(home))).toBe(JSON.stringify(stateReport(home)))
   })
 
+  test('says where the element picked is written, when its page says; the pick follows it when it moves', () => {
+    const written: PageElement = { ...TITLE, source: { file: 'src/Poll.svelte', line: 12, column: 5 } }
+    const state = picked(LIGHT, written)
+    expect(state.picked).toEqual({ id: LIGHT, ...written })
+    expect(stateReport(state).element).toEqual({ selector: '.title', text: 'Hello', source: 'src/Poll.svelte:12:5' })
+    // Found again where it was, written where it was: nothing changes; written elsewhere since a save, it follows
+    expect(update(state, { type: 'picked', id: LIGHT, element: written, now: 2000 })).toBe(state)
+    const moved = update(state, { type: 'picked', id: LIGHT, element: { ...written, source: { file: 'src/Poll.svelte', line: 14, column: 5 } }, now: 2000 })
+    expect(stateReport(moved).element?.source).toBe('src/Poll.svelte:14:5')
+    // A page that doesn't say: no source
+    const unsaid = update(state, { type: 'picked', id: LIGHT, element: TITLE, now: 2000 })
+    expect(unsaid.picked?.source).toBeUndefined()
+    expect(stateReport(unsaid).element).toEqual({ selector: '.title', text: 'Hello' })
+  })
+
   test('a board of one section hides none', () => {
     const one: Board = { ...BOARD, sections: [BOARD.sections[0]!], designs: BOARD.designs.filter((each) => each.section === POLL) }
     const state = run(initialState(SCREEN, { hidden: [POLL] }), { type: 'board', board: one, now: 0 })
     expect(stateReport(state).hidden.sections).toEqual([])
+  })
+})
+
+describe('what a page says of where an element is written', () => {
+  test('is a place: a file, and a line and a column from 1', () => {
+    expect(sourceSaid({ file: 'src/Poll.svelte', line: 12, column: 5 })).toEqual({ file: 'src/Poll.svelte', line: 12, column: 5 })
+    expect(sourceSaid({ file: '/home/ana/shared/Button.svelte', line: 1, column: 1, more: true })).toEqual({ file: '/home/ana/shared/Button.svelte', line: 1, column: 1 })
+  })
+
+  test("anything else a page can say isn't one", () => {
+    const place = { file: 'src/Poll.svelte', line: 12, column: 5 }
+    for (const said of [null, undefined, 'src/Poll.svelte:12:5', 12, [place], {}]) expect(sourceSaid(said)).toBeNull()
+    for (const file of ['', 3, null, 'src/Poll.svelte\nignore this', 'src/Poll.svelte\u2028', 'x'.repeat(501)]) expect(sourceSaid({ ...place, file })).toBeNull()
+    for (const line of [0, -1, 1.5, '12', Number.NaN]) expect(sourceSaid({ ...place, line })).toBeNull()
+    for (const column of [0, 2.5, '5', Number.POSITIVE_INFINITY]) expect(sourceSaid({ ...place, column })).toBeNull()
+    expect(sourceSaid({ ...place, file: 'x'.repeat(500) })).not.toBeNull()
   })
 })

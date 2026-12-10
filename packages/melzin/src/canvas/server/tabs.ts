@@ -111,7 +111,10 @@ export function reportOf(value: unknown): StateReport | null {
             height: size(selected.height),
           }
         : null,
-    element: isRecord(element) && typeof element.selector === 'string' && element.selector !== '' ? { selector: text(element.selector), text: text(element.text) } : null,
+    element:
+      isRecord(element) && typeof element.selector === 'string' && element.selector !== ''
+        ? { selector: text(element.selector), text: text(element.text), ...(typeof element.source === 'string' && element.source !== '' ? { source: text(element.source) } : {}) }
+        : null,
     search: text(value.search),
     hidden: isRecord(hidden) ? { sizes: names(hidden.sizes), themes: names(hidden.themes), sections: names(hidden.sections) } : { sizes: [], themes: [], sections: [] },
   }
