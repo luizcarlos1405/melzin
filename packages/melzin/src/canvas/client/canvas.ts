@@ -13,8 +13,8 @@
 // itself, through Vite's hot reload), and asks for the pictures that are out of date.
 //
 // The list beside the canvas (ui/DesignList.svelte) shows its designs by section, and finds them with
-// its search. The size and theme filters are kept for the tab, so a reload shows what they showed; the
-// sections hidden and folded, and whether the list shows, are kept for good.
+// its search, under which the size and theme filters are. The filters are kept for the tab, so a reload
+// shows what they showed; the sections hidden and folded, and whether the list shows, are kept for good.
 //
 // The address follows the design selected and the filters (see core/links.ts), so it links to what
 // the canvas shows: opened, it shows that, and a hash changed by hand goes to the design it names.
@@ -53,7 +53,7 @@ import {
   type CanvasState,
   type Picturing,
 } from '../core/state.ts'
-import { filterMenuOf, picturesNote } from '../core/toolbar.ts'
+import { picturesNote } from '../core/toolbar.ts'
 import type { Board, Design, View } from '../core/types.ts'
 import { mountCanvas, writeNow } from './chrome.svelte.ts'
 import { generatedPattern, selectorOf, textOf } from './elements.ts'
@@ -441,10 +441,6 @@ async function start(): Promise<void> {
     if (after.hidden !== before.hidden) writeStore(hiddenKey, [...after.hidden])
     if (after.folded !== before.folded) writeStore(foldedKey, [...after.folded])
     if (after.progress !== before.progress) chrome.pictures = picturesNote(after.progress)
-    if (after.filters !== before.filters || after.board !== before.board) {
-      chrome.sizes = filterMenuOf(after.board, after.filters, 'sizes')
-      chrome.themes = filterMenuOf(after.board, after.filters, 'themes')
-    }
     if (after.filters !== before.filters) writeStore(filtersKey, after.filters, () => sessionStorage)
     if (after.hover !== before.hover || after.selected !== before.selected || after.board !== before.board) {
       // The design under the buttons over the canvas, which their Open link opens
@@ -712,8 +708,8 @@ async function start(): Promise<void> {
   chrome.onHide = ({ ids, hidden }) => dispatch({ type: 'hide', ids, hidden, now: performance.now() })
   chrome.onSolo = ({ id }) => dispatch({ type: 'solo', id, now: performance.now() })
   chrome.onSearch = ({ text }) => dispatch({ type: 'search', text, now: performance.now() })
-  chrome.onToggleList = () => showList(!chrome.listShown)
   chrome.onFilter = ({ kind, name, shown }) => dispatch({ type: 'filter', kind, name, shown, now: performance.now() })
+  chrome.onToggleList = () => showList(!chrome.listShown)
   chrome.onZoomOut = () => dispatch({ type: 'zoom', factor: 1 / ZOOM_STEP, now: performance.now() })
   chrome.onActualSize = () => dispatch({ type: 'actual-size', now: performance.now() })
   chrome.onZoomIn = () => dispatch({ type: 'zoom', factor: ZOOM_STEP, now: performance.now() })

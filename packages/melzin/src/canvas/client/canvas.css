@@ -120,6 +120,44 @@ kbd {
 
 .search input:focus ~ kbd, .search input:not(:placeholder-shown) ~ kbd { display: none; }
 
+/* The size and theme filters (ui/FilterMenu.svelte), under the search: a button for each, when the
+   board has more than one size or theme, which says how many show and opens its menu below it. Its
+   label never shortens, as the count is what it says: one too long goes on a row of its own. */
+.filters { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 12px 0; }
+
+.filter {
+  display: flex;
+  flex: 1 0 auto;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--m-line-soft);
+  border-radius: 6px;
+  background: var(--m-canvas);
+  color: var(--m-text-soft);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+/* Hovered, or with its menu open; filtered, it keeps the accent */
+.filter:hover, .filter:where(:has(+ .menu:popover-open)) { border-color: var(--m-line); color: var(--m-text); }
+.filter.is-filtered { color: var(--m-accent-text); }
+
+.filter svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.filter-label { white-space: nowrap; font-variant-numeric: tabular-nums; }
+
 /* Every section at once: unfold or fold them in the list, show or hide them on the canvas */
 .sections-bar {
   display: flex;
@@ -455,18 +493,14 @@ kbd {
 
 .zoom { min-width: 58px; font-variant-numeric: tabular-nums; }
 
-/* The size and theme filters (ui/FilterMenu.svelte): a button for each, when the board has more than
-   one size or theme */
-.tool-label { font-variant-numeric: tabular-nums; }
-.tool.is-filtered { color: var(--m-accent); }
-
-/* A filter's menu, above its button (ui/FilterMenu.svelte places it) */
+/* A filter's menu, below its button in the list (ui/FilterMenu.svelte places it) */
 .menu {
   position: fixed;
   inset: auto;
   margin: 0;
   min-width: 180px;
   max-width: calc(100vw - 16px);
+  overflow-y: auto;
   padding: 4px;
   border: 1px solid var(--m-line);
   border-radius: 10px;
@@ -590,10 +624,9 @@ kbd {
   transform: translate(-50%, -50%);
 }
 
-/* Phones: the toolbar keeps its icons only, and scrolls sideways if it must */
+/* Phones: the toolbar scrolls sideways if it must */
 @media (max-width: 600px) {
   .toolbar { bottom: 10px; max-width: calc(100% - 16px); overflow-x: auto; scrollbar-width: none; }
-  .tool span { display: none; }
   .zoom { min-width: 48px; }
   .help { bottom: 64px; }
 }

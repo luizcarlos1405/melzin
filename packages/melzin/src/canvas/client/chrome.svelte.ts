@@ -8,16 +8,14 @@
 // for it at once (`writeNow`), and the core's objects aren't made deeply reactive.
 
 import { flushSync, mount } from 'svelte'
+import type { FilterChange } from '../core/filters.ts'
 import { LOADING_LIST, type List } from '../core/list.ts'
-import type { FilterChange, FilterMenu } from '../core/toolbar.ts'
 import Canvas from '../ui/Canvas.svelte'
 
 /** What the canvas's page shows, and what a click or a key in it does: ui/Canvas.svelte's props. */
 export interface CanvasProps {
   list: List
   listShown: boolean
-  sizes: FilterMenu | null
-  themes: FilterMenu | null
   zoom: number
   open: string | null
   pictures: string | null
@@ -29,8 +27,8 @@ export interface CanvasProps {
   onHide: (sections: { ids: readonly string[]; hidden: boolean }) => void
   onSolo: (section: { id: string }) => void
   onSearch: (search: { text: string }) => void
-  onToggleList: () => void
   onFilter: (change: FilterChange) => void
+  onToggleList: () => void
   onZoomOut: () => void
   onActualSize: () => void
   onZoomIn: () => void
@@ -45,15 +43,13 @@ const nothing = () => {}
 
 /**
  * Puts the canvas's page in the document's body, as it is until the designs come: the list without
- * them (LOADING_LIST), the toolbar at 100% with nothing to filter, and buttons that do nothing until
+ * them (LOADING_LIST), with nothing to filter, the toolbar at 100%, and buttons that do nothing until
  * the shell says what they do.
  */
 export function mountCanvas(body: HTMLElement): CanvasProps {
   const props = live<CanvasProps>({
     list: LOADING_LIST,
     listShown: true,
-    sizes: null,
-    themes: null,
     zoom: 100,
     open: null,
     pictures: null,
@@ -65,8 +61,8 @@ export function mountCanvas(body: HTMLElement): CanvasProps {
     onHide: nothing,
     onSolo: nothing,
     onSearch: nothing,
-    onToggleList: nothing,
     onFilter: nothing,
+    onToggleList: nothing,
     onZoomOut: nothing,
     onActualSize: nothing,
     onZoomIn: nothing,

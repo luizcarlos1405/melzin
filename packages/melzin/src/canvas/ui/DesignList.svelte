@@ -1,11 +1,14 @@
 <!--
   The list beside the canvas, as the core says it (core/list.ts): the board's title and how many
-  designs are on the canvas, the search, the buttons for every section, and each section with its
-  designs. A click on a design goes to it, on a section's title folds it, and on its eye hides it from
-  the canvas, or with Alt shows it alone. The list scrolls to a design when it's selected.
+  designs are on the canvas, the search, the size and theme filters, the buttons for every section,
+  and each section with its designs. A click on a design goes to it, on a section's title folds it,
+  and on its eye hides it from the canvas, or with Alt shows it alone. The list scrolls to a design
+  when it's selected.
 -->
 <script lang="ts">
+  import type { FilterChange } from '../core/filters.ts'
   import type { List, ListSection } from '../core/list.ts'
+  import FilterMenu from './FilterMenu.svelte'
   import Icon from './Icon.svelte'
 
   interface Props {
@@ -17,9 +20,11 @@
     /** Shows a section alone on the canvas, or every one again when it's alone already. */
     onSolo: (section: { id: string }) => void
     onSearch: (search: { text: string }) => void
+    /** Shows or hides the designs of a size or a theme. */
+    onFilter: (change: FilterChange) => void
   }
 
-  let { list, onGo, onFold, onHide, onSolo, onSearch }: Props = $props()
+  let { list, onGo, onFold, onHide, onSolo, onSearch, onFilter }: Props = $props()
 
   const titleOf = (section: ListSection) => (section.name === '' ? 'Top level' : section.name)
   const listed = () => list.sections.map((section) => section.id)
@@ -72,6 +77,13 @@
     <input type="search" id="search" placeholder="Search" aria-label="Search the designs" autocomplete="off" spellcheck="false" value={list.search} oninput={(event) => onSearch({ text: event.currentTarget.value })} onkeydown={onSearchKey} />
     <kbd aria-hidden="true">/</kbd>
   </div>
+  {#if list.filters.length > 0}
+    <div class="filters" role="group" aria-label="Sizes and themes to show">
+      {#each list.filters as menu (menu.kind)}
+        <FilterMenu {menu} {onFilter} />
+      {/each}
+    </div>
+  {/if}
   {#if list.grouped}
     <div class="sections-bar" id="sections-bar">
       <span class="sections-label">Sections</span>

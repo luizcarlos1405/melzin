@@ -1,10 +1,11 @@
 // The list beside the canvas: the board's designs by section, in the order the canvas reads, as the
-// size and theme filters and the search keep them. A board of more than one section can fold one in
-// the list, and hide one from the canvas: its designs leave the canvas, their pages unload, and the
-// list shows them faded, so they can be found and shown again. While a search runs, sections open to
-// show what it finds, and one folded then stays folded until the search ends.
+// size and theme filters and the search keep them, with the filters' menus under the search. A board
+// of more than one section can fold one in the list, and hide one from the canvas: its designs leave
+// the canvas, their pages unload, and the list shows them faded, so they can be found and shown again.
+// While a search runs, sections open to show what it finds, and one folded then stays folded until
+// the search ends.
 
-import { isShown } from './filters.ts'
+import { filterMenuOf, isShown, type FilterMenu } from './filters.ts'
 import { heightOf } from './layout.ts'
 import { found } from './search.ts'
 import type { CanvasState } from './state.ts'
@@ -42,6 +43,8 @@ export interface List {
   first: string | null
   /** The design selected, which the list scrolls to when it's selected; null with none. */
   selected: string | null
+  /** The size filter's menu and the theme filter's, each when the board has more than one of its kind. */
+  filters: FilterMenu[]
   /** Its sections can be folded and hidden: it has more than one. */
   grouped: boolean
   /** The sections with a design the filters and the search keep. */
@@ -58,12 +61,13 @@ export interface List {
   empty: string | null
 }
 
-/** The list until the designs come: titled "Designs", with nothing in it, and no count yet. */
+/** The list until the designs come: titled "Designs", with nothing in it or to filter, and no count yet. */
 export const LOADING_LIST: List = {
   title: 'Designs',
   search: '',
   first: null,
   selected: null,
+  filters: [],
   grouped: false,
   sections: [],
   all: [],
@@ -138,6 +142,7 @@ export function listOf(state: CanvasState): List {
     search: state.search,
     first: firstFound(state),
     selected: state.selected,
+    filters: (['sizes', 'themes'] as const).flatMap((kind) => filterMenuOf(board, state.filters, kind) ?? []),
     grouped,
     sections,
     all: board.sections.map((section) => section.id),

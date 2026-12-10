@@ -1,10 +1,10 @@
 <!--
-  A filter in the toolbar: a button that opens a menu above it, with a checkbox for each of the
-  board's sizes (or themes), checked as the filters show them. The last one shown can't be unchecked.
-  The core makes the menu (core/toolbar.ts), and says what a change does.
+  A filter in the list beside the canvas, under its search: a button that opens a menu below it, with
+  a checkbox for each of the board's sizes (or themes), checked as the filters show them. The last one
+  shown can't be unchecked. The core makes the menu (core/filters.ts), and says what a change does.
 -->
 <script lang="ts">
-  import type { FilterChange, FilterMenu } from '../core/toolbar.ts'
+  import type { FilterChange, FilterMenu } from '../core/filters.ts'
   import Icon from './Icon.svelte'
 
   interface Props {
@@ -18,17 +18,19 @@
 
   let button: HTMLButtonElement | undefined = $state()
 
-  /** Puts the menu above its button, which is at the bottom of the screen, as it opens. */
+  /** Puts the menu below its button as it opens, scrolling within the window when it's longer. */
   function place(event: ToggleEvent & { currentTarget: HTMLElement }): void {
     if (event.newState !== 'open' || button === undefined) return
     const box = button.getBoundingClientRect()
+    const top = Math.round(box.bottom + 4)
     event.currentTarget.style.left = `${Math.round(box.left)}px`
-    event.currentTarget.style.bottom = `${Math.round(innerHeight - box.top + 8)}px`
+    event.currentTarget.style.top = `${top}px`
+    event.currentTarget.style.maxHeight = `${Math.max(80, innerHeight - top - 8)}px`
   }
 </script>
 
-<button bind:this={button} class="tool" class:is-filtered={menu.filtered} id={menu.kind} type="button" popovertarget="{menu.kind}-menu" title={TITLES[menu.kind]}>
-  <Icon name={menu.kind} /><span class="tool-label">{menu.label}</span>
+<button bind:this={button} class="filter" class:is-filtered={menu.filtered} id={menu.kind} type="button" popovertarget="{menu.kind}-menu" title={TITLES[menu.kind]}>
+  <Icon name={menu.kind} /><span class="filter-label">{menu.label}</span>
 </button>
 <div class="menu" id="{menu.kind}-menu" popover="auto" role="group" aria-label={TITLES[menu.kind]} onbeforetoggle={place}>
   {#each menu.options as option (option.name)}

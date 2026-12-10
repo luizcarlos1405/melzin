@@ -1,12 +1,10 @@
 // The canvas's page, with its list and its controls, over a stage with nothing on it: the stage is
-// the shell's (client/stage.ts), which only the canvas fills with designs. What the list and the
-// toolbar show is what the core makes of a board (boards.ts, core/toolbar.ts), so the stories show
-// what the canvas would.
+// the shell's (client/stage.ts), which only the canvas fills with designs. What the list, with its
+// filters, and the toolbar show is what the core makes of a board (boards.ts, core/list.ts), so the
+// stories show what the canvas would.
 
 import type { Meta, StoryObj } from 'melzin'
-import { NO_FILTERS } from '../core/filters.ts'
 import { LOADING_LIST, listShownAtStart } from '../core/list.ts'
-import { filterMenuOf } from '../core/toolbar.ts'
 import { CHORES, designOf, listAfter } from './boards.ts'
 import Canvas from './Canvas.svelte'
 
@@ -19,8 +17,6 @@ const meta = {
   args: {
     list: listAfter(CHORES, [{ type: 'select', id: SELECTED.id, fit: false, now: 0 }]),
     listShown: true,
-    sizes: filterMenuOf(CHORES, NO_FILTERS, 'sizes'),
-    themes: filterMenuOf(CHORES, NO_FILTERS, 'themes'),
     zoom: 100,
     open: SELECTED.url,
     pictures: null,
@@ -58,9 +54,9 @@ export const ListHidden: Story = {
   args: { listShown: false },
 }
 
-/** Before the designs come: an empty list, and a toolbar with nothing to filter. */
+/** Before the designs come: an empty list, with nothing to filter, and the toolbar at 100%. */
 export const Loading: Story = {
-  args: { list: LOADING_LIST, sizes: null, themes: null, open: null },
+  args: { list: LOADING_LIST, open: null },
 }
 
 /** The designs couldn't load: the canvas says why. */

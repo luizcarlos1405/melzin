@@ -33,6 +33,25 @@ export const NoMatch: Story = {
   args: { list: listAfter(CHORES, [{ type: 'search', text: 'zebra', now: 0 }]) },
 }
 
+/** A size and a theme hidden: their buttons say how many show, in the accent, and the count what's left on the canvas. */
+export const Filtered: Story = {
+  args: {
+    list: listAfter(CHORES, [
+      { type: 'filter', kind: 'sizes', name: 'mobile', shown: false, now: 0 },
+      { type: 'filter', kind: 'themes', name: 'light', shown: false, now: 0 },
+    ]),
+  },
+}
+
+/** The sizes' menu open below its button, with mobile hidden; desktop, the last size shown, can't be unchecked. */
+export const SizesMenu: Story = {
+  args: Filtered.args,
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByRole('button', { name: /^Sizes/ }))
+    await canvas.findByRole('checkbox', { name: /^mobile/, checked: false })
+  },
+}
+
 /**
  * A section folded, with the design selected in it, so its title stands out, and a section hidden
  * from the canvas: faded, with its eye crossed out.
@@ -52,9 +71,16 @@ export const EverySectionHidden: Story = {
   args: { list: listAfter(CHORES, [{ type: 'hide', ids: CHORES.sections.map((section) => section.id), hidden: true, now: 0 }]) },
 }
 
+const POLL = { 'src/Poll.stories.ts': ['As Designed', 'No Votes Yet', 'Close Race', 'After Voting'] }
+
 /** A project of one story file: no sections to fold or hide, so no buttons for them. */
 export const OneStoryFile: Story = {
-  args: { list: listAfter(boardOf('poll', { 'src/Poll.stories.ts': ['As Designed', 'No Votes Yet', 'Close Race', 'After Voting'] })) },
+  args: { list: listAfter(boardOf('poll', POLL)) },
+}
+
+/** A project at one size, in one theme: nothing to filter, so no filters. */
+export const NothingToFilter: Story = {
+  args: { list: listAfter(boardOf('poll', POLL, [{ name: 'desktop', width: 1280, height: 800 }], ['light'])) },
 }
 
 /** Long names wrap: the project's, a file's, and a design's. */

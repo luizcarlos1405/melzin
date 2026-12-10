@@ -18,12 +18,12 @@ import {
   wheelView,
   zoomAt,
 } from '../src/canvas/core/camera.ts'
-import { filtersOn, isShown, keptFilters, NO_FILTERS, optionsOf, toggled } from '../src/canvas/core/filters.ts'
+import { filterMenuOf, filtersOn, isShown, keptFilters, NO_FILTERS, optionsOf, toggled } from '../src/canvas/core/filters.ts'
 import { gridOf, labels, NAME_SPACE, TITLE_FONT, TITLE_MIN, TITLE_SPACE } from '../src/canvas/core/labels.ts'
 import { FRAME_GAP, layout, readingOrder, ROW_GAP, SECTION_GAP, START_HEIGHT } from '../src/canvas/core/layout.ts'
 import { commandOf, steppedTo } from '../src/canvas/core/keys.ts'
 import { linkedDesign, linkFilters, linkOf } from '../src/canvas/core/links.ts'
-import { firstFound, listOf, listShownAtStart, NARROW } from '../src/canvas/core/list.ts'
+import { firstFound, listOf, listShownAtStart, LOADING_LIST, NARROW } from '../src/canvas/core/list.ts'
 import { KEEP_PAGES, keepPages, LOADING_AT_ONCE, loadingPage, pageLoaded, type Page } from '../src/canvas/core/pages.ts'
 import {
   designKey,
@@ -42,7 +42,7 @@ import {
   type Picture,
 } from '../src/canvas/core/pictures.ts'
 import { searchWords } from '../src/canvas/core/search.ts'
-import { filterMenuOf, picturesNote } from '../src/canvas/core/toolbar.ts'
+import { picturesNote } from '../src/canvas/core/toolbar.ts'
 import { AWAY_MARGIN, distanceOf, inSight, isAway } from '../src/canvas/core/sight.ts'
 import {
   ACTIONS_SIZE,
@@ -855,7 +855,7 @@ describe('filters', () => {
     expect(update(selected, filter('themes', 'dark', false, 20)).selected).toBeNull()
   })
 
-  test("the toolbar's menus list the board's sizes and themes, checked as the filters show them; the last one shown stays", () => {
+  test("the filters' menus list the board's sizes and themes, checked as the filters show them; the last one shown stays", () => {
     expect(filterMenuOf(THEMED, NO_FILTERS, 'sizes')).toEqual({
       kind: 'sizes',
       label: 'Sizes',
@@ -970,6 +970,20 @@ describe('the list', () => {
       ['html', ['home', 'coffee']],
     ])
     expect(listOf(state).count).toBe('4 of 6')
+  })
+
+  test("it has the filters' menus, under its search: one for the sizes and one for the themes, when the board has more than one", () => {
+    // One size and two themes: only the themes can be filtered
+    const state = opened(LISTED)
+    expect(listOf(state).filters).toEqual([filterMenuOf(LISTED, NO_FILTERS, 'themes')!])
+    const dark = update(state, { type: 'filter', kind: 'themes', name: 'dark', shown: false, now: 1000 })
+    expect(listOf(dark).filters.map((menu) => [menu.kind, menu.label, menu.filtered])).toEqual([['themes', 'Themes 1/2', true]])
+    // Sizes first, then themes
+    const sized: Board = { ...LISTED, sizes: [...LISTED.sizes!, { name: 'desktop', width: 1280, height: 800 }] }
+    expect(listOf(opened(sized)).filters.map((menu) => menu.kind)).toEqual(['sizes', 'themes'])
+    // Nothing to filter: none, as before the designs come
+    expect(listOf(opened()).filters).toEqual([])
+    expect(LOADING_LIST.filters).toEqual([])
   })
 
   test('the search finds the designs with each of its words, whatever the case and the accents; the rest fade', () => {

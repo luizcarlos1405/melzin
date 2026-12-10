@@ -448,17 +448,25 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas', () => {
       }, name)
     })
 
-    test('the size and theme filters show and hide their rows, which close up, kept for the tab', async () => {
+    test('the size and theme filters, under the search, show and hide their rows, which close up, kept for the tab', async () => {
       await openStories(large)
       const out = () => large.locator('.frame.is-out').count()
       const top = async (name: string) => (await frames(large)).find((frame) => frame.name === name)!.top
       expect(await out()).toBe(0)
+      // In the list, under its search, rather than in the toolbar
+      expect(await large.locator('.search + .filters > .filter').evaluateAll((buttons) => buttons.map((button) => button.id))).toEqual(['sizes', 'themes'])
+      expect(await large.locator('.toolbar .filter, .toolbar .menu').count()).toBe(0)
       // Dark hidden: its rows close up, and light, the last theme shown, can't be hidden
       await large.locator('#themes').click()
+      // The menu opens below its button
+      const button = (await large.locator('#themes').boundingBox())!
+      const menu = (await large.locator('#themes-menu').boundingBox())!
+      expect(menu.y).toBeGreaterThanOrEqual(button.y + button.height)
+      expect(Math.abs(menu.x - button.x)).toBeLessThanOrEqual(1) // in whole px
       await large.locator('#themes-menu input[value="dark"]').uncheck()
       await large.waitForFunction((count) => document.querySelectorAll('.frame.is-out').length === count, (stories - 1) * 3)
       expect(await large.locator('#themes-menu input[value="light"]').isDisabled()).toBe(true)
-      expect(await large.locator('#themes .tool-label').textContent()).toBe('Themes 1/2')
+      expect(await large.locator('#themes .filter-label').textContent()).toBe('Themes 1/2')
       const mobile = await top('Missing Props · mobile · light')
       expect(await top('Missing Props · tablet · light')).toBe(mobile + (await frames(large)).find((frame) => frame.name === 'Missing Props · mobile · light')!.height + 160)
       await large.keyboard.press('Escape')

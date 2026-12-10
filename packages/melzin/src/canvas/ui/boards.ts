@@ -14,21 +14,22 @@ const THEMES = ['light', 'dark']
 
 /**
  * A project's story files, as Melzin makes designs of them: a section for each file, and each story
- * at each size, in a light and a dark theme, in rows by size and theme.
+ * at each size, in each theme (a mobile and a desktop size, a light and a dark theme, unless it says
+ * others), in rows by size and theme.
  */
-export function boardOf(title: string, files: Record<string, string[]>): Board {
+export function boardOf(title: string, files: Record<string, string[]>, sizes: NamedSize[] = SIZES, themes: string[] = THEMES): Board {
   const sections: Section[] = []
   const designs: Design[] = []
   const slug = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, '-')
   for (const [file, stories] of Object.entries(files)) {
     const section = `stories:${file}`
     const name = file.replace(/\.stories\.ts$/, '')
-    const rows = SIZES.flatMap((size) => THEMES.map((theme) => ({ id: `${size.name}:${theme}`, name: `${size.name} · ${theme}` })))
+    const rows = sizes.flatMap((size) => themes.map((theme) => ({ id: `${size.name}:${theme}`, name: `${size.name} · ${theme}` })))
     sections.push({ id: section, name, description: file, rows })
     for (const story of stories) {
       const id = `${slug(name)}--${slug(story)}`
-      for (const size of SIZES) {
-        for (const theme of THEMES) {
+      for (const size of sizes) {
+        for (const theme of themes) {
           designs.push({
             id: `${id}:${size.name}:${theme}`,
             url: `/__melzin/frame?file=${encodeURIComponent(file)}&story=${story.replaceAll(' ', '')}&theme=${theme}`,
@@ -45,7 +46,7 @@ export function boardOf(title: string, files: Record<string, string[]>): Board {
       }
     }
   }
-  return { title, sections, designs, sizes: SIZES, themes: THEMES }
+  return { title, sections, designs, sizes, themes }
 }
 
 /** A board's design, by its file and its name. */

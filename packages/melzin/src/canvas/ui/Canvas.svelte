@@ -6,22 +6,18 @@
   canvas shows nothing when every design is in a hidden section, and why the designs couldn't load.
 -->
 <script lang="ts">
+  import type { FilterChange } from '../core/filters.ts'
   import type { List } from '../core/list.ts'
-  import type { FilterChange, FilterMenu } from '../core/toolbar.ts'
   import DesignList from './DesignList.svelte'
   import Icon from './Icon.svelte'
   import Shortcuts from './Shortcuts.svelte'
   import Toolbar from './Toolbar.svelte'
 
   interface Props {
-    /** The list beside the canvas, as the core says it (core/list.ts). */
+    /** The list beside the canvas, with the size and theme filters, as the core says it (core/list.ts). */
     list: List
     /** Whether the list shows: put away, the canvas takes its place. */
     listShown: boolean
-    /** The toolbar's size filter: null when the board has one size or none. */
-    sizes: FilterMenu | null
-    /** The toolbar's theme filter: null when the board has one theme or none. */
-    themes: FilterMenu | null
     /** The zoom, in %. */
     zoom: number
     /** The address of the design under the buttons over the canvas, which their Open link opens; null with none. */
@@ -39,8 +35,8 @@
     onHide: (sections: { ids: readonly string[]; hidden: boolean }) => void
     onSolo: (section: { id: string }) => void
     onSearch: (search: { text: string }) => void
-    onToggleList: () => void
     onFilter: (change: FilterChange) => void
+    onToggleList: () => void
     onZoomOut: () => void
     onActualSize: () => void
     onZoomIn: () => void
@@ -56,8 +52,6 @@
   let {
     list,
     listShown,
-    sizes,
-    themes,
     zoom,
     open,
     pictures,
@@ -69,8 +63,8 @@
     onHide,
     onSolo,
     onSearch,
-    onToggleList,
     onFilter,
+    onToggleList,
     onZoomOut,
     onActualSize,
     onZoomIn,
@@ -83,7 +77,7 @@
 </script>
 
 <div class="app" class:is-collapsed={!listShown} id="app">
-  <DesignList {list} {onGo} {onFold} {onHide} {onSolo} {onSearch} />
+  <DesignList {list} {onGo} {onFold} {onHide} {onSolo} {onSearch} {onFilter} />
   <main class="viewport" id="viewport" tabindex="-1" aria-label="Canvas">
     <!-- The stage's, which it fills and moves: these stay as they're written here -->
     <div class="world" id="world"></div>
@@ -100,7 +94,7 @@
       <button class="mini" id="save-image" type="button" title="Save as an image (S); Shift + click: choose the folder" aria-label="Save as an image" onclick={(event) => onSave({ choose: event.shiftKey })}><Icon name="save" /></button>
       <a class="mini" id="open" href={open} target="_blank" rel="noopener" title="Open on its own, in a new tab (Enter)" aria-label="Open on its own"><Icon name="open" /></a>
     </div>
-    <Toolbar {listShown} {sizes} {themes} {zoom} {pictures} {help} {onToggleList} {onFilter} {onZoomOut} {onActualSize} {onZoomIn} {onFitAll} {onReload} {onHelp} />
+    <Toolbar {listShown} {zoom} {pictures} {help} {onToggleList} {onZoomOut} {onActualSize} {onZoomIn} {onFitAll} {onReload} {onHelp} />
     {#if help}
       <Shortcuts />
     {/if}
