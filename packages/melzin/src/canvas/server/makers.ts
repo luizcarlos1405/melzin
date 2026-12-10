@@ -1,25 +1,27 @@
 // Pictures of the designs, kept between visits (pictures.ts) and made out of sight while a canvas asks
 // for them, a few at once, so the canvas has nothing to do but show them. The server opens a browser
 // out of sight (browser.ts) on its maker page (client/maker.ts), which asks for a design to picture,
-// then the next: Chromium's tabs (PICTURE_MAKERS of them) load each design and the server takes a
-// screenshot of it through the DevTools pipe (cdp.ts); Firefox's page draws each one as the canvas
-// would (client/picture.ts) and sends it. The browser quits a minute after the last picture. With no
-// browser, the canvas makes the pictures itself and sends them here to keep.
+// then the next: Chromium's tabs (PICTURE_MAKERS of them) load each design, with the scrollbars of
+// the canvas's browser, and the server takes a screenshot of it through the DevTools pipe (cdp.ts);
+// Firefox's page draws each one as the canvas would (client/picture.ts), with its own scrollbars, and
+// sends it. The browser quits a minute after the last picture. With no browser, the canvas makes the
+// pictures itself and sends them here to keep.
 //
-//   GET  /__melzin/pictures?scheme&scale    the pictures kept, whether a browser makes them, how far they've got
-//   POST /__melzin/pictures/wanted          the pictures a canvas wants: the ones missing or out of date are made
-//   POST /__melzin/pictures/next?maker=N    a maker asks for a picture to make (browser=N: of which browser)
-//   POST /__melzin/pictures[?shoot&maker=N] a picture made, to keep (or for the server to shoot), or a failure
-//   GET  /__melzin/images/<name>            a picture's image, for good: a picture made again gets another name
+//   GET  /__melzin/pictures?scheme&scale&scrollbars  the pictures kept, whether a browser makes them, how far they've got
+//   POST /__melzin/pictures/wanted                   the pictures a canvas wants: the ones missing or out of date are made
+//   POST /__melzin/pictures/next?maker=N             a maker asks for a picture to make (browser=N: of which browser)
+//   POST /__melzin/pictures[?shoot&maker=N]          a picture made, to keep (or for the server to shoot), or a failure
+//   GET  /__melzin/images/<name>                     a picture's image, for good: a picture made again gets another name
 
 import { createReadStream, statSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { availableParallelism, cpus } from 'node:os'
 import { extname, isAbsolute, join, relative } from 'node:path'
-import { designKey, pictureKey, pictureParams, type PictureAsk } from '../core/pictures.ts'
+import { designKey, pictureKey, pictureParams, type PictureAsk, type Scrollbars } from '../core/pictures.ts'
 import type { Design } from '../core/types.ts'
 import { IMAGES_PATH, MAKER_PATH, PICTURES_PATH } from '../paths.ts'
 import { findBrowser, launchBrowser, type FoundBrowser, type RunningBrowser } from './browser.ts'
+import type { Cdp } from './cdp.ts'
 import type { Events } from './events.ts'
 import { IMAGE_TYPES, openPictures, pictureQueue, type Job, type Kept, type PictureStore } from './pictures.ts'
 
@@ -77,10 +79,11 @@ interface Report {
   /** Firefox's, or a canvas's: the image, as base64, and its type. */
   type?: unknown
   image?: unknown
-  /** A canvas's: of which design, in which mode and scale, of a page that started loading when. */
+  /** A canvas's: of which design, in which mode, scale and scrollbars, of a page that started loading when. */
   design?: unknown
   scheme?: unknown
   scale?: unknown
+  scrollbars?: unknown
   since?: unknown
 }
 
@@ -198,7 +201,7 @@ export function pictureMakers(options: MakersOptions): PictureMakers {
     return browser !== null && !(pictures.failedAt && Date.now() - pictures.failedAt < PICTURE_RETRY_MS) ? browser : null
   }
 
-  /** The pictures kept for the canvas's designs, in a system mode and scale. */
+  /** The pictures kept for the canvas's designs, in a system mode, scale and scrollbars. */
   function listPictures(ask: PictureAsk) {
     const designs = options.designs()
     const kept = pictureStore()
@@ -216,11 +219,11 @@ export function pictureMakers(options: MakersOptions): PictureMakers {
   }
 
   /**
-   * The canvas wants pictures of these designs (their keys, the first first) in a system mode and
-   * scale: the ones not kept, or out of date, are made out of sight. Without a browser to make them,
-   * `maker` is false and the canvas makes them itself.
+   * The canvas wants pictures of these designs (their keys, the first first) in a system mode, scale
+   * and scrollbars: the ones not kept, or out of date, are made out of sight. Without a browser to
+   * make them, `maker` is false and the canvas makes them itself.
    */
-  function wantPictures(body: { designs?: unknown; scheme?: unknown; scale?: unknown }) {
+  function wantPictures(body: { designs?: unknown; scheme?: unknown; scale?: unknown; scrollbars?: unknown }) {
     if (pictureMaker() === null) return { maker: false, queued: 0 }
     const ask = pictureParams(body)
     const byKey = new Map(options.designs().map((design) => [designKey(design), design]))
@@ -275,9 +278,40 @@ export function pictureMakers(options: MakersOptions): PictureMakers {
       pictures.queue.giveBack(job)
       return
     }
+    // Chromium's tab lays the page out with the canvas's scrollbars, so its text wraps as it does there
+    const cdp = headless.running?.cdp
+    if (cdp) await setScrollbars(cdp, Number(params.get('maker')), job.scrollbars).catch(() => {}) // else shot as they are
+    if (response.destroyed) {
+      pictures.queue.giveBack(job)
+      return
+    }
     pictures.restarts = 0
     const { id, design, scheme, scale } = job
     json(response, 200, { id, design, scheme, scale, saves })
+  }
+
+  /** A maker's (Chromium's tab's) DevTools session, attached the first time it's needed. */
+  function sessionOf(cdp: Cdp, maker: number): Promise<string> {
+    let session = pictures.sessions.get(maker)
+    if (session === undefined) {
+      session = (async () => {
+        const { targetInfos } = await cdp.send<{ targetInfos: { targetId: string; type: string; url: string }[] }>('Target.getTargets')
+        const tab = targetInfos.find((info) => info.type === 'page' && makerOf(info.url) === maker)
+        if (tab === undefined) throw new Error(`no tab makes pictures as maker ${maker}`)
+        return (await cdp.send<{ sessionId: string }>('Target.attachToTarget', { targetId: tab.targetId, flatten: true })).sessionId
+      })()
+      session.catch(() => pictures.sessions.delete(maker))
+      pictures.sessions.set(maker, session)
+    }
+    return session
+  }
+
+  /**
+   * Gives a maker's tab the canvas's scrollbars before it loads the page: Chromium's own take room
+   * from the page, and hidden ones take none, as the ones a browser draws over the page do.
+   */
+  async function setScrollbars(cdp: Cdp, maker: number, scrollbars: Scrollbars): Promise<void> {
+    await cdp.send('Emulation.setScrollbarsHidden', { hidden: scrollbars === 'overlay' }, await sessionOf(cdp, maker))
   }
 
   /**
@@ -306,14 +340,16 @@ export function pictureMakers(options: MakersOptions): PictureMakers {
   function keepMade(job: Job, report: Report, image: Uint8Array, type: string): void {
     const picture = pictureStore().put(job.key, { height: Number(report.height), files: filesOf(report.files, job.design), since: job.startedAt ?? 0 }, image, type)
     pictures.queue.done(job.id, true, { fresh: picture.fresh })
-    events.send('picture', { design: designKey(job.design), scheme: job.scheme, scale: job.scale, ...describe(picture) })
+    const { scheme, scale, scrollbars } = job
+    events.send('picture', { design: designKey(job.design), scheme, scale, scrollbars, ...describe(picture) })
   }
 
   // A picture that couldn't be made: tried again, or given up on, and then the canvases show its page
   function pictureFailed(job: Job, error: unknown): void {
     const given = pictures.queue.done(job.id, false)
     if (given?.gaveUp) {
-      events.send('picture', { design: designKey(job.design), scheme: job.scheme, scale: job.scale, failed: true, error: String(error ?? 'unknown') })
+      const { scheme, scale, scrollbars } = job
+      events.send('picture', { design: designKey(job.design), scheme, scale, scrollbars, failed: true, error: String(error ?? 'unknown') })
     }
   }
 
@@ -321,17 +357,7 @@ export function pictureMakers(options: MakersOptions): PictureMakers {
   async function shoot(maker: number, job: Job, report: Report): Promise<Uint8Array> {
     const cdp = headless.running?.cdp
     if (!cdp) throw new Error('the browser out of sight has no DevTools pipe')
-    if (!pictures.sessions.has(maker)) {
-      const attaching = (async () => {
-        const { targetInfos } = await cdp.send<{ targetInfos: { targetId: string; type: string; url: string }[] }>('Target.getTargets')
-        const tab = targetInfos.find((info) => info.type === 'page' && makerOf(info.url) === maker)
-        if (tab === undefined) throw new Error(`no tab makes pictures as maker ${maker}`)
-        return (await cdp.send<{ sessionId: string }>('Target.attachToTarget', { targetId: tab.targetId, flatten: true })).sessionId
-      })()
-      attaching.catch(() => pictures.sessions.delete(maker))
-      pictures.sessions.set(maker, attaching)
-    }
-    const sessionId = await pictures.sessions.get(maker)!
+    const sessionId = await sessionOf(cdp, maker)
     const width = Math.max(1, Math.ceil(Number(report.width) || 1))
     const height = Math.max(1, Math.ceil(Number(report.height) || 1))
     await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }, sessionId)

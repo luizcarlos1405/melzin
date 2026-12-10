@@ -68,7 +68,9 @@ interface Listed {
   pictures: Record<string, { url: string; height: number; fresh: boolean }>
 }
 
-const listPictures = async (server: MelzinServer): Promise<Listed> => (await fetch(new URL(`${PICTURES_PATH}?scheme=light&scale=0.25`, server.url))).json() as Promise<Listed>
+// The tests' browser hides its scrollbars, so its canvases ask for pictures with none taking room
+const listPictures = async (server: MelzinServer): Promise<Listed> =>
+  (await fetch(new URL(`${PICTURES_PATH}?scheme=light&scale=0.25&scrollbars=overlay`, server.url))).json() as Promise<Listed>
 
 describe.skipIf(BROWSER_PATH === undefined)('the canvas', () => {
   let browser: Browser
@@ -295,6 +297,40 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas', () => {
       expect(await page.locator('iframe').count()).toBe(0)
     } finally {
       await page.close()
+      await server.close()
+    }
+  })
+
+  test("a picture lays its page out with the scrollbars of the canvas's browser, so it wraps as the page does there", async () => {
+    const server = await serve('scrollbars', { browser: { path: BROWSER_PATH!, name: 'Chromium', engine: 'chromium' } })
+    // A browser whose scrollbars take room from the page: Chromium's own, which Playwright hides
+    const classic = await launchBrowser({ ignoreDefaultArgs: ['--hide-scrollbars'] })
+    try {
+      /** The color in the middle of the box's picture, on a canvas zoomed out in a browser. */
+      const pictureOf = async (shown: Browser) => {
+        const page = await shown.newPage({ viewport: SMALL })
+        try {
+          await page.goto(server.url)
+          await page.evaluate(() => localStorage.setItem('melzin:fixture-scrollbars:view', JSON.stringify({ x: 0, y: 0, z: 0.2 })))
+          await page.reload()
+          await pictured(page, 1)
+          return await page.locator('.frame img').evaluate(async (image) => {
+            const bitmap = await createImageBitmap(await (await fetch((image as HTMLImageElement).src)).blob())
+            const canvas = new OffscreenCanvas(bitmap.width, bitmap.height)
+            const context = canvas.getContext('2d')!
+            context.drawImage(bitmap, 0, 0)
+            return [...context.getImageData(bitmap.width / 2, bitmap.height / 2, 1, 1).data.slice(0, 3)]
+          })
+        } finally {
+          await page.close()
+        }
+      }
+      const isGreen = ([red, green]: number[]) => green! > 120 && red! < 60
+      // The tests' browser draws none: no room taken, in the picture too
+      expect(isGreen(await pictureOf(browser))).toBe(true)
+      expect(isGreen(await pictureOf(classic))).toBe(false)
+    } finally {
+      await classic.close()
       await server.close()
     }
   })

@@ -95,9 +95,10 @@ async function start(): Promise<void> {
   }
   document.title = board.title === '' ? 'Melzin' : `${board.title} · Melzin`
 
-  // The pictures shown are of pages in the system's mode, sharp at the screen's density
+  // The pictures shown are of pages in the system's mode, sharp at the screen's density, and laid out
+  // with this browser's scrollbars
   const dark = matchMedia('(prefers-color-scheme: dark)')
-  const currentAsk = () => pictureAsk(dark.matches, devicePixelRatio)
+  const currentAsk = () => pictureAsk(dark.matches, devicePixelRatio, scrollbarWidth())
   const storeKey = `melzin:${board.title}:view`
   const filtersKey = `melzin:${board.title}:filters`
   const hiddenKey = `melzin:${board.title}:hidden`
@@ -757,6 +758,16 @@ async function start(): Promise<void> {
     dispatch({ type: 'ask', ask: currentAsk(), now: performance.now() })
     void askPictures()
   })
+}
+
+/** px: the room this browser's scrollbars take from a page; none when it draws them over the page. */
+function scrollbarWidth(): number {
+  const probe = document.createElement('div')
+  probe.style.cssText = 'position: absolute; top: -200px; width: 100px; height: 100px; overflow: scroll; visibility: hidden'
+  document.body.append(probe)
+  const width = probe.offsetWidth - probe.clientWidth
+  probe.remove()
+  return width
 }
 
 /** Whether a page loaded one of the files (their addresses), its own among them; true when it can't tell. */

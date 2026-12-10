@@ -21,10 +21,11 @@ export interface PictureList {
   progress: Progress
 }
 
-/** The pictures the server keeps for the designs, in a mode and scale; null when it can't say. */
+/** The pictures the server keeps for the designs, in a mode, scale and scrollbars; null when it can't say. */
 export async function listPictures(ask: PictureAsk): Promise<PictureList | null> {
   try {
-    const response = await fetch(`${PICTURES_PATH}?${new URLSearchParams({ scheme: ask.scheme, scale: String(ask.scale) })}`, { cache: 'no-store' })
+    const query = new URLSearchParams({ scheme: ask.scheme, scale: String(ask.scale), scrollbars: ask.scrollbars })
+    const response = await fetch(`${PICTURES_PATH}?${query}`, { cache: 'no-store' })
     if (!response.ok) return null
     return (await response.json()) as PictureList
   } catch {
@@ -83,6 +84,7 @@ export interface PictureEvent {
   design: string
   scheme: unknown
   scale: unknown
+  scrollbars: unknown
   url?: string
   height?: number
   fresh?: boolean

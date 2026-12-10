@@ -268,7 +268,7 @@ const EMPTY: Board = { title: '', sections: [], designs: [] }
 export interface Options {
   /** The person prefers less motion. */
   reducedMotion?: boolean
-  /** The pictures to show. Default: of the system's light mode, on a screen of normal density. */
+  /** The pictures to show. Default: of the system's light mode, on a screen of normal density, with scrollbars that take room. */
   ask?: PictureAsk
   /** What the filters hide. Default: nothing. */
   filters?: Filters
@@ -281,7 +281,7 @@ export interface Options {
 
 export function initialState(
   screen: Size,
-  { reducedMotion = false, ask = pictureAsk(false, 1), filters = NO_FILTERS, hidden = [], folded = [], hoverless = false }: Options = {},
+  { reducedMotion = false, ask = pictureAsk(false, 1, 15), filters = NO_FILTERS, hidden = [], folded = [], hoverless = false }: Options = {},
 ): CanvasState {
   return {
     board: EMPTY,
@@ -868,7 +868,10 @@ function pictureKept(state: CanvasState, key: string, kept: KeptPicture, now: nu
   return heights === null ? next : refit({ ...next, heights, layout: placed(state.board, heights, state.filters, state.hidden) }, now)
 }
 
-/** The canvas's picture of a page: shown, if it's still of the page as it is, at its size, in the mode and scale shown. */
+/**
+ * The canvas's picture of a page: shown, if it's still of the page as it is, at its size, in the
+ * mode, scale and scrollbars shown.
+ */
 function pictureMade(state: CanvasState, made: Extract<CanvasEvent, { type: 'picture-made' }>): CanvasState {
   const taking = state.picturing.get(made.id)
   if (taking === undefined || taking.load !== made.load) return state

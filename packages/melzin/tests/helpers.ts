@@ -39,8 +39,9 @@ export const BROWSER_PATH: string | undefined = (() => {
 
 if (BROWSER_PATH === undefined && process.env.CI) throw new Error('The browser tests need Chrome or Chromium: set MELZIN_TEST_BROWSER to one.')
 
-export function launchBrowser(): Promise<Browser> {
-  return playwrightChromium.launch({ executablePath: BROWSER_PATH, timeout: 30_000 })
+/** The tests' browser, which hides its scrollbars, as Playwright launches it; `options` change that. */
+export function launchBrowser(options: Parameters<typeof playwrightChromium.launch>[0] = {}): Promise<Browser> {
+  return playwrightChromium.launch({ executablePath: BROWSER_PATH, timeout: 30_000, ...options })
 }
 
 /** The tests' browser, for a Melzin server to drive out of sight (ServerOptions.browser); null without one. */

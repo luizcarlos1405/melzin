@@ -460,7 +460,7 @@ describe('pages', () => {
   })
 
   test('a page loads again when files it used are saved, and shows its picture until it has and has been drawn', () => {
-    const ASK = pictureAsk(false, 1)
+    const ASK = pictureAsk(false, 1, 15)
     const state = run(
       initialState(SCREEN),
       { type: 'open', view: { x: 0, y: 0, z: 1 }, now: 0 },
@@ -485,7 +485,7 @@ describe('pages', () => {
 })
 
 describe('pictures', () => {
-  const ASK = pictureAsk(false, 1)
+  const ASK = pictureAsk(false, 1, 15)
   const [home, about, phone, overview] = BOARD.designs as [Design, Design, Design, Design]
   const kept = (url: string, height: number, fresh = true) => ({ url, height, fresh })
 
@@ -499,26 +499,32 @@ describe('pictures', () => {
       { type: 'pictures', ask: ASK, maker, kept: {}, progress: { done: 0, total: 0 }, now: SETTLE_MS },
     )
 
-  test('a picture is kept per design, system mode and scale, sharp at the screen’s density', () => {
-    expect(pictureAsk(false, 1)).toEqual({ scheme: 'light', scale: PICTURE_ZOOM })
-    expect(pictureAsk(true, 2)).toEqual({ scheme: 'dark', scale: 0.5 })
-    expect(pictureAsk(false, 3).scale).toBe(0.5)
-    expect(pictureAsk(false, 1.5).scale).toBe(0.375)
-    expect(pictureParams({ scheme: 'dark', scale: '0.5' })).toEqual({ scheme: 'dark', scale: 0.5 })
-    expect(pictureParams({ scheme: 'sepia', scale: 9 })).toEqual({ scheme: 'light', scale: PICTURE_ZOOM })
+  test('a picture is kept per design, system mode, scale and scrollbars, sharp at the screen’s density', () => {
+    expect(pictureAsk(false, 1, 15)).toEqual({ scheme: 'light', scale: PICTURE_ZOOM, scrollbars: 'classic' })
+    expect(pictureAsk(true, 2, 15)).toEqual({ scheme: 'dark', scale: 0.5, scrollbars: 'classic' })
+    expect(pictureAsk(false, 3, 15).scale).toBe(0.5)
+    expect(pictureAsk(false, 1.5, 15).scale).toBe(0.375)
+    // Scrollbars that take no room from the page are drawn over it
+    expect(pictureAsk(false, 1, 0).scrollbars).toBe('overlay')
+    expect(pictureAsk(false, 1, 10).scrollbars).toBe('classic')
+    expect(pictureParams({ scheme: 'dark', scale: '0.5', scrollbars: 'overlay' })).toEqual({ scheme: 'dark', scale: 0.5, scrollbars: 'overlay' })
+    expect(pictureParams({ scheme: 'sepia', scale: 9, scrollbars: 'thin' })).toEqual({ scheme: 'light', scale: PICTURE_ZOOM, scrollbars: 'classic' })
+    expect(pictureParams()).toEqual({ scheme: 'light', scale: PICTURE_ZOOM, scrollbars: 'classic' })
     expect(designKey(home)).toBe('/home.html|1280|820')
     expect(designKey(overview)).toBe('/overview.html|780|')
-    expect(pictureKey(home, { scheme: 'dark', scale: 0.5 })).toBe('/home.html|1280|820|dark|0.5')
+    expect(pictureKey(home, { scheme: 'dark', scale: 0.5, scrollbars: 'overlay' })).toBe('/home.html|1280|820|dark|0.5|overlay')
+    expect(pictureKey(home, ASK)).not.toBe(pictureKey(home, { ...ASK, scrollbars: 'overlay' }))
     expect(designKeyOf(pictureKey(overview, ASK))).toBe(designKey(overview))
   })
 
-  test('a picture shows its page as it is: at its frame’s size, in the mode and scale shown, of files unchanged since', () => {
+  test('a picture shows its page as it is: at its frame’s size, in the mode, scale and scrollbars shown, of files unchanged since', () => {
     const picture: Picture = { url: '/a.webp', width: 1280, height: 820, ...ASK, fresh: true }
     const size = { width: 1280, height: 820 }
     expect(isFresh(picture, size, ASK, undefined)).toBe(true)
     expect(isFresh({ ...picture, fresh: false }, size, ASK, undefined)).toBe(false)
     expect(isFresh(picture, { width: 1280, height: 900 }, ASK, undefined)).toBe(false)
-    expect(isFresh(picture, size, pictureAsk(true, 1), undefined)).toBe(false)
+    expect(isFresh(picture, size, pictureAsk(true, 1, 15), undefined)).toBe(false)
+    expect(isFresh(picture, size, pictureAsk(false, 1, 0), undefined)).toBe(false)
     expect(isFresh(undefined, size, ASK, undefined)).toBe(false)
     // One the canvas made is of a load of its page: loaded again, the page may show something else
     const made = { ...picture, load: 3 }
@@ -549,7 +555,7 @@ describe('pictures', () => {
     expect(framesOf(shown).get('about')).toEqual({ picture: null, pictureShown: false, pageDrawn: false })
     expect(wantedPictures(shown)).toEqual(nearest.filter((key) => key !== designKey(home)))
     // Of another mode, the pictures shown are out of date until the new ones come
-    const dark = update(shown, { type: 'ask', ask: pictureAsk(true, 1), now: 400 })
+    const dark = update(shown, { type: 'ask', ask: pictureAsk(true, 1, 15), now: 400 })
     expect(wantedPictures(dark)).toEqual(nearest)
     expect(framesOf(dark).get('home')!.picture).toBe('/a.webp')
     expect(update(dark, { type: 'picture', ask: ASK, key: designKey(about), picture: kept('/b.webp', 820), now: 500 })).toBe(dark)
@@ -581,7 +587,7 @@ describe('pictures', () => {
     expect(framesOf(shown).get('phone')).toEqual({ picture: '/p.webp', pictureShown: true, pageDrawn: false })
     expect(shown.pages.has('phone')).toBe(false)
     // In another mode, the ones on their way are of the mode before
-    expect(update(state, { type: 'ask', ask: pictureAsk(true, 1), now: 300 }).coming.size).toBe(0)
+    expect(update(state, { type: 'ask', ask: pictureAsk(true, 1, 15), now: 300 }).coming.size).toBe(0)
   })
 
   test('a picture sizes a design that grows with its page, until its page loads', () => {
@@ -795,7 +801,7 @@ describe('filters', () => {
   })
 
   test('the pages of what they hide unload, and no picture is wanted of it; shown again, it is', () => {
-    const ASK = pictureAsk(false, 1)
+    const ASK = pictureAsk(false, 1, 15)
     let start = run(
       initialState(SCREEN, { reducedMotion: true }),
       { type: 'open', view: { x: 0, y: 0, z: 0.5 }, now: 0 },

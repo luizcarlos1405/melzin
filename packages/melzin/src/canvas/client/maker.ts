@@ -1,10 +1,10 @@
 // Pictures made out of sight. The browser the server opens (server/makers.ts) runs this page at
 // /__melzin/maker?maker=<n>&browser=<n>&engine=<chromium|firefox>, which asks the server for a design
 // to picture, then the next, for as long as it runs. Each design loads afresh in a frame of its size
-// (open.ts), in its own system mode, else the one the canvas shows; once it has settled, Chromium's
-// tab is shot by the server (the frame is at its top left, the only thing in it), and Firefox draws it
-// as the canvas would (picture.ts) and sends it, reading each file once for all its pictures until
-// files are saved.
+// (open.ts), in its own system mode, else the one the canvas shows, and in Chromium with the canvas's
+// scrollbars, which the server gives the tab; once it has settled, Chromium's tab is shot by the
+// server (the frame is at its top left, the only thing in it), and Firefox draws it as the canvas
+// would (picture.ts) and sends it, reading each file once for all its pictures until files are saved.
 
 import { START_HEIGHT } from '../core/layout.ts'
 import type { Design } from '../core/types.ts'

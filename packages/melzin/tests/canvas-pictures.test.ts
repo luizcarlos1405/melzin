@@ -29,7 +29,7 @@ const HOME: Design = { id: 'home', url: '/home.html', name: 'Home', section: 'sc
 const ABOUT: Design = { id: 'about', url: '/about.html', name: 'About', section: 'screens', width: 390, height: 844 }
 const BOARD: Board = { title: 'Pictures', sections: [{ id: 'screens', name: 'Screens' }], designs: [HOME, ABOUT] }
 const KEYS = BOARD.designs.map(designKey)
-const LIGHT = pictureAsk(false, 1)
+const LIGHT = pictureAsk(false, 1, 15)
 
 const page = (title: string) => `<!DOCTYPE html>\n<html>\n<head>\n<title>${title}</title>\n<link rel="stylesheet" href="styles.css">\n</head>\n<body><p>${title}</p></body>\n</html>\n`
 
@@ -258,12 +258,13 @@ describe('pictures kept', () => {
     expect(store.put(key, { height: 844, files: ['home.html', 'styles.css'], since }, PNG, 'image/png').fresh).toBe(false)
   })
 
-  test('kept per design, system mode and scale', () => {
+  test('kept per design, system mode, scale and scrollbars', () => {
     const store = openPictures(folder, dir)
-    const dark = pictureKey(HOME, pictureAsk(true, 1))
-    const sharp = pictureKey(HOME, pictureAsk(false, 2))
+    const dark = pictureKey(HOME, pictureAsk(true, 1, 15))
+    const sharp = pictureKey(HOME, pictureAsk(false, 2, 15))
+    const overlay = pictureKey(HOME, pictureAsk(false, 1, 0))
     store.put(key, { height: 844, files: [], since: Date.now() + 1000 }, PNG, 'image/png')
-    expect([...store.find([key, dark, sharp]).keys()]).toEqual([key])
+    expect([...store.find([key, dark, sharp, overlay]).keys()]).toEqual([key])
   })
 
   test('the pictures of designs no longer on the canvas go once they are a week old', () => {
@@ -516,6 +517,10 @@ describe('pictures made out of sight', () => {
       expect(shots).toHaveLength(2)
       expect(shots[0]!.params).toMatchObject({ format: 'webp', clip: { x: 0, y: 0, width: 390, height: 844, scale: 0.5 } })
       expect(calls.find((call) => call.method === 'Emulation.setDeviceMetricsOverride')!.params).toEqual({ width: 390, height: 844, deviceScaleFactor: 1, mobile: false })
+      // Each tab is given the canvas's scrollbars before it loads its design: ones that take room, unless asked otherwise
+      const scrollbars = calls.filter((call) => call.method === 'Emulation.setScrollbarsHidden')
+      expect(scrollbars.map((call) => call.params)).toEqual([{ hidden: false }, { hidden: false }])
+      expect(scrollbars.every((call) => String(call.sessionId).startsWith('session-'))).toBe(true)
       const tabs = calls.filter((call) => call.method === 'Target.createTarget')
       expect(tabs).toHaveLength(PICTURE_MAKERS - 1)
       for (const tab of tabs) {

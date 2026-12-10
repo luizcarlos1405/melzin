@@ -60,8 +60,9 @@ time (`Shift + S` chooses another), never over an image there; other browsers do
 
 Zoomed in, only the pages on or near the screen load. Below 25%, each design shows a picture of its page instead, so
 a canvas of hundreds of designs moves smoothly and rests. Melzin makes the pictures out of sight, nearest the middle
-of the screen first, in a headless browser: Chrome, Chromium or Edge if it finds one, else Firefox. Nothing is
-downloaded, and the browser quits a minute after the last picture. The pictures are kept in
+of the screen first, in a headless browser: Chrome, Chromium or Edge if it finds one, else Firefox. Chrome, Chromium
+and Edge lay each page out with your browser's scrollbars, so its text wraps in the picture as on the page; Firefox
+uses its own. Nothing is downloaded, and the browser quits a minute after the last picture. The pictures are kept in
 `node_modules/.cache/melzin/pictures`, so they show at once on the next visit, and a picture is made again only once
 a file its page used has changed. `MELZIN_BROWSER` names another browser (a path or a command), or
 `MELZIN_BROWSER=none` turns this off: the canvas then makes the pictures itself.

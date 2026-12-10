@@ -1,0 +1,6 @@
+{
+  "name": "fixture-scrollbars",
+  "private": true,
+  "type": "module",
+  "description": "One HTML design that shows whether a scrollbar takes room from the page, for the canvas's pictures"
+}

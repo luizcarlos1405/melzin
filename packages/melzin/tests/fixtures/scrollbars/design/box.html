@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Box</title>
+  <meta name="htmlboard" content="width=400, height=400">
+  <style>
+    body { margin: 0; }
+    /* Its scrollbar shows even with nothing to scroll: green while it takes no room from the box, red once it does */
+    .box { width: 400px; height: 400px; overflow-y: scroll; container-type: inline-size; }
+    .fill { height: 400px; background: rgb(0, 160, 0); }
+    @container (max-width: 399px) { .fill { background: rgb(200, 0, 0); } }
+  </style>
+</head>
+<body><div class="box"><div class="fill"></div></div></body>
+</html>

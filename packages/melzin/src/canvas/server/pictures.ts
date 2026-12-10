@@ -1,8 +1,8 @@
 // Pictures of the designs, kept between visits in a folder of their own (in Melzin's cache, under
-// node_modules): one per design, system mode (light or dark) and scale, with the files its page used.
-// A picture whose files haven't changed since shows at once; a save makes again only the pictures of
-// the designs that used the file. The browser the server opens out of sight makes them (makers.ts), a
-// few at once.
+// node_modules): one per design, system mode (light or dark), scale and kind of scrollbars, with the
+// files its page used. A picture whose files haven't changed since shows at once; a save makes again
+// only the pictures of the designs that used the file. The browser the server opens out of sight makes
+// them (makers.ts), a few at once.
 
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -11,8 +11,8 @@ import { designKeyOf, fileChanged, type PictureAsk } from '../core/pictures.ts'
 import type { Design } from '../core/types.ts'
 
 const INDEX_FILE = 'index.json'
-/** Pictures kept by a Melzin that made them another way are made again. */
-const FORMAT = 1
+/** Pictures kept by a Melzin that made them another way are made again: 2 lays pages out with the canvas's scrollbars. */
+const FORMAT = 2
 const GITIGNORE = '# Melzin keeps pictures of the designs here, to show them at once. Nothing in it is to be committed.\n*\n'
 export const IMAGE_TYPES: Readonly<Record<string, string>> = { 'image/webp': '.webp', 'image/png': '.png', 'image/jpeg': '.jpg' }
 const IMAGE_NAME = /^[0-9a-f]{16}-[0-9a-z]+\.(webp|png|jpg)$/
@@ -196,7 +196,7 @@ export function openPictures(folder: string, root: string): PictureStore {
   }
 }
 
-/** A picture to make: of a design, in a system mode, at a scale. */
+/** A picture to make: of a design, in a system mode, at a scale, with a kind of scrollbars. */
 export interface Job extends PictureAsk {
   id: string
   /** Its picture key (pictureKey). */

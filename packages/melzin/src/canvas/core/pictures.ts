@@ -29,11 +29,22 @@ export const LOAD_MS = 10_000
 /** Pictures the canvas makes at the same time, when no browser out of sight can. */
 export const PICTURES_AT_ONCE = 3
 
-/** The pictures the canvas shows: of pages in the system's mode, sharp up to PICTURE_ZOOM at the screen's density. */
+/**
+ * The scrollbars of the canvas's browser: `classic` ones take room from the page beside them, and
+ * `overlay` ones are drawn over it, out of sight until it scrolls, as on a Mac. A picture's page is
+ * laid out with the same, or its text can wrap otherwise than on the canvas.
+ */
+export type Scrollbars = 'classic' | 'overlay'
+
+/**
+ * The pictures the canvas shows: of pages in the system's mode, sharp up to PICTURE_ZOOM at the
+ * screen's density, and laid out with its browser's scrollbars.
+ */
 export interface PictureAsk {
   scheme: 'light' | 'dark'
   /** Device px per CSS px of the page: PICTURE_ZOOM, twice that on a screen of twice the density. */
   scale: number
+  scrollbars: Scrollbars
 }
 
 /** A picture as the server keeps it. */
@@ -62,22 +73,33 @@ export interface Progress {
   total: number
 }
 
-/** The pictures for a canvas in the system's dark mode or not, on a screen of a pixel ratio. */
-export function pictureAsk(dark: boolean, pixelRatio: number): PictureAsk {
+/**
+ * The pictures for a canvas in the system's dark mode or not, on a screen of a pixel ratio, in a
+ * browser whose scrollbars take `scrollbarWidth` px from a page: none when they're drawn over it.
+ */
+export function pictureAsk(dark: boolean, pixelRatio: number, scrollbarWidth: number): PictureAsk {
   const ratio = Number.isFinite(pixelRatio) ? Math.min(2, Math.max(1, pixelRatio)) : 1
-  return { scheme: dark ? 'dark' : 'light', scale: Math.round(PICTURE_ZOOM * ratio * 1000) / 1000 }
+  return {
+    scheme: dark ? 'dark' : 'light',
+    scale: Math.round(PICTURE_ZOOM * ratio * 1000) / 1000,
+    scrollbars: scrollbarWidth > 0 ? 'classic' : 'overlay',
+  }
 }
 
-/** What a request says about the pictures it wants, checked: the system's mode and a scale. */
-export function pictureParams({ scheme, scale }: { scheme?: unknown; scale?: unknown } = {}): PictureAsk {
+/** What a request says about the pictures it wants, checked: the system's mode, a scale and the scrollbars. */
+export function pictureParams(
+  { scheme, scale, scrollbars }: { scheme?: unknown; scale?: unknown; scrollbars?: unknown } = {},
+): PictureAsk {
   const value = Number(scale)
   return {
     scheme: scheme === 'dark' ? 'dark' : 'light',
     scale: Number.isFinite(value) && value > 0 && value <= 2 ? Math.round(value * 1000) / 1000 : PICTURE_ZOOM,
+    scrollbars: scrollbars === 'overlay' ? 'overlay' : 'classic',
   }
 }
 
-export const sameAsk = (a: PictureAsk, b: PictureAsk): boolean => a.scheme === b.scheme && a.scale === b.scale
+export const sameAsk = (a: PictureAsk, b: PictureAsk): boolean =>
+  a.scheme === b.scheme && a.scale === b.scale && a.scrollbars === b.scrollbars
 
 /**
  * A design's name for its pictures: its page's address and its size as the board gives it (no height
@@ -87,9 +109,9 @@ export function designKey(design: Pick<Design, 'url' | 'width' | 'height'>): str
   return `${design.url}|${design.width}|${design.height ?? ''}`
 }
 
-/** One picture of a design: in a system mode, at a scale. */
+/** One picture of a design: in a system mode, at a scale, with a kind of scrollbars. */
 export function pictureKey(design: Pick<Design, 'url' | 'width' | 'height'>, ask: PictureAsk): string {
-  return `${designKey(design)}|${ask.scheme}|${ask.scale}`
+  return `${designKey(design)}|${ask.scheme}|${ask.scale}|${ask.scrollbars}`
 }
 
 /** The design key a picture key starts with. */
@@ -98,9 +120,9 @@ export function designKeyOf(key: string): string {
 }
 
 /**
- * Whether a design's picture shows its page as it is now: at the size of its frame, in the mode and
- * scale the canvas shows, of files that haven't changed since (the server says), and when the canvas
- * made it, of the page as it's loaded now.
+ * Whether a design's picture shows its page as it is now: at the size of its frame, in the mode,
+ * scale and scrollbars the canvas shows, of files that haven't changed since (the server says), and
+ * when the canvas made it, of the page as it's loaded now.
  */
 export function isFresh(picture: Picture | undefined, size: Size, ask: PictureAsk, page: Page | undefined): boolean {
   if (picture === undefined || !picture.fresh) return false
