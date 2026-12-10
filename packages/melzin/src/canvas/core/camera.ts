@@ -34,9 +34,14 @@ export function zoomAt(view: View, at: Point, z: number): View {
   return { x: at.x - ((at.x - view.x) * zoom) / view.z, y: at.y - ((at.y - view.y) * zoom) / view.z, z: zoom }
 }
 
+/** The view at zoom `z`, at the middle of the screen. */
+export function zoomTo(view: View, screen: Size, z: number): View {
+  return zoomAt(view, { x: screen.width / 2, y: screen.height / 2 }, z)
+}
+
 /** The view zoomed by `factor` at the middle of the screen. */
 export function zoomBy(view: View, screen: Size, factor: number): View {
-  return zoomAt(view, { x: screen.width / 2, y: screen.height / 2 }, view.z * factor)
+  return zoomTo(view, screen, view.z * factor)
 }
 
 /** The view that shows `rect` whole and centred, with `top` screen px free above it for its names. */

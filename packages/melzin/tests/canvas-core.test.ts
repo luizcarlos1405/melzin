@@ -42,7 +42,7 @@ import {
   type Picture,
 } from '../src/canvas/core/pictures.ts'
 import { searchWords } from '../src/canvas/core/search.ts'
-import { picturesNote } from '../src/canvas/core/toolbar.ts'
+import { picturesNote, typedZoom } from '../src/canvas/core/toolbar.ts'
 import { AWAY_MARGIN, distanceOf, inSight, isAway } from '../src/canvas/core/sight.ts'
 import {
   ACTIONS_SIZE,
@@ -299,6 +299,33 @@ describe('state', () => {
     const jumped = update({ ...state, reducedMotion: true }, { type: 'zoom', factor: 1.5, now: 1000 })
     expect(jumped.glide).toBeNull()
     expect(jumped.view.z).toBeCloseTo(state.view.z * 1.5)
+  })
+
+  test('a zoom typed in the toolbar glides there, keeping the middle of the screen where it is', () => {
+    const state = opened()
+    const middle = { x: SCREEN.width / 2, y: SCREEN.height / 2 }
+    const gliding = update(state, { type: 'zoom-to', zoom: 1.5, now: 1000 })
+    expect(nextTick(gliding)).toBe('frame')
+    // The canvas no longer fits everything as pages grow: it stays where it was zoomed to
+    expect(state.autoFit).toBe('all')
+    expect(gliding.autoFit).toBeNull()
+    const done = update(gliding, { type: 'tick', now: 1300 })
+    expect(done.glide).toBeNull()
+    expect(done.view.z).toBeCloseTo(1.5)
+    expect(overlay(done).zoom).toBe(150)
+    const before = toCanvas(state.view, middle)
+    const after = toCanvas(done.view, middle)
+    expect(after.x).toBeCloseTo(before.x)
+    expect(after.y).toBeCloseTo(before.y)
+    expect(update({ ...state, reducedMotion: true }, { type: 'zoom-to', zoom: 0.37, now: 1000 }).view.z).toBeCloseTo(0.37)
+  })
+
+  test("the toolbar's zoom takes a percentage, with or without %, held within the zooms the canvas has", () => {
+    expect(['150', '150%', ' 150 % ', '12.5', '12,5%', '.5', '80.'].map(typedZoom)).toEqual([1.5, 1.5, 1.5, 0.125, 0.125, MIN_ZOOM, 0.8])
+    expect(typedZoom('1')).toBe(MIN_ZOOM)
+    expect(typedZoom('5000')).toBe(MAX_ZOOM)
+    // Not a zoom: the field shows the zoom again
+    expect(['', ' ', '%', '0', '0%', '-50', 'abc', '1e3', '50%%', '12,5,0', '100 %x'].map(typedZoom)).toEqual(Array(11).fill(null))
   })
 
   test('a click selects; a drag pans and selects nothing; a double tap fits', () => {

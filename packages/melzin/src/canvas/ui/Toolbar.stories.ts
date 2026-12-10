@@ -20,6 +20,16 @@ type Story = StoryObj<typeof meta>
 /** At actual size, with the list shown. */
 export const AsDesigned: Story = {}
 
+/** The zoom clicked, to type another: it's selected as it's clicked, and typed over. */
+export const TypingAZoom: Story = {
+  args: { zoom: 37 },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByRole('textbox', { name: 'Zoom' }))
+    await userEvent.keyboard('150')
+    await canvas.findByDisplayValue('150')
+  },
+}
+
 /** Zoomed out, while pictures are made out of sight. */
 export const MakingPictures: Story = {
   args: { zoom: 25, pictures: picturesNote({ done: 3, total: 8 }) },

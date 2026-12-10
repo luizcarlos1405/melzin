@@ -38,7 +38,8 @@
     onFilter: (change: FilterChange) => void
     onToggleList: () => void
     onZoomOut: () => void
-    onActualSize: () => void
+    /** Zooms to what was typed in the toolbar's zoom, in %. */
+    onZoomTo: (zoom: { text: string }) => void
     onZoomIn: () => void
     onFitAll: () => void
     onReload: () => void
@@ -66,7 +67,7 @@
     onFilter,
     onToggleList,
     onZoomOut,
-    onActualSize,
+    onZoomTo,
     onZoomIn,
     onFitAll,
     onReload,
@@ -94,7 +95,7 @@
       <button class="mini" id="save-image" type="button" title="Save as an image (S); Shift + click: choose the folder" aria-label="Save as an image" onclick={(event) => onSave({ choose: event.shiftKey })}><Icon name="save" /></button>
       <a class="mini" id="open" href={open} target="_blank" rel="noopener" title="Open on its own, in a new tab (Enter)" aria-label="Open on its own"><Icon name="open" /></a>
     </div>
-    <Toolbar {listShown} {zoom} {pictures} {help} {onToggleList} {onZoomOut} {onActualSize} {onZoomIn} {onFitAll} {onReload} {onHelp} />
+    <Toolbar {listShown} {zoom} {pictures} {help} {onToggleList} {onZoomOut} {onZoomTo} {onZoomIn} {onFitAll} {onReload} {onHelp} />
     {#if help}
       <Shortcuts />
     {/if}

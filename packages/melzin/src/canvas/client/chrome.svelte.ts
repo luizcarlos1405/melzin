@@ -30,7 +30,7 @@ export interface CanvasProps {
   onFilter: (change: FilterChange) => void
   onToggleList: () => void
   onZoomOut: () => void
-  onActualSize: () => void
+  onZoomTo: (zoom: { text: string }) => void
   onZoomIn: () => void
   onFitAll: () => void
   onReload: () => void
@@ -64,7 +64,7 @@ export function mountCanvas(body: HTMLElement): CanvasProps {
     onFilter: nothing,
     onToggleList: nothing,
     onZoomOut: nothing,
-    onActualSize: nothing,
+    onZoomTo: nothing,
     onZoomIn: nothing,
     onFitAll: nothing,
     onReload: nothing,

@@ -17,6 +17,7 @@ import {
   wheelView,
   zoomAt,
   zoomBy,
+  zoomTo,
   type Pinch,
   type Wheel,
 } from './camera.ts'
@@ -199,6 +200,8 @@ export type CanvasEvent =
   | { type: 'gesturestart'; now: number }
   | { type: 'gesturechange'; point: Point; scale: number; now: number }
   | { type: 'zoom'; factor: number; now: number }
+  /** Zooms to `zoom` (1 is 100%) at the middle of the screen, as typed in the toolbar. */
+  | { type: 'zoom-to'; zoom: number; now: number }
   | { type: 'actual-size'; now: number }
   /** Fits everything ('all') or a design, by its id. */
   | { type: 'fit'; target: string; now: number }
@@ -378,6 +381,8 @@ function step(state: CanvasState, event: CanvasEvent): CanvasState {
       return moved({ ...state, autoFit: null, glide: null }, zoomAt(state.view, event.point, state.gestureZoom * event.scale), now)
     case 'zoom':
       return glideTo({ ...state, autoFit: null }, zoomBy(state.view, state.screen, event.factor), now)
+    case 'zoom-to':
+      return glideTo({ ...state, autoFit: null }, zoomTo(state.view, state.screen, event.zoom), now)
     case 'actual-size': {
       const rect = state.selected === null ? undefined : state.layout.designs.get(state.selected)
       return glideTo({ ...state, autoFit: null }, actualSize(state.view, state.screen, NAME_SPACE, rect), now)

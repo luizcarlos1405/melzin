@@ -53,7 +53,7 @@ import {
   type CanvasState,
   type Picturing,
 } from '../core/state.ts'
-import { picturesNote } from '../core/toolbar.ts'
+import { picturesNote, typedZoom } from '../core/toolbar.ts'
 import type { Board, Design, View } from '../core/types.ts'
 import { mountCanvas, writeNow } from './chrome.svelte.ts'
 import { generatedPattern, selectorOf, textOf } from './elements.ts'
@@ -711,7 +711,11 @@ async function start(): Promise<void> {
   chrome.onFilter = ({ kind, name, shown }) => dispatch({ type: 'filter', kind, name, shown, now: performance.now() })
   chrome.onToggleList = () => showList(!chrome.listShown)
   chrome.onZoomOut = () => dispatch({ type: 'zoom', factor: 1 / ZOOM_STEP, now: performance.now() })
-  chrome.onActualSize = () => dispatch({ type: 'actual-size', now: performance.now() })
+  chrome.onZoomTo = ({ text }) => {
+    // What isn't a zoom changes nothing: the field shows the zoom again
+    const zoom = typedZoom(text)
+    if (zoom !== null) dispatch({ type: 'zoom-to', zoom, now: performance.now() })
+  }
   chrome.onZoomIn = () => dispatch({ type: 'zoom', factor: ZOOM_STEP, now: performance.now() })
   chrome.onFitAll = () => dispatch({ type: 'fit', target: 'all', now: performance.now() })
   chrome.onReload = () => void reloadAll()

@@ -491,7 +491,9 @@ kbd {
   stroke-linejoin: round;
 }
 
-.zoom { min-width: 58px; font-variant-numeric: tabular-nums; }
+/* The zoom, which reads as the toolbar's text until a click lets you type another */
+.zoom { width: 58px; text-align: center; cursor: text; font-variant-numeric: tabular-nums; }
+.zoom:focus { outline: none; background: var(--m-canvas); box-shadow: inset 0 0 0 1px var(--m-accent), 0 0 0 3px var(--m-accent-wash); }
 
 /* A filter's menu, below its button in the list (ui/FilterMenu.svelte places it) */
 .menu {
@@ -627,7 +629,7 @@ kbd {
 /* Phones: the toolbar scrolls sideways if it must */
 @media (max-width: 600px) {
   .toolbar { bottom: 10px; max-width: calc(100% - 16px); overflow-x: auto; scrollbar-width: none; }
-  .zoom { min-width: 48px; }
+  .zoom { width: 48px; }
   .help { bottom: 64px; }
 }
 

@@ -4,6 +4,7 @@
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import type { Browser, FrameLocator, Locator, Page } from 'playwright-core'
+import { MAX_ZOOM } from '../src/canvas/core/camera.ts'
 import { PICTURE_ZOOM } from '../src/canvas/core/pictures.ts'
 import { ACTIONS_SIZE, SETTLE_MS } from '../src/canvas/core/state.ts'
 import type { Board } from '../src/canvas/core/types.ts'
@@ -169,13 +170,68 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas', () => {
     test('Ctrl + the wheel zooms where the pointer is, and the toolbar says the zoom', async () => {
       await openCanvas(large, server)
       const zoom = large.locator('#zoom')
-      const before = await zoom.textContent()
+      const before = await zoom.inputValue()
       await large.mouse.move(700, 450)
       await large.keyboard.down('Control')
       await large.mouse.wheel(0, -100)
       await large.keyboard.up('Control')
-      await large.waitForFunction((was) => document.getElementById('zoom')!.textContent !== was, before)
-      expect(Number.parseInt((await zoom.textContent())!, 10)).toBeGreaterThan(Number.parseInt(before!, 10))
+      await large.waitForFunction((was) => (document.getElementById('zoom') as HTMLInputElement).value !== was, before)
+      expect(Number.parseInt(await zoom.inputValue(), 10)).toBeGreaterThan(Number.parseInt(before, 10))
+    })
+
+    test('a zoom typed in the toolbar: Enter or a click elsewhere zooms there, Escape and what isn\'t a zoom change nothing', async () => {
+      await openCanvas(large, server)
+      const zoom = large.locator('#zoom')
+      const scale = () => large.locator('#world').evaluate((node) => new DOMMatrix(getComputedStyle(node).transform).a)
+      const zoomed = (percent: number) => large.waitForFunction((percent) => (document.getElementById('zoom') as HTMLInputElement).value === `${percent}%`, percent)
+      // A click selects it all, so what's typed replaces it
+      await zoom.click()
+      expect(await zoom.evaluate((input: HTMLInputElement) => [input.selectionStart, input.selectionEnd, input.value.length])).toEqual([0, (await zoom.inputValue()).length, (await zoom.inputValue()).length])
+      // Its 0 is the field's, not the canvas's key for actual size
+      await large.keyboard.type('150')
+      await large.waitForTimeout(100)
+      expect(await zoom.inputValue()).toBe('150')
+      // Enter zooms there, and gives the keyboard back to the canvas
+      await large.keyboard.press('Enter')
+      await zoomed(150)
+      await large.waitForTimeout(400)
+      expect(await scale()).toBeCloseTo(1.5)
+      expect(await large.evaluate(() => document.activeElement === document.body)).toBe(true)
+      // Escape puts it back, and the canvas stays where it was
+      await zoom.click()
+      await large.keyboard.type('40')
+      await large.keyboard.press('Escape')
+      await large.waitForTimeout(400)
+      expect(await zoom.inputValue()).toBe('150%')
+      expect(await scale()).toBeCloseTo(1.5)
+      // What's typed stays while the canvas zooms meanwhile, as it does while it fits pages that grow
+      await zoom.click()
+      await large.keyboard.type('60')
+      await large.mouse.move(700, 450)
+      await large.keyboard.down('Control')
+      await large.mouse.wheel(0, -100)
+      await large.keyboard.up('Control')
+      await large.waitForTimeout(300)
+      expect(await scale()).toBeGreaterThan(1.5)
+      expect(await zoom.inputValue()).toBe('60')
+      await large.keyboard.press('Enter')
+      await zoomed(60)
+      // A click elsewhere ends it too, and a % typed is fine
+      await zoom.click()
+      await large.keyboard.type('37.5%')
+      await large.locator('#viewport').click({ position: { x: 5, y: 5 } })
+      await zoomed(38)
+      await large.waitForTimeout(400)
+      expect(await scale()).toBeCloseTo(0.375)
+      // What isn't a zoom changes nothing; past the canvas's zooms, it stops at the last one
+      await zoom.click()
+      await large.keyboard.type('big')
+      await large.keyboard.press('Enter')
+      expect(await zoom.inputValue()).toBe('38%')
+      await zoom.click()
+      await large.keyboard.type('5000')
+      await large.keyboard.press('Enter')
+      await zoomed(MAX_ZOOM * 100)
     })
 
     test("the wheel moves the canvas over a design's buttons too, which can come under the pointer as it moves", async () => {
@@ -621,7 +677,7 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas', () => {
         expect(await large.locator('#notice').textContent()).toBe(`The designs couldn't load: ${BOARD_PATH} answered 503. Is Melzin still running?`)
         expect(await large.locator('#title').textContent()).toBe('Designs')
         expect(await large.locator('#count').textContent()).toBe('')
-        expect(await large.locator('#zoom').textContent()).toBe('100%')
+        expect(await large.locator('#zoom').inputValue()).toBe('100%')
       } finally {
         await large.unroute(`**${BOARD_PATH}`)
       }

@@ -35,9 +35,10 @@ Melzin 0.3.0, with Svelte 5.59.2
 
 `http://localhost:4321/` opens the canvas: a section per story file or view, with a row for each size and theme, and the
 file's stories side by side in each row. Drag or scroll to move it, Ctrl + scroll or pinch to zoom, and double-click a
-design to fit it. A click selects a design, and a click inside the design selected picks the element under the
-pointer, outlined with its selector, for `melzin state` to tell an AI agent what you mean; Escape lets go of it.
-`--port`, `--host` and `--config` change where it listens and which config it reads.
+design to fit it. A click on the zoom in the toolbar lets you type one, like `150`, and Enter zooms there. A click
+selects a design, and a click inside the design selected picks the element under the pointer, outlined with its
+selector, for `melzin state` to tell an AI agent what you mean; Escape lets go of it. `--port`, `--host` and
+`--config` change where it listens and which config it reads.
 
 The list beside the canvas has each story file with its designs, and a click on a design goes to it. The search finds
 designs by name, story file, size or theme, whatever the case and the accents: the list shows only those, the canvas

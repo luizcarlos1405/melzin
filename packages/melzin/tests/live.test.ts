@@ -292,7 +292,7 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas, as files are saved', ()
   test('zoomed out, the picture of a design whose files were saved is made again', async () => {
     const board = (await (await fetch(new URL(BOARD_PATH, server.url))).json()) as Board
     const typical = canvas.locator(`.frame[data-id=${JSON.stringify(board.designs.find((design) => design.name === 'Typical')!.id)}]`)
-    while (Number.parseInt((await canvas.locator('#zoom').textContent()) ?? '', 10) >= 25) await canvas.locator('#zoom-out').click()
+    while (Number.parseInt(await canvas.locator('#zoom').inputValue(), 10) >= 25) await canvas.locator('#zoom-out').click()
     await canvas.waitForFunction(() => [...document.querySelectorAll('.frame')].every((frame) => frame.classList.contains('is-picture')), null, { timeout: 20_000 })
     const before = await typical.locator('.picture').getAttribute('src')
     await writeFile(join(root, 'src', 'Note.svelte'), NOTE('{text}, again {clicks}'))
