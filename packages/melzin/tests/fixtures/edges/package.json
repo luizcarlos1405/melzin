@@ -1,0 +1,6 @@
+{
+  "name": "fixture-edges",
+  "private": true,
+  "type": "module",
+  "description": "One dark HTML design whose size isn't a whole number of pixels in its picture, to show what's at the picture's edges"
+}

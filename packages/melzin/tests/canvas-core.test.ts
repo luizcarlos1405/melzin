@@ -34,6 +34,7 @@ import {
   LOAD_MS,
   PICTURE_ZOOM,
   pictureAsk,
+  pictureClip,
   pictureKey,
   pictureParams,
   PICTURES_AT_ONCE,
@@ -515,6 +516,23 @@ describe('pictures', () => {
     expect(pictureKey(home, { scheme: 'dark', scale: 0.5, scrollbars: 'overlay' })).toBe('/home.html|1280|820|dark|0.5|overlay')
     expect(pictureKey(home, ASK)).not.toBe(pictureKey(home, { ...ASK, scrollbars: 'overlay' }))
     expect(designKeyOf(pictureKey(overview, ASK))).toBe(designKey(overview))
+  })
+
+  test('a picture is shot of whole pixels of its page, so none of it shows what’s beside the page', () => {
+    // A phone's page is 97.5 px wide at 0.25: its picture leaves out the last half pixel's worth
+    expect(pictureClip(390, 844, 0.25)).toEqual({ width: 388, height: 844 })
+    expect(pictureClip(390, 802, 0.25)).toEqual({ width: 388, height: 800 })
+    expect(pictureClip(1280, 800, 0.25)).toEqual({ width: 1280, height: 800 })
+    // 63 × 21 px whole, though 180 × 0.35 comes out a hair under 63, and 21 / 0.35 a hair over 60
+    expect(pictureClip(180, 60, 0.35)).toEqual({ width: 180, height: 60 })
+    for (const scale of [0.25, 0.3, 0.313, 0.35, 0.375, 0.5]) {
+      for (const length of [389, 390, 391, 801, 802, 1279, 1280]) {
+        const { width } = pictureClip(length, 100, scale)
+        expect(Math.abs(width * scale - Math.round(width * scale))).toBeLessThan(1e-6)
+        expect(width).toBeLessThanOrEqual(length)
+        expect(length - width).toBeLessThan(1 / scale)
+      }
+    }
   })
 
   test('a picture shows its page as it is: at its frame’s size, in the mode, scale and scrollbars shown, of files unchanged since', () => {

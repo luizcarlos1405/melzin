@@ -335,6 +335,36 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas', () => {
     }
   })
 
+  test("a picture holds only its page, to its edges, when the page isn't a whole number of the picture's pixels", async () => {
+    const server = await serve('edges', { browser: { path: BROWSER_PATH!, name: 'Chromium', engine: 'chromium' } })
+    const page = await browser.newPage({ viewport: SMALL })
+    try {
+      await page.goto(server.url)
+      await page.evaluate(() => localStorage.setItem('melzin:fixture-edges:view', JSON.stringify({ x: 0, y: 0, z: 0.2 })))
+      await page.reload()
+      await pictured(page, 1)
+      const picture = await page.locator('.frame img').evaluate(async (image) => {
+        const bitmap = await createImageBitmap(await (await fetch((image as HTMLImageElement).src)).blob())
+        const canvas = new OffscreenCanvas(bitmap.width, bitmap.height)
+        const context = canvas.getContext('2d')!
+        context.drawImage(bitmap, 0, 0)
+        /** How light a strip of the picture is: the lightest channel of its lightest pixel. */
+        const lightest = (x: number, y: number, across: number, down: number) =>
+          Math.max(...context.getImageData(x, y, across, down).data.filter((_, index) => index % 4 !== 3))
+        const { width, height } = bitmap
+        return { width, height, right: lightest(width - 1, 0, 1, height), bottom: lightest(0, height - 1, width, 1) }
+      })
+      // 390 × 802 px is 97.5 × 200.5 at 0.25: shot whole, the tab's white beside the page would be a light
+      // line down its right edge and along its bottom
+      expect([picture.width, picture.height]).toEqual([97, 200])
+      expect(picture.right).toBeLessThan(40)
+      expect(picture.bottom).toBeLessThan(40)
+    } finally {
+      await page.close()
+      await server.close()
+    }
+  })
+
   describe('stories', () => {
     let server: MelzinServer
     /** How many stories the fixture app has. */

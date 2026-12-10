@@ -17,7 +17,7 @@ import { createReadStream, statSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { availableParallelism, cpus } from 'node:os'
 import { extname, isAbsolute, join, relative } from 'node:path'
-import { designKey, pictureKey, pictureParams, type PictureAsk, type Scrollbars } from '../core/pictures.ts'
+import { designKey, pictureClip, pictureKey, pictureParams, type PictureAsk, type Scrollbars } from '../core/pictures.ts'
 import type { Design } from '../core/types.ts'
 import { IMAGES_PATH, MAKER_PATH, PICTURES_PATH } from '../paths.ts'
 import { findBrowser, launchBrowser, type FoundBrowser, type RunningBrowser } from './browser.ts'
@@ -361,11 +361,8 @@ export function pictureMakers(options: MakersOptions): PictureMakers {
     const width = Math.max(1, Math.ceil(Number(report.width) || 1))
     const height = Math.max(1, Math.ceil(Number(report.height) || 1))
     await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }, sessionId)
-    const { data } = await cdp.send<{ data: string }>(
-      'Page.captureScreenshot',
-      { format: 'webp', quality: 90, clip: { x: 0, y: 0, width, height, scale: job.scale }, fromSurface: true },
-      sessionId,
-    )
+    const clip = { x: 0, y: 0, ...pictureClip(width, height, job.scale), scale: job.scale }
+    const { data } = await cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'webp', quality: 90, clip, fromSurface: true }, sessionId)
     return Buffer.from(data, 'base64')
   }
 

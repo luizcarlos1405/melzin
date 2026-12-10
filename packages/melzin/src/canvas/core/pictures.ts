@@ -102,6 +102,20 @@ export const sameAsk = (a: PictureAsk, b: PictureAsk): boolean =>
   a.scheme === b.scheme && a.scale === b.scale && a.scrollbars === b.scrollbars
 
 /**
+ * The part of a page of `width` × `height` CSS px that a screenshot at `scale` takes for its picture:
+ * whole pixels of the picture. A phone's page 390 px wide is 97.5 px at 0.25, so a screenshot of all
+ * of it is 98 px, and its last column is half what's beside the page: Chromium's tab out of sight
+ * shows the page on white, which makes a light line down a dark page's edge. Instead, up to a pixel
+ * of the picture's worth of the page's right and bottom is left out, and the canvas stretches the
+ * picture over its frame.
+ */
+export function pictureClip(width: number, height: number, scale: number): Size {
+  // Never past the page: a length already whole at the scale can come out a hair longer
+  const whole = (length: number) => Math.min(length, Math.max(1, Math.floor(length * scale + 1e-6)) / scale)
+  return { width: whole(width), height: whole(height) }
+}
+
+/**
  * A design's name for its pictures: its page's address and its size as the board gives it (no height
  * for one that grows with its page).
  */
