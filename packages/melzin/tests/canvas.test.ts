@@ -5,7 +5,7 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import type { Browser, FrameLocator, Locator, Page } from 'playwright-core'
 import { PICTURE_ZOOM } from '../src/canvas/core/pictures.ts'
-import { SETTLE_MS } from '../src/canvas/core/state.ts'
+import { ACTIONS_SIZE, SETTLE_MS } from '../src/canvas/core/state.ts'
 import type { Board } from '../src/canvas/core/types.ts'
 import { BOARD_PATH, PICTURES_PATH } from '../src/canvas/paths.ts'
 import type { MelzinServer } from '../src/server.ts'
@@ -661,9 +661,8 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas', () => {
       await selected('Missing Props · mobile · dark')
       await large.keyboard.press('ArrowLeft')
       await selected('Missing Props · mobile · light')
-      // Enter opens it on its own, as the toolbar's Open does
+      // Enter opens it on its own, as the Open link over a design does
       const design = board.designs.find((each) => each.name === 'Missing Props · mobile · light')!
-      expect(await large.locator('#open').getAttribute('href')).toBe(design.url)
       const [opened] = await Promise.all([large.context().waitForEvent('page'), large.keyboard.press('Enter')])
       await opened.waitForLoadState('domcontentloaded')
       expect(opened.url()).toBe(new URL(design.url, server.url).href)
@@ -677,7 +676,6 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas', () => {
       await selected('Missing Props · mobile · light')
       await large.keyboard.press('Escape')
       await selected(null)
-      expect(await large.locator('#open').getAttribute('aria-disabled')).toBe('true')
       // \\ hides the list, / shows it again to search
       await large.keyboard.press('\\')
       expect(await large.locator('#app').getAttribute('class')).toContain('is-collapsed')
@@ -744,6 +742,26 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas', () => {
       })
       const [downloaded] = await Promise.all([large.waitForEvent('download'), large.keyboard.press('s')])
       expect(downloaded.suggestedFilename()).toBe(file)
+    })
+
+    test('the Open link over a design opens the one under the pointer on its own, in a new tab', async () => {
+      const board = await openStories(large)
+      const url = (name: string) => board.designs.find((each) => each.name === name)!.url
+      const hover = async (name: string) => {
+        const frame = (await (await frameOf(large, server, name)).boundingBox())!
+        await large.mouse.move(frame.x + frame.width / 2, frame.y + frame.height / 2)
+        await large.waitForFunction((url) => document.querySelector('#actions:not([hidden]) #open')?.getAttribute('href') === url, url(name))
+      }
+      // Whatever is selected: here nothing
+      await hover('From Preview · desktop · light')
+      await hover('From Preview · desktop · dark')
+      const [opened] = await Promise.all([large.context().waitForEvent('page'), large.locator('#open').click()])
+      await opened.waitForLoadState('domcontentloaded')
+      expect(opened.url()).toBe(new URL(url('From Preview · desktop · dark'), server.url).href)
+      await opened.close()
+      // Three buttons, as wide as the core leaves room for
+      expect((await large.locator('#actions').boundingBox())!.width).toBe(ACTIONS_SIZE.width)
+      expect(await large.locator('#actions > :is(button, a)').evaluateAll((each) => each.map((one) => one.id))).toEqual(['copy-image', 'save-image', 'open'])
     })
 
     test('the save button over a design saves it as an image', async () => {

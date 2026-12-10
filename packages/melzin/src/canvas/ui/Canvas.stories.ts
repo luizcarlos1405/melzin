@@ -58,7 +58,7 @@ export const ListHidden: Story = {
   args: { listShown: false },
 }
 
-/** Before the designs come: an empty list, and a toolbar with nothing to filter or open. */
+/** Before the designs come: an empty list, and a toolbar with nothing to filter. */
 export const Loading: Story = {
   args: { list: LOADING_LIST, sizes: null, themes: null, open: null },
 }

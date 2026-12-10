@@ -1,8 +1,7 @@
 <!--
   The toolbar at the bottom of the canvas: the list's button, the size and theme filters, the zoom,
-  fit everything, open the design selected, reload the designs, how far the pictures have got, and
-  the shortcuts' button. The core says what it shows (core/toolbar.ts), and the shell what each
-  button does.
+  fit everything, reload the designs, how far the pictures have got, and the shortcuts' button. The
+  core says what it shows (core/toolbar.ts), and the shell what each button does.
 -->
 <script lang="ts">
   import type { FilterChange, FilterMenu as Menu } from '../core/toolbar.ts'
@@ -18,8 +17,6 @@
     themes: Menu | null
     /** The zoom, in %. */
     zoom: number
-    /** The design selected's address, to open it on its own; null with none selected. */
-    open: string | null
     /** How far the pictures made out of sight have got while they're made, like "Pictures 3 of 8". */
     pictures: string | null
     /** Whether the shortcuts show. */
@@ -34,7 +31,7 @@
     onHelp: () => void
   }
 
-  let { listShown, sizes, themes, zoom, open, pictures, help, onToggleList, onFilter, onZoomOut, onActualSize, onZoomIn, onFitAll, onReload, onHelp }: Props = $props()
+  let { listShown, sizes, themes, zoom, pictures, help, onToggleList, onFilter, onZoomOut, onActualSize, onZoomIn, onFitAll, onReload, onHelp }: Props = $props()
 </script>
 
 <div class="toolbar" role="toolbar" aria-label="View">
@@ -48,7 +45,6 @@
   <button class="tool" id="zoom-in" type="button" title="Zoom in (+)" aria-label="Zoom in" onclick={onZoomIn}><Icon name="plus" /></button>
   <span class="sep" aria-hidden="true"></span>
   <button class="tool" id="fit-all" type="button" title="Fit everything (Shift + 1)" aria-label="Fit everything" onclick={onFitAll}><Icon name="fit" /></button>
-  <a class="tool" id="open" href={open} target="_blank" rel="noopener" title="Open the design selected on its own (Enter)" aria-disabled={open === null}><Icon name="open" /><span>Open</span></a>
   <button class="tool" id="reload" type="button" title="Reload the designs (R)" aria-label="Reload the designs" onclick={onReload}><Icon name="reload" /></button>
   <!-- A live region stays in the page while it's hidden, so that screen readers say what's new in it -->
   <span class="pictures-note" id="pictures-note" role="status" title="Pictures of the designs, made out of sight to show them zoomed out" hidden={pictures === null}>{pictures}</span>

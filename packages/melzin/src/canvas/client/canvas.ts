@@ -25,7 +25,8 @@
 // the toolbar's buttons do, and more: ? lists them.
 //
 // A design is copied or saved as an image (image.ts) from the buttons over it, or with C and S: the
-// core loads its page first, and says once it's ready to draw (state.exporting).
+// core loads its page first, and says once it's ready to draw (state.exporting). Their Open link, and
+// Enter, open it on its own.
 //
 // A click inside the design selected picks the element under the pointer (core/pick.ts): the core
 // says where (state.picking), and the canvas reads the page there, as it finds the element again by
@@ -445,9 +446,10 @@ async function start(): Promise<void> {
       chrome.themes = filterMenuOf(after.board, after.filters, 'themes')
     }
     if (after.filters !== before.filters) writeStore(filtersKey, after.filters, () => sessionStorage)
-    if (after.selected !== before.selected || after.board !== before.board) {
-      const design = after.selected === null ? undefined : after.designs.get(after.selected)
-      chrome.open = design?.url ?? null
+    if (after.hover !== before.hover || after.selected !== before.selected || after.board !== before.board) {
+      // The design under the buttons over the canvas, which their Open link opens
+      const id = actionsFor(after)
+      chrome.open = (id === null ? undefined : after.designs.get(id))?.url ?? null
     }
     if (after.selected !== before.selected || after.filters !== before.filters || after.board !== before.board) {
       const link = linkOf(after)

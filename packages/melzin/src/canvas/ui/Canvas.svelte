@@ -2,8 +2,8 @@
   The canvas's page: the list beside the canvas, and the canvas with its controls. The stage, which
   draws the designs, their names and the outlines over them, is plain DOM (client/stage.ts): this view
   only gives it its empty places, which it fills and moves, as it shows and places the buttons over the
-  design selected. Over the stage, the toolbar, the shortcuts, what was just done, why the canvas shows
-  nothing when every design is in a hidden section, and why the designs couldn't load.
+  design under the pointer. Over the stage, the toolbar, the shortcuts, what was just done, why the
+  canvas shows nothing when every design is in a hidden section, and why the designs couldn't load.
 -->
 <script lang="ts">
   import type { List } from '../core/list.ts'
@@ -24,7 +24,7 @@
     themes: FilterMenu | null
     /** The zoom, in %. */
     zoom: number
-    /** The design selected's address, to open it on its own; null with none selected. */
+    /** The address of the design under the buttons over the canvas, which their Open link opens; null with none. */
     open: string | null
     /** How far the pictures made out of sight have got while they're made, like "Pictures 3 of 8". */
     pictures: string | null
@@ -98,8 +98,9 @@
     <div class="actions" id="actions" role="toolbar" aria-label="The design" hidden>
       <button class="mini" id="copy-image" type="button" title="Copy as an image (C)" aria-label="Copy as an image" onclick={() => onCopy()}><Icon name="copy" /></button>
       <button class="mini" id="save-image" type="button" title="Save as an image (S); Shift + click: choose the folder" aria-label="Save as an image" onclick={(event) => onSave({ choose: event.shiftKey })}><Icon name="save" /></button>
+      <a class="mini" id="open" href={open} target="_blank" rel="noopener" title="Open on its own, in a new tab (Enter)" aria-label="Open on its own"><Icon name="open" /></a>
     </div>
-    <Toolbar {listShown} {sizes} {themes} {zoom} {open} {pictures} {help} {onToggleList} {onFilter} {onZoomOut} {onActualSize} {onZoomIn} {onFitAll} {onReload} {onHelp} />
+    <Toolbar {listShown} {sizes} {themes} {zoom} {pictures} {help} {onToggleList} {onFilter} {onZoomOut} {onActualSize} {onZoomIn} {onFitAll} {onReload} {onHelp} />
     {#if help}
       <Shortcuts />
     {/if}

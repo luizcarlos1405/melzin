@@ -371,15 +371,15 @@ kbd {
   text-overflow: ellipsis;
 }
 
-/* The buttons over a design that copy and save it (core: ACTIONS_SIZE, 56 × 30). The bridge below
-   them keeps the pointer on them on its way up from the design. */
+/* The buttons over a design that copy and save it, and open it on its own (core: ACTIONS_SIZE,
+   82 × 30). The bridge below them keeps the pointer on them on its way up from the design. */
 .actions {
   position: absolute;
   left: 0;
   top: 0;
   display: flex;
   gap: 2px;
-  width: 56px;
+  width: 82px;
   height: 30px;
   padding: 2px;
   border: 1px solid var(--m-line);
@@ -392,7 +392,8 @@ kbd {
 .actions::after { content: ''; position: absolute; left: 0; right: 0; top: 100%; height: 8px; }
 .actions.is-below::after { top: auto; bottom: 100%; }
 .actions .mini { color: var(--m-text); }
-.actions[aria-busy='true'] .mini { opacity: 0.5; cursor: progress; }
+/* While an image is made, the buttons that make one wait; Open doesn't */
+.actions[aria-busy='true'] button.mini { opacity: 0.5; cursor: progress; }
 
 .size {
   padding: 2px 6px;
@@ -441,8 +442,6 @@ kbd {
 
 .tool:hover { background: var(--m-wash); }
 .tool[aria-pressed='true'] { color: var(--m-accent-text); }
-a.tool { text-decoration: none; }
-.tool[aria-disabled='true'] { opacity: 0.4; pointer-events: none; }
 
 .tool svg {
   width: 17px;

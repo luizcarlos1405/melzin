@@ -1396,7 +1396,7 @@ describe('a design as an image', () => {
     expect(update(state, { type: 'export', id: 'nowhere', now: 1000 })).toBe(state)
   })
 
-  test('the buttons that copy and save go over the top right corner of the design under the pointer, its name making room', () => {
+  test('the buttons that copy, save and open go over the top right corner of the design under the pointer, its name making room', () => {
     const state = opened()
     expect(overlay(state).actions).toBeNull()
     const hovered = hover(state, 'about', 500)

@@ -54,8 +54,8 @@ export const DRAG_SLOP = 4
 export const DOUBLE_MS = 350
 /** The most an image of a design waits for its page to load and build before it's drawn as it is. */
 export const EXPORT_WAIT_MS = 15_000
-/** Screen px: the buttons over a design that copy and save it as an image (see Overlay.actions). */
-export const ACTIONS_SIZE: Size = { width: 56, height: 30 }
+/** Screen px: the buttons over a design that copy and save it as an image, and open it on its own (see Overlay.actions). */
+export const ACTIONS_SIZE: Size = { width: 82, height: 30 }
 
 /** One pointer down on the canvas: a click, or a drag that pans. */
 interface Press extends Point {
@@ -561,9 +561,10 @@ export interface Overlay {
   /** The designs the search doesn't find, which fade. */
   dimmed: ReadonlySet<string>
   /**
-   * The buttons that copy and save a design as an image, ACTIONS_SIZE big: over the top right corner
-   * of the design under the pointer (on a screen without hover, of the one selected). They go above
-   * it, its name making room, or when there's no room there, inside its top, else below it.
+   * The buttons that copy and save a design as an image, and open it on its own, ACTIONS_SIZE big:
+   * over the top right corner of the design under the pointer (on a screen without hover, of the one
+   * selected). They go above it, its name making room, or when there's no room there, inside its top,
+   * else below it.
    */
   actions: (Point & { id: string; below: boolean; busy: boolean }) | null
 }
@@ -606,7 +607,7 @@ export function overlay(state: CanvasState): Overlay {
   }
 }
 
-/** The design the buttons that copy and save are over: the one under the pointer, else on a screen without hover the one selected. */
+/** The design the buttons that copy, save and open are over: the one under the pointer, else on a screen without hover the one selected. */
 export function actionsFor(state: CanvasState): string | null {
   return state.hover ?? (state.hoverless ? state.selected : null)
 }

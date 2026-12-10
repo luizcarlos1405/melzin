@@ -29,7 +29,6 @@ const meta = {
     sizes: filterMenuOf(BOARD, NO_FILTERS, 'sizes'),
     themes: filterMenuOf(BOARD, NO_FILTERS, 'themes'),
     zoom: 100,
-    open: '/__melzin/frame?file=src%2FPoll.stories.ts&story=AsDesigned&theme=light',
     pictures: null,
     help: false,
   },
@@ -37,7 +36,7 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
-/** A design selected, at actual size, with every size and theme shown. */
+/** At actual size, with every size and theme shown. */
 export const AsDesigned: Story = {}
 
 /** A size and a theme hidden: their buttons say how many show, in the accent. */
@@ -69,9 +68,9 @@ export const NothingToFilter: Story = {
   args: { sizes: null, themes: null },
 }
 
-/** Zoomed out, with nothing selected, so Open is dimmed, while pictures are made out of sight. */
+/** Zoomed out, while pictures are made out of sight. */
 export const MakingPictures: Story = {
-  args: { zoom: 25, open: null, pictures: picturesNote({ done: 3, total: 8 }) },
+  args: { zoom: 25, pictures: picturesNote({ done: 3, total: 8 }) },
 }
 
 /** The list put away: its button is no longer pressed. */

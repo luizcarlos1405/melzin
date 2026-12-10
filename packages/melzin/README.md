@@ -56,7 +56,8 @@ row above or below, to the same story's design there. Enter opens the design sel
 
 The buttons over the design under the pointer copy it as an image, or save it: a PNG of its whole page, at the
 screen's density. `C` and `S` do the same for the design selected. Chrome and Edge save in a folder chosen the first
-time (`Shift + S` chooses another), never over an image there; other browsers download it.
+time (`Shift + S` chooses another), never over an image there; other browsers download it. The last button opens the
+design on its own, in a new tab, as Enter does for the design selected.
 
 Zoomed in, only the pages on or near the screen load. Below 25%, each design shows a picture of its page instead, so
 a canvas of hundreds of designs moves smoothly and rests. Melzin makes the pictures out of sight, nearest the middle

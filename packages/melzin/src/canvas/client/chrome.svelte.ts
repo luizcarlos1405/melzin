@@ -45,8 +45,8 @@ const nothing = () => {}
 
 /**
  * Puts the canvas's page in the document's body, as it is until the designs come: the list without
- * them (LOADING_LIST), the toolbar at 100% with nothing to filter or open, and buttons that do nothing
- * until the shell says what they do.
+ * them (LOADING_LIST), the toolbar at 100% with nothing to filter, and buttons that do nothing until
+ * the shell says what they do.
  */
 export function mountCanvas(body: HTMLElement): CanvasProps {
   const props = live<CanvasProps>({
