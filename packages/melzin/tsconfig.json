@@ -1,5 +1,5 @@
 {
   "extends": "../../tsconfig.base.json",
-  "include": ["src", "tests", "scripts", "build.ts"],
-  "exclude": ["tests/fixtures"]
+  "include": ["src", "tests", "scripts", "build.ts", "melzin.config.ts", "melzin.preview.ts", "client.d.ts"],
+  "exclude": ["tests/fixtures", "src/canvas/ui"]
 }

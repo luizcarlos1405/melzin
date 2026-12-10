@@ -43,7 +43,9 @@
     "prepack": "bun run build",
     "test": "bun test",
     "typecheck": "tsc --noEmit",
-    "benchmark": "bun scripts/benchmark-canvas.ts"
+    "benchmark": "bun scripts/benchmark-canvas.ts",
+    "canvas": "node bin/melzin.js",
+    "check": "node bin/melzin.js check"
   },
   "peerDependencies": {
     "svelte": "^5.46.4"

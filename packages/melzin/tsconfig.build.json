@@ -9,5 +9,5 @@
     "customConditions": []
   },
   "include": ["src"],
-  "exclude": ["src/client", "src/canvas/client"]
+  "exclude": ["src/client", "src/canvas/client", "src/canvas/ui"]
 }

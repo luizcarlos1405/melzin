@@ -22,6 +22,8 @@ packages/melzin/
     core/                  pure: the canvas's state, update(state, event), and what to show
     client/                the browser side: the DOM, the pictures, and the inspector the commands inject
     server/                its routes, the picture store, and the browser out of sight
+    ui/                    its controls, as Svelte views with stories: Melzin designs its own canvas
+  melzin.config.ts         the config that shows those views on Melzin's own canvas
   src/sources/             turn stories and htmlboard's HTML folders into the canvas's designs
   src/analyzer/            reads a view's file: its props, its callbacks and the isolation rules
   src/commands/, routes/   melzin check, shot, inspect, state, catalog and skills, and what they ask the server
@@ -43,14 +45,17 @@ From the repository's root:
 | `bun install` | installs the workspace and links the `melzin` command |
 | `bun run build` | builds packages/melzin into `dist/`; the tests, the examples and the command all use the build |
 | `bun run test` | builds, then runs every test, the examples' too (`bun test` runs them on the last build) |
-| `bun run typecheck` | `tsc` in packages/melzin, `svelte-check` in the examples |
-| `bun run check` | `melzin check` in each example: renders every story, and checks the isolation rules in its views |
+| `bun run typecheck` | `tsc` in packages/melzin, `svelte-check` in the examples and on the canvas's views |
+| `bun run check` | `melzin check` in packages/melzin and each example: renders every story, and checks the isolation rules in its views |
 | `bun run lint` | ESLint in the examples, with Melzin's rules on their views |
 | `bun scripts/check-packed-install.ts` | packs melzin and installs it with npm, pnpm and Bun |
 
 In packages/melzin, `bun run benchmark` opens the same designs in htmlboard's canvas and in Melzin's and compares
 them. Run it after a change that could slow the canvas down. To see the canvas, build, then run `bun run canvas` in
-an example.
+an example, or in packages/melzin to see the canvas's own views.
+
+svelte-check doesn't run on TypeScript 7, which packages/melzin uses, so the workspace's root has TypeScript 6 for it:
+`bun run typecheck` runs it from there on the canvas's views (packages/melzin/tsconfig.svelte.json).
 
 The browser tests drive Chrome or Chromium: `MELZIN_TEST_BROWSER`, else the first one on the `PATH`. Without one they
 are skipped, except in CI, where they fail. `melzin check`, `shot` and `inspect` find theirs through
@@ -66,11 +71,15 @@ CI runs everything in the table on every push and pull request, on Bun 1.4.2 and
   and asks the core what to do. The core gets unit tests, and the shell a few tests against a real browser or
   server. A shell function that starts making decisions is the sign to split it.
 - **The canvas imports nothing outside `src/canvas/`.** Its core imports only the core, its client runs in a
-  browser with no Node, and its client and server don't reach into each other. It's plain DOM code, with no UI
-  framework. `tests/canvas-boundary.test.ts` checks this.
-- **Only the renderer and the analyzer know Svelte** ([11](docs/decisions/011-svelte-only-for-now.md)).
-  `src/analyzer/svelte.ts` is the one module that loads `svelte/compiler`, and `tests/analyzer-boundary.test.ts`
-  checks it. Everything else stays framework-free, so a React renderer can test the line later (#19).
+  browser with no Node, and its client and server don't reach into each other. Its stage is plain DOM code, and its
+  controls are Svelte views in `ui/`, with stories, so Melzin designs its own canvas
+  ([17](docs/decisions/017-melzin-designs-its-own-canvas.md)). Only the views and `client/chrome.svelte.ts`, which
+  mounts them, import Svelte. `tests/canvas-boundary.test.ts` checks this.
+- **Only the renderer, the analyzer and the canvas's views know Svelte** ([11](docs/decisions/011-svelte-only-for-now.md),
+  [17](docs/decisions/017-melzin-designs-its-own-canvas.md)). `src/analyzer/svelte.ts` is the one module in `src/`
+  that loads `svelte/compiler`, and `tests/analyzer-boundary.test.ts` checks it. The canvas's views are compiled by
+  Melzin's build (`build.ts`), with Melzin's own Svelte, never the project's. Everything else stays framework-free,
+  so a React renderer can test the line later (#19).
 - **The isolation rules are Melzin's own** ([15](docs/decisions/015-melzin-checks-the-isolation-rules-itself.md)),
   in `src/analyzer/rules/`. `melzin check` and `melzin/eslint` run the same rules, with the same names, messages
   and silencing comments. An AI agent mostly reads the messages, so a false alarm is worse than a miss, and a

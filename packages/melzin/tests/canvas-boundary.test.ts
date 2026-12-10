@@ -1,7 +1,10 @@
-// src/canvas/ imports nothing outside itself, so the canvas knows designs and never stories, Svelte
-// or Vite: what it needs of them, the server side tells it. Inside it, the core is pure (it imports
-// only the core), the client runs in a browser (no Node), and the client and the server don't reach
-// into each other.
+// src/canvas/ imports nothing outside itself, so the canvas knows designs and never stories, Vite or
+// the project's Svelte: what it needs of them, the server side tells it. Inside it, the core is pure
+// (it imports only the core), the client runs in a browser (no Node), and the client and the server
+// don't reach into each other. Its controls are Svelte views (ui/, decision 17), which Melzin's build
+// compiles with its own Svelte: only they, the module that mounts them and TypeScript's note on them
+// know Svelte, and the views import only each other, Svelte and the core. Their stories, which Melzin
+// reads and the canvas never loads, also take Melzin's story types.
 
 import { describe, expect, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -16,15 +19,29 @@ import { askRoute } from './helpers.ts'
 
 const CANVAS = resolve(import.meta.dir, '..', 'src', 'canvas')
 
+/** The modules that know Svelte, by their path in src/canvas: the views, the module that mounts them, and what TypeScript 7 makes of them. */
+const KNOWS_SVELTE = /^(?:ui\/|client\/chrome\.svelte\.ts$|client\/views\.d\.ts$)/
+
+/** Melzin's story types, which a story of the views imports by the package's name, as a project's stories do. */
+const STORY_TYPES = 'melzin'
+
+const isSvelte = (path: string) => path === 'svelte' || path.startsWith('svelte/') || path.endsWith('.svelte')
+
 function files(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
-    entry.isDirectory() ? files(join(dir, entry.name)) : /\.(ts|js)$/.test(entry.name) ? [join(dir, entry.name)] : [],
+    entry.isDirectory() ? files(join(dir, entry.name)) : /\.(ts|js|svelte)$/.test(entry.name) ? [join(dir, entry.name)] : [],
   )
 }
 
-/** A file's code without its comments, line for line. */
+/** A file's code without its comments, a view's markup's too, line for line. */
 function codeOf(source: string): string {
-  return source.replace(/\/\*[\s\S]*?\*\/|(^|[^:])\/\/[^\n]*/g, (comment: string, before = '') => before + comment.slice(before.length).replace(/[^\n]/g, ''))
+  const blank = (comment: string, before = '') => before + comment.slice(before.length).replace(/[^\n]/g, '')
+  return source.replace(/<!--[\s\S]*?-->/g, (comment) => blank(comment)).replace(/\/\*[\s\S]*?\*\/|(^|[^:])\/\/[^\n]*/g, blank)
+}
+
+/** Code without the modules it imports, which the tests of imports check: a module that knows Svelte can be imported by its file's name. */
+function withoutImported(code: string): string {
+  return code.replace(/(\bfrom\s*|\bimport\s*\(?\s*)(['"])[^'"\n]+\2/g, '$1$2$2')
 }
 
 /** Every module a file imports or re-exports, statically or not: in its code, not its comments. */
@@ -50,12 +67,28 @@ const imports = files(CANVAS).map((file) => {
 describe('the canvas', () => {
   test('has files to check', () => {
     expect(imports.map((file) => file.from)).toEqual(
-      expect.arrayContaining(['core/state.ts', 'core/checks.ts', 'core/inspector.ts', 'client/canvas.ts', 'client/inspector.ts', 'client/elements.ts', 'server/routes.ts', 'server/pages.ts']),
+      expect.arrayContaining([
+        'core/state.ts',
+        'core/checks.ts',
+        'core/inspector.ts',
+        'client/canvas.ts',
+        'client/chrome.svelte.ts',
+        'client/inspector.ts',
+        'client/elements.ts',
+        'server/routes.ts',
+        'server/pages.ts',
+        'ui/Shortcuts.svelte',
+      ]),
     )
   })
 
-  test('imports nothing outside src/canvas but Node built-ins', () => {
-    const outside = imports.flatMap(({ from, to }) => to.filter((path) => path.startsWith('..') || (!path.startsWith('node:') && !/^[\w/.-]+\.ts$/.test(path))).map((path) => `${from} → ${path}`))
+  test('imports nothing outside src/canvas but Node built-ins, and Svelte in the modules that know it', () => {
+    const allowed = (from: string, path: string) =>
+      path.startsWith('node:') ||
+      (isSvelte(path) && KNOWS_SVELTE.test(from) && !path.startsWith('..')) ||
+      (from.startsWith('ui/') && from.endsWith('.stories.ts') && path === STORY_TYPES) ||
+      (!path.startsWith('..') && /^[\w/.-]+\.ts$/.test(path))
+    const outside = imports.flatMap(({ from, to }) => to.filter((path) => !allowed(from, path)).map((path) => `${from} → ${path}`))
     expect(outside).toEqual([])
   })
 
@@ -66,22 +99,26 @@ describe('the canvas', () => {
     expect(impure).toEqual([])
   })
 
-  test('names neither Svelte nor Vite in its code', () => {
-    const named = files(CANVAS).flatMap((file) =>
-      codeOf(readFileSync(file, 'utf8'))
+  test('names Svelte only in the modules that know it, and Vite nowhere', () => {
+    const named = files(CANVAS).flatMap((file) => {
+      const from = relative(CANVAS, file).split(sep).join('/')
+      const names = KNOWS_SVELTE.test(from) ? /vite|\/@(?:fs|id)\//i : /svelte|vite|\/@(?:fs|id)\//i
+      return withoutImported(codeOf(readFileSync(file, 'utf8')))
         .split('\n')
-        .flatMap((line, index) => (/svelte|vite|\/@(?:fs|id)\//i.test(line) ? [`${relative(CANVAS, file).split(sep).join('/')}:${index + 1}: ${line.trim()}`] : [])),
-    )
+        .flatMap((line, index) => (names.test(line) ? [`${from}:${index + 1}: ${line.trim()}`] : []))
+    })
     expect(named).toEqual([])
   })
 
-  test('its client runs in a browser, and its client and server stay apart', () => {
+  test('its client runs in a browser, its views know only each other, Svelte and the core, and its client and server stay apart', () => {
     const crossed = imports.flatMap(({ from, to }) =>
       to
         .filter(
           (path) =>
             (from.startsWith('client/') && (path.startsWith('node:') || path.startsWith('server/'))) ||
-            (from.startsWith('server/') && path.startsWith('client/')),
+            (from.startsWith('server/') && (path.startsWith('client/') || path.startsWith('ui/'))) ||
+            (from.startsWith('ui/') && !(path.startsWith('ui/') || path.startsWith('core/') || isSvelte(path) || path === STORY_TYPES)) ||
+            (path.startsWith('ui/') && !KNOWS_SVELTE.test(from)),
         )
         .map((path) => `${from} → ${path}`),
     )

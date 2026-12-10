@@ -29,26 +29,6 @@ const ICONS = {
   save: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>',
 }
 
-/** The shortcuts the help lists: what to press, and what it does. */
-const SHORTCUTS: [keys: string, does: string][] = [
-  ['Click', 'Select a design; in the one selected, pick an element'],
-  ['Drag, <kbd>Space</kbd> + drag', 'Move around'],
-  ['Scroll (<kbd>Shift</kbd>: sideways)', 'Move around'],
-  ['<kbd>Ctrl</kbd>/<kbd>⌘</kbd> + scroll, pinch', 'Zoom'],
-  ['<kbd>+</kbd> <kbd>−</kbd>', 'Zoom in, out'],
-  ['<kbd>Shift</kbd> + <kbd>0</kbd>', 'Actual size'],
-  ['<kbd>Shift</kbd> + <kbd>1</kbd>', 'Fit everything'],
-  ['<kbd>Shift</kbd> + <kbd>2</kbd>, double-click', 'Fit the design'],
-  ['<kbd>←</kbd> <kbd>→</kbd>', 'Previous, next design'],
-  ['<kbd>↑</kbd> <kbd>↓</kbd>', 'The design above, below'],
-  ['<kbd>Enter</kbd>', 'Open the design on its own'],
-  ['<kbd>C</kbd> <kbd>S</kbd>', 'Copy, save the design as an image'],
-  ['<kbd>/</kbd>', 'Search'],
-  ['<kbd>R</kbd>', 'Reload the designs'],
-  ['<kbd>\\</kbd>', 'Show or hide the list'],
-  ['<kbd>Esc</kbd>', 'Drop the element picked, deselect, then clear the search'],
-]
-
 const icon = (name: keyof typeof ICONS) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`
 
 export function canvasHtml(): string {
@@ -118,12 +98,6 @@ export function canvasHtml(): string {
     <span class="pictures-note" id="pictures-note" role="status" title="Pictures of the designs, made out of sight to show them zoomed out" hidden></span>
     <button class="tool" id="help-toggle" type="button" title="Shortcuts (?)" aria-label="Shortcuts" aria-expanded="false" aria-controls="help">${icon('help')}</button>
   </div>
-  <section class="help" id="help" aria-label="Shortcuts" hidden>
-    <h2>Shortcuts</h2>
-    <dl>
-${SHORTCUTS.map(([keys, does]) => `      <div><dt>${keys}</dt><dd>${does}</dd></div>`).join('\n')}
-    </dl>
-  </section>
   <div class="toast" id="toast" role="status"></div>
   <div class="empty" id="empty" hidden>
     <p id="empty-text"></p>

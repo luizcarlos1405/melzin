@@ -50,6 +50,7 @@ import {
   type Picturing,
 } from '../core/state.ts'
 import type { Board, Design, View } from '../core/types.ts'
+import { mountShortcuts } from './chrome.svelte.ts'
 import { generatedPattern, selectorOf, textOf } from './elements.ts'
 import { FilterMenus } from './filters.ts'
 import { copiesImages, copyPng, download, imageName, pngOf, saveFolder, savesInFolders, writePng, type Png } from './image.ts'
@@ -202,9 +203,9 @@ async function start(): Promise<void> {
   toggleList.addEventListener('click', () => showList(app.classList.contains('is-collapsed')))
 
   const openLink = byId('open') as HTMLAnchorElement
-  const help = byId('help')
-  const helpToggle = byId('help-toggle')
   const toastBox = byId('toast')
+  const help = mountShortcuts(viewport, toastBox)
+  const helpToggle = byId('help-toggle')
   let toastTimer: ReturnType<typeof setTimeout> | undefined
 
   /** Says what was just done, for a moment. */

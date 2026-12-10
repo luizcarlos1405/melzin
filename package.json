@@ -10,8 +10,13 @@
   "scripts": {
     "build": "bun run --cwd packages/melzin build",
     "test": "bun run build && bun test",
-    "typecheck": "bun run --filter '*' typecheck",
-    "check": "bun run --filter 'melzin-example-*' check",
+    "typecheck": "bun run --filter '*' typecheck && svelte-check --tsconfig packages/melzin/tsconfig.svelte.json --fail-on-warnings",
+    "check": "bun run --filter '*' check",
     "lint": "bun run --filter 'melzin-example-*' lint"
+  },
+  "devDependencies": {
+    "svelte": "^5.59.2",
+    "svelte-check": "^4.7.9",
+    "typescript": "~6.0.3"
   }
 }

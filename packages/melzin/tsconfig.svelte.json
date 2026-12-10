@@ -1,0 +1,15 @@
+// The canvas's views (src/canvas/ui) and the module that mounts them, as svelte-check reads them. It
+// runs on TypeScript 6 from the workspace's root (`bun run typecheck` there), since it doesn't run on
+// TypeScript 7, which checks the rest of the package (tsconfig.json).
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": [],
+    // svelte-check reads a view without <script lang="ts">, as Shortcuts.svelte, as JavaScript:
+    // allowJs gives it a type (a component with no props), where strict mode would fail with TS7016,
+    // and checkJs checks its markup's expressions as it checks the others'.
+    "allowJs": true,
+    "checkJs": true
+  },
+  "include": ["src/canvas/ui", "src/canvas/client/chrome.svelte.ts"]
+}
