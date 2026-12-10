@@ -504,6 +504,41 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas', () => {
       await shown('#list .group.has-selection .group-toggle')
     })
 
+    test('the list put away and shown again leaves the designs where they are, and a narrow window opens without it', async () => {
+      const board = await openStories(large)
+      const frame = large.locator(`.frame[data-id=${JSON.stringify(board.designs[0]!.id)}]`)
+      const left = async () => (await frame.boundingBox())!.x
+      // Moved by hand, so the canvas no longer fits everything again when its room changes
+      const before = await large.locator('#world').evaluate((node) => node.style.transform)
+      await large.mouse.move(1200, 650)
+      await large.mouse.wheel(0, 120)
+      await large.waitForFunction((was) => document.getElementById('world')!.style.transform !== was, before)
+      await large.waitForTimeout(SETTLE_MS + 200)
+      const at = await left()
+      await large.keyboard.press('\\')
+      await large.waitForSelector('#app.is-collapsed')
+      expect(await left()).toBeCloseTo(at, 0)
+      await large.keyboard.press('\\')
+      await large.waitForSelector('#app:not(.is-collapsed)')
+      expect(await left()).toBeCloseTo(at, 0)
+      // A phone's window: the canvas takes the whole width from the start
+      const narrow = await browser.newPage({ viewport: { width: 600, height: 800 } })
+      try {
+        await narrow.goto(server.url)
+        await narrow.waitForFunction((count) => document.querySelectorAll('.frame').length === count, board.designs.length)
+        expect(await narrow.locator('#app').getAttribute('class')).toContain('is-collapsed')
+        expect((await narrow.locator('#viewport').boundingBox())!.width).toBe(600)
+        const world = await narrow.evaluate(() => {
+          const boxes = [...document.querySelectorAll('.frame')].map((each) => each.getBoundingClientRect())
+          return { left: Math.min(...boxes.map((box) => box.left)), right: Math.max(...boxes.map((box) => box.right)) }
+        })
+        // Fitted to the whole width, in the middle
+        expect(world.left + world.right).toBeCloseTo(600, -1)
+      } finally {
+        await narrow.close()
+      }
+    })
+
     test("the list and the toolbar show before the designs come, and the canvas says when they can't", async () => {
       await large.route(`**${BOARD_PATH}`, (route) => route.fulfill({ status: 503 }))
       try {
@@ -643,6 +678,30 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas', () => {
       })
       const [downloaded] = await Promise.all([large.waitForEvent('download'), large.keyboard.press('s')])
       expect(downloaded.suggestedFilename()).toBe(file)
+    })
+
+    test('the save button over a design saves it as an image', async () => {
+      const board = await openStories(large)
+      const name = 'From Preview · desktop · dark'
+      const design = board.designs.find((each) => each.name === name)!
+      await large.locator('#list .item', { hasText: name }).click()
+      await large.waitForTimeout(600)
+      const frame = (await large.locator(`iframe[title="${name}"]`).boundingBox())!
+      await large.mouse.move(frame.x + frame.width / 2, frame.y + frame.height / 2)
+      // The folder is the page's private one, as in the test before. Shift + click chooses the folder again, which
+      // no test can tell from a click: headless Chromium closes the page when it reads a kept folder back.
+      await large.evaluate(() => {
+        const showDirectoryPicker = async () => {
+          const folder = await navigator.storage.getDirectory()
+          return { name: 'images', getFileHandle: (name: string, options?: FileSystemGetFileOptions) => folder.getFileHandle(name, options) }
+        }
+        Object.assign(window, { showDirectoryPicker })
+      })
+      await large.locator('#save-image').click()
+      await large.locator('#toast.is-on', { hasText: `Saved ${design.id.replaceAll(':', '-')}.png in images` }).waitFor()
+      await large.evaluate(() => {
+        delete (window as { showDirectoryPicker?: unknown }).showDirectoryPicker
+      })
     })
   })
 })
