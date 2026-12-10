@@ -186,13 +186,15 @@ function stateLine({ id, init }: Node, { reading, code }: View): string {
 
 /**
  * The view's own names that code reads as it runs. A function in it runs later, unless it's passed to another, as the one in
- * polls.filter(…) is. What timer = … and bind:this={menu} set isn't read there.
+ * polls.filter(…) is. What timer = … sets isn't read there, nor what bind:this={menu} and bind:this={rows[id]} put an
+ * element in.
  */
 function namesRead(code: unknown, view: View): Set<string> {
+  const bound = new Set(view.all('BindDirective').flatMap(({ node }) => (node.name === 'this' ? [rootOf(node.expression)] : [])))
   const read: Node[] = []
   walkTree(code, (node, parent, key) => {
     if (isFunction(node) && parent && parent.type !== 'CallExpression') return false
-    const isOnlySet = (parent?.type === 'AssignmentExpression' && key === 'left') || (parent?.type === 'BindDirective' && parent.name === 'this')
+    const isOnlySet = (parent?.type === 'AssignmentExpression' && key === 'left') || bound.has(node)
     if (node.type === 'Identifier' && isValue(parent, key) && !isOnlySet) read.push(node)
   })
   return namesOf(read, view)

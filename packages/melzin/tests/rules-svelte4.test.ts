@@ -116,6 +116,7 @@ describe('a plain variable', () => {
     ['through a $derived', "let query = ''\nconst found = $derived(['tea'].filter((each) => each.includes(query)))", "{found}<button onclick={() => (query = 'a')}>a</button>", "query = $state('')"],
     ['through a $derived.by', 'let page = 1\nconst first = $derived.by(() => { const at = page; return at * 10 })', '{first}<button onclick={() => page++}>Next</button>', 'page = $state(1)'],
     ['inside', "let form = { name: '' }", '<input bind:value={form.name} />', "form = $state({ name: '' })"],
+    ['holding elements it shows something by', 'const rows: Record<string, HTMLElement> = {}\nconst ids = [\'a\']', "{#each ids as id (id)}<li bind:this={rows[id]}>{rows[id] ? 'shown' : ''}</li>{/each}", 'rows: Record<string, HTMLElement> = $state({})'],
   ])('is state when the view changes and shows it, %s', async (_, script, markup, line) => expect(await messages(view(script, markup))).toEqual([says(line)]))
 
   /** The ones it finds in Svelte 4's syntax. */
@@ -145,6 +146,7 @@ describe('a plain variable', () => {
     ["what a $derived calls something else", 'let page = 1\nconst sizes = $derived([1, 2].map((page) => page * 2))', '{sizes}<button onclick={() => (page = 2)}>Next</button>'],
     ['what Svelte takes for a store, after a prop called state', 'let { state }: { state: string } = $props()\nlet open = $state(false)', `{state}${toggle}`],
     ['an element', 'let menu: HTMLElement', '<nav bind:this={menu}></nav><button onclick={() => menu.focus()}>Menu</button>'],
+    ['elements by key', "const rows: Record<string, HTMLElement> = {}\nconst ids = ['a']", '{#each ids as id (id)}<li bind:this={rows[id]}>{id}</li>{/each}<button onclick={() => rows.a?.focus()}>First</button>'],
     ["its module's, which Svelte 4 didn't follow either", '</script>\n<script module lang="ts">\nlet views = 0', '{views}<button onclick={() => views++}>Add</button>'],
     ["another variable of that name", 'let open = false\nconst toggle = (open: boolean) => { open = !open }', '<button onclick={() => toggle(true)}>{open}</button>'],
     ["an {#each}'s item of that name", "let poll = ''\nconst polls = ['a']\nconst choose = (to: string) => { poll = to }", '{#each polls as poll (poll)}<button onclick={() => choose(poll)}>{poll}</button>{/each}'],
