@@ -1,16 +1,12 @@
-// The canvas's input: the wheel, a trackpad's pinch, drags and clicks, touch, the toolbar, and the
-// window's size. Each becomes an event for the core, with the time it happened.
+// The canvas's input: the wheel, a trackpad's pinch, drags and clicks, touch, and the window's size.
+// Each becomes an event for the core, with the time it happened. The toolbar's buttons are its view's
+// (ui/Toolbar.svelte), which the shell turns into the core's events.
 
-import { ZOOM_STEP } from '../core/camera.ts'
 import type { CanvasEvent } from '../core/state.ts'
 import type { Point } from '../core/types.ts'
 
 export interface InputElements {
   viewport: HTMLElement
-  zoomIn: HTMLElement
-  zoomOut: HTMLElement
-  zoom: HTMLElement
-  fitAll: HTMLElement
 }
 
 /** Over these, the canvas's input is theirs. */
@@ -132,9 +128,4 @@ export function wire(elements: InputElements, dispatch: (event: CanvasEvent) => 
   new ResizeObserver(() => {
     dispatch({ type: 'resize', screen: { width: viewport.clientWidth, height: viewport.clientHeight }, now: now() })
   }).observe(viewport)
-
-  elements.zoomIn.addEventListener('click', () => dispatch({ type: 'zoom', factor: ZOOM_STEP, now: now() }))
-  elements.zoomOut.addEventListener('click', () => dispatch({ type: 'zoom', factor: 1 / ZOOM_STEP, now: now() }))
-  elements.zoom.addEventListener('click', () => dispatch({ type: 'actual-size', now: now() }))
-  elements.fitAll.addEventListener('click', () => dispatch({ type: 'fit', target: 'all', now: now() }))
 }

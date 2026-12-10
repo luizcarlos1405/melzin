@@ -41,6 +41,7 @@ import {
   type Picture,
 } from '../src/canvas/core/pictures.ts'
 import { searchWords } from '../src/canvas/core/search.ts'
+import { filterMenuOf, picturesNote } from '../src/canvas/core/toolbar.ts'
 import { AWAY_MARGIN, distanceOf, inSight, isAway } from '../src/canvas/core/sight.ts'
 import {
   ACTIONS_SIZE,
@@ -730,6 +731,13 @@ describe('pictures', () => {
     expect(update(gone, list(true)).pictured.get('phone')!.fresh).toBe(true)
     expect(update(gone, list(false)).pictured.get('phone')!.fresh).toBe(false)
   })
+
+  test('the toolbar says how far the pictures made out of sight have got, until none are left to make', () => {
+    expect(picturesNote({ done: 0, total: 0 })).toBeNull()
+    expect(picturesNote({ done: 0, total: 8 })).toBe('Pictures 0 of 8')
+    expect(picturesNote({ done: 3, total: 8 })).toBe('Pictures 3 of 8')
+    expect(picturesNote({ done: 8, total: 8 })).toBeNull()
+  })
 })
 
 describe('filters', () => {
@@ -821,6 +829,32 @@ describe('filters', () => {
     expect(update(state, { type: 'select', id: 'a:mobile:light', fit: false, now: 10 }).selected).toBeNull()
     const selected = update(state, { type: 'select', id: 'a:desktop:dark', fit: false, now: 10 })
     expect(update(selected, filter('themes', 'dark', false, 20)).selected).toBeNull()
+  })
+
+  test("the toolbar's menus list the board's sizes and themes, checked as the filters show them; the last one shown stays", () => {
+    expect(filterMenuOf(THEMED, NO_FILTERS, 'sizes')).toEqual({
+      kind: 'sizes',
+      label: 'Sizes',
+      filtered: false,
+      options: [
+        { name: 'mobile', note: '390 × 844', shown: true, last: false },
+        { name: 'desktop', note: '1280 × 800', shown: true, last: false },
+      ],
+    })
+    const dark = toggled(NO_FILTERS, THEMED, 'themes', 'dark', false)
+    expect(filterMenuOf(THEMED, dark, 'themes')).toEqual({
+      kind: 'themes',
+      label: 'Themes 1/2',
+      filtered: true,
+      options: [
+        { name: 'light', note: null, shown: true, last: true },
+        { name: 'dark', note: null, shown: false, last: false },
+      ],
+    })
+    expect(filterMenuOf(THEMED, dark, 'sizes')!.filtered).toBe(false)
+    // One theme, or no sizes: nothing to choose, so no menu
+    expect(filterMenuOf({ ...THEMED, themes: ['light'] }, NO_FILTERS, 'themes')).toBeNull()
+    expect(filterMenuOf(BOARD, NO_FILTERS, 'sizes')).toBeNull()
   })
 
   test('on a new board, filters that would hide every size or every theme it has hide none of them', () => {

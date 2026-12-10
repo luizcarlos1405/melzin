@@ -12,7 +12,6 @@
 
 import type { Layout } from '../core/layout.ts'
 import type { Page } from '../core/pages.ts'
-import type { Progress } from '../core/pictures.ts'
 import type { FrameLook, Overlay } from '../core/state.ts'
 import type { Board, Design, Rect } from '../core/types.ts'
 import { isBuilding } from './open.ts'
@@ -40,9 +39,6 @@ export interface StageElements {
   pickedName: HTMLElement
   /** The buttons over a design that copy and save it. */
   actions: HTMLElement
-  zoom: HTMLElement
-  /** Says how far the pictures made out of sight have got. */
-  picturesNote: HTMLElement
 }
 
 interface Frame {
@@ -197,13 +193,6 @@ export class Stage {
     }
   }
 
-  /** Says how far the pictures made out of sight have got, until they're all made. */
-  progress({ done, total }: Progress): void {
-    const making = total > 0 && done < total
-    this.#write.hidden(this.#elements.picturesNote, !making)
-    if (making) this.#write.text(this.#elements.picturesNote, `Pictures ${done} of ${total}`)
-  }
-
   /** Puts each frame where the layout says; one it leaves out is hidden, keeping its page's window. */
   place(layout: Layout): void {
     for (const [id, frame] of this.#frames) {
@@ -219,13 +208,12 @@ export class Stage {
 
   /** Writes what the canvas draws over its designs, and where its layer of designs is. */
   paint(overlay: Overlay): void {
-    const { viewport, world, hover, selection, size, zoom } = this.#elements
+    const { viewport, world, hover, selection, size } = this.#elements
     this.#write.style(world, 'transform', overlay.transform)
     this.#write.toggle(world, 'is-moving', overlay.moving)
     this.#write.toggle(viewport, 'is-panning', overlay.panning)
     this.#write.style(viewport, '--grid', `${overlay.grid.size}px`)
     this.#write.style(viewport, 'background-position', `${overlay.grid.x}px ${overlay.grid.y}px`)
-    this.#write.text(zoom, `${overlay.zoom}%`)
 
     const titled = new Set<string>()
     for (const title of overlay.titles) {

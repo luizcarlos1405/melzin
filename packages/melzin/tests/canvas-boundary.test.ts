@@ -78,6 +78,8 @@ describe('the canvas', () => {
         'server/routes.ts',
         'server/pages.ts',
         'ui/Shortcuts.svelte',
+        'ui/Toolbar.svelte',
+        'ui/Toolbar.stories.ts',
       ]),
     )
   })

@@ -19,7 +19,9 @@
 // The address follows the design selected and the filters (see core/links.ts), so it links to what
 // the canvas shows: opened, it shows that, and a hash changed by hand goes to the design it names.
 //
-// Keys (keys.ts) do what the toolbar's buttons do, and more: ? lists them.
+// The toolbar is a Svelte view (ui/Toolbar.svelte, which chrome.svelte.ts mounts): the shell sets
+// what it shows from the core's state, and turns its buttons into the core's events. Keys (keys.ts)
+// do what its buttons do, and more: ? lists them.
 //
 // A design is copied or saved as an image (image.ts) from the buttons over it, or with C and S: the
 // core loads its page first, and says once it's ready to draw (state.exporting).
@@ -49,10 +51,10 @@ import {
   type CanvasState,
   type Picturing,
 } from '../core/state.ts'
+import { filterMenuOf, picturesNote } from '../core/toolbar.ts'
 import type { Board, Design, View } from '../core/types.ts'
-import { mountShortcuts } from './chrome.svelte.ts'
+import { mountShortcuts, mountToolbar } from './chrome.svelte.ts'
 import { generatedPattern, selectorOf, textOf } from './elements.ts'
-import { FilterMenus } from './filters.ts'
 import { copiesImages, copyPng, download, imageName, pngOf, saveFolder, savesInFolders, writePng, type Png } from './image.ts'
 import { wire } from './input.ts'
 import { keepKeyboard, listenKeys } from './keys.ts'
@@ -82,6 +84,9 @@ const byId = (id: string): HTMLElement => {
 async function start(): Promise<void> {
   const viewport = byId('viewport')
   const notice = byId('notice')
+  const toastBox = byId('toast')
+  // The toolbar shows before the designs come, and its buttons work once they have
+  const toolbar = mountToolbar(viewport, toastBox)
   let board: Board
   try {
     board = await fetchBoard()
@@ -104,11 +109,10 @@ async function start(): Promise<void> {
 
   // The list shows, unless it was hidden, or the screen is narrow
   const app = byId('app')
-  const toggleList = byId('toggle-list')
   const listShown = readStore(listKey)
   if (listShown === false || (listShown === null && innerWidth < 720)) {
     app.classList.add('is-collapsed')
-    toggleList.setAttribute('aria-pressed', 'false')
+    toolbar.listShown = false
   }
 
   // A link's filters, else the tab's
@@ -138,8 +142,6 @@ async function start(): Promise<void> {
       picked: byId('picked'),
       pickedName: byId('picked-name'),
       actions: byId('actions'),
-      zoom: byId('zoom'),
-      picturesNote: byId('pictures-note'),
     },
     {
       measured: (id, measure) => dispatch({ type: 'measured', id, ...measure, now: performance.now() }),
@@ -155,15 +157,6 @@ async function start(): Promise<void> {
       // A page's changes matter to a picture the canvas is to make of it: whether it has built itself
       following: (id) => followsPage(state, id),
     },
-  )
-  const menus = new FilterMenus(
-    {
-      sizes: byId('sizes') as HTMLButtonElement,
-      sizesMenu: byId('sizes-menu'),
-      themes: byId('themes') as HTMLButtonElement,
-      themesMenu: byId('themes-menu'),
-    },
-    (kind, name, shown) => dispatch({ type: 'filter', kind, name, shown, now: performance.now() }),
   )
   const search = byId('search') as HTMLInputElement
   const list = new ListPanel(
@@ -196,16 +189,12 @@ async function start(): Promise<void> {
   function showList(shown: boolean): void {
     const before = viewport.getBoundingClientRect().left
     app.classList.toggle('is-collapsed', !shown)
-    toggleList.setAttribute('aria-pressed', String(shown))
+    toolbar.listShown = shown
     writeStore(listKey, shown)
     dispatch({ type: 'pan', dx: before - viewport.getBoundingClientRect().left, dy: 0, now: performance.now() })
   }
-  toggleList.addEventListener('click', () => showList(app.classList.contains('is-collapsed')))
 
-  const openLink = byId('open') as HTMLAnchorElement
-  const toastBox = byId('toast')
   const help = mountShortcuts(viewport, toastBox)
-  const helpToggle = byId('help-toggle')
   let toastTimer: ReturnType<typeof setTimeout> | undefined
 
   /** Says what was just done, for a moment. */
@@ -218,9 +207,8 @@ async function start(): Promise<void> {
 
   function showHelp(shown: boolean): void {
     help.hidden = !shown
-    helpToggle.setAttribute('aria-expanded', String(shown))
+    toolbar.help = shown
   }
-  helpToggle.addEventListener('click', () => showHelp(help.hidden === true))
 
   /** Fetches the board again and loads every page again, as after a save of every file. */
   async function reloadAll(): Promise<void> {
@@ -237,7 +225,6 @@ async function start(): Promise<void> {
     void askPictures()
     toast('Designs reloaded')
   }
-  byId('reload').addEventListener('click', () => void reloadAll())
 
   // ---------------------------------------------------------------- a design as an image
 
@@ -376,20 +363,20 @@ async function start(): Promise<void> {
         void reloadAll()
         return true
       case 'search':
-        if (app.classList.contains('is-collapsed')) showList(true)
+        if (!toolbar.listShown) showList(true)
         search.focus()
         search.select()
         return true
       case 'list':
-        showList(app.classList.contains('is-collapsed'))
+        showList(!toolbar.listShown)
         return true
       case 'help':
-        showHelp(help.hidden === true)
+        showHelp(!toolbar.help)
         return true
       case 'escape':
         // One thing at a time, and not while a menu is open: Escape closes it
         if (document.querySelector('.menu:popover-open') !== null) return false
-        switch (escapeOf(state, { help: !help.hidden, search: search.value })) {
+        switch (escapeOf(state, { help: toolbar.help, search: search.value })) {
           case 'help':
             showHelp(false)
             return true
@@ -454,7 +441,7 @@ async function start(): Promise<void> {
       // The element picked shows while its page does
       (after.picked !== null && (after.pages !== before.pages || after.zoomedOut !== before.zoomedOut || after.failed !== before.failed))
     ) {
-      stage.paint(overlay(after))
+      paint(after)
     }
     if (after.picking !== before.picking && after.picking !== null) {
       // After this render: the element there, read from its page
@@ -490,14 +477,15 @@ async function start(): Promise<void> {
     if (after.selected !== before.selected && after.selected !== null) list.reveal(after.selected)
     if (after.hidden !== before.hidden) writeStore(hiddenKey, [...after.hidden])
     if (after.folded !== before.folded) writeStore(foldedKey, [...after.folded])
-    if (after.progress !== before.progress) stage.progress(after.progress)
-    if (after.filters !== before.filters || after.board !== before.board) menus.render(after.board, after.filters)
+    if (after.progress !== before.progress) toolbar.pictures = picturesNote(after.progress)
+    if (after.filters !== before.filters || after.board !== before.board) {
+      toolbar.sizes = filterMenuOf(after.board, after.filters, 'sizes')
+      toolbar.themes = filterMenuOf(after.board, after.filters, 'themes')
+    }
     if (after.filters !== before.filters) writeStore(filtersKey, after.filters, () => sessionStorage)
     if (after.selected !== before.selected || after.board !== before.board) {
       const design = after.selected === null ? undefined : after.designs.get(after.selected)
-      if (design === undefined) openLink.removeAttribute('href')
-      else openLink.href = design.url
-      openLink.setAttribute('aria-disabled', String(design === undefined))
+      toolbar.open = design?.url ?? null
     }
     if (after.selected !== before.selected || after.filters !== before.filters || after.board !== before.board) {
       const link = linkOf(after)
@@ -534,6 +522,13 @@ async function start(): Promise<void> {
     ) {
       tellState()
     }
+  }
+
+  /** Writes what the canvas draws over its designs, and the zoom the toolbar says. */
+  function paint(shown: CanvasState): void {
+    const drawn = overlay(shown)
+    stage.paint(drawn)
+    toolbar.zoom = drawn.zoom
   }
 
   /** Tells the core the time when it asks: on the next frame, or at the moment it gave. */
@@ -737,7 +732,7 @@ async function start(): Promise<void> {
   // Before the first paint, so the stage starts from what the core says rather than from nothing.
   // The canvas opens on its view before the designs come, so no page loads for a view it won't show.
   // A link to a design opens on it, else on the view of last time.
-  stage.paint(overlay(state))
+  paint(state)
   const link = hashName()
   dispatch({ type: 'open', view: link === '' ? savedView(readStore(storeKey)) : null, now: performance.now() })
   dispatch({ type: 'board', board, now: performance.now() })
@@ -746,10 +741,16 @@ async function start(): Promise<void> {
     const name = hashName()
     if (name !== '') dispatch({ type: 'link', name, open: false, now: performance.now() })
   })
-  wire(
-    { viewport, zoomIn: byId('zoom-in'), zoomOut: byId('zoom-out'), zoom: byId('zoom'), fitAll: byId('fit-all') },
-    dispatch,
-  )
+  wire({ viewport }, dispatch)
+  // The toolbar's buttons, which did nothing until now
+  toolbar.onToggleList = () => showList(!toolbar.listShown)
+  toolbar.onFilter = ({ kind, name, shown }) => dispatch({ type: 'filter', kind, name, shown, now: performance.now() })
+  toolbar.onZoomOut = () => dispatch({ type: 'zoom', factor: 1 / ZOOM_STEP, now: performance.now() })
+  toolbar.onActualSize = () => dispatch({ type: 'actual-size', now: performance.now() })
+  toolbar.onZoomIn = () => dispatch({ type: 'zoom', factor: ZOOM_STEP, now: performance.now() })
+  toolbar.onFitAll = () => dispatch({ type: 'fit', target: 'all', now: performance.now() })
+  toolbar.onReload = () => void reloadAll()
+  toolbar.onHelp = () => showHelp(!toolbar.help)
 
   listen(
     {

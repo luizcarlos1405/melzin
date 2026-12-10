@@ -455,13 +455,12 @@ a.tool { text-decoration: none; }
 
 .zoom { min-width: 58px; font-variant-numeric: tabular-nums; }
 
-/* The size and theme filters (filters.ts): a button for each, then a separator, when the board has
-   more than one size or theme */
+/* The size and theme filters (ui/FilterMenu.svelte): a button for each, when the board has more than
+   one size or theme */
 .tool-label { font-variant-numeric: tabular-nums; }
 .tool.is-filtered { color: var(--m-accent); }
-.toolbar:not(:has(#sizes:not([hidden]), #themes:not([hidden]))) .sep--filters { display: none; }
 
-/* A filter's menu, above its button (filters.ts places it) */
+/* A filter's menu, above its button (ui/FilterMenu.svelte places it) */
 .menu {
   position: fixed;
   inset: auto;
@@ -494,7 +493,7 @@ a.tool { text-decoration: none; }
 .menu-name { flex: 1; }
 .menu-note { color: var(--m-text-soft); font-size: 12px; font-variant-numeric: tabular-nums; }
 
-/* How far the pictures made out of sight have got (stage.ts, progress) */
+/* How far the pictures made out of sight have got */
 .pictures-note { display: inline-flex; align-items: center; padding: 0 8px; font-size: 12px; color: var(--m-text-soft); white-space: nowrap; font-variant-numeric: tabular-nums; }
 
 .sep { width: 1px; height: 20px; margin: 0 4px; background: var(--m-line); }
