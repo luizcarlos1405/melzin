@@ -169,6 +169,7 @@ describe('storyDesigns', () => {
       id: 'src-members--typical:mobile:light',
       url: '/__melzin/frame?file=src/Members.stories.ts&story=Typical&theme=light',
       name: 'Typical · mobile · light',
+      ref: 'src/Members.stories.ts:Typical',
       section: 'stories:src/Members.stories.ts',
       width: 390,
       startHeight: 100,

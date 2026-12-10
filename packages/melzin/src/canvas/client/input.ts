@@ -81,6 +81,9 @@ export function wire(elements: InputElements, dispatch: (event: CanvasEvent) => 
   viewport.addEventListener('pointerdown', (event) => {
     if (!onCanvas(event) || (event.button !== 0 && event.button !== 1)) return
     event.preventDefault() // no text selection, no middle-click autoscroll
+    // It lets go of text selected before, as a click does without preventDefault: Ctrl + C copies the
+    // reference to what it picks, not that text
+    document.getSelection()?.removeAllRanges()
     viewport.focus({ preventScroll: true })
     viewport.setPointerCapture(event.pointerId)
     dispatch({

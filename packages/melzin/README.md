@@ -8,7 +8,8 @@ styles, whatever builds the app: Vite, Rspack in Meteor 3.4 and later, Bun or Sv
 
 > Melzin is being rebuilt on Svelte 5. Its canvas ([#6](https://github.com/luizcarlos1405/melzin/issues/6)) shows
 > every story at each size and in each theme, follows saves, lists the designs beside it, with a search, links to
-> them, has htmlboard's keys, and copies and saves a design as an image. The plan is in
+> them, has htmlboard's keys, copies and saves a design as an image, and copies a reference to a design or an element
+> in it for an AI agent. The plan is in
 > [#2](https://github.com/luizcarlos1405/melzin/issues/2).
 
 ## Install and run
@@ -59,6 +60,17 @@ The buttons over the design under the pointer copy it as an image, or save it: a
 screen's density. `C` and `S` do the same for the design selected. Chrome and Edge save in a folder chosen the first
 time (`Shift + S` chooses another), never over an image there; other browsers download it. The last button opens the
 design on its own, in a new tab, as Enter does for the design selected.
+
+Ctrl + C (⌘ + C on a Mac) copies a reference to the element picked, else to the design selected, to paste to an AI
+agent. It's one line that names them as the commands do, with the file, line and column the element is written at:
+
+```
+h1.question "What should we eat at the next team mee…" in src/Poll.stories.ts:LongQuestion at mobile · light (src/Poll.svelte:47:7)
+src/Poll.stories.ts:LongQuestion at mobile · dark
+design/landing.html
+```
+
+With nothing selected, it copies nothing, and text you selected copies as anywhere.
 
 Zoomed in, only the pages on or near the screen load. Below 25%, each design shows a picture of its page instead, so
 a canvas of hundreds of designs moves smoothly and rests. Melzin makes the pictures out of sight, nearest the middle

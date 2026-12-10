@@ -4,7 +4,7 @@
 
 import { describe, expect, test } from 'bun:test'
 import { toScreen } from '../src/canvas/core/camera.ts'
-import { escapeOf, sourceSaid, stateReport, type PageElement } from '../src/canvas/core/pick.ts'
+import { escapeOf, referenceOf, sourceSaid, stateReport, type PageElement } from '../src/canvas/core/pick.ts'
 import { DRAWN_MS, PICTURE_ZOOM } from '../src/canvas/core/pictures.ts'
 import { DOUBLE_MS, initialState, overlay, SETTLE_MS, update, type CanvasEvent, type CanvasState } from '../src/canvas/core/state.ts'
 import type { Board, Design, Point } from '../src/canvas/core/types.ts'
@@ -23,9 +23,9 @@ const BOARD: Board = {
     { id: SCREENS, name: 'Screens' },
   ],
   designs: [
-    design('poll--typical:mobile:light', POLL, 390, { url: frame('Typical', 'light'), name: 'Typical · light', size: 'mobile', theme: 'light' }),
-    design('poll--typical:mobile:dark', POLL, 390, { url: frame('Typical', 'dark'), name: 'Typical · dark', size: 'mobile', theme: 'dark' }),
-    design('home', SCREENS, 1280, { height: 820 }),
+    design('poll--typical:mobile:light', POLL, 390, { url: frame('Typical', 'light'), name: 'Typical · light', ref: 'src/Poll.stories.ts:Typical', size: 'mobile', theme: 'light' }),
+    design('poll--typical:mobile:dark', POLL, 390, { url: frame('Typical', 'dark'), name: 'Typical · dark', ref: 'src/Poll.stories.ts:Typical', size: 'mobile', theme: 'dark' }),
+    design('home', SCREENS, 1280, { height: 820, ref: 'design/home.html' }),
   ],
   sizes: [{ name: 'mobile', width: 390, height: 844 }],
   themes: ['light', 'dark'],
@@ -273,3 +273,39 @@ describe('what a page says of where an element is written', () => {
     expect(sourceSaid({ ...place, file: 'x'.repeat(500) })).not.toBeNull()
   })
 })
+
+describe('the reference Ctrl + C copies', () => {
+  test('the element picked: its selector, its text, the story at its size and theme, and where it is written', () => {
+    const written: PageElement = { ...TITLE, source: { file: 'src/Poll.svelte', line: 12, column: 5 } }
+    expect(referenceOf(picked(LIGHT, written))).toBe('.title "Hello" in src/Poll.stories.ts:Typical at mobile · light (src/Poll.svelte:12:5)')
+    // No text, and a page that doesn't say where it's written: neither
+    expect(referenceOf(picked(DARK, { ...BUTTON, text: '' }))).toBe('button.vote in src/Poll.stories.ts:Typical at mobile · dark')
+    // An HTML design is its file, at no size and in no theme
+    expect(referenceOf(picked('home', TITLE))).toBe('.title "Hello" in design/home.html')
+  })
+
+  test('the design selected, with nothing picked in it', () => {
+    expect(referenceOf(run(shown(), { type: 'select', id: DARK, fit: false, now: 1000 }))).toBe('src/Poll.stories.ts:Typical at mobile · dark')
+    expect(referenceOf(update(picked(LIGHT), { type: 'unpick', now: 2000 }))).toBe('src/Poll.stories.ts:Typical at mobile · light')
+    expect(referenceOf(run(shown(), { type: 'select', id: 'home', fit: false, now: 1000 }))).toBe('design/home.html')
+    // A pick is the selected design's: one left from another design doesn't count
+    expect(referenceOf({ ...picked(LIGHT, TITLE), selected: DARK })).toBe('src/Poll.stories.ts:Typical at mobile · dark')
+  })
+
+  test('nothing, with nothing selected, whatever is under the pointer', () => {
+    const state = shown()
+    expect(referenceOf(state)).toBeNull()
+    expect(referenceOf({ ...state, hover: LIGHT })).toBeNull()
+  })
+
+  test("a design no source names for the commands goes by its name; and it's all on one line", () => {
+    const unnamed: Board = { ...BOARD, designs: [design('home', SCREENS, 1280, { height: 820, name: 'Home · wide' })] }
+    expect(referenceOf(run(shown(unnamed), { type: 'select', id: 'home', fit: false, now: 1000 }))).toBe('Home · wide')
+    const lines: Board = { ...BOARD, designs: [design('home', SCREENS, 1280, { height: 820, ref: 'design/home.html' })] }
+    const state = run(shown(lines), { type: 'select', id: 'home', fit: false, now: 1000 })
+    const asked = run(state, ...click(onScreen(state, 'home', { x: 40, y: 30 }), 1100))
+    const said = update(asked, { type: 'picked', id: 'home', element: { ...TITLE, selector: '#a\\a b', text: 'Two\nlines\u2028here' }, now: 1140 })
+    expect(referenceOf(said)).toBe('#a\\a b "Two lines here" in design/home.html')
+  })
+})
+

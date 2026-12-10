@@ -10,6 +10,11 @@ export interface Design {
   url: string
   /** What the canvas calls it, above its frame. */
   name: string
+  /**
+   * What Melzin's commands call it, as an AI agent names it to them: a story as
+   * `src/Poll.stories.ts:AsDesigned`, an HTML design as its file. Ctrl + C copies it (pick.ts).
+   */
+  ref?: string
   /** The id of the section it's in. */
   section: string
   /** The width of its frame: its page's viewport, in CSS px. */

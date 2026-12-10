@@ -50,6 +50,7 @@ export function htmlDesigns(root: string, folders: readonly string[], taken: Set
           id: unique(artboard.id, taken),
           url: encodeURI(`/${artboard.file}`),
           name: artboard.title,
+          ref: artboard.file,
           section: id,
           width: artboard.width,
         }

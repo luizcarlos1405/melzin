@@ -18,6 +18,8 @@ export type Command =
   | 'open'
   /** Copies the design selected, else the one under the pointer, as an image. */
   | 'copy'
+  /** Copies a reference to the element picked, else to the design selected, for an AI agent (Ctrl + C). */
+  | 'copy-reference'
   /** Saves it as an image, in the folder chosen before, or in one to choose. */
   | 'save'
   | 'save-elsewhere'
@@ -34,10 +36,14 @@ export interface Key {
   /** The key's place on the keyboard, as KeyboardEvent.code has it: `Digit1`, `NumpadAdd`… */
   code: string
   shift: boolean
+  /** Ctrl, or ⌘ on a Mac, is held. */
+  ctrl: boolean
 }
 
 /** What a key does on the canvas, or null for nothing. */
-export function commandOf({ key, code, shift }: Key): Command | null {
+export function commandOf({ key, code, shift, ctrl }: Key): Command | null {
+  // With Ctrl or ⌘, only C is the canvas's: the others are the browser's, and Ctrl + Shift + C too
+  if (ctrl) return !shift && (key === 'c' || key === 'C') ? 'copy-reference' : null
   if ((shift && code === 'Digit1') || key === 'f' || key === 'F') return 'fit-all'
   if (shift && code === 'Digit2') return 'fit-selected'
   if ((shift && code === 'Digit0') || key === '0') return 'actual-size'

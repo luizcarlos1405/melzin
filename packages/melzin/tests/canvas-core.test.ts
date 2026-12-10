@@ -1332,7 +1332,7 @@ describe('keys', () => {
   const from = (state: CanvasState, id: string | null) => ({ ...state, selected: id })
 
   test("each key's command, as htmlboard has them", () => {
-    const key = (key: string, code: string, shift = false) => commandOf({ key, code, shift })
+    const key = (key: string, code: string, shift = false) => commandOf({ key, code, shift, ctrl: false })
     expect(key('!', 'Digit1', true)).toBe('fit-all')
     expect(key('f', 'KeyF')).toBe('fit-all')
     expect(key('@', 'Digit2', true)).toBe('fit-selected')
@@ -1351,6 +1351,14 @@ describe('keys', () => {
     // htmlboard's categories: Melzin has its size filter instead
     expect(key('1', 'Digit1')).toBeNull()
     expect(key('x', 'KeyX')).toBeNull()
+  })
+
+  test("with Ctrl or ⌘, only C is the canvas's: it copies a reference; the others are the browser's", () => {
+    const ctrl = (key: string, code: string, shift = false) => commandOf({ key, code, shift, ctrl: true })
+    expect([ctrl('c', 'KeyC'), ctrl('C', 'KeyC')]).toEqual(['copy-reference', 'copy-reference'])
+    // Ctrl + Shift + C is the browser's inspector, and Ctrl + F, S, R, + and 0 its own
+    const others = [ctrl('C', 'KeyC', true), ctrl('f', 'KeyF'), ctrl('s', 'KeyS'), ctrl('r', 'KeyR'), ctrl('+', 'Equal', true), ctrl('0', 'Digit0'), ctrl('ArrowRight', 'ArrowRight')]
+    expect(others).toEqual(others.map(() => null))
   })
 
   test('← and → go through the designs in the order the canvas reads, round from one end to the other', () => {

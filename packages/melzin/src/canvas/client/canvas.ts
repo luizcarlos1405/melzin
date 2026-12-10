@@ -26,7 +26,8 @@
 //
 // A design is copied or saved as an image (image.ts) from the buttons over it, or with C and S: the
 // core loads its page first, and says once it's ready to draw (state.exporting). Their Open link, and
-// Enter, open it on its own.
+// Enter, open it on its own. Ctrl + C copies a reference to the element picked, or the design
+// selected, as text for an AI agent (core/pick.ts).
 //
 // A click inside the design selected picks the element under the pointer (core/pick.ts): the core
 // says where (state.picking), and the canvas reads the page there, as it finds the element again by
@@ -38,7 +39,7 @@ import { MAX_ZOOM, MIN_ZOOM, ZOOM_STEP } from '../core/camera.ts'
 import { keptFilters } from '../core/filters.ts'
 import { linkFilters, linkOf } from '../core/links.ts'
 import { listOf, listShownAtStart } from '../core/list.ts'
-import { escapeOf, sourceSaid, stateReport, type PageElement, type Picking, type Source } from '../core/pick.ts'
+import { escapeOf, referenceOf, sourceSaid, stateReport, type PageElement, type Picking, type Source } from '../core/pick.ts'
 import { designKey, pictureAsk, pictureParams, sameAsk, type KeptPicture, type PictureAsk } from '../core/pictures.ts'
 import {
   actionsFor,
@@ -57,6 +58,7 @@ import {
 import { picturesNote, typedZoom } from '../core/toolbar.ts'
 import type { Board, Design, View } from '../core/types.ts'
 import { mountCanvas, writeNow } from './chrome.svelte.ts'
+import { copyText } from './clipboard.ts'
 import { generatedPattern, selectorOf, textOf } from './elements.ts'
 import { copiesImages, copyPng, download, imageName, pngOf, saveFolder, savesInFolders, writePng, type Png } from './image.ts'
 import { wire } from './input.ts'
@@ -261,6 +263,17 @@ async function start(): Promise<void> {
     })()
   }
 
+  /** Copies a reference to the element picked, else the design selected; with neither, it's not the canvas's to copy. */
+  function copyReference(): boolean {
+    const reference = referenceOf(state)
+    if (reference === null) return false
+    void copyText(reference).then(
+      () => toast(`Copied ${reference}`),
+      (error: unknown) => toast(`Couldn't copy the reference: ${reason(error)}`),
+    )
+    return true
+  }
+
   function saveImage(id: string | null, choose: boolean): void {
     const design = imaged(id)
     if (design === null) return
@@ -321,6 +334,8 @@ async function start(): Promise<void> {
       case 'copy':
         copyImage(state.selected ?? state.hover)
         return true
+      case 'copy-reference':
+        return copyReference()
       case 'save':
       case 'save-elsewhere':
         saveImage(state.selected ?? state.hover, command === 'save-elsewhere')

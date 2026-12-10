@@ -232,6 +232,22 @@ When the user says "this" or "the selected one", run `npx melzin state`: it prin
 canvas, at its size and theme, and the element they clicked in it, as a selector that `shot -s` takes, followed by
 the file, line and column it's written at, like `(src/Poll.svelte:47:7)`.
 
+The user may paste a reference they copied on the canvas with Ctrl + C instead, a line that names an element or a
+design as the commands do:
+
+```
+h1.question "What should we eat at the next team mee…" in src/Poll.stories.ts:LongQuestion at mobile · light (src/Poll.svelte:47:7)
+```
+
+That's the element's selector, its text, the story at its size and theme, and where the element is written. To look
+at it, give the parts to the commands, quoting the selector, which can hold spaces:
+
+```bash
+npx melzin shot src/Poll.stories.ts:LongQuestion --size mobile --theme light -s 'h1.question'
+```
+
+A design alone is `src/Poll.stories.ts:LongQuestion at mobile · light`, and an HTML design is its file.
+
 A command exits with 0 when all is well, 1 when it found problems, and 2 when it couldn't run, and says why: a story
 it doesn't know, say, or no Chrome, Chromium or Edge to drive (`MELZIN_BROWSER` names one).
 

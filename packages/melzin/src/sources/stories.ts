@@ -70,6 +70,7 @@ export function storyDesigns(files: readonly StoryFile[], settings: StorySetting
             id: unique([story.id, size.name, ...(theme === undefined ? [] : [theme])].join(':'), taken),
             url: page ? pageUrl(story.file, story.story, theme) : frameUrl(story.file, story.story, theme),
             name: [story.name, ...(named.size ? [size.name] : []), ...(named.theme && theme !== undefined ? [theme] : [])].join(' · '),
+            ref: `${story.file}:${story.story}`,
             section,
             width: size.width,
             row: rowOf(size.name, theme),

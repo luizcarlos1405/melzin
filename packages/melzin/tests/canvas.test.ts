@@ -10,7 +10,7 @@ import { ACTIONS_SIZE, SETTLE_MS } from '../src/canvas/core/state.ts'
 import type { Board } from '../src/canvas/core/types.ts'
 import { BOARD_PATH, PICTURES_PATH } from '../src/canvas/paths.ts'
 import type { MelzinServer } from '../src/server.ts'
-import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, launchBrowser, serve } from './helpers.ts'
+import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, eventually, launchBrowser, serve } from './helpers.ts'
 
 setDefaultTimeout(TEST_TIMEOUT)
 
@@ -826,6 +826,80 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas', () => {
       // Three buttons, as wide as the core leaves room for
       expect((await large.locator('#actions').boundingBox())!.width).toBe(ACTIONS_SIZE.width)
       expect(await large.locator('#actions > :is(button, a)').evaluateAll((each) => each.map((one) => one.id))).toEqual(['copy-image', 'save-image', 'open'])
+    })
+
+    test('Ctrl + C copies a reference to the element picked, else the design selected, for an AI agent', async () => {
+      const board = await openStories(large)
+      const name = 'Very long question · mobile · light'
+      const id = board.designs.find((each) => each.name === name)!.id
+      const design = 'src/Poll.stories.ts:LongQuestion at mobile · light'
+      const element = `h1 "What should we eat, keeping in mind tha…" in ${design} (src/Poll.svelte:19:3)`
+      await large.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: server.url })
+
+      // With nothing selected, nothing: not the design under the pointer either
+      const box = (await (await frameOf(large, server, name)).boundingBox())!
+      await large.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+      await large.evaluate(() => navigator.clipboard.writeText('before'))
+      await large.keyboard.press('Control+c')
+      await large.waitForTimeout(300)
+      expect(await large.evaluate(() => navigator.clipboard.readText())).toBe('before')
+
+      // Opened on a link to the design, which selects it and keeps it fitted while the pages above it load
+      // and grow: a design fitted once can be pushed off the screen by them
+      await large.goto('about:blank')
+      await large.goto(`${server.url}#${id}`)
+      await large.locator('#list .item[aria-current="true"]').waitFor()
+      const frame = large.frameLocator(`iframe[title="${name}"]`)
+      await frame.locator('html[data-melzin-status="ready"]').waitFor({ state: 'attached' })
+      // The page's clipboard, read and written even while the test takes the API away from the canvas
+      const clipboard = await large.evaluateHandle(() => navigator.clipboard)
+      const copied = () => clipboard.evaluate((clipboard) => clipboard.readText())
+      /** Presses Ctrl + C on a clipboard that holds something else, and waits for what it copies. */
+      const copy = async (expected: string, keys = 'Control+c') => {
+        await clipboard.evaluate((clipboard) => Clipboard.prototype.writeText.call(clipboard, 'before'))
+        await large.keyboard.press(keys)
+        await eventually(async () => expect(await copied()).toBe(expected))
+      }
+      /** Picks the design's title, once its page shows. */
+      const pickTitle = () =>
+        eventually(async () => {
+          const title = (await frame.locator('h1').boundingBox())!
+          await large.mouse.click(title.x + title.width / 2, title.y + title.height / 2)
+          await large.locator('#picked-name').waitFor({ state: 'visible', timeout: 2000 })
+        })
+
+      // The design selected, as the commands name it
+      await copy(design)
+      await large.locator('#toast.is-on', { hasText: `Copied ${design}` }).waitFor()
+      // The element picked in it, with where it's written
+      await pickTitle()
+      await copy(element)
+
+      // Text selected on the canvas's page is the browser's to copy, as anywhere
+      const title = large.locator('.section-title:not([hidden])').first()
+      await title.evaluate((title) => document.getSelection()!.selectAllChildren(title))
+      await copy((await title.textContent())!)
+      // A click on the canvas lets go of it. ⌘ + C, on a Mac, copies the same
+      await pickTitle()
+      await copy(element, 'Meta+c')
+
+      // Where the page has no Clipboard API, as over plain http, or the API refuses, the old way copies
+      // it, and gives the keyboard back to the canvas
+      await large.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined }))
+      await copy(element)
+      expect(await large.evaluate(() => [document.activeElement?.id, document.querySelectorAll('textarea').length])).toEqual(['viewport', 0])
+      await large.evaluate(() => delete (navigator as { clipboard?: unknown }).clipboard)
+      await large.evaluate(() => {
+        navigator.clipboard.writeText = () => Promise.reject(new DOMException('Write permission denied.', 'NotAllowedError'))
+      })
+      await copy(element)
+      await large.evaluate(() => delete (navigator.clipboard as { writeText?: unknown }).writeText)
+
+      // In a field, Ctrl + C copies what's selected in it
+      await large.locator('#search').fill('Very long')
+      await large.locator('#search').selectText()
+      await copy('Very long')
+      await large.locator('#search').fill('')
     })
 
     test('the save button over a design saves it as an image', async () => {

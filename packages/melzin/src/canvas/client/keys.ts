@@ -1,17 +1,19 @@
-// The canvas's keys (see core/keys.ts), but for the ones typed in a field, pressed with Alt, Ctrl
-// or ⌘, or taken by what has the focus: Enter on a button or a link is theirs. The designs' pages get
-// none: the keyboard stays on the canvas.
+// The canvas's keys (see core/keys.ts), but for the ones typed in a field, pressed with Alt, or taken
+// by what has the focus: Enter on a button or a link is theirs. With Ctrl or ⌘ only C is the canvas's,
+// and only while no text is selected on its page: then it's the browser's copy, as anywhere. The
+// designs' pages get none: the keyboard stays on the canvas.
 
 import { commandOf, type Command } from '../core/keys.ts'
 
 /** Calls `run` with what each key pressed on the canvas's page does; it says whether it did it. */
 export function listenKeys(run: (command: Command) => boolean): void {
   document.addEventListener('keydown', (event) => {
-    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return
+    if (event.defaultPrevented || event.altKey) return
     const target = event.target instanceof Element ? event.target : null
     if (target?.closest('input, textarea, select, [contenteditable]')) return
-    const command = commandOf({ key: event.key, code: event.code, shift: event.shiftKey })
+    const command = commandOf({ key: event.key, code: event.code, shift: event.shiftKey, ctrl: event.ctrlKey || event.metaKey })
     if (command === null || (command === 'open' && target?.closest('button, a'))) return
+    if (command === 'copy-reference' && document.getSelection()?.isCollapsed === false) return
     if (run(command)) event.preventDefault()
   })
 }

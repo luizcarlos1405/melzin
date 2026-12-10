@@ -84,6 +84,8 @@ describe('which views show', () => {
       ['src-header--as-designed:mobile:light', '/__melzin/frame?file=src/Header.svelte&story=AsDesigned&theme=light', 100, true],
       ['src-header--as-designed:desktop:light', '/__melzin/frame?file=src/Header.svelte&story=AsDesigned&theme=light', 100, true],
     ])
+    // Named for the commands as `melzin state` names them
+    expect(designs.map((design) => design.ref)).toEqual(['pages/landing.html:AsDesigned', 'pages/landing.html:AsDesigned', 'src/Header.svelte:AsDesigned', 'src/Header.svelte:AsDesigned'])
     // The preview's layout is a component's: a page's height is its own
     const fullscreen = storyDesigns([ownStories('pages/landing.html', 'page')], { sizes: SIZES, themes: [], layout: 'fullscreen' }).designs
     expect(fullscreen.map((design) => [design.height, design.startHeight])).toEqual([
@@ -96,6 +98,11 @@ describe('which views show', () => {
     const designs = (isView?: (file: string) => boolean) => htmlDesigns(FIXTURES, [join(FIXTURES, 'html', 'design')], new Set(), isView).designs.map((design: Design) => design.url)
     const all = designs()
     expect(all).toContain('/html/design/01-screens/01-dashboard.html')
+    // Each is named for the commands by its file, as `melzin state` names it: a component's preview with its query
+    const named = htmlDesigns(FIXTURES, [join(FIXTURES, 'html', 'design')]).designs
+    expect(named.find((design) => design.url === '/html/design/01-screens/01-dashboard.html')?.ref).toBe('html/design/01-screens/01-dashboard.html')
+    expect(named.find((design) => design.url === '/html/design/components/stat-card.html?preview')?.ref).toBe('html/design/components/stat-card.html?preview')
+    expect(named.every((design) => design.ref === decodeURI(design.url).slice(1))).toBe(true)
     const left = designs((file) => file === 'html/design/01-screens/01-dashboard.html')
     expect(left).toEqual(all.filter((url) => !url.startsWith('/html/design/01-screens/01-dashboard.html')))
   })
