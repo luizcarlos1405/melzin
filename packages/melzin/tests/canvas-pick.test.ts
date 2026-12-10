@@ -134,17 +134,17 @@ describe('picking', () => {
   })
 
   test('Escape closes the shortcuts, then drops the pick, then deselects, then clears the search', () => {
-    const state = picked()
-    expect(escapeOf(state, { help: true, search: 'poll' })).toBe('help')
-    expect(escapeOf(state, { help: false, search: 'poll' })).toBe('unpick')
+    const state = update(picked(), { type: 'search', text: 'poll', now: 1900 })
+    expect(escapeOf(state, { help: true })).toBe('help')
+    expect(escapeOf(state, { help: false })).toBe('unpick')
     const unpicked = update(state, { type: 'unpick', now: 2000 })
     expect(unpicked.picked).toBeNull()
     expect(unpicked.selected).toBe('home')
     expect(update(unpicked, { type: 'unpick', now: 2100 })).toBe(unpicked)
-    expect(escapeOf(unpicked, { help: false, search: 'poll' })).toBe('deselect')
+    expect(escapeOf(unpicked, { help: false })).toBe('deselect')
     const deselected = update(unpicked, { type: 'select', id: null, fit: false, now: 2200 })
-    expect(escapeOf(deselected, { help: false, search: 'poll' })).toBe('search')
-    expect(escapeOf(deselected, { help: false, search: '' })).toBeNull()
+    expect(escapeOf(deselected, { help: false })).toBe('search')
+    expect(escapeOf(update(deselected, { type: 'search', text: '', now: 2300 }), { help: false })).toBeNull()
   })
 
   test('a double click fits the design, and puts back what was picked before its clicks', () => {

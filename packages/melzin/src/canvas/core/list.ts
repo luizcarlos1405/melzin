@@ -36,6 +36,12 @@ export interface ListSection {
 export interface List {
   /** The board's title, or "Designs". */
   title: string
+  /** What was typed in the search. */
+  search: string
+  /** The first design the search finds, which Enter goes to (see firstFound); null when it finds none. */
+  first: string | null
+  /** The design selected, which the list scrolls to when it's selected; null with none. */
+  selected: string | null
   /** Its sections can be folded and hidden: it has more than one. */
   grouped: boolean
   /** The sections with a design the filters and the search keep. */
@@ -50,6 +56,21 @@ export interface List {
   can: { unfold: boolean; fold: boolean; show: boolean; hide: boolean }
   /** Why the canvas shows nothing, when every design is in a hidden section; otherwise null. */
   empty: string | null
+}
+
+/** The list until the designs come: titled "Designs", with nothing in it, and no count yet. */
+export const LOADING_LIST: List = {
+  title: 'Designs',
+  search: '',
+  first: null,
+  selected: null,
+  grouped: false,
+  sections: [],
+  all: [],
+  count: '',
+  noMatch: false,
+  can: { unfold: false, fold: false, show: false, hide: false },
+  empty: null,
 }
 
 /** Whether a board's sections can be folded and hidden: it has more than one. */
@@ -106,6 +127,9 @@ export function listOf(state: CanvasState): List {
   const allHidden = grouped && board.sections.every((section) => hidden.has(section.id))
   return {
     title: board.title === '' ? 'Designs' : board.title,
+    search: state.search,
+    first: firstFound(state),
+    selected: state.selected,
     grouped,
     sections,
     all: board.sections.map((section) => section.id),

@@ -132,13 +132,13 @@ export function stateReport(state: CanvasState): StateReport {
 
 /**
  * What Escape does: closes the shortcuts, else drops the element picked, else deselects, else clears
- * the search. `help`: the shortcuts show; `search`: what's typed in the search.
+ * the search. `help`: the shortcuts show.
  */
-export function escapeOf(state: CanvasState, { help, search }: { help: boolean; search: string }): EscapeStep | null {
+export function escapeOf(state: CanvasState, { help }: { help: boolean }): EscapeStep | null {
   if (help) return 'help'
   if (state.picked !== null) return 'unpick'
   if (state.selected !== null) return 'deselect'
-  if (search !== '') return 'search'
+  if (state.search !== '') return 'search'
   return null
 }
 

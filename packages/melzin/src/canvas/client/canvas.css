@@ -50,8 +50,9 @@ kbd {
   text-align: center;
 }
 
-/* The list beside the canvas, which can be put away */
-.app { display: flex; height: 100%; }
+/* The list beside the canvas, which can be put away. It fills the window, whatever holds it: the
+   canvas's page, or the frame of a story of the canvas's views. */
+.app { position: fixed; inset: 0; display: flex; }
 
 /* ---------- The list ---------- */
 

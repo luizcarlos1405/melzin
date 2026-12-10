@@ -80,6 +80,8 @@ describe('the canvas', () => {
         'ui/Shortcuts.svelte',
         'ui/Toolbar.svelte',
         'ui/Toolbar.stories.ts',
+        'ui/DesignList.svelte',
+        'ui/DesignList.stories.ts',
       ]),
     )
   })

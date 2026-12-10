@@ -911,7 +911,9 @@ describe('the list', () => {
     expect(list.sections[0]!.items[0]).toEqual({ id: 'typical:mobile:light', name: 'typical · mobile · light', size: '390 × 600', selected: false })
     expect(list.sections[1]!.items[0]).toEqual({ id: 'home', name: 'Home', size: '1280 × 800', description: 'The front page', selected: false })
     // The design selected, and its section
+    expect(list.selected).toBeNull()
     const selected = listOf(update(state, { type: 'select', id: 'home', fit: false, now: 500 }))
+    expect(selected.selected).toBe('home')
     expect(selected.sections.map((section) => section.selected)).toEqual([false, true])
     expect(selected.sections[1]!.items[0]!.selected).toBe(true)
     // A design without a height: as tall as it starts, then as its page measured
@@ -946,8 +948,13 @@ describe('the list', () => {
     expect(dark.layout).toBe(state.layout)
     expect([...overlay(dark).dimmed].sort()).toEqual(['coffee', 'empty:mobile:dark', 'empty:mobile:light', 'home', 'typical:mobile:light'])
     expect(overlay(state).dimmed.size).toBe(0)
-    // The same words find the same
-    expect(update(dark, search(' typical   dark', 1100))).toBe(dark)
+    // The same words find the same, and the search keeps what was typed, for the list to show
+    const same = update(dark, search(' typical   dark', 1100))
+    expect(same.search).toBe(' typical   dark')
+    expect(listOf(same).search).toBe(' typical   dark')
+    expect(same.query).toBe(dark.query)
+    expect(same.unfound).toBe(dark.unfound)
+    expect(update(same, search(' typical   dark', 1150))).toBe(same)
     // By a name with an accent, a description, a section's name and its description (a story file)
     expect(listed(update(state, search('CAFE', 1000)))).toEqual([['html', ['coffee']]])
     expect(listed(update(state, search('front page', 1000)))).toEqual([['html', ['home']]])
@@ -966,6 +973,7 @@ describe('the list', () => {
   test('the first design the search finds is on the canvas, else in a hidden section', () => {
     const state = opened(LISTED)
     expect(firstFound(state)).toBe('typical:mobile:light')
+    expect(listOf(update(state, search('dark', 1000))).first).toBe('typical:mobile:dark')
     expect(firstFound(update(state, search('dark', 1000)))).toBe('typical:mobile:dark')
     const hidden = update(state, hide(['stories'], true, 1000))
     expect(firstFound(hidden)).toBe('home')

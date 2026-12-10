@@ -3,19 +3,13 @@
 
 import { ASSETS_PATH } from '../paths.ts'
 
-/** Melzin's mark: brackets, and a drop of honey. */
+/** Melzin's mark: brackets, and a drop of honey, as the list beside the canvas shows it too (ui/DesignList.svelte). */
 const MARK = `<defs><linearGradient id="honey" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FDE68A"/><stop offset=".4" stop-color="#FBBF24"/><stop offset=".75" stop-color="#F59E0B"/><stop offset="1" stop-color="#D97706"/></linearGradient></defs><g class="b" fill="none" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"><path d="M36 15.4H30L10 50L30 84.6H36"/><path d="M64 15.4H70L90 50L70 84.6H64"/></g><path d="M50 31C50 31 37 46 37 55A13 13 0 0 0 63 55C63 46 50 31 50 31Z" fill="url(#honey)"/>`
 
 /** The mark as the tab's icon: brackets in cream on a dark tab bar, else in brown. */
 const FAVICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><style>.b{stroke:#6B3410}@media (prefers-color-scheme:dark){.b{stroke:#FFF3D6}}</style>${MARK}</svg>`
 
 const ICONS = {
-  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
-  unfold: '<path d="m7 15 5 5 5-5M7 9l5-5 5 5"/>',
-  fold: '<path d="m7 20 5-5 5 5M7 4l5 5 5-5"/>',
-  eye: '<path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0"/><circle cx="12" cy="12" r="3"/>',
-  eyeOff:
-    '<path d="M10.73 5.08a10.74 10.74 0 0 1 11.2 6.57 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-1.44 2.49M14.08 14.16a3 3 0 0 1-4.24-4.24M17.48 17.5a10.75 10.75 0 0 1-15.42-5.15 1 1 0 0 1 0-.7 10.75 10.75 0 0 1 4.45-5.14M2 2l20 20"/>',
   copy: '<rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
   save: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>',
 }
@@ -35,28 +29,6 @@ export function canvasHtml(): string {
 </head>
 <body>
 <div class="app" id="app">
-<aside class="sidebar" aria-label="Designs">
-  <div class="brand"><svg class="brand-mark" viewBox="0 0 100 100" aria-hidden="true">${MARK}</svg><span>Melzin</span></div>
-  <header class="sidebar-head"><h1 id="title">Designs</h1><span class="count" id="count"></span></header>
-  <div class="search">
-    ${icon('search')}
-    <input type="search" id="search" placeholder="Search" aria-label="Search the designs" autocomplete="off" spellcheck="false">
-    <kbd aria-hidden="true">/</kbd>
-  </div>
-  <div class="sections-bar" id="sections-bar" hidden>
-    <span class="sections-label">Sections</span>
-    <div class="sections-tools" role="group" aria-label="Every section">
-      <button class="mini" id="unfold-all" type="button" title="Unfold every section" aria-label="Unfold every section">${icon('unfold')}</button>
-      <button class="mini" id="fold-all" type="button" title="Fold every section" aria-label="Fold every section">${icon('fold')}</button>
-      <span class="mini-gap" aria-hidden="true"></span>
-      <button class="mini" id="show-all" type="button" title="Show every section on the canvas" aria-label="Show every section">${icon('eye')}</button>
-      <button class="mini" id="hide-all" type="button" title="Hide every section from the canvas" aria-label="Hide every section">${icon('eyeOff')}</button>
-    </div>
-  </div>
-  <p class="no-match" id="no-match" hidden>No design matches the search.</p>
-  <nav class="list" id="list" aria-label="Designs by section"></nav>
-  <p class="sidebar-hint">Drag or scroll to move, <kbd>Ctrl</kbd> + scroll or pinch to zoom, double-click a design to fit it, and click in the one selected to pick an element. <kbd>?</kbd> lists the shortcuts.</p>
-</aside>
 <main class="viewport" id="viewport" tabindex="-1" aria-label="Canvas">
   <div class="world" id="world"></div>
   <div class="overlay" id="overlay" aria-hidden="true">

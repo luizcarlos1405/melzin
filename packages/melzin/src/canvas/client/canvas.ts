@@ -12,16 +12,16 @@
 // board as it is, loads again the pages that used a file saved (a story's frame takes the change
 // itself, through Vite's hot reload), and asks for the pictures that are out of date.
 //
-// The list beside the canvas (list.ts) shows its designs by section, and finds them with its search.
-// The size and theme filters are kept for the tab, so a reload shows what they showed; the sections
-// hidden and folded, and whether the list shows, are kept for good.
+// The list beside the canvas (ui/DesignList.svelte) shows its designs by section, and finds them with
+// its search. The size and theme filters are kept for the tab, so a reload shows what they showed; the
+// sections hidden and folded, and whether the list shows, are kept for good.
 //
 // The address follows the design selected and the filters (see core/links.ts), so it links to what
 // the canvas shows: opened, it shows that, and a hash changed by hand goes to the design it names.
 //
-// The toolbar is a Svelte view (ui/Toolbar.svelte, which chrome.svelte.ts mounts): the shell sets
-// what it shows from the core's state, and turns its buttons into the core's events. Keys (keys.ts)
-// do what its buttons do, and more: ? lists them.
+// The list and the toolbar are Svelte views (ui/, which chrome.svelte.ts mounts): the shell sets what
+// they show from the core's state, and turns their buttons into the core's events. Keys (keys.ts) do
+// what the toolbar's buttons do, and more: ? lists them.
 //
 // A design is copied or saved as an image (image.ts) from the buttons over it, or with C and S: the
 // core loads its page first, and says once it's ready to draw (state.exporting).
@@ -34,7 +34,7 @@
 import { MAX_ZOOM, MIN_ZOOM, ZOOM_STEP } from '../core/camera.ts'
 import { keptFilters } from '../core/filters.ts'
 import { linkFilters, linkOf } from '../core/links.ts'
-import { firstFound, listOf } from '../core/list.ts'
+import { listOf } from '../core/list.ts'
 import { escapeOf, stateReport, type PageElement, type Picking } from '../core/pick.ts'
 import { designKey, pictureAsk, pictureParams, sameAsk, type KeptPicture, type PictureAsk } from '../core/pictures.ts'
 import {
@@ -53,12 +53,11 @@ import {
 } from '../core/state.ts'
 import { filterMenuOf, picturesNote } from '../core/toolbar.ts'
 import type { Board, Design, View } from '../core/types.ts'
-import { mountShortcuts, mountToolbar } from './chrome.svelte.ts'
+import { mountList, mountShortcuts, mountToolbar } from './chrome.svelte.ts'
 import { generatedPattern, selectorOf, textOf } from './elements.ts'
 import { copiesImages, copyPng, download, imageName, pngOf, saveFolder, savesInFolders, writePng, type Png } from './image.ts'
 import { wire } from './input.ts'
 import { keepKeyboard, listenKeys } from './keys.ts'
-import { ListPanel } from './list.ts'
 import { base64, filesOf } from './open.ts'
 import { drawDesign, forgetFiles } from './picture.ts'
 import { fetchBoard, keepPicture, listen, listPictures, reportState, wantPictures } from './server.ts'
@@ -82,10 +81,13 @@ const byId = (id: string): HTMLElement => {
 }
 
 async function start(): Promise<void> {
+  const app = byId('app')
   const viewport = byId('viewport')
   const notice = byId('notice')
   const toastBox = byId('toast')
-  // The toolbar shows before the designs come, and its buttons work once they have
+  // The list and the toolbar show before the designs come, and work once they have
+  const sidebar = mountList(app, viewport)
+  const search = byId('search') as HTMLInputElement
   const toolbar = mountToolbar(viewport, toastBox)
   let board: Board
   try {
@@ -108,7 +110,6 @@ async function start(): Promise<void> {
   const names = (value: unknown) => (Array.isArray(value) ? value.filter((name): name is string => typeof name === 'string') : [])
 
   // The list shows, unless it was hidden, or the screen is narrow
-  const app = byId('app')
   const listShown = readStore(listKey)
   if (listShown === false || (listShown === null && innerWidth < 720)) {
     app.classList.add('is-collapsed')
@@ -158,32 +159,10 @@ async function start(): Promise<void> {
       following: (id) => followsPage(state, id),
     },
   )
-  const search = byId('search') as HTMLInputElement
-  const list = new ListPanel(
-    {
-      title: byId('title'),
-      count: byId('count'),
-      search,
-      sectionsBar: byId('sections-bar'),
-      unfoldAll: byId('unfold-all') as HTMLButtonElement,
-      foldAll: byId('fold-all') as HTMLButtonElement,
-      showAll: byId('show-all') as HTMLButtonElement,
-      hideAll: byId('hide-all') as HTMLButtonElement,
-      noMatch: byId('no-match'),
-      list: byId('list'),
-      empty: byId('empty'),
-      emptyText: byId('empty-text'),
-      emptyShow: byId('empty-show') as HTMLButtonElement,
-    },
-    {
-      go: (id) => dispatch({ type: 'go', id, now: performance.now() }),
-      fold: (ids, folded) => dispatch({ type: 'fold', ids, folded, now: performance.now() }),
-      hide: (ids, hidden) => dispatch({ type: 'hide', ids, hidden, now: performance.now() }),
-      solo: (id) => dispatch({ type: 'solo', id, now: performance.now() }),
-      search: (text) => dispatch({ type: 'search', text, now: performance.now() }),
-      first: () => firstFound(state),
-    },
-  )
+  // Over the canvas, when it shows nothing: why, and the way back
+  const empty = byId('empty')
+  const emptyText = byId('empty-text')
+  byId('empty-show').addEventListener('click', () => dispatch({ type: 'hide', ids: sidebar.list.all, hidden: false, now: performance.now() }))
 
   /** Shows or hides the list; what's on the canvas stays where it is on the screen. */
   function showList(shown: boolean): void {
@@ -376,7 +355,7 @@ async function start(): Promise<void> {
       case 'escape':
         // One thing at a time, and not while a menu is open: Escape closes it
         if (document.querySelector('.menu:popover-open') !== null) return false
-        switch (escapeOf(state, { help: toolbar.help, search: search.value })) {
+        switch (escapeOf(state, { help: toolbar.help })) {
           case 'help':
             showHelp(false)
             return true
@@ -387,7 +366,6 @@ async function start(): Promise<void> {
             dispatch({ type: 'select', id: null, fit: false, now })
             return true
           case 'search':
-            search.value = ''
             dispatch({ type: 'search', text: '', now })
             return true
           case null:
@@ -469,12 +447,14 @@ async function start(): Promise<void> {
       after.folded !== before.folded ||
       after.searchFolded !== before.searchFolded ||
       after.unfound !== before.unfound ||
-      after.query !== before.query ||
+      after.search !== before.search ||
       after.selected !== before.selected
     ) {
-      list.render(listOf(after))
+      const list = listOf(after)
+      sidebar.list = list
+      empty.hidden = list.empty === null
+      if (list.empty !== null && emptyText.textContent !== list.empty) emptyText.textContent = list.empty
     }
-    if (after.selected !== before.selected && after.selected !== null) list.reveal(after.selected)
     if (after.hidden !== before.hidden) writeStore(hiddenKey, [...after.hidden])
     if (after.folded !== before.folded) writeStore(foldedKey, [...after.folded])
     if (after.progress !== before.progress) toolbar.pictures = picturesNote(after.progress)
@@ -742,7 +722,12 @@ async function start(): Promise<void> {
     if (name !== '') dispatch({ type: 'link', name, open: false, now: performance.now() })
   })
   wire({ viewport }, dispatch)
-  // The toolbar's buttons, which did nothing until now
+  // The list's buttons and search, and the toolbar's buttons, which did nothing until now
+  sidebar.onGo = ({ id }) => dispatch({ type: 'go', id, now: performance.now() })
+  sidebar.onFold = ({ ids, folded }) => dispatch({ type: 'fold', ids, folded, now: performance.now() })
+  sidebar.onHide = ({ ids, hidden }) => dispatch({ type: 'hide', ids, hidden, now: performance.now() })
+  sidebar.onSolo = ({ id }) => dispatch({ type: 'solo', id, now: performance.now() })
+  sidebar.onSearch = ({ text }) => dispatch({ type: 'search', text, now: performance.now() })
   toolbar.onToggleList = () => showList(!toolbar.listShown)
   toolbar.onFilter = ({ kind, name, shown }) => dispatch({ type: 'filter', kind, name, shown, now: performance.now() })
   toolbar.onZoomOut = () => dispatch({ type: 'zoom', factor: 1 / ZOOM_STEP, now: performance.now() })

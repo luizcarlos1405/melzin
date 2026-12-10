@@ -7,9 +7,21 @@
 // objects aren't made deeply reactive.
 
 import { mount } from 'svelte'
+import { LOADING_LIST, type List } from '../core/list.ts'
 import type { FilterChange, FilterMenu } from '../core/toolbar.ts'
+import DesignList from '../ui/DesignList.svelte'
 import Shortcuts from '../ui/Shortcuts.svelte'
 import Toolbar from '../ui/Toolbar.svelte'
+
+/** What the list beside the canvas shows, and what a click or a key there does: ui/DesignList.svelte's props. */
+export interface ListProps {
+  list: List
+  onGo: (design: { id: string }) => void
+  onFold: (sections: { ids: readonly string[]; folded: boolean }) => void
+  onHide: (sections: { ids: readonly string[]; hidden: boolean }) => void
+  onSolo: (section: { id: string }) => void
+  onSearch: (search: { text: string }) => void
+}
 
 /** What the toolbar shows, and what its buttons do: ui/Toolbar.svelte's props. */
 export interface ToolbarProps {
@@ -55,6 +67,23 @@ export function mountToolbar(canvas: HTMLElement, before: Element): ToolbarProps
     onHelp: nothing,
   })
   mount(Toolbar, { target: canvas, anchor: before, props })
+  return props
+}
+
+/**
+ * Puts the list in the canvas's page, before `before`, as it is until the designs come (LOADING_LIST),
+ * with buttons and a search that do nothing until the shell says what they do.
+ */
+export function mountList(app: HTMLElement, before: Element): ListProps {
+  const props = live<ListProps>({
+    list: LOADING_LIST,
+    onGo: nothing,
+    onFold: nothing,
+    onHide: nothing,
+    onSolo: nothing,
+    onSearch: nothing,
+  })
+  mount(DesignList, { target: app, anchor: before, props })
   return props
 }
 

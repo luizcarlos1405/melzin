@@ -96,6 +96,8 @@ export interface CanvasState {
   /** The sections folded in the list, by id; while a search runs, the ones folded since it started. */
   folded: ReadonlySet<string>
   searchFolded: ReadonlySet<string>
+  /** What was typed in the search, as it was typed. */
+  search: string
   /** The search's words (see search.ts), and the designs it doesn't find, which fade on the canvas. */
   query: readonly string[]
   unfound: ReadonlySet<string>
@@ -289,6 +291,7 @@ export function initialState(
     hidden: new Set(hidden),
     folded: new Set(folded),
     searchFolded: new Set(),
+    search: '',
     query: [],
     unfound: new Set(),
     searchTexts: new Map(),
@@ -413,10 +416,18 @@ function step(state: CanvasState, event: CanvasEvent): CanvasState {
       return searching ? { ...state, searchFolded: after } : { ...state, folded: after }
     }
     case 'search': {
+      if (event.text === state.search) return state
       const query = searchWords(event.text)
-      if (query.length === state.query.length && query.every((word, index) => word === state.query[index])) return state
+      // The same words find the same designs
+      if (query.length === state.query.length && query.every((word, index) => word === state.query[index])) return { ...state, search: event.text }
       // A new search opens the folded sections, to show what it finds
-      return { ...state, query, unfound: unfoundBy(state.searchTexts, query), searchFolded: state.query.length === 0 ? new Set() : state.searchFolded }
+      return {
+        ...state,
+        search: event.text,
+        query,
+        unfound: unfoundBy(state.searchTexts, query),
+        searchFolded: state.query.length === 0 ? new Set() : state.searchFolded,
+      }
     }
     case 'go':
       return withPages(goTo(state, event.id, now), now)
