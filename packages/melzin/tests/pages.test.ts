@@ -205,10 +205,12 @@ describe.skipIf(BROWSER_PATH === undefined)('in headless Chromium', () => {
   test('a page that stops answering says what it was asked and why that may be, and the next page loads', async () => {
     const short = openPages({ browser: chromium(), origin: () => origin, inspector, callMs: 500 })
     try {
+      await short.browser()
       const started = performance.now()
       const error = await short.use(design('/hung.html'), { timeoutMs: 300 }, (page) => page.call('said')).catch((error: unknown) => error)
-      // 0.3 s to load, 2 to say its height, 0.5 to say its status, and none to leave it: its window closes
-      expect(performance.now() - started).toBeLessThan(3800)
+      // 0.9 s to load (a browser's first page gets three times as long), 2 to say its height, 0.5 to say
+      // its status, and none to leave it: its window closes. Waiting to leave it would take 2 s more.
+      expect(performance.now() - started).toBeLessThan(4800)
       expect(error).toBeInstanceOf(TimeUp)
       expect((error as Error).message).toBe("the page didn't answer in 0.5 s when asked for its status (is a script in it stuck in a loop?)")
       expect(await short.use(design('/tall.html'), {}, async (page) => page.height)).toBe(500)
