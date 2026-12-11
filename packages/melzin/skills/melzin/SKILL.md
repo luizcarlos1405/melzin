@@ -215,9 +215,11 @@ Before you report back:
    off or spilling out of its box, and broken isolation rules. Each finding says what to write instead. Fix them,
    and check again until it passes. Notes don't fail the check: raise the contrast of text it calls too faint, unless
    it's meant to be, like a placeholder.
-2. **Look at it,** the hostile stories too: `npx melzin shot src/lib/MemberCard.stories.ts:LongName` saves a PNG
-   and prints where. An image costs you by its area: `-s .member` shoots one element, and `--max 1000` makes a
-   smaller image. `--size desktop` and `--theme dark` pick the frame.
+2. **Look at it,** the hostile stories too, and text you moved past its box with a negative margin, a relative offset
+   or a translation, which check takes as meant where it crosses no edge and covers nothing:
+   `npx melzin shot src/lib/MemberCard.stories.ts:LongName` saves a PNG and prints where. An image costs you by its
+   area: `-s .member` shoots one element, and `--max 1000` makes a smaller image. `--size desktop` and `--theme dark`
+   pick the frame.
 3. **Measure it** rather than look: `npx melzin inspect src/lib/MemberCard.stories.ts:AsDesigned .member --styles
    gap,font-size` prints a row per element, with the selector that finds it (for `shot -s`), its box, its text and
    those styles.
