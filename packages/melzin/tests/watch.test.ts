@@ -1,6 +1,6 @@
 // What the server notices while it runs: story files added and changed, a preview file created, and
 // files added that a stylesheet compiled by Tailwind scans for the classes it builds, in the root or
-// in a folder outside it.
+// in a folder outside it. reloads.test.ts has the pages Vite loads again as it optimizes packages.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'

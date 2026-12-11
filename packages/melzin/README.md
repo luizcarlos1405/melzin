@@ -87,7 +87,9 @@ without rendering the stories again, and so does one that builds the classes it 
 Tailwind's does, when a file it would scan is added: in the project, or in a folder outside it that its last compile
 read files in, as with `@source '../../packages/ui'` in a monorepo. Files added less than 300 ms apart build it once,
 after the last. An HTML design's page loads again when a file it used is saved. Story files and HTML designs added,
-renamed or removed show as they are, and the pictures of what changed are made again.
+renamed or removed show as they are, and the pictures of what changed are made again. Vite optimizes a package the
+first time a frame imports it, and when that changes the packages it optimized before, the stories' frames open load
+again.
 
 ## The agent skill
 
@@ -175,6 +177,11 @@ checked, in which case it says why.
 It uses the Melzin running for the project, or starts one out of sight, so CI needs only a `check` script that runs
 `melzin check`, as the [poll](../../examples/poll/package.json)'s does. It doesn't type-check: svelte-check does
 that ([Type-checking views](#type-checking-views)).
+
+When Vite loads the frames open again while one is checked, as it can when a story opened meanwhile imports a package
+no frame imported before, and does when the preview file changes, that frame is checked again once Vite is done,
+rather than said to be broken. It loads three times at most. `melzin shot` and `melzin inspect` do the same with their
+page.
 
 ### melzin shot
 

@@ -28,6 +28,7 @@ import type { Themes } from '../server.ts'
 import type { StoryIndex } from '../stories.ts'
 import { sendJson } from './http.ts'
 import { CATALOG_PATH, CHECK_PATH, HEALTH_PATH, INSPECT_PATH, RULES_PATH, SHOT_PATH } from './paths.ts'
+import { throughReloads } from './reloads.ts'
 
 /** What the routes know of the server. */
 export interface RoutesContext {
@@ -49,6 +50,10 @@ export interface RoutesContext {
   vite(): ViteDevServer
   /** Where the server listens, for the pages: like http://127.0.0.1:4321/ */
   origin(): string
+  /** When Vite last told the pages open to load again, as performance.now() says: -Infinity until it does. */
+  reloadedAt(): number
+  /** Resolves once Vite has optimized the packages it found the pages import (reloads.ts). */
+  optimized(): Promise<void>
   /** As ServerOptions.browser: the browser out of sight, for pictures and for these. */
   browser?: FoundBrowser | null
   /** How long that browser stays open with nothing to do. Default: a minute. */
@@ -57,7 +62,7 @@ export interface RoutesContext {
 
 /** What the routes share. */
 export interface Shared {
-  /** One pool of pages, made on first use, for check, shot and inspect. */
+  /** One pool of pages, made on first use, for check, shot and inspect: a page Vite loads again as it loads or is used is used again. */
   pages(): Pages
 }
 
@@ -89,12 +94,15 @@ export function commandRoutes(context: RoutesContext): CommandRoutes {
   let inspector: string | undefined
   const shared: Shared = {
     pages: () =>
-      (pages ??= openPages({
-        ...(context.browser === undefined ? {} : { browser: context.browser }),
-        origin: context.origin,
-        inspector: () => (inspector ??= readInspector()),
-        ...(context.idleMs === undefined ? {} : { idleMs: context.idleMs }),
-      })),
+      (pages ??= throughReloads(
+        openPages({
+          ...(context.browser === undefined ? {} : { browser: context.browser }),
+          origin: context.origin,
+          inspector: () => (inspector ??= readInspector()),
+          ...(context.idleMs === undefined ? {} : { idleMs: context.idleMs }),
+        }),
+        context,
+      )),
   }
   return {
     handle(request, response) {

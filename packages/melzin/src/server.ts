@@ -23,6 +23,11 @@
 // file it would scan is added (scans.ts), which Vite alone doesn't do: in the root, or in a folder
 // outside it that the compile read files in, which the server then watches. The frames get its new
 // CSS in place, through Vite's hot update.
+//
+// Vite loads every page open again when it optimizes a package that a page imports for the first time
+// and that changes the packages it optimized before, and the server does when the preview file
+// changes. The server notes when, and a command whose page was loaded again as it loaded it or used
+// it uses it again once Vite is done (routes/reloads.ts).
 
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
@@ -90,6 +95,8 @@ const THEMES_MS = 50
  * stylesheet each.
  */
 const ADDED_MS = 300
+/** The longest a command waits for Vite to optimize what it found, before it uses a page again. */
+const OPTIMIZE_MS = 30_000
 
 export interface ServerOptions {
   /** The project's root. Default: the current folder. */
@@ -166,6 +173,8 @@ interface State {
   themes: Themes
   /** The files read to find the themes: a change to one finds them again. */
   themeFiles: ReadonlySet<string>
+  /** When Vite last told the pages open to load again, as performance.now() says: -Infinity until it does. */
+  reloadedAt: number
 }
 
 export async function startServer(options: ServerOptions = {}): Promise<MelzinServer> {
@@ -191,6 +200,7 @@ export async function startServer(options: ServerOptions = {}): Promise<MelzinSe
     project: projectName(root),
     themes: configuredThemes(config),
     themeFiles: new Set(),
+    reloadedAt: -Infinity,
   }
   showViews(state) // the pages: the components wait for Vite
   const cacheDir = options.cacheDir ?? join(root, 'node_modules', '.cache', 'melzin')
@@ -218,6 +228,8 @@ export async function startServer(options: ServerOptions = {}): Promise<MelzinSe
     problems: () => problemsOf(state),
     vite: () => vite!,
     origin,
+    reloadedAt: () => state.reloadedAt,
+    optimized: () => optimized(vite!),
     ...(options.browser === undefined ? {} : { browser: options.browser }),
     ...(options.browserIdleMs === undefined ? {} : { idleMs: options.browserIdleMs }),
   })
@@ -454,6 +466,7 @@ function melzinPlugin(state: State, canvas: CanvasRoutes, commands: CommandRoute
     },
     configureServer(server) {
       vite = server
+      noteReloads(state, server)
       // The themes come from the CSS the preview loads, found again once it compiles anew
       const stylesheets = (scanned = scannedStylesheets(state, server, findAgain))
       server.httpServer?.on('close', () => {
@@ -551,6 +564,42 @@ function scannedStylesheets(state: State, vite: ViteDevServer, sent: () => void)
       clearTimeout(timer)
     },
   }
+}
+
+/**
+ * Notes when Vite tells the pages open to load again (`full-reload`), for the commands
+ * (routes/reloads.ts): when it optimized packages anew, when the server does as the preview file
+ * changes, and when a change reaches no module that takes it in place. Vite says so to no plugin, so
+ * it's noted where it sends to the pages.
+ */
+function noteReloads(state: State, vite: ViteDevServer): void {
+  const hot = vite.environments.client.hot
+  const send = hot.send.bind(hot) as (...args: unknown[]) => void
+  hot.send = ((...args: unknown[]) => {
+    const payload = args[0]
+    if (typeof payload === 'object' && payload !== null && (payload as { type?: unknown }).type === 'full-reload') state.reloadedAt = performance.now()
+    send(...args)
+  }) as typeof hot.send
+}
+
+/**
+ * Resolves once Vite has optimized the packages it found the pages import, and loaded the pages open
+ * again if it had to; at the latest after OPTIMIZE_MS.
+ */
+async function optimized(vite: ViteDevServer): Promise<void> {
+  const until = Date.now() + OPTIMIZE_MS
+  for (;;) {
+    // The metadata is new after each time Vite optimizes, and may have more packages to optimize
+    const discovered = Object.values(vite.environments.client.depsOptimizer?.metadata.discovered ?? {})
+    const processing = discovered.flatMap((dep) => (dep.processing === undefined ? [] : [dep.processing]))
+    const left = until - Date.now()
+    if (processing.length === 0 || left <= 0) break
+    let timer: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([Promise.all(processing), new Promise((resolve) => (timer = setTimeout(resolve, left)))])
+    clearTimeout(timer)
+  }
+  // Vite tells the pages to load again just after it's done, a step after the promises resolve
+  await new Promise((resolve) => setTimeout(resolve, 0))
 }
 
 /** Serves Melzin's own pages. Resolves to false for every other request, which Vite then serves. */
