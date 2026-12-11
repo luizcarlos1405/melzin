@@ -6,12 +6,12 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { availableParallelism, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { inflateSync } from 'node:zlib'
 import type { PageFacts } from '../src/canvas/core/checks.ts'
 import type { Design } from '../src/canvas/core/types.ts'
-import { NoBrowser, openPages, TimeUp, type OpenPage, type Pages } from '../src/canvas/server/pages.ts'
+import { NoBrowser, openPages, PAGE_TABS, pageTabs, TimeUp, type OpenPage, type Pages } from '../src/canvas/server/pages.ts'
 import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, chromium, eventually } from './helpers.ts'
 
 setDefaultTimeout(TEST_TIMEOUT)
@@ -76,6 +76,14 @@ test('no browser to drive is NoBrowser', async () => {
   const firefox = openPages({ browser: { path: '/usr/bin/firefox', name: 'Firefox', engine: 'firefox' }, origin: () => 'http://127.0.0.1:1/', inspector })
   await expect(firefox.browser()).rejects.toThrow("Firefox can't be driven yet")
   await Promise.all([none.close(), firefox.close()])
+})
+
+test('loads pages in a tab for each core, 16 at most, unless told how many', async () => {
+  expect([1, 2, 4, 8, 16, 64].map(pageTabs)).toEqual([1, 2, 4, 8, 16, 16])
+  expect(PAGE_TABS).toBe(pageTabs(availableParallelism()))
+  const pages = openPages({ browser: null, origin: () => 'http://127.0.0.1:1/', inspector })
+  expect(pages.tabs).toBe(PAGE_TABS)
+  await pages.close()
 })
 
 describe.skipIf(BROWSER_PATH === undefined)('in headless Chromium', () => {

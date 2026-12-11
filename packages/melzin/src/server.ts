@@ -121,6 +121,8 @@ export interface ServerOptions {
   browser?: FoundBrowser | null
   /** How long that browser stays open with nothing to do. Default: a minute. */
   browserIdleMs?: number
+  /** The tabs that browser loads the commands' pages in at once. Default: PAGE_TABS (canvas/server/pages.ts). */
+  tabs?: number
 }
 
 export interface MelzinServer {
@@ -235,6 +237,7 @@ export async function startServer(options: ServerOptions = {}): Promise<MelzinSe
     optimized: () => optimized(vite!),
     ...(options.browser === undefined ? {} : { browser: options.browser }),
     ...(options.browserIdleMs === undefined ? {} : { idleMs: options.browserIdleMs }),
+    ...(options.tabs === undefined ? {} : { tabs: options.tabs }),
   })
   const close = async (server: ViteDevServer) => {
     await commands.close()

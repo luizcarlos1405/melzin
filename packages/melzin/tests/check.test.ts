@@ -77,7 +77,7 @@ describe.skipIf(BROWSER_PATH === undefined)('melzin check', () => {
 
     beforeAll(async () => {
       cacheDir = await mkdtemp(join(tmpdir(), 'melzin-check-'))
-      server = await startServer({ root: FIXTURE, port: 0, logLevel: 'silent', cacheDir, browser: chromium() })
+      server = await startServer({ root: FIXTURE, port: 0, logLevel: 'silent', cacheDir, browser: chromium(), tabs: 3 })
       port = new URL(server.url).port
     }, HOOK_TIMEOUT)
     afterAll(async () => {
@@ -148,7 +148,8 @@ describe.skipIf(BROWSER_PATH === undefined)('melzin check', () => {
         .trim()
         .split('\n')
         .map((line) => JSON.parse(line) as CheckLine)
-      expect(lines[0]).toMatchObject({ type: 'start', designs: 2 })
+      // In as many tabs as the server was told
+      expect(lines[0]).toMatchObject({ type: 'start', designs: 2, tabs: 3 })
       expect(lines.at(-1)).toMatchObject({ type: 'end' })
       expect(lines.slice(1, -1).sort((a, b) => ((a as { id: string }).id < (b as { id: string }).id ? -1 : 1))).toEqual([
         { type: 'design', id: 'src-fine--default:mobile:light', status: 'ready', ms: expect.any(Number), problems: [] },

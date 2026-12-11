@@ -4,12 +4,13 @@
 // from inside, and the facts the browser sees from outside (exceptions, console errors, failed
 // requests) are gathered as it loads.
 //
-// A few pages load at once, each in a window that shows one page after another (openWindow says
+// PAGE_TABS pages load at once, each in a window that shows one page after another (openWindow says
 // why). A browser just opened loads its first page alone, with three times as long: the server's first
 // requests compile the modules and optimize the dependencies, and may reload the page. The browser
 // quits after a while with no page to load. One that quits by itself fails the pages it had, and the
 // next page opens another.
 
+import { availableParallelism, cpus } from 'node:os'
 import type { FailedRequest, Note, PageFacts } from '../core/checks.ts'
 import { INSPECTOR_GLOBAL, type Inspector } from '../core/inspector.ts'
 import { START_HEIGHT } from '../core/layout.ts'
@@ -17,7 +18,20 @@ import { LOAD_MS } from '../core/pictures.ts'
 import type { Design, Rect } from '../core/types.ts'
 import { findBrowser, launchBrowser, type FoundBrowser, type RunningBrowser } from './browser.ts'
 import type { Cdp, CdpMessage } from './cdp.ts'
-import { PICTURE_MAKERS } from './makers.ts'
+
+/**
+ * How many pages load at once by default, each in a window: one for each core, 16 at most. A page spends
+ * most of its time waiting for it to settle, so its window keeps at most half a core busy, and one for
+ * each core leaves room for the server and whatever else the machine runs. On 16 cores, a check of 384
+ * frames took 80 s with 4 at once, 44 s with 8 and 27 to 38 s with 16 (issue #26). The canvas's pictures
+ * take fewer (PICTURE_MAKERS in makers.ts): the canvas shares the machine with the browser it's open in.
+ */
+export const PAGE_TABS = pageTabs(availableParallelism?.() ?? cpus().length)
+
+/** How many pages load at once on a machine with this many cores. */
+export function pageTabs(cores: number): number {
+  return Math.max(1, Math.min(16, cores))
+}
 
 /** How long the browser stays open with no page to load. */
 const IDLE_MS = 60_000
@@ -46,7 +60,7 @@ export interface PagesOptions {
   origin(): string
   /** The inspector's source (dist/canvas/client/inspector.js), read once. */
   inspector(): string
-  /** Tabs at once. Default: PICTURE_MAKERS. */
+  /** Tabs at once. Default: PAGE_TABS. */
   tabs?: number
   /** How long the browser stays open with no page to load. Default: a minute. */
   idleMs?: number
@@ -134,7 +148,7 @@ interface Waiter {
 }
 
 export function openPages(options: PagesOptions): WindowPages {
-  const tabs = Math.max(1, Math.floor(options.tabs ?? PICTURE_MAKERS))
+  const tabs = Math.max(1, Math.floor(options.tabs ?? PAGE_TABS))
   const idleMs = options.idleMs ?? IDLE_MS
   const callMs = options.callMs ?? CALL_MS
   let found: FoundBrowser | null | undefined = options.browser

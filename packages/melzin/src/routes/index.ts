@@ -65,6 +65,8 @@ export interface RoutesContext {
   browser?: FoundBrowser | null
   /** How long that browser stays open with nothing to do. Default: a minute. */
   idleMs?: number
+  /** The tabs it loads pages in at once. Default: PAGE_TABS (canvas/server/pages.ts). */
+  tabs?: number
 }
 
 /** What the routes share. */
@@ -113,6 +115,7 @@ export function commandRoutes(context: RoutesContext): CommandRoutes {
           origin: context.origin,
           inspector: () => (inspector ??= readInspector()),
           ...(context.idleMs === undefined ? {} : { idleMs: context.idleMs }),
+          ...(context.tabs === undefined ? {} : { tabs: context.tabs }),
         }),
         context,
       )),

@@ -6,7 +6,7 @@
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { rm } from 'node:fs/promises'
-import { PICTURE_MAKERS } from '../src/canvas/server/makers.ts'
+import { PAGE_TABS } from '../src/canvas/server/pages.ts'
 import type { CheckReport } from '../src/commands/check-report.ts'
 import { startServer, type MelzinServer } from '../src/server.ts'
 import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, chromium, makeProject, runCli } from './helpers.ts'
@@ -102,7 +102,7 @@ describe.skipIf(BROWSER_PATH === undefined)('melzin check, with a page in every 
     const files: Record<string, string> = { 'melzin.config.js': 'export default { sizes: { tablet: false, desktop: false } }\n' }
     for (const [view, source] of Object.entries(VIEWS)) {
       files[`src/${view}.svelte`] = source
-      for (let copy = 0; copy < PICTURE_MAKERS; copy++) files[`stories/${view}${copy}.stories.ts`] = `import View from '../src/${view}.svelte'\n\nexport default { component: View }\n\n${STORIES[view]}`
+      for (let copy = 0; copy < PAGE_TABS; copy++) files[`stories/${view}${copy}.stories.ts`] = `import View from '../src/${view}.svelte'\n\nexport default { component: View }\n\n${STORIES[view]}`
     }
     root = await makeProject(files)
     server = await startServer({ root, port: 0, logLevel: 'silent', browser: chromium() })
@@ -120,14 +120,14 @@ describe.skipIf(BROWSER_PATH === undefined)('melzin check, with a page in every 
   }, HOOK_TIMEOUT)
 
   test('a play that waits for a transition to end sees it ended', () => {
-    expect(results.get('Outro')).toEqual(Array(PICTURE_MAKERS).fill('pass'))
+    expect(results.get('Outro')).toEqual(Array(PAGE_TABS).fill('pass'))
   })
 
   test('text that shows once an animation ends is there to be checked', () => {
-    expect(results.get('AnimEnd')).toEqual(Array(PICTURE_MAKERS).fill('cut'))
+    expect(results.get('AnimEnd')).toEqual(Array(PAGE_TABS).fill('cut'))
   })
 
   test('each page draws its frames, and its animations run, on time', () => {
-    expect(results.get('Clock')).toEqual(Array(PICTURE_MAKERS).fill('pass'))
+    expect(results.get('Clock')).toEqual(Array(PAGE_TABS).fill('pass'))
   })
 })
