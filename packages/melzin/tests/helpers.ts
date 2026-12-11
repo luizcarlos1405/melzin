@@ -14,6 +14,7 @@ import type { Pages } from '../src/canvas/server/pages.ts'
 import { runCommand } from '../src/cli.ts'
 import type { FrameState } from '../src/frame-state.ts'
 import type { RouteModule, RoutesContext } from '../src/routes/index.ts'
+import { sourceReads } from '../src/rules/reads.ts'
 import { startServer, type MelzinServer, type ServerOptions } from '../src/server.ts'
 
 export const FIXTURES = join(import.meta.dir, 'fixtures')
@@ -174,7 +175,7 @@ export async function askRoute(
   const context = { board: () => ({ title: '', sections: [], ...board, designs }), origin: () => 'http://127.0.0.1:4321/', root: '/app' } as unknown as RoutesContext
   const pages: Pages = { tabs: 1, browser: async () => 'Chromium 1', use, close: async () => {} }
   const server = createServer((request, response) => {
-    route(request, response, context, { pages: () => pages }).catch((error: unknown) => {
+    route(request, response, context, { pages: () => pages, reads: () => sourceReads(context.root) }).catch((error: unknown) => {
       response.writeHead(500, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }))
     })
   })

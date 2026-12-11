@@ -11,11 +11,17 @@ import { view } from './rules-helpers.ts'
 /** Melzin's package: its Svelte reads the components written here. */
 const PACKAGE = resolve(import.meta.dir, '..')
 
-/** Checks a project: its files by path, where the views are the components whose names start with V. `standIns`: its files for modules that aren't there. */
-async function check(files: Record<string, string>, standIns: Record<string, string> = {}): Promise<RulesJson & { read: string[] }> {
+/**
+ * Checks a project: its files by path, where the views are the components whose names start with V.
+ * `standIns`: its files for modules that aren't there. `only`: the views checked, as a check of some
+ * stories has them, when not all.
+ */
+async function check(files: Record<string, string>, standIns: Record<string, string> = {}, only?: readonly string[]): Promise<RulesJson & { read: string[] }> {
   const read: string[] = []
   const views = Object.keys(files).filter((file) => /\/V\w*\.svelte$/.test(file))
-  const rules = await checkRules(new Map(views.map((file) => [file, [`${file}:Default`]])), {
+  const checked = only ?? views
+  const others = new Set(views.filter((file) => !checked.includes(file)))
+  const rules = await checkRules(new Map(checked.map((file) => [file, [`${file}:Default`]])), {
     show: (file) => file,
     async read(file) {
       read.push(file)
@@ -26,7 +32,7 @@ async function check(files: Record<string, string>, standIns: Record<string, str
       if (file in files) return { file }
       return /^(\.|\$app\/|meteor\/|node:)/.test(specifier) ? 'nowhere' : 'elsewhere'
     },
-  })
+  }, others)
   return { ...rules, read }
 }
 
@@ -42,6 +48,16 @@ function loaded({ views }: RulesJson): Record<string, string[]> {
 }
 
 const messages = ({ views, imported }: RulesJson) => [...views, ...imported].flatMap(({ problems }) => problems.map(({ message }) => message))
+
+/** What's told of these views: their own problems, and those of the files they load, as `file through file: line:column rule message`. */
+function toldOf({ views, imported }: RulesJson, of: readonly string[]): Record<string, string[]> {
+  const said = new Map([...views, ...imported].map(({ file, problems }) => [file, problems.map(({ line, column, rule, message }) => `${line}:${column} ${rule} ${message}`)]))
+  return Object.fromEntries(
+    views
+      .filter(({ file }) => of.includes(file))
+      .map(({ file, imports }) => [file, [...(said.get(file) ?? []), ...imports.flatMap((each) => (said.get(each.file) ?? []).map((problem) => `${[each.file, ...each.through].join(' through ')}: ${problem}`))]]),
+  )
+}
 
 const NAV = "import { goto } from '$app/navigation'\nexport const go = () => goto('/')"
 
@@ -74,6 +90,50 @@ describe("an import of one of the app's modules that isn't there", () => {
     expect(await fixes("import { size } from './index.ts'")).toEqual([
       "$app/navigation only exists inside a SvelteKit app, so this file can't load on the canvas. No view uses this file, so leave it out of the file that exports it again, like an index.ts, and import it from its own path where it's used. For a type alone, write import type.",
     ])
+  })
+
+  test('in a file that the views checked load but only another view uses, has the fix for a module, not the one to leave it out', async () => {
+    const files = {
+      'src/lib/index.ts': "export { getUser } from './user.ts'\nexport { formatName } from './name.ts'",
+      'src/lib/user.ts': "import { Meteor } from 'meteor/meteor'\nexport const getUser = () => Meteor.user()",
+      'src/lib/name.ts': 'export const formatName = (name: string): string => name.trim()',
+      'src/VName.svelte': view("import { formatName } from './lib/index.ts'"),
+      'src/VProfile.svelte': view("import { getUser } from './lib/index.ts'"),
+    }
+    const leaveOut = expect.stringContaining('No view uses this file, so leave it out of the file that exports it again')
+    const move = expect.stringContaining("Move what needs it to a file the views don't import")
+    // The profile's view isn't checked, but it uses user.ts: leaving it out of index.ts would break it
+    expect(messages(await check(files, {}, ['src/VName.svelte']))).toEqual([move])
+    expect(messages(await check(files))).toEqual([move])
+    // With no view that uses it, among those checked or not
+    const { 'src/VProfile.svelte': _, ...unused } = files
+    expect(messages(await check({ ...unused, 'src/VOther.svelte': view('') }, {}, ['src/VName.svelte']))).toEqual([leaveOut])
+    expect(messages(await check(unused))).toEqual([leaveOut])
+  })
+
+  test('in a view that a view checked shows, is told as a check of every view tells it', async () => {
+    const files = {
+      // A view that shows another, which imports a server file
+      'src/VParent.svelte': view("import VChild from './VChild.svelte'", '<VChild />'),
+      'src/VChild.svelte': view("import { load } from './db.server.ts'\nconst polls = load"),
+      'src/db.server.ts': "import { readFileSync } from 'node:fs'\nexport const load = (): string => readFileSync('polls.json', 'utf8')",
+      // And one that shows a view that imports $app/navigation, which a file stands in for on the canvas
+      'src/VShell.svelte': view("import VNav from './VNav.svelte'", '<VNav />'),
+      'src/VNav.svelte': view("import { goto } from '$app/navigation'\nconst home = () => goto('/')"),
+      'src/canvas/navigation.ts': 'export const goto = (href: string): void => { void href }',
+    }
+    const standIns = { '$app/navigation': 'src/canvas/navigation.ts' }
+    const every = await check(files, standIns)
+    // The child view is to blame, with what to do in a view, and not the server file
+    expect(toldOf(every, ['src/VParent.svelte', 'src/VShell.svelte'])).toEqual({
+      'src/VParent.svelte': [expect.stringMatching(/^src\/VChild\.svelte: 2:22 melzin\/no-app-imports \.\/db\.server\.ts is server code, and a view runs in the browser\./)],
+      'src/VShell.svelte': [expect.stringMatching(/^src\/VNav\.svelte: 2:22 melzin\/no-app-imports \$app\/navigation only exists inside a SvelteKit app/)],
+    })
+    for (const checked of ['src/VParent.svelte', 'src/VShell.svelte']) {
+      const some = await check(files, standIns, [checked])
+      expect(toldOf(some, [checked])).toEqual(toldOf(every, [checked]))
+      expect(some.imported).toEqual(every.imported.filter(({ file }) => some.views[0]!.imports.some((each) => each.file === file)))
+    }
   })
 
   test('is fine where the project has a file for it on the canvas, but never in a view', async () => {

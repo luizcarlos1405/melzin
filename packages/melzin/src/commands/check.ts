@@ -1,7 +1,7 @@
 // `melzin check`: renders every story out of sight, at each size and in each theme, checks the
 // isolation rules in their views, and says what's wrong, for an AI agent or CI. It asks the Melzin
-// running for the project (or one it starts out of sight) what it shows and what breaks the rules, has
-// it check the designs named (routes/check.ts: each loads in a tab of the server's headless browser),
+// running for the project (or one it starts out of sight) what it shows, has it check the designs named
+// (routes/check.ts: each loads in a tab of the server's headless browser) and the rules in their views,
 // and reports what it found (check-report.ts).
 
 import { existsSync, realpathSync } from 'node:fs'
@@ -11,12 +11,13 @@ import type { Board, Design } from '../canvas/core/types.ts'
 import { INDEX_JSON_PATH } from '../html.ts'
 import { VERSION } from '../package.ts'
 import type { CheckLine } from '../routes/check.ts'
-import { CHECK_PATH, RULES_PATH } from '../routes/paths.ts'
+import { CHECK_PATH, RULES_PATH, VIEWS_PATH } from '../routes/paths.ts'
+import type { ViewsJson } from '../routes/views.ts'
 import type { RulesJson } from '../rules/types.ts'
-import { knownOf, resolveTargets, storyOf, type IndexJson, type Known, type Wanted } from './addresses.ts'
+import { addressOf, knownOf, resolveTargets, storyOf, type IndexJson, type Known, type KnownView, type Wanted } from './addresses.ts'
 import { listOption, parseCommand, portOption, SHARED, UsageError } from './args.ts'
 import { buildReport, exitCodeOf, formatCheck, type FrameOutcome } from './check-report.ts'
-import { getJson, HttpError, postLines } from './http.ts'
+import { getJson, HttpError, postJson, postLines } from './http.ts'
 import { CommandError, withServer, type UsedServer } from './project.ts'
 import { list } from './text.ts'
 import { EXIT, exitCode, type Command, type CommandContext } from './types.ts'
@@ -88,13 +89,13 @@ export const command: Command = {
       const options = { ...(values.config === undefined ? {} : { config: values.config }), ...(port === undefined ? {} : { port }), start: true, browser: true }
 
       return withServer(context, options, async (server) => {
-        const shown = await readShown(server, context.signal)
+        const shown = await readShown(server, context.signal, { views: positionals.length > 0 })
         const cwd = realPath(context.cwd)
         const onDisk = positionals.filter((arg) => [cwd, server.root].some((from) => existsSync(resolve(from, arg))))
         const resolution = resolveTargets(positionals, { ...shown.known, onDisk }, cwd, wanted)
         if ('error' in resolution) {
-          // The name can be a view's, and the views come with the rules
-          const unread = 'error' in shown.rules ? `couldn't read the views (${shown.rules.error}), and ` : ''
+          // The name can be a view's, which only the server knows
+          const unread = shown.viewsError === undefined ? '' : `couldn't read the views (${shown.viewsError}), and `
           throw new CommandError(`${unread}${resolution.error}`, resolution.exit)
         }
         // The problems of the story files named, and of the preview, which every story loads
@@ -103,7 +104,12 @@ export const command: Command = {
         const fileProblems = shown.problems.filter((problem) => files.has(problem.file) || (stories && problem.file === shown.preview))
         if (resolution.designs.length === 0 && fileProblems.length === 0) throw new CommandError(nothingToCheck(positionals, wanted, server.root), 2)
 
-        const checked = resolution.designs.length === 0 ? { browser: null, results: new Map() } : await check(server, resolution.designs, context, context.tty && !json)
+        // The rules of the views of the stories checked, while the server checks their frames
+        const checkedStories = [...new Set(resolution.designs.flatMap((design) => storyOf(design, shown.known) ?? []).map(addressOf))]
+        const [rules, checked] = await Promise.all([
+          checkedStories.length === 0 ? ({ views: [], imported: [] } satisfies RulesJson) : readRules(server, checkedStories, context.signal),
+          resolution.designs.length === 0 ? { browser: null, results: new Map<string, FrameOutcome>() } : check(server, resolution.designs, context, context.tty && !json),
+        ])
         const report = buildReport(
           {
             version: VERSION,
@@ -114,7 +120,7 @@ export const command: Command = {
             checked: resolution.designs,
             results: checked.results,
             fileProblems,
-            rules: shown.rules,
+            rules,
           },
           { quiet: values.quiet === true },
         )
@@ -130,36 +136,71 @@ interface Shown {
   problems: readonly { file: string; message: string }[]
   /** The preview file, from the root; null for none. */
   preview: string | null
-  /** What breaks the isolation rules, in every view, or why that can't be had. */
-  rules: RulesJson | { error: string }
+  /** Why the views couldn't be had, when they were asked for: then a view's file names nothing. */
+  viewsError?: string
 }
 
-async function readShown(server: UsedServer, signal: AbortSignal): Promise<Shown> {
-  const [index, board, rules] = await Promise.all([
+/** What the server shows, and the views too when `views` (for names). */
+async function readShown(server: UsedServer, signal: AbortSignal, asked: { views: boolean }): Promise<Shown> {
+  const [index, board, views] = await Promise.all([
     getJson<IndexJson & { problems?: { file: string; message: string }[] }>(new URL(INDEX_JSON_PATH, server.url), signal),
     getJson<Board>(new URL(BOARD_PATH, server.url), signal),
-    readRules(server, signal),
+    asked.views ? readViews(server, signal) : undefined,
   ])
   for (const answer of [index, board]) {
     if (answer.status !== 200) throw new CommandError(`${server.url} answered ${answer.status} when asked for what it shows`, 2)
   }
   return {
-    known: { ...knownOf(server.root, index.body, board.body), ...('error' in rules ? {} : { views: rules.views }) },
+    known: { ...knownOf(server.root, index.body, board.body), ...(views === undefined || 'error' in views ? {} : { views }) },
     problems: index.body.problems ?? [],
     preview: index.body.preview ?? null,
-    rules,
+    ...(views !== undefined && 'error' in views ? { viewsError: views.error } : {}),
   }
 }
 
-/** What breaks the isolation rules, or why that can't be had, which doesn't keep the stories from being checked. */
-async function readRules(server: UsedServer, signal: AbortSignal): Promise<RulesJson | { error: string }> {
+/** The views, each with its stories, or why they can't be had. */
+async function readViews(server: UsedServer, signal: AbortSignal): Promise<KnownView[] | Unanswered> {
+  const answer = await askServer(() => getJson<ViewsJson | { error: string }>(new URL(VIEWS_PATH, server.url), signal), server)
+  if (!('error' in answer)) return answer.views
+  if (answer.older !== true) return answer
+  // One older than this command says them with every view's rules
+  const rules = await readEveryRule(server, signal)
+  return 'error' in rules ? rules : rules.views.map(({ file, stories }) => ({ file, stories }))
+}
+
+/**
+ * What breaks the isolation rules in the views of these stories (`file:Export`), or why that can't be
+ * had, which doesn't keep the stories from being checked.
+ */
+async function readRules(server: UsedServer, stories: readonly string[], signal: AbortSignal): Promise<RulesJson | Unanswered> {
+  const answer = await askServer(() => postJson<RulesJson | { error: string }>(new URL(RULES_PATH, server.url), { stories }, signal), server)
+  // One older than this command, like 0.4.0, says every view's: the report keeps those of the stories checked
+  return 'error' in answer && answer.older === true ? readEveryRule(server, signal) : answer
+}
+
+/** What breaks the isolation rules in every view. */
+function readEveryRule(server: UsedServer, signal: AbortSignal): Promise<RulesJson | Unanswered> {
+  return askServer(() => getJson<RulesJson | { error: string }>(new URL(RULES_PATH, server.url), signal), server)
+}
+
+/** Why the server's answer isn't one: its own error, or that it's older than this command, which has no such route. */
+interface Unanswered {
+  error: string
+  older?: true
+}
+
+/** The server's answer, or why there's none. */
+async function askServer<T extends object>(ask: () => Promise<{ status: number; body: T | { error: string } }>, server: UsedServer): Promise<T | Unanswered> {
+  const older: Unanswered = { error: `the Melzin at ${server.url} is older than this command: restart it`, older: true }
   try {
-    const { body } = await getJson<RulesJson | { error: string }>(new URL(RULES_PATH, server.url), signal)
+    const { status, body } = await ask()
+    // A route it doesn't have, or doesn't take that way: 0.4.0 takes rules.json with GET alone, and says so in JSON
+    if (status === 404 || status === 405) return older
     return 'error' in body ? { error: `Melzin itself failed: ${body.error}` } : body
   } catch (error) {
     if (!(error instanceof HttpError)) throw error
-    // No JSON, so it has no such route: it's an earlier build of this same version
-    return { error: `the Melzin at ${server.url} is older than this command: restart it` }
+    // No JSON, so it has no such route
+    return older
   }
 }
 

@@ -37,8 +37,12 @@ export interface Written {
   name: string
 }
 
-/** Every file the views load, at any depth. Each is read once. */
-export async function loadedFiles(views: ReadonlySet<string>, project: Project): Promise<Files> {
+/**
+ * Every file the views load, at any depth. Each is read once. `every`: the project's views, when the
+ * views are only some of them. A view that another loads can't have the app's modules either, so its
+ * imports of them lead nowhere, as in a check of every view.
+ */
+export async function loadedFiles(views: ReadonlySet<string>, project: Project, every: ReadonlySet<string> = views): Promise<Files> {
   const files = new Map<string, ProjectFile>()
   const paths = new Set(views) // it grows while it's gone through
   for (const path of paths) {
@@ -47,7 +51,7 @@ export async function loadedFiles(views: ReadonlySet<string>, project: Project):
     const file: ProjectFile = { ...read, file: project.show(path), targets: new Map(), missing: [], uses: new Set() }
     files.set(file.file, file)
     // From a view, the app's modules lead nowhere: it can't have them, even where they're there
-    const targetOf = ({ specifier }: ValueImport) => (views.has(path) && isAppModule(specifier) ? 'nowhere' : project.resolve(specifier, path))
+    const targetOf = ({ specifier }: ValueImport) => (every.has(path) && isAppModule(specifier) ? 'nowhere' : project.resolve(specifier, path))
     const imports = await Promise.all(read.imports.map(async (each) => ({ each, target: await targetOf(each) })))
     for (const { each, target } of imports) {
       if (target === 'nowhere' && isMissed(each)) file.missing.push(each)

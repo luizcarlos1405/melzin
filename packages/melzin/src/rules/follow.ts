@@ -16,10 +16,20 @@ import type { CheckedView, RuleProblem, RulesJson } from './types.ts'
 
 export type { Project, Target } from './graph.ts'
 
-/** `views`: each view's file, with its stories. */
-export async function checkRules(views: ReadonlyMap<string, readonly string[]>, project: Project): Promise<RulesJson> {
-  const files = await loadedFiles(new Set(views.keys()), project)
-  const used = usedBy([...views.keys()].map(project.show), files)
+/**
+ * `views`: each view's file, with its stories. `others`: the project's other views, when only some are
+ * checked: what's found in the views checked and in the files they load is then what a check of every
+ * view finds there. A view they load is still a view, which can't have the app's modules. And a file
+ * they load but don't use, and that can't load, is one to leave out of the file that exports it,
+ * unless another view uses it: then what every view uses decides.
+ */
+export async function checkRules(views: ReadonlyMap<string, readonly string[]>, project: Project, others: ReadonlySet<string> = new Set()): Promise<RulesJson> {
+  const every = new Set([...views.keys(), ...others])
+  const files = await loadedFiles(new Set(views.keys()), project, every)
+  let used = usedBy([...views.keys()].map(project.show), files)
+  if (others.size > 0 && [...files.values()].some((each) => each.missing.length > 0 && !used.has(each.file))) {
+    used = usedBy([...every].map(project.show), await loadedFiles(every, project))
+  }
   const whenLoaded = new Map([...files.values()].map((each) => [each.file, problemsWhenLoaded(each, used.has(each.file), files)]))
   const checked = [...views].map(([path, stories]): CheckedView => {
     const file = project.show(path)

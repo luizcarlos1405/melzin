@@ -1,30 +1,36 @@
 // Checks the isolation rules in the server, which knows the views and where Vite resolves what they
-// import. The shell around follow.ts, which decides: it reads and resolves the files, every time it's
-// asked, so the answer is never out of date.
+// import. The shell around follow.ts, which decides: it resolves the files every time it's asked, and
+// reads again those that changed (reads.ts), so the answer is never out of date.
 
-import { readFile } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import { normalizePath, type Rolldown, type ViteDevServer } from 'vite'
-import { readSource } from '../analyzer/index.ts'
 import type { RoutesContext } from '../routes/index.ts'
-import { findViews, packageOf, pathsFrom } from '../views.ts'
+import { findViews, packageOf, pathsFrom, type Paths } from '../views.ts'
 import { checkRules, type Target } from './follow.ts'
+import type { SourceReads } from './reads.ts'
 import type { RulesJson } from './types.ts'
 
-export async function buildRules(context: RoutesContext): Promise<RulesJson> {
+/** What breaks the rules in every view, or in the views of these stories (`file:Export`) when it's given. */
+export async function buildRules(context: RoutesContext, reads: SourceReads, stories?: ReadonlySet<string>): Promise<RulesJson> {
   const vite = context.vite()
   const paths = pathsFrom(context)
+  const views = await projectViews(context, vite, paths)
+  const others = new Set<string>()
+  for (const [file, shown] of views) {
+    if (stories === undefined || shown.some((story) => stories.has(story))) continue
+    views.delete(file)
+    others.add(file)
+  }
+  const project = { show: paths.show, read: (file: string) => reads.read(file, paths.show(file)), resolve: (specifier: string, importer: string) => targetOf(vite, specifier, importer) }
+  return checkRules(views, project, others)
+}
+
+/** The project's views, by file (absolute), each with its stories as `file:Export`: a package's aren't the project's to fix. */
+export async function projectViews(context: RoutesContext, vite: ViteDevServer, paths: Paths): Promise<Map<string, string[]>> {
   // The story files whose view can't be found: the catalog says them, and their stories fail the check
   const views = await findViews(context, vite, paths, [])
   for (const file of views.keys()) if (packageOf(file) !== undefined) views.delete(file)
-  return checkRules(views, {
-    show: paths.show,
-    async read(file) {
-      const source = await readFile(file, 'utf8').catch(() => undefined)
-      return source === undefined ? undefined : readSource(paths.show(file), source, context.root)
-    },
-    resolve: (specifier, importer) => targetOf(vite, specifier, importer),
-  })
+  return views
 }
 
 /** Where an import leads, resolved as the frames resolve it: with the config's aliases, $lib, tsconfig paths and Meteor's /imports. */

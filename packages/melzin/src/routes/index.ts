@@ -6,7 +6,8 @@
 //   POST /__melzin/shot           a PNG of a design, or of one element in it
 //   POST /__melzin/inspect        a design's elements, as rows
 //   GET  /__melzin/catalog.json   what the views share
-//   GET  /__melzin/rules.json     what breaks the isolation rules, by file
+//   GET  /__melzin/rules.json     what breaks the isolation rules, by file; POSTed stories: in their views only
+//   GET  /__melzin/views.json     the views, each with its stories
 //
 // Each route is a module of its own, loaded the first time it's asked for, so the server loads none
 // it isn't asked for. They answer only this machine: a command always asks from it, and a server
@@ -24,10 +25,11 @@ import type { FoundBrowser } from '../canvas/server/browser.ts'
 import { openPages, type Pages } from '../canvas/server/pages.ts'
 import { MelzinError } from '../errors.ts'
 import { PACKAGE_ROOT } from '../package.ts'
+import { sourceReads, type SourceReads } from '../rules/reads.ts'
 import type { Themes } from '../server.ts'
 import type { StoryIndex } from '../stories.ts'
 import { sendJson } from './http.ts'
-import { CATALOG_PATH, CHECK_PATH, HEALTH_PATH, INSPECT_PATH, RULES_PATH, SHOT_PATH } from './paths.ts'
+import { CATALOG_PATH, CHECK_PATH, HEALTH_PATH, INSPECT_PATH, RULES_PATH, SHOT_PATH, VIEWS_PATH } from './paths.ts'
 import { throughReloads } from './reloads.ts'
 
 /** What the routes know of the server. */
@@ -64,6 +66,8 @@ export interface RoutesContext {
 export interface Shared {
   /** One pool of pages, made on first use, for check, shot and inspect: a page Vite loads again as it loads or is used is used again. */
   pages(): Pages
+  /** The project's files as the rules read them, kept while they don't change. */
+  reads(): SourceReads
 }
 
 export interface RouteModule {
@@ -83,7 +87,8 @@ const ROUTES: Readonly<Record<string, { methods: readonly string[]; load(): Prom
   [SHOT_PATH]: { methods: ['POST'], load: () => import('./shot.ts') },
   [INSPECT_PATH]: { methods: ['POST'], load: () => import('./inspect.ts') },
   [CATALOG_PATH]: { methods: ['GET', 'HEAD'], load: () => import('./catalog.ts') },
-  [RULES_PATH]: { methods: ['GET', 'HEAD'], load: () => import('./rules.ts') },
+  [RULES_PATH]: { methods: ['GET', 'HEAD', 'POST'], load: () => import('./rules.ts') },
+  [VIEWS_PATH]: { methods: ['GET', 'HEAD'], load: () => import('./views.ts') },
 }
 
 /** The page script that measures inside a page, built by build.ts. */
@@ -91,8 +96,10 @@ const INSPECTOR_FILE = join(PACKAGE_ROOT, 'dist', 'canvas', 'client', 'inspector
 
 export function commandRoutes(context: RoutesContext): CommandRoutes {
   let pages: Pages | null = null
+  let reads: SourceReads | null = null
   let inspector: string | undefined
   const shared: Shared = {
+    reads: () => (reads ??= sourceReads(context.root)),
     pages: () =>
       (pages ??= throughReloads(
         openPages({

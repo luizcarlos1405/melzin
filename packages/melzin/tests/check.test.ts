@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { CheckLine } from '../src/routes/check.ts'
 import type { CheckReport } from '../src/commands/check-report.ts'
-import { CHECK_PATH, RULES_PATH } from '../src/routes/paths.ts'
+import { CHECK_PATH, RULES_PATH, VIEWS_PATH } from '../src/routes/paths.ts'
 import { startServer, type MelzinServer } from '../src/server.ts'
 import { BROWSER_PATH, FIXTURES, HOOK_TIMEOUT, TEST_TIMEOUT, chromium, makeProject, runCli } from './helpers.ts'
 
@@ -224,15 +224,72 @@ describe.skipIf(BROWSER_PATH === undefined)('melzin check on a running Melzin, w
     expect(await check('src/ui/Card.svelte')).toEqual({ code: 2, out: '', err: `melzin check: src/ui/Card.svelte has no stories. Write some in src/ui/Card.stories.ts, or, if it takes no props, name it in the config's "views"` })
   })
 
+  test('asks for the rules in the views of the stories it checks alone, and for the views only to know one by its file', async () => {
+    // The same Melzin, through a proxy that notes what it's asked
+    const asked: { path: string; body: string }[] = []
+    const proxy = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      async fetch(request) {
+        const { pathname } = new URL(request.url)
+        const body = await request.text()
+        asked.push({ path: pathname, body })
+        return fetch(new URL(pathname, server.url), { method: request.method, headers: request.headers, ...(body === '' ? {} : { body }) })
+      },
+    })
+    const checkThere = (...args: string[]) => runCli(['check', ...args, '--port', String(proxy.port)], { cwd: root })
+    const rulesAsked = () => asked.filter(({ path }) => path === RULES_PATH).map(({ body }) => JSON.parse(body) as unknown)
+    const viewsAsked = () => asked.some(({ path }) => path === VIEWS_PATH)
+    try {
+      expect((await checkThere('stories/Title.stories.ts')).code).toBe(0)
+      expect(rulesAsked()).toEqual([{ stories: ['stories/Title.stories.ts:Default'] }])
+      expect(viewsAsked()).toBe(true)
+      asked.length = 0
+      expect((await checkThere()).code).toBe(1)
+      expect(rulesAsked()).toEqual([{ stories: ['stories/Title.stories.ts:Default', 'stories/Today.stories.ts:Default'] }])
+      expect(viewsAsked()).toBe(false)
+    } finally {
+      await proxy.stop(true)
+    }
+  })
+
+  test('on a Melzin that takes rules.json with GET alone and has no views.json, as 0.4.0 does, finds the same as on this one', async () => {
+    // The same Melzin, answering as 0.4.0 does
+    const proxy = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      fetch(request) {
+        const { pathname } = new URL(request.url)
+        if (pathname === RULES_PATH && request.method !== 'GET') return Response.json({ error: `${RULES_PATH} takes GET and HEAD` }, { status: 405, headers: { Allow: 'GET, HEAD' } })
+        if (pathname === VIEWS_PATH) return new Response('Not Found', { status: 404 })
+        return fetch(new URL(pathname, server.url), request)
+      },
+    })
+    const checkOn = async (port: string, args: string[]) => {
+      const { code, out, err } = await runCli(['check', ...args, '--port', port], { cwd: root })
+      return { code, out: out.replace(/http:\/\/[^/\s]+\//g, '…/').replace(/\s+/g, ' '), err }
+    }
+    try {
+      // Every story, a story file, and a view, which only the views or the rules say
+      for (const args of [[], ['stories/Title.stories.ts'], ['src/ui/Today.svelte']]) {
+        const older = await checkOn(String(proxy.port), args)
+        expect(older).toEqual(await checkOn(new URL(server.url).port, args))
+        expect(older.code).not.toBe(2)
+      }
+    } finally {
+      await proxy.stop(true)
+    }
+  })
+
   test("checks the stories when the rules can't be had, says why, and doesn't pass", async () => {
-    // The same Melzin, but for what it answers when asked for the rules
+    // The same Melzin, but for what it answers when asked for the rules and the views
     let rules = () => Response.json({ error: 'boom' }, { status: 500 })
     const proxy = Bun.serve({
       port: 0,
       hostname: '127.0.0.1',
       fetch(request) {
         const { pathname } = new URL(request.url)
-        return pathname === RULES_PATH ? rules() : fetch(new URL(pathname, server.url), request)
+        return pathname === RULES_PATH || pathname === VIEWS_PATH ? rules() : fetch(new URL(pathname, server.url), request)
       },
     })
     const checkThere = async (...args: string[]) => {

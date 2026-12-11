@@ -1,10 +1,12 @@
 // GET /__melzin/rules.json, on projects whose views break the rules: Vite resolves what they import, as it
-// does for the frames, and no browser is needed. What counts across files is in rules-follow.test.ts.
+// does for the frames, and no browser is needed. POSTed stories narrow it to their views, and
+// GET /__melzin/views.json says the views alone. What counts across files is in rules-follow.test.ts.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { mkdir, rm, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
-import { RULES_PATH } from '../src/routes/paths.ts'
+import { RULES_PATH, VIEWS_PATH } from '../src/routes/paths.ts'
+import type { ViewsJson } from '../src/routes/views.ts'
 import type { RulesJson } from '../src/rules/types.ts'
 import type { MelzinServer } from '../src/server.ts'
 import { HOOK_TIMEOUT, makeProject, serve } from './helpers.ts'
@@ -58,6 +60,99 @@ describe('what it answers', () => {
     ])
     expect(viewIn(rules, 'Back')).toMatchObject({ problems: [], imports: [{ file: 'src/nav.ts', through: [] }] })
     expect(viewIn(rules, 'Menu')).toMatchObject({ problems: [], imports: [{ file: 'src/nav.ts', through: ['src/menu.ts'] }] })
+  })
+
+  test('POSTed stories: the same, in their views alone, and what those import', async () => {
+    const ask = (body: unknown) => fetch(new URL(RULES_PATH, server.url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    const byFile = (a: { file: string }, b: { file: string }) => (a.file < b.file ? -1 : 1)
+    const some = (await (await ask({ stories: ['src/Menu.stories.ts:Default', 'src/Fine.stories.ts:Default'] })).json()) as RulesJson
+    expect(some.views.sort(byFile)).toEqual([viewIn(rules, 'Fine')!, viewIn(rules, 'Menu')!])
+    expect(some.imported).toEqual(rules.imported)
+    expect(await (await ask({ stories: ['src/Fine.stories.ts:Default'] })).json()).toEqual({ views: [viewIn(rules, 'Fine')], imported: [] })
+    expect(await (await ask({ stories: [] })).json()).toEqual({ views: [], imported: [] })
+    for (const body of [{}, { stories: 'src/Fine.stories.ts:Default' }, { stories: [1] }]) {
+      const answer = await ask(body)
+      expect(answer.status).toBe(400)
+      expect(await answer.json()).toEqual({ error: expect.stringContaining('say whose views to check') })
+    }
+  })
+
+  test('views.json: each view and its stories', async () => {
+    const { views } = (await (await fetch(new URL(VIEWS_PATH, server.url))).json()) as ViewsJson
+    expect(views).toEqual(rules.views.map(({ file, stories }) => ({ file, stories })).sort((a, b) => (a.file < b.file ? -1 : 1)))
+    expect(views.map(({ file }) => file)).toEqual(['src/Back.svelte', 'src/Fine.svelte', 'src/Menu.svelte', 'src/Old.svelte', 'src/Vote.svelte'])
+  })
+})
+
+describe("POSTed stories, whose views load a file that can't load", () => {
+  // index.ts exports the user again, which needs Meteor; the name's view takes only the name, and the profile's the user
+  let root: string
+  let server: MelzinServer
+  const messagesFor = async (stories: string[]) => {
+    const response = await fetch(new URL(RULES_PATH, server.url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ stories }) })
+    const { imported } = (await response.json()) as RulesJson
+    return imported.flatMap(({ file, problems }) => problems.map(({ message }) => `${file}: ${message}`))
+  }
+  beforeAll(async () => {
+    root = await makeProject({
+      'melzin.config.js': "export default { views: ['src/Name.svelte', 'src/Profile.svelte', 'src/Plain.svelte'] }\n",
+      'src/lib/index.ts': "export { getUser } from './user.ts'\nexport { formatName } from './name.ts'\n",
+      'src/lib/user.ts': "import { Meteor } from 'meteor/meteor'\n\nexport const getUser = () => Meteor.user()\n",
+      'src/lib/name.ts': 'export const formatName = (name: string): string => name.trim()\n',
+      'src/Name.svelte': view("import { formatName } from './lib/index.ts'", "<p>{formatName(' Ana ')}</p>"),
+      'src/Profile.svelte': view("import { getUser } from './lib/index.ts'", '<p>{String(getUser())}</p>'),
+      'src/Plain.svelte': '<p>Plain</p>\n',
+    })
+    server = await serve('', { root })
+  }, HOOK_TIMEOUT)
+  afterAll(async () => {
+    await server?.close()
+    if (root !== undefined) await rm(root, { recursive: true, force: true })
+  }, HOOK_TIMEOUT)
+
+  test("say to move what needs it when a view that isn't checked uses it, as a check of every view does", async () => {
+    const move = "src/lib/user.ts: meteor/meteor only exists inside a Meteor app, so this file can't load on the canvas. Move what needs it to a file the views don't import, or give the views what they take from this one as props."
+    expect(await messagesFor(['src/Name.svelte:AsDesigned'])).toEqual([move])
+    expect(await messagesFor(['src/Name.svelte:AsDesigned', 'src/Plain.svelte:AsDesigned'])).toEqual([move])
+    const { imported } = await rulesOf(server)
+    expect(imported.flatMap(({ file, problems }) => problems.map(({ message }) => `${file}: ${message}`))).toEqual([move])
+  })
+})
+
+describe('POSTed stories, whose views show views that import what a view must not', () => {
+  // The parent shows a child that imports a server file; the shell, a menu that imports $app/navigation, a file on the canvas
+  let root: string
+  let server: MelzinServer
+  const ask = async (stories: string[]) => {
+    const response = await fetch(new URL(RULES_PATH, server.url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ stories }) })
+    return (await response.json()) as RulesJson
+  }
+  beforeAll(async () => {
+    root = await makeProject({
+      'melzin.config.js': "export default { views: ['src/Parent.svelte', 'src/Child.svelte', 'src/Shell.svelte', 'src/Nav.svelte'], alias: { $app: 'src/canvas' } }\n",
+      'src/db.server.ts': "import { readFileSync } from 'node:fs'\n\nexport const load = (): string => readFileSync('polls.json', 'utf8')\n",
+      'src/Child.svelte': view("import { load } from './db.server.ts'\nconst polls = load", '<p>{String(polls).length}</p>'),
+      'src/Parent.svelte': view("import Child from './Child.svelte'", '<section><Child /></section>'),
+      'src/canvas/navigation.ts': 'export const goto = (href: string): void => {\n  void href\n}\n',
+      'src/Nav.svelte': view("import { goto } from '$app/navigation'", "<button onclick={() => goto('/')}>Home</button>"),
+      'src/Shell.svelte': view("import Nav from './Nav.svelte'", '<header><Nav /></header>'),
+    })
+    server = await serve('', { root })
+  }, HOOK_TIMEOUT)
+  afterAll(async () => {
+    await server?.close()
+    if (root !== undefined) await rm(root, { recursive: true, force: true })
+  }, HOOK_TIMEOUT)
+
+  test('find in their views, and in what those load, what a check of every view finds there', async () => {
+    const every = await rulesOf(server)
+    expect(every.imported.map(({ file, problems }) => `${file}: ${problems.map(({ rule }) => rule).join(', ')}`)).toEqual(['src/Child.svelte: melzin/no-app-imports', 'src/Nav.svelte: melzin/no-app-imports'])
+    for (const name of ['Parent', 'Shell']) {
+      const some = await ask([`src/${name}.svelte:AsDesigned`])
+      expect(some.views).toEqual([viewIn(every, name)!])
+      expect(some.imported).toEqual(every.imported.filter(({ file }) => some.views[0]!.imports.some((each) => each.file === file)))
+      expect(some.imported).toHaveLength(1)
+    }
   })
 })
 
