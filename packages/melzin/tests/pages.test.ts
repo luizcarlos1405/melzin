@@ -1,15 +1,17 @@
 // The server's pages (canvas/server/pages.ts), which check, shot and inspect load designs in: each in a
-// tab of its own of headless Chromium, at its size and in its mode, with the inspector in it and what
-// the browser saw of it from outside. Here on a small server of plain pages, so nothing but the pool
-// is tested.
+// window of its own of headless Chromium, which shows one page after another, at its size and in its
+// mode, with the inspector in it and what the browser saw of it from outside. Here on a small server of
+// plain pages, so nothing but the pool is tested.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { inflateSync } from 'node:zlib'
+import type { PageFacts } from '../src/canvas/core/checks.ts'
 import type { Design } from '../src/canvas/core/types.ts'
-import { NoBrowser, openPages, TimeUp, type Pages } from '../src/canvas/server/pages.ts'
+import { NoBrowser, openPages, TimeUp, type OpenPage, type Pages } from '../src/canvas/server/pages.ts'
 import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, chromium, eventually } from './helpers.ts'
 
 setDefaultTimeout(TEST_TIMEOUT)
@@ -32,6 +34,30 @@ const PAGES: Record<string, string> = {
   '/stuck.html': '<html data-melzin-status="loading"><body><p>Still loading</p></body></html>',
   // Never answers: its script never ends
   '/hung.html': '<body><p>Hung</p><script>for (;;) {}</script></body>',
+  // Once the page after it is open: whether it's visible and focused, and how many frames it draws in half
+  // a second, then a red square
+  '/behind.html': `<body style="margin: 0"><canvas width="10" height="10" style="display: block"></canvas><p id="result">waiting</p><script>
+    new BroadcastChannel('behind').onmessage = () => {
+      const start = performance.now()
+      let frames = 0
+      const count = () => {
+        frames++
+        if (performance.now() - start < 500) return requestAnimationFrame(count)
+        const canvas = document.querySelector('canvas').getContext('2d')
+        canvas.fillStyle = '#f00'
+        canvas.fillRect(0, 0, 10, 10)
+        document.getElementById('result').textContent = [document.visibilityState, document.hasFocus(), frames].join(' ')
+      }
+      requestAnimationFrame(count)
+    }
+  </script></body>`,
+  '/front.html': "<body><p>In front</p><script>new BroadcastChannel('behind').postMessage('go')</script></body>",
+  // Says what its tab kept from the page before, then leaves what a tab keeps from page to page, and says when it goes
+  '/keeps.html': `<body><p id="found"></p><script>
+    document.getElementById('found').textContent = JSON.stringify({ session: sessionStorage.getItem('left'), name: window.name, history: history.length })
+    sessionStorage.setItem('left', 'yes'); window.name = 'left'; history.pushState({}, '', '#pushed'); console.error('left behind')
+    addEventListener('pagehide', () => console.error('gone'))
+  </script></body>`,
   // Loads once more by itself, as Vite does once it has optimized the dependencies
   '/reload.html': `<body><script>
     if (!sessionStorage.getItem('again')) { sessionStorage.setItem('again', '1'); console.error('before the reload'); setTimeout(() => location.reload(), 50) }
@@ -101,6 +127,47 @@ describe.skipIf(BROWSER_PATH === undefined)('in headless Chromium', () => {
     expect([view.getUint32(16), view.getUint32(20)]).toEqual([200, 100])
   })
 
+  test('a page is visible and focused, and runs requestAnimationFrame on time, though another opens after it', async () => {
+    const said = await pages.use(design('/behind.html'), {}, (page) => pages.use(design('/front.html'), {}, () => saidBy(page)))
+    const [visibility, focused, frames] = said.split(' ')
+    expect([visibility, focused]).toEqual(['visible', 'true'])
+    // 30 in half a second at 60 a second, as in a tab of its own
+    expect(Number(frames)).toBeGreaterThan(20)
+  })
+
+  test('shoots a page though a page opens after it and it changes', async () => {
+    // In a tab behind another, its picture may never come
+    const pixel = await pages.use(design('/behind.html'), {}, (page) =>
+      pages.use(design('/front.html'), {}, async () => {
+        await saidBy(page)
+        return firstPixel(await page.screenshot({ x: 0, y: 0, width: 1, height: 1 }, 1))
+      }),
+    )
+    expect(pixel).toEqual([255, 0, 0])
+  })
+
+  test('a window shows one page after another, each as in a window just opened', async () => {
+    // One window: each page is in the window the page before was in
+    const one = openPages({ browser: chromium(), origin: () => origin, inspector, tabs: 1 })
+    // What the page says as it goes isn't the design's: the facts as they were when it was used
+    const visit = async () => {
+      let facts: PageFacts | undefined
+      const found = await one.use(design('/keeps.html'), {}, async (page) => {
+        facts = page.facts
+        return JSON.parse(await textIn(page, '#found')) as unknown
+      })
+      return { found, console: facts!.console.map((note) => note.message) }
+    }
+    try {
+      const fresh = { found: { session: null, name: '', history: 2 }, console: ['left behind'] }
+      expect(await visit()).toEqual(fresh)
+      expect(await visit()).toEqual(fresh)
+      expect(one.opened()).toBe(1)
+    } finally {
+      await one.close()
+    }
+  })
+
   test('gathers the exceptions, console errors and failed requests the browser saw', async () => {
     const facts = await pages.use(design('/noisy.html'), {}, async (page) => page.facts)
     expect(facts).toMatchObject({ url: `${origin}noisy.html`, finished: true, reloads: 0 })
@@ -130,10 +197,16 @@ describe.skipIf(BROWSER_PATH === undefined)('in headless Chromium', () => {
   test('a page that stops answering says what it was asked and why that may be, and the next page loads', async () => {
     const short = openPages({ browser: chromium(), origin: () => origin, inspector, callMs: 500 })
     try {
+      const started = performance.now()
       const error = await short.use(design('/hung.html'), { timeoutMs: 300 }, (page) => page.call('said')).catch((error: unknown) => error)
+      // 0.3 s to load, 2 to say its height, 0.5 to say its status, and none to leave it: its window closes
+      expect(performance.now() - started).toBeLessThan(3800)
       expect(error).toBeInstanceOf(TimeUp)
       expect((error as Error).message).toBe("the page didn't answer in 0.5 s when asked for its status (is a script in it stuck in a loop?)")
       expect(await short.use(design('/tall.html'), {}, async (page) => page.height)).toBe(500)
+      // Its window closed with it, and the next page opened another, which the page after it uses again
+      expect(await short.use(design('/tall.html'), {}, async (page) => page.height)).toBe(500)
+      expect(short.opened()).toBe(2)
     } finally {
       await short.close()
     }
@@ -208,3 +281,31 @@ describe.skipIf(BROWSER_PATH === undefined)('in headless Chromium', () => {
     await expect(idle.use(design('/tall.html'), {}, async () => 'loaded')).rejects.toThrow('the server stopped')
   })
 })
+
+/** The text of the element a selector finds first. */
+async function textIn(page: OpenPage, selector: string): Promise<string> {
+  const found = await page.call('inspect', { selector })
+  const text = 'rows' in found ? found.rows[0]?.text : undefined
+  if (text === undefined) throw new Error(`no ${selector}`)
+  return text
+}
+
+/** What /behind.html says once the page after it has opened. */
+function saidBy(page: OpenPage): Promise<string> {
+  return eventually(async () => {
+    const found = await page.call('inspect', { selector: '#result' })
+    const text = 'rows' in found ? found.rows[0]?.text : undefined
+    if (text === undefined || text === 'waiting') throw new Error('not yet')
+    return text
+  })
+}
+
+/** The red, green and blue of a PNG's first pixel: its first row's bytes, after the byte that says how the row is filtered, which the first pixel is as it is with any. */
+function firstPixel(png: Uint8Array): number[] {
+  const data = Buffer.from(png)
+  const compressed: Buffer[] = []
+  for (let at = 8; at < data.length; at += 12 + data.readUInt32BE(at)) {
+    if (data.toString('ascii', at + 4, at + 8) === 'IDAT') compressed.push(data.subarray(at + 8, at + 8 + data.readUInt32BE(at)))
+  }
+  return [...inflateSync(Buffer.concat(compressed)).subarray(1, 4)]
+}

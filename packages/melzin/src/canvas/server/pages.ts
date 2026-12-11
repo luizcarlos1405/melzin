@@ -1,13 +1,14 @@
-// Designs' pages loaded out of sight, for the commands (check, shot, inspect): each in a tab of its own
-// of headless Chromium, driven over the DevTools pipe (cdp.ts) as the pictures are, at its frame's
+// Designs' pages loaded out of sight, for the commands (check, shot, inspect): each in a window of its
+// own of headless Chromium, driven over the DevTools pipe (cdp.ts) as the pictures are, at its frame's
 // size and in its system mode. The inspector (core/inspector.ts) is added to each page to measure it
 // from inside, and the facts the browser sees from outside (exceptions, console errors, failed
 // requests) are gathered as it loads.
 //
-// A few tabs load at once. A browser just opened loads its first page alone, with three times as
-// long: the server's first requests compile the modules and optimize the dependencies, and may
-// reload the page. The browser quits after a while with no page to load. One that quits by itself
-// fails the pages it had, and the next page opens another.
+// A few pages load at once, each in a window that shows one page after another (openWindow says
+// why). A browser just opened loads its first page alone, with three times as long: the server's first
+// requests compile the modules and optimize the dependencies, and may reload the page. The browser
+// quits after a while with no page to load. One that quits by itself fails the pages it had, and the
+// next page opens another.
 
 import type { FailedRequest, Note, PageFacts } from '../core/checks.ts'
 import { INSPECTOR_GLOBAL, type Inspector } from '../core/inspector.ts'
@@ -81,9 +82,15 @@ export interface Pages {
   readonly tabs: number
   /** Like "Chrome 142", once the browser is open. Throws NoBrowser when there's none it can drive. */
   browser(): Promise<string>
-  /** Loads the design in a tab of its own once one is free, runs `use` on it, then closes the tab. */
+  /** Loads the design in a window of its own once one is free, runs `use` on it, then leaves the window for the next page. */
   use<T>(design: Design, options: OpenOptions, use: (page: OpenPage) => Promise<T>): Promise<T>
   close(): Promise<void>
+}
+
+/** The pages openPages loads, which count the windows they open. */
+export interface WindowPages extends Pages {
+  /** The windows opened: one for each tab, and another for each page that didn't answer, whose window closed. */
+  opened(): number
 }
 
 /** There's no browser to drive: none found, MELZIN_BROWSER=none, or only Firefox. Exit 2 in the command. */
@@ -117,6 +124,8 @@ interface Browsing {
   version: string
   /** A page has loaded in it, so the next ones load a few at once. */
   warm: boolean
+  /** The windows free for a page, blank again (openWindow). */
+  windows: string[]
 }
 
 interface Waiter {
@@ -124,7 +133,7 @@ interface Waiter {
   refuse(error: unknown): void
 }
 
-export function openPages(options: PagesOptions): Pages {
+export function openPages(options: PagesOptions): WindowPages {
   const tabs = Math.max(1, Math.floor(options.tabs ?? PICTURE_MAKERS))
   const idleMs = options.idleMs ?? IDLE_MS
   const callMs = options.callMs ?? CALL_MS
@@ -135,6 +144,7 @@ export function openPages(options: PagesOptions): Pages {
   /** Tabs open, or about to be. */
   let open = 0
   const waiting: Waiter[] = []
+  let opened = 0
   let idle: ReturnType<typeof setTimeout> | undefined
   let source: string | undefined
   const inspector = () => (source ??= options.inspector())
@@ -225,7 +235,7 @@ export function openPages(options: PagesOptions): Pages {
         await running.close()
         throw new Error('the server stopped')
       }
-      const browsing: Browsing = { running, cdp: running.cdp, version: nameOf(browser, product), warm: false }
+      const browsing: Browsing = { running, cdp: running.cdp, version: nameOf(browser, product), warm: false, windows: [] }
       current = browsing
       void running.exited.then(() => {
         // It quit by itself (a crash): its pages fail, its profile goes, and the next page opens another
@@ -242,6 +252,7 @@ export function openPages(options: PagesOptions): Pages {
 
   return {
     tabs,
+    opened: () => opened,
 
     async browser() {
       inspector() // a build without it can't check anything
@@ -259,7 +270,12 @@ export function openPages(options: PagesOptions): Pages {
         const browsing = await openBrowser()
         const first = !browsing.warm
         const timeoutMs = (openOptions.timeoutMs ?? LOAD_MS) * (first ? FIRST_TIMES : 1)
-        const tab = await openTab(browsing.cdp, design, {
+        let target = browsing.windows.pop()
+        if (target === undefined) {
+          opened++
+          target = await openWindow(browsing.cdp)
+        }
+        const tab = await openTab(browsing.cdp, target, design, {
           url: new URL(design.url, options.origin()).href,
           scheme: openOptions.scheme ?? 'light',
           timeoutMs,
@@ -278,7 +294,7 @@ export function openPages(options: PagesOptions): Pages {
         try {
           return await use(tab.page)
         } finally {
-          await tab.close()
+          if (await tab.leave()) browsing.windows.push(target)
         }
       } finally {
         release()
@@ -331,10 +347,44 @@ interface Evaluated {
   exceptionDetails?: { text?: string; exception?: Remote }
 }
 
-/** A tab with the design's page loaded in it, and how to close it. */
-async function openTab(cdp: Cdp, design: Design, options: TabOptions): Promise<{ page: OpenPage; close(): Promise<void> }> {
-  const { signal } = options
+/**
+ * A window for pages to load in, one after another, its tab the only one in it. Headless Chromium runs a
+ * page as a browser in front of someone would only in the tab in front of a window: a tab behind
+ * another gets fewer animation frames, so its CSS animations and Svelte's transitions run late, and its
+ * picture may never come (issue #26). Opening a window costs more than loading a page in one, so each
+ * window is used again (openTab's leave).
+ *
+ * It's ready once it has drawn a frame. The first window of a browser just opened once took 0.7 s to,
+ * and until then a page in it gets no animation frames: the inspector, which waits for two before it
+ * measures, would measure the page too soon.
+ */
+async function openWindow(cdp: Cdp): Promise<string> {
   const { targetId } = await cdp.send<{ targetId: string }>('Target.createTarget', { url: 'about:blank', newWindow: true })
+  try {
+    const { sessionId } = await cdp.send<{ sessionId: string }>('Target.attachToTarget', { targetId, flatten: true })
+    try {
+      await within(cdp.send('Runtime.evaluate', { expression: 'new Promise((resolve) => requestAnimationFrame(() => resolve(true)))', awaitPromise: true }, sessionId), performance.now() + OPEN_MS)
+    } finally {
+      await cdp.send('Target.detachFromTarget', { sessionId }).catch(() => {})
+    }
+  } catch {
+    // A window that draws nothing: the pages in it say so
+  }
+  return targetId
+}
+
+/**
+ * What a tab keeps from page to page, for the next page, forgotten: its session storage and its name.
+ * Its history goes with Page.resetNavigationHistory.
+ */
+const FORGET = 'try { sessionStorage.clear() } catch {} window.name = ""'
+
+/**
+ * The design's page loaded in a window (openWindow), and how to leave the window for the next page. A
+ * page that doesn't answer when it's left closes its window.
+ */
+async function openTab(cdp: Cdp, targetId: string, design: Design, options: TabOptions): Promise<{ page: OpenPage; leave(): Promise<boolean> }> {
+  const { signal } = options
   let stopHearing = () => {}
   const close = async () => {
     stopHearing()
@@ -352,6 +402,11 @@ async function openTab(cdp: Cdp, design: Design, options: TabOptions): Promise<{
     const asked = new Map<string, { url: string; type: string; loader: string | undefined }>()
     const failed = new Map<string, FailedRequest>()
     const loaders = new Map<FailedRequest, string | undefined>()
+    /** The page didn't answer in time once: it's left by closing its window. */
+    let stuck = false
+    /** The page shown is a blank one, which it leaves for (leave), and what to do once that's loaded. */
+    let blank = false
+    let left = () => {}
     let wake: (() => void)[] = []
     const changed = () => {
       const waking = wake
@@ -376,7 +431,9 @@ async function openTab(cdp: Cdp, design: Design, options: TabOptions): Promise<{
       switch (message.method) {
         case 'Page.frameNavigated': {
           const frame = params.frame as { parentId?: string; loaderId?: string; url?: string } | undefined
-          if (frame === undefined || frame.parentId !== undefined || frame.url === 'about:blank') return
+          if (frame === undefined || frame.parentId !== undefined) return
+          blank = frame.url === 'about:blank'
+          if (blank) return
           navigations++
           if (navigations > 1) {
             // It loaded again by itself: what the page before said went with it
@@ -390,6 +447,7 @@ async function openTab(cdp: Cdp, design: Design, options: TabOptions): Promise<{
           return
         }
         case 'Page.loadEventFired':
+          if (blank) left()
           loadedAt = navigations
           changed()
           return
@@ -439,7 +497,10 @@ async function openTab(cdp: Cdp, design: Design, options: TabOptions): Promise<{
       if (until !== undefined) {
         racers.push(
           new Promise<never>((_, reject) => {
-            const timer = setTimeout(() => reject(new TimeUp(late)), Math.max(0, until - performance.now()))
+            const timer = setTimeout(() => {
+              stuck = true
+              reject(new TimeUp(late))
+            }, Math.max(0, until - performance.now()))
             cleanup.push(() => clearTimeout(timer))
           }),
         )
@@ -580,11 +641,43 @@ async function openTab(cdp: Cdp, design: Design, options: TabOptions): Promise<{
         return Buffer.from(data, 'base64')
       },
     }
-    return { page, close }
+
+    /**
+     * Readies the window for the next page as if it had just been opened: the page leaves for a blank
+     * one, with what the tab keeps from page to page. A page that doesn't answer closes the window
+     * instead: false.
+     */
+    const leave = async (): Promise<boolean> => {
+      try {
+        if (stuck) throw new TimeUp()
+        const deadline = performance.now() + LATE_MS
+        const loaded = new Promise<void>((resolve) => (left = resolve))
+        await within(send('Runtime.evaluate', { expression: FORGET }), deadline)
+        await within(send('Page.navigate', { url: 'about:blank' }), deadline)
+        await within(loaded, deadline)
+        await within(send('Page.resetNavigationHistory'), deadline)
+        stopHearing()
+        await within(cdp.send('Target.detachFromTarget', { sessionId }), deadline)
+        return true
+      } catch {
+        await close()
+        return false
+      }
+    }
+    return { page, leave }
   } catch (error) {
     await close()
     throw error
   }
+}
+
+/** The promise's value, unless the deadline comes first. */
+function within<T>(promise: Promise<T>, deadline: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new TimeUp()), Math.max(0, deadline - performance.now()))
+  })
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer))
 }
 
 /** A page that didn't answer in time, and the likely cause: "the page didn't answer in 15 s when asked for its status (…)". */
