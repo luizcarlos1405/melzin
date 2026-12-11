@@ -112,9 +112,9 @@ describe.skipIf(BROWSER_PATH === undefined)('the page checks', () => {
     }
   })
 
-  test('content that goes past its box on purpose: a count on a bell, an open dropdown, a tooltip, a carousel, chips in a row that scrolls', async () => {
+  test('content that goes past its box on purpose: a count on a bell, an open dropdown, a tooltip, a carousel, chips in a row that scrolls, a status line tucked under its title', async () => {
     const found: Record<string, InPageProblem[]> = {}
-    for (const story of ['badge', 'dropdown', 'tooltip', 'carousel', 'chips']) {
+    for (const story of ['badge', 'dropdown', 'tooltip', 'carousel', 'chips', 'tucked']) {
       for (const frame of ['mobile:light', 'desktop:dark']) {
         const problems = await check(`src-meant--${story}:${frame}`)
         if (problems.length > 0) found[`${story}:${frame}`] = problems
@@ -234,6 +234,398 @@ describe.skipIf(BROWSER_PATH === undefined)('the page checks', () => {
       expect(await checkPage({ '/': page })).toEqual([
         { level: 'layout', kind: 'cut', selector: '.card', overflow: 'hidden', text: 'Newest first', count: 2 },
         { level: 'layout', kind: 'spill', selector: 'p.tip', text: 'Supercalifragilistic' },
+      ])
+    })
+
+    test('text a box takes past the boxes around it when it moves on purpose: a status line tucked under its title by a negative margin, a relative offset or a translation', async () => {
+      const page = `<style>
+          body { display: grid; grid-template-columns: 1fr 1fr; margin: 0; font: 16px/24px sans-serif }
+          section { padding: 8px 16px }
+          h2 { margin: 0 0 12px; font-size: 20px; line-height: 28px }
+          .column { display: flex; flex-direction: column; gap: 8px }
+          .stack { display: flow-root }
+          .status { margin: 0; font-size: 13px; line-height: 16px }
+          .roomy { padding-top: 4px }
+          .far h2 { margin-bottom: 20px }
+          .close h2 { margin-bottom: 8px }
+          .spinner { display: block; visibility: hidden }
+        </style>
+        <section><h2>Checkout</h2><div class="column"><p class="status" style="margin-top: -8px">Loading checkout</p><button type="button">Pay</button></div></section>
+        <section><h2>Checkout</h2><div class="column"><p class="status" style="position: relative; top: -8px">Loading checkout</p></div></section>
+        <section><h2>Checkout</h2><div class="column"><p class="status" style="transform: translateY(-8px)">Loading checkout</p></div></section>
+        <section><h2>Checkout</h2><div class="column"><p class="status" style="translate: 0 -8px">Loading checkout</p></div></section>
+        <section><h2>Checkout</h2><div class="column"><p class="status" style="position: relative; top: -4px; margin-top: -8px">Loading checkout</p></div></section>
+        <section><h2>Checkout</h2><div class="stack"><a href="#pay"><p class="status" style="margin-top: -8px">Loading checkout</p></a></div></section>
+        <section><h2>Checkout</h2><div class="column"><p class="status" style="margin-top: -8px">Loading <strong>checkout</strong></p></div></section>
+        <section><h2>Checkout</h2><div class="column"><p class="status" style="margin-top: -0.6em">Loading checkout</p></div></section>
+        <section><h2>Checkout</h2><div class="column"><p class="status" style="translate: 0 -8px; rotate: -2deg">Loading checkout</p></div></section>
+        <section class="far"><h2>Checkout</h2><div class="column"><div class="column" style="position: relative; top: -8px"><p class="status" style="margin-top: -8px">Loading checkout</p></div></div></section>
+        <section><h2>Checkout</h2><div class="column"><div class="column roomy"><p class="status" style="margin-top: -16px">Loading checkout</p></div></div></section>
+        <section class="close"><h2>Checkout</h2><div class="column"><p class="status" style="margin-top: -12px">Loading checkout</p></div></section>
+        <section><h2>Checkout</h2><div class="column"><div style="display: contents"><p class="status" style="margin-top: -8px">Loading checkout</p></div></div></section>
+        <section><h2>Checkout</h2><svg class="spinner" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" /></svg><div class="column"><p class="status" style="margin-top: -8px">Loading checkout</p></div></section>`
+      // Each status line is tucked into the space under its title, past the top of the box it's in,
+      // which draws no edge: by a negative margin, a relative offset, a transform, translate, a margin
+      // and an offset, in a link, with a word in bold, by a margin in em, which rounds, and by translate
+      // on a line rotate tilts. Two boxes move the next line, half each, and the one after it goes past
+      // a box with padding, which its margin takes it across. The next is tucked so close under its
+      // title that their lines' boxes overlap a little, though their letters don't. One is in a box
+      // that's only its children's, as Svelte wraps a component it gives CSS variables, and the last is
+      // tucked over an icon kept hidden till it's needed.
+      expect(await checkPage({ '/': page })).toEqual([])
+    })
+
+    test("a badge moved onto a card's corner, or a count onto a tab's or a button's, goes over the edge on purpose", async () => {
+      const page = `<style>
+          body { margin: 0; font: 16px/24px sans-serif }
+          section { padding: 16px }
+          .card { display: flex; justify-content: space-between; align-items: start; width: 240px; padding-left: 16px; border: 1px solid }
+          .card p { margin: 8px 0 }
+          .sale, .hot, .flag { padding: 2px 6px; border-radius: 10px; background: #b00020; color: #ffffff; font-size: 12px; line-height: 16px }
+          .sale { translate: 50% -50% }
+          .hot { transform: translate(8px, -10px) rotate(-6deg) }
+          .flag { position: relative; top: -10px; left: 10px }
+          .tab { display: inline-block; padding: 8px 4px; border: 1px solid }
+          .bell { padding: 8px 12px; border: 0; border-radius: 4px; background: #dddddd; font: inherit }
+          .count { position: relative; top: -18px; left: 23px; margin-left: 2px; padding: 0 4px; border-radius: 8px; background: #b00020; color: #ffffff; font-size: 12px; line-height: 16px }
+        </style>
+        <section><div class="card"><p>Burritos</p><span class="sale">Sale</span></div></section>
+        <section><div class="card"><p>Nachos</p><span class="hot">Hot</span></div></section>
+        <section><div class="card"><p>Quesadillas</p><span class="flag">New</span></div></section>
+        <section><nav><a class="tab" href="#inbox">Inbox<span class="count">12</span></a></nav></section>
+        <section><button class="bell" type="button">Inbox<span class="count">12</span></button></section>`
+      // The badges sit on their cards' top right corners, over the border, each with a background of
+      // its own: one moved by half its size with translate, as Tailwind writes it, one by a transform
+      // that tilts it too, one by a relative offset. The counts are nudged onto the corners of the tab
+      // and the button they're in, still over them in part: a box doesn't count as what's moved onto it
+      // when it's around the box that moved.
+      expect(await checkPage({ '/': page })).toEqual([])
+    })
+
+    test('a quote mark that hangs, a caption that bleeds to the edges of the page, and a status line tucked under its title, right to left and top to bottom', async () => {
+      const page = `<style>
+          body { margin: 0; font: 16px/24px sans-serif }
+          p { margin: 0 }
+          .quote { margin: 16px; font-size: 20px; line-height: 28px }
+          .hang { margin-inline-start: -0.25em }
+          .vertical { display: flex; flex-direction: column; height: 120px; margin: 16px; writing-mode: vertical-rl }
+          .vertical.left { writing-mode: vertical-lr }
+          .vertical h2 { margin: 0; margin-block-end: 12px; font-size: 20px; line-height: 28px }
+          .vertical .column { display: flex; flex-direction: column }
+          .vertical .status { margin-block-start: -8px; font-size: 13px; line-height: 16px }
+          main { padding: 0 32px }
+          figure { margin: 16px -32px; padding: 16px; background: #eeeeee }
+          figcaption { font-size: 14px; line-height: 20px; text-align: justify }
+        </style>
+        <blockquote class="quote"><p><span class="hang">&ldquo;</span>Fresh every morning.&rdquo;</p></blockquote>
+        <blockquote class="quote" dir="rtl"><p><span class="hang">&raquo;</span>Fresh every morning.&laquo;</p></blockquote>
+        <div class="vertical"><h2>Checkout</h2><div class="column"><p class="status">Loading checkout</p><button type="button">Pay</button></div></div>
+        <div class="vertical left"><h2>Checkout</h2><div class="column"><p class="status">Loading checkout</p><button type="button">Pay</button></div></div>
+        <main><article><p>The kitchen opens at noon.</p><figure><figcaption>A caption that runs from one edge of the page to the other, set flush on both sides, as a magazine sets its captions</figcaption></figure><p>Tables are first come.</p></article></main>`
+      // The quote marks hang past the start of their lines, the left and then the right; the status
+      // lines are tucked under their titles, before a button, in columns whose blocks go right to left
+      // and left to right; the figure's margins take its caption past both of the article's sides, to
+      // the page's edges.
+      expect(await checkPage({ '/': page })).toEqual([])
+    })
+
+    test('a negative margin at the bottom moves nothing, but shortens the box around or pulls up what follows: a card too short for its lines spills all the same', async () => {
+      const page = `<style>
+          body { margin: 0; font: 16px/24px sans-serif }
+          p { margin: 0 }
+          .card, .profile { width: 200px; height: 40px; margin: 16px; padding: 0 8px; border: 1px solid transparent }
+          .tall { height: 52px }
+          .bar { display: flex; justify-content: space-between; align-items: end; padding: 0 16px; border-bottom: 1px solid transparent }
+          .bar h1 { margin: 8px 0; font-size: 20px; line-height: 28px }
+          .live { margin-bottom: -16px; padding: 2px 8px; border-radius: 10px; background: #b00020; color: #ffffff; font-size: 12px; line-height: 16px }
+          .feed, .list { box-sizing: border-box; width: 240px; height: 80px; margin: 32px 16px 16px; padding: 24px; border: 1px solid transparent; border-radius: 8px }
+          .list { padding: 20px 16px }
+          .feed div, .list div { display: flow-root }
+          ul { padding: 0; list-style: none }
+          .feed ul { margin: 0 0 -32px }
+          .feed li { padding-bottom: 32px }
+          .list ul { margin: -20px 0 }
+          .list li { padding: 16px 0 }
+          .list li + li { border-top: 1px solid #dddddd }
+        </style>
+        <div class="card"><p>Ana Souza</p><p>Designer</p><p style="margin-bottom: -24px">Lisbon</p></div>
+        <div class="card tall"><p>Di Alves</p><p>Founder</p><p style="margin-bottom: -24px">Faro</p></div>
+        <div class="profile"><a href="#bo"><p>Bo Lima</p><p>Developer</p><p style="margin-bottom: -24px">Porto</p></a></div>
+        <header class="bar"><h1>Votes</h1><span class="live">Live</span></header>
+        <div class="feed"><div><ul><li>Ana voted</li><li>Bo voted</li></ul></div></div>
+        <div class="list"><div><ul><li><p>Leslie Alexander</p></li><li><p>Bo Lima</p></li></ul></div></div>`
+      // The boxes draw no edge, so only the margins decide. The cards' last lines go past them, the
+      // second's wholly, though their margins below would hold them. The last card's lines are in a
+      // link, an inline box, and the box around them is the card all the same. The bar's label hangs
+      // below it, its margin edge on the bar's bottom. The feed and the list cancel their items'
+      // spacing with a margin, as Tailwind UI's do, its edge on the bottom of the box around too, in
+      // boxes of a height of their own too short for them: their last lines go past by less than the
+      // margin.
+      expect(await checkPage({ '/': page }, { most: 10 })).toEqual([
+        { level: 'layout', kind: 'spill', selector: '.card:nth-child(1)', text: 'Lisbon' },
+        { level: 'layout', kind: 'spill', selector: '.card.tall', text: 'Faro' },
+        { level: 'layout', kind: 'spill', selector: '.profile', text: 'Porto' },
+        { level: 'layout', kind: 'spill', selector: 'header.bar', text: 'Live' },
+        { level: 'layout', kind: 'spill', selector: '.feed', text: 'Bo voted' },
+        { level: 'layout', kind: 'spill', selector: '.list', text: 'Bo Lima' },
+      ])
+    })
+
+    test("a negative margin moves nothing on a side the box isn't packed against, nor above an inline box: a chat's first message, packed to its end, the last of tags packed to their start, a badge pulled past a card's side and a big initial spill all the same", async () => {
+      const page = `<style>
+          body { margin: 0; font: 16px/24px sans-serif }
+          p { margin: 0 }
+          .chat, .thread, .inbox { display: flex; flex-direction: column; justify-content: flex-end; width: 200px; height: 72px; margin: 32px 16px 8px; border: 1px solid }
+          .feed { display: flex; flex-direction: column; justify-content: flex-end; height: 54px; margin: 24px 16px 8px; font-size: 13px; line-height: 1.2 }
+          .inbox { border-color: transparent }
+          .lifted { margin-top: -8px }
+          .nudged { margin-top: -24px; transform: translateY(-24px) }
+          .tags { width: calc(24ch + 22px); margin: 16px; border: 1px solid; font: 16px/24px monospace }
+          .row { display: flex; gap: 4px }
+          .tag { flex: none; padding: 0 4px; border-radius: 4px; background: #e5e7eb }
+          .tag:last-child { margin-right: -16px }
+          .card { display: flex; justify-content: space-between; align-items: start; width: 240px; margin: 24px 16px; padding-left: 16px; border: 1px solid }
+          .card p { margin: 8px 0 }
+          .badge { margin: -10px -10px 0 0; padding: 2px 6px; border-radius: 10px; background: #b00020; color: #ffffff; font-size: 12px; line-height: 16px }
+          .initial { width: 200px; margin: 56px 16px 16px; padding-bottom: 36px; line-height: 8px }
+          .big { font-size: 80px }
+        </style>
+        <div class="chat"><p class="lifted">Hi there</p><p>How are you</p><p>Fine, thanks</p><p>See you</p></div>
+        <div class="thread"><div style="display: contents"><p class="lifted">Hi there</p><p>How are you</p><p>Fine, thanks</p><p>See you</p></div></div>
+        <div class="inbox"><p><span class="nudged">Hi there</span></p><p>How are you</p><p>Fine, thanks</p><p>See you</p></div>
+        <div class="feed"><p class="lifted">Today</p><p>Ana voted</p><p>Bo voted</p><p>Cy voted</p></div>
+        <div class="tags"><div class="row"><span class="tag">Svelte</span><span class="tag">Tailwind</span><span class="tag">TypeScript</span></div></div>
+        <div class="card"><p>Tacos</p><span class="badge">New</span></div>
+        <p class="initial"><span class="big">W</span>elcome back</p>
+        <script>
+          const big = document.querySelector('.big')
+          big.style.marginTop = big.getBoundingClientRect().top - big.parentElement.getBoundingClientRect().top + 'px'
+        </script>`
+      // The chats and the feed are packed to their ends, and too short for their messages: the first
+      // goes past the top with its margin or without it. The second chat's messages are in a box
+      // that's only its children's (display: contents), as Svelte wraps a component it gives CSS
+      // variables, and the third's first message in a span, inline, where a margin above and a
+      // transform do nothing, as far up as it goes past, in a chat that draws no edge. The feed's first
+      // line goes past by 0.4 px more than its margin, a rounding: 13 px text at a line-height of 1.2
+      // makes lines 15.6 px tall. The tags are packed to the start of a row too short for them, so the
+      // last one's margin moves nothing, and it goes past the card's border. The badge's margin takes
+      // it up onto its card's corner, but at the end of a line only a box that fills it is moved by its
+      // margin, so it goes past the side. The big initial is too tall for its line, and goes past the
+      // top of its paragraph, which draws no edge. Its margin above, set to reach the top of the line
+      // as a block's packed against it would, does nothing, since it's inline.
+      expect(await checkPage({ '/': page }, { most: 10 })).toEqual([
+        { level: 'layout', kind: 'spill', selector: '.chat', text: 'Hi there' },
+        { level: 'layout', kind: 'spill', selector: '.thread', text: 'Hi there' },
+        { level: 'layout', kind: 'spill', selector: '.inbox', text: 'Hi there' },
+        { level: 'layout', kind: 'spill', selector: '.feed', text: 'Today' },
+        { level: 'layout', kind: 'spill', selector: '.row', text: 'TypeScript' },
+        { level: 'layout', kind: 'spill', selector: '.card', text: 'New' },
+        { level: 'layout', kind: 'spill', selector: 'p.initial', text: 'W' },
+      ])
+    })
+
+    test('text that runs out of a card, or into the next column, spills, also from a box that moved: only as far as it moved is meant', async () => {
+      const page = `<style>
+          body { margin: 0; font: 16px/24px sans-serif }
+          p { margin: 0 }
+          .card { width: 200px; height: 48px; margin: 16px; padding: 0 8px; border: 1px solid transparent }
+          .short { height: 24px }
+          .columns { display: grid; grid-template-columns: 80px 80px; gap: 8px; margin: 16px }
+          .nudged { position: relative; top: 2px }
+          .lifted { margin-top: -12px }
+          .unplaced { top: 24px; left: 24px }
+          .merged { display: contents; position: relative; top: 24px }
+          .dropped { position: relative; top: 24px }
+          .stub { height: 24px; margin: 16px }
+          .stub div { height: 24px }
+          .raised { position: relative; top: -12px }
+        </style>
+        <div class="card member"><p>Ana Souza</p><p>Designer</p><p class="nudged">Lisbon</p></div>
+        <div class="card dropped"><p>Di Alves</p><p>Founder</p><p>Braga</p></div>
+        <div class="columns"><p class="name lifted">Supercalifragilistic</p><p>Tacos</p></div>
+        <div class="card short"><p class="lifted">Pepperoni, mushrooms, olives, onions, peppers and extra cheese</p></div>
+        <div class="card wide"><p class="lifted" style="width: 300px">Pepperoni with extra cheese and mushrooms</p></div>
+        <div class="card still"><div class="unplaced"><p>Bo Lima</p><p>Developer</p><p>Porto</p></div></div>
+        <div class="card flat"><div class="merged"><p>Cy Rocha</p><p>Writer</p><p>Faro</p></div></div>
+        <div class="stub"><div></div><p class="raised">Evora</p></div>`
+      // The cards draw no edge, so how far their boxes moved alone decides. The first card's last line
+      // falls out of it, 2 px further for its nudge, and the dropped card's just as far as if it hadn't
+      // moved, since its lines move with it. The name's word runs out of its column into the next one.
+      // The lifted lines go past their cards' tops on purpose, and past their bottom or their side
+      // because the cards can't hold them. The next two cards' lines are in boxes whose offsets do
+      // nothing: one isn't positioned, and the other is only its children's. The last line is raised
+      // 12 px, and still goes past the bottom of its box: a move up is no reason to go past the bottom.
+      expect(await checkPage({ '/': page }, { most: 10 })).toEqual([
+        { level: 'layout', kind: 'spill', selector: '.card.member', text: 'Lisbon' },
+        { level: 'layout', kind: 'spill', selector: '.card.dropped', text: 'Braga' },
+        { level: 'layout', kind: 'spill', selector: 'p.name.lifted', text: 'Supercalifragilistic' },
+        { level: 'layout', kind: 'spill', selector: '.card.short', text: 'Pepperoni, mushrooms, olives, onions, p…' },
+        { level: 'layout', kind: 'spill', selector: '.card.wide', text: 'Pepperoni with extra cheese and mushroo…' },
+        { level: 'layout', kind: 'spill', selector: '.card.still', text: 'Porto' },
+        { level: 'layout', kind: 'spill', selector: '.card.flat', text: 'Faro' },
+        { level: 'layout', kind: 'spill', selector: '.stub', text: 'Evora' },
+      ])
+    })
+
+    test('text moved onto other text, a field or a picture spills: a label moved into the next card or column, or onto its field, a status line tucked onto an icon or onto its title', async () => {
+      const page = `<style>
+          body { margin: 0; font: 16px/24px sans-serif }
+          p { margin: 0 }
+          .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; width: 320px; margin: 12px 16px }
+          .stat { padding: 8px; border: 1px solid; border-radius: 4px }
+          .label { font-size: 14px; line-height: 20px }
+          .plain .stat { padding: 0; border: 0 }
+          .pushed { position: relative; left: 96px }
+          .slid { translate: 96px 0 }
+          .bled { margin-right: -96px; white-space: nowrap; text-align: right }
+          form { display: grid; grid-template-columns: 100px 1fr; align-items: center; gap: 8px; width: 320px; margin: 12px 16px; font-size: 14px }
+          form label { position: relative; left: 24px }
+          section { padding: 8px 16px }
+          h2 { margin: 0 0 12px; font-size: 20px; line-height: 28px }
+          .column { display: flex; flex-direction: column; gap: 8px }
+          .status { font-size: 13px; line-height: 16px }
+          .icon { display: block }
+          .over { margin-top: -24px }
+          .flush { margin-top: 16px; padding: 0 16px }
+          .raised { position: relative; top: -8px }
+          .onto { position: relative; top: -40px }
+        </style>
+        <div class="stats"><div class="stat"><p class="label pushed">Total revenue</p><p>$12k</p></div><div class="stat"><p class="label">Orders</p><p>340</p></div></div>
+        <div class="stats"><div class="stat"><p class="label slid">Total revenue</p><p>$12k</p></div><div class="stat"><p class="label">Orders</p><p>340</p></div></div>
+        <div class="stats"><div class="stat"><p class="label bled">Total revenue</p><p>$12k</p></div><div class="stat"><p class="label">Orders</p><p>340</p></div></div>
+        <div class="stats plain"><div class="stat"><p class="label pushed">Total revenue</p><p>$12k</p></div><div class="stat"><p class="label">Orders</p><p>340</p></div></div>
+        <form><div><label for="email">Email address</label></div><input id="email" value="ana@example.com"></form>
+        <section><svg class="icon" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" /></svg><div class="column"><p class="status over">Loading checkout</p><button type="button">Pay</button></div></section>
+        <section class="flush"><div class="raised"><h2>Checkout</h2><p class="status onto">Loading checkout</p></div></section>`
+      // The first stat's label is moved 96 px right, into the next stat: by an offset, a translation
+      // and a margin that bleeds it and its text out of its box. Across the border of the first three,
+      // and over the next stat's label in the last, which draw no edges. The form's label is moved onto
+      // its field, the first status line onto the icon above its column, and the last onto its title,
+      // which is in a box that moved too, but not with it, past the top of their section.
+      expect(await checkPage({ '/': page }, { most: 10 })).toEqual([
+        { level: 'layout', kind: 'spill', selector: '.stats:nth-child(1) .stat:nth-child(1)', text: 'Total revenue' },
+        { level: 'layout', kind: 'spill', selector: '.stats:nth-child(2) .stat:nth-child(1)', text: 'Total revenue' },
+        { level: 'layout', kind: 'spill', selector: '.stats:nth-child(3) .stat:nth-child(1)', text: 'Total revenue' },
+        { level: 'layout', kind: 'spill', selector: '.stats.plain .stat:nth-child(1)', text: 'Total revenue' },
+        { level: 'layout', kind: 'spill', selector: 'form div', text: 'Email address' },
+        { level: 'layout', kind: 'spill', selector: '.column', text: 'Loading checkout' },
+        { level: 'layout', kind: 'spill', selector: 'section.flush', text: 'Loading checkout' },
+      ])
+    })
+
+    test("text moved across an edge its box draws spills: a title pulled across a border, a background, a shadow or an outline, a bar that bleeds out of a card, a line tucked across its column's border or its card's", async () => {
+      const page = `<style>
+          body { margin: 0; font: 16px/24px sans-serif }
+          p { margin: 0 }
+          .cards { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; margin: 0 16px }
+          .card { display: flow-root; margin: 20px 0; padding: 0 12px 8px }
+          .title { margin-top: -14px; font-weight: 600 }
+          .bordered { border: 1px solid #888888 }
+          .filled { background: #eeeeee }
+          .shadowed { box-shadow: 0 0 0 1px #888888 }
+          .outlined { outline: 1px solid #888888 }
+          .clear { border: 1px solid transparent; box-shadow: 0 0 #0000 }
+          .box { width: 240px; margin: 20px 16px; border: 1px solid #888888; border-radius: 8px; background: #f4f4f4 }
+          .bar { display: flex; justify-content: space-between; margin: 0 -8px }
+          .rail, .boxed .column { display: flex; flex-direction: column }
+          .rail { width: 200px; margin: 16px; border-left: 2px solid }
+          .rail .status { margin: -8px 0 0 -8px }
+          .boxed { width: 200px; margin: 16px; padding: 4px 8px; border: 1px solid }
+          .boxed .status { margin-top: -12px }
+          .status { font-size: 13px; line-height: 16px }
+        </style>
+        <div class="cards">
+          <div class="card bordered"><p class="title">Order summary</p><p>2 items</p></div>
+          <div class="card filled"><p class="title">Order summary</p><p>2 items</p></div>
+          <div class="card shadowed"><p class="title">Order summary</p><p>2 items</p></div>
+          <div class="card outlined"><p class="title">Order summary</p><p>2 items</p></div>
+          <div class="card clear"><p class="title">Order summary</p><p>2 items</p></div>
+        </div>
+        <div class="box"><p style="padding: 8px">Report</p><div class="bar"><span>Share</span><span>Export</span></div></div>
+        <div class="rail"><p class="status">Loading checkout</p><button type="button">Pay</button></div>
+        <div class="boxed"><div class="column"><p class="status">Loading checkout</p><button type="button">Pay</button></div></div>`
+      // The titles are pulled up across the top of their cards, which draw it with a border, a
+      // background, a shadow and an outline; the last card's border and shadow don't show, and its
+      // title isn't across anything. The bar's margins take its words out of a card with no padding,
+      // across its border. The first status line is tucked across its column's left border; the
+      // second goes past its column, which draws no edge, and across its card's border.
+      expect(await checkPage({ '/': page }, { most: 10 })).toEqual([
+        { level: 'layout', kind: 'spill', selector: '.card.bordered', text: 'Order summary' },
+        { level: 'layout', kind: 'spill', selector: '.card.filled', text: 'Order summary' },
+        { level: 'layout', kind: 'spill', selector: '.card.shadowed', text: 'Order summary' },
+        { level: 'layout', kind: 'spill', selector: '.card.outlined', text: 'Order summary' },
+        { level: 'layout', kind: 'spill', selector: '.box', text: 'Share', count: 2 },
+        { level: 'layout', kind: 'spill', selector: '.rail', text: 'Loading checkout' },
+        { level: 'layout', kind: 'spill', selector: '.boxed', text: 'Loading checkout' },
+      ])
+    })
+
+    test('a badge goes over an edge on purpose only on a corner, with a background of its own: a pill across the top, a tag past the side, a bare label on the corner and a ribbon across both sides spill', async () => {
+      const page = `<style>
+          body { margin: 0; font: 16px/24px sans-serif }
+          p { margin: 0 }
+          .tile { display: flex; justify-content: space-between; align-items: start; width: 240px; margin: 24px 16px; padding-left: 16px; border: 1px solid }
+          .tile p { margin: 8px 0 }
+          .plan { width: 240px; margin: 24px 16px; border: 1px solid }
+          .plan p { margin: 8px 16px }
+          .pill, .tag, .ribbon { border-radius: 10px; background: #b00020; color: #ffffff }
+          .pill, .tag, .ribbon, .mark { padding: 2px 6px; font-size: 12px; line-height: 16px }
+          .plan .pill { width: max-content; margin: -12px auto 0 }
+          .tag { translate: 50% 0 }
+          .mark { translate: 50% -50% }
+          .plan .ribbon { margin: -12px -8px 0; border-radius: 0 }
+        </style>
+        <div class="plan"><p class="pill">Most popular</p><p>Pro</p></div>
+        <div class="tile"><p>Tacos</p><span class="tag">New</span></div>
+        <div class="tile"><p>Nachos</p><span class="mark">Hot</span></div>
+        <div class="plan"><p class="ribbon">Free shipping on every order</p></div>`
+      // The pill is pulled up across the middle of its card's top, and the tag moved past its card's
+      // side, not onto a corner. The label is on its card's corner, but draws nothing over the
+      // border, and the ribbon is pulled across the top and both sides.
+      expect(await checkPage({ '/': page })).toEqual([
+        { level: 'layout', kind: 'spill', selector: '.plan:nth-child(1)', text: 'Most popular' },
+        { level: 'layout', kind: 'spill', selector: '.tile:nth-child(2)', text: 'New' },
+        { level: 'layout', kind: 'spill', selector: '.tile:nth-child(3)', text: 'Hot' },
+        { level: 'layout', kind: 'spill', selector: '.plan:nth-child(4)', text: 'Free shipping on every order' },
+      ])
+    })
+
+    test('text a box scales or turns past its card spills: only a translation is meant, by the size the box has before anything scales or turns it, and only one nothing scales, turns or takes into depth, and that parses', async () => {
+      const page = `<style>
+          body { margin: 0; font: 16px/24px sans-serif }
+          p { margin: 0 }
+          .card { display: flex; align-items: center; width: 200px; height: 48px; margin: 24px 16px; border: 1px solid transparent }
+          .label { font-size: 12px; line-height: 16px }
+          .grown { scale: 2; translate: -50% 0 }
+          .big { transform: scale(2); translate: -50% 0 }
+          .shrunk { scale: 0.5; transform: translateX(-40px) }
+          .deep { transform: perspective(100px) translate3d(-40px, 0, -100px) }
+          .side { height: 80px; margin: 24px 16px }
+          .turned { width: 48px; white-space: nowrap; rotate: 90deg; transform: translateY(-20px) }
+          .narrow { width: 9.75ch; margin: 16px; font: 16px/24px monospace }
+          .shifted { width: max-content; translate: calc(4px - 1%) 0 }
+        </style>
+        <div class="card scaled"><p class="label grown">Sale</p></div>
+        <div class="card doubled"><p class="label big">Sale</p></div>
+        <div class="card halved"><p class="label shrunk">Sale</p></div>
+        <div class="card pushed"><p class="label deep">Sale</p></div>
+        <div class="side"><p class="label turned">New in</p></div>
+        <div class="narrow"><p class="shifted">Quesadilla</p></div>`
+      // The boxes draw no edge, so how far the labels moved alone decides. The first label is drawn at
+      // twice its size, moved left by half its size before it grew: past the card by its growth. The
+      // second grows by a transform instead, and moves by half its size before it grew all the same.
+      // The next two are drawn at half their size, 20 px left: the scale halves the transform's 40 px,
+      // and so does the perspective of a box pushed back, so the move isn't taken as meant. The fifth
+      // is turned on its side, past the top of its box: rotate turns its transform's 20 px up into
+      // 20 px right. The last word is wider than its column, and its box moved by a translation calc()
+      // gives, which doesn't parse.
+      expect(await checkPage({ '/': page }, { most: 10 })).toEqual([
+        { level: 'layout', kind: 'spill', selector: '.card.scaled', text: 'Sale' },
+        { level: 'layout', kind: 'spill', selector: '.card.doubled', text: 'Sale' },
+        { level: 'layout', kind: 'spill', selector: '.card.halved', text: 'Sale' },
+        { level: 'layout', kind: 'spill', selector: '.card.pushed', text: 'Sale' },
+        { level: 'layout', kind: 'spill', selector: '.side', text: 'New in' },
+        { level: 'layout', kind: 'spill', selector: '.narrow', text: 'Quesadilla' },
       ])
     })
 

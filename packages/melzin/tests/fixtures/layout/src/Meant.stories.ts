@@ -11,3 +11,4 @@ export const Dropdown: Story = { args: { pattern: 'dropdown' } }
 export const Tooltip: Story = { args: { pattern: 'tooltip' } }
 export const Carousel: Story = { args: { pattern: 'carousel' } }
 export const Chips: Story = { args: { pattern: 'chips' } }
+export const Tucked: Story = { args: { pattern: 'tucked' } }

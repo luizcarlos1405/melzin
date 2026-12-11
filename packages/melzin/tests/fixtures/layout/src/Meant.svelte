@@ -1,8 +1,8 @@
 <!-- Content that goes past its box on purpose, which the check leaves alone: a count on a bell, an
-     open dropdown, a tooltip, a carousel whose viewport hides its other slides, and chips in a row
-     that scrolls sideways. -->
+     open dropdown, a tooltip, a carousel whose viewport hides its other slides, chips in a row that
+     scrolls sideways, and a status line a negative margin tucks under its title. -->
 <script lang="ts">
-  let { pattern }: { pattern: 'badge' | 'dropdown' | 'tooltip' | 'carousel' | 'chips' } = $props()
+  let { pattern }: { pattern: 'badge' | 'dropdown' | 'tooltip' | 'carousel' | 'chips' | 'tucked' } = $props()
 
   const chips = ['Pizza', 'Tacos', 'Sushi', 'Pasta', 'Salad', 'Curry', 'Ramen', 'Burgers']
 </script>
@@ -39,6 +39,13 @@
         <p class="slide">Tacos</p>
         <p class="slide">Sushi</p>
       </div>
+    </div>
+  {:else if pattern === 'tucked'}
+    <!-- The status line goes 8 px up past the top of its column, into the space under the title -->
+    <h2 class="heading">Checkout</h2>
+    <div class="steps">
+      <p class="status">Loading checkout…</p>
+      <button type="button">Pay</button>
     </div>
   {:else}
     <!-- At mobile, the chips go on past the row, and the scroller scrolls to them -->
@@ -133,6 +140,22 @@
     padding: 16px;
     box-sizing: border-box;
     background: var(--card);
+  }
+
+  .heading {
+    margin: 0 0 12px;
+    font-size: 20px;
+    line-height: 28px;
+  }
+  .steps {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .status {
+    margin: -8px 0 0;
+    font-size: 13px;
+    line-height: 16px;
   }
 
   .scroller {
