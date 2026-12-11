@@ -83,8 +83,11 @@ a file its page used has changed. `MELZIN_BROWSER` names another browser (a path
 
 A save shows on the canvas without reloading it. A story renders again in place, `play` and all, in the frames whose
 story uses a module that changed: a component, the story file or the preview file. A stylesheet changes in place,
-without rendering the stories again. An HTML design's page loads again when a file it used is saved. Story files and
-HTML designs added, renamed or removed show as they are, and the pictures of what changed are made again.
+without rendering the stories again, and so does one that builds the classes it finds in the project's files, as
+Tailwind's does, when a file it would scan is added: in the project, or in a folder outside it that its last compile
+read files in, as with `@source '../../packages/ui'` in a monorepo. Files added less than 300 ms apart build it once,
+after the last. An HTML design's page loads again when a file it used is saved. Story files and HTML designs added,
+renamed or removed show as they are, and the pictures of what changed are made again.
 
 ## The agent skill
 

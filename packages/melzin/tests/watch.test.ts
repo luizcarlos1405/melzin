@@ -1,15 +1,20 @@
-// What the server notices while it runs: story files added and changed, and a preview file created.
+// What the server notices while it runs: story files added and changed, a preview file created, and
+// files added that a stylesheet compiled by Tailwind scans for the classes it builds, in the root or
+// in a folder outside it.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { Browser, Page } from 'playwright-core'
 import type { MelzinServer } from '../src/server.ts'
 import { startServer } from '../src/server.ts'
-import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, eventually, launchBrowser, openFrame, styleOf } from './helpers.ts'
+import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, eventually, launchBrowser, makeProject, openFrame, styleOf } from './helpers.ts'
 
 setDefaultTimeout(TEST_TIMEOUT)
+
+/** Longer than the server waits for a burst of files added to end (300 ms), and the stylesheet it sends then takes: a second update would have come. */
+const AFTER_BURST_MS = 1000
 
 describe.skipIf(BROWSER_PATH === undefined)('while it runs', () => {
   let root: string
@@ -63,3 +68,304 @@ describe.skipIf(BROWSER_PATH === undefined)('while it runs', () => {
     expect((await (await fetch(new URL('/__melzin/index.json', server.url))).json()).preview).toBe('melzin.preview.js')
   })
 })
+
+/** A component with these classes, and its story. */
+const TAILWIND_VIEW = (name: string, classes: string) => ({
+  [`src/${name}.svelte`]: `<script>let { text } = $props()</script>\n<p class="${classes}">{text}</p>\n`,
+  [`src/${name}.stories.js`]: `import ${name} from './${name}.svelte'\nexport default { component: ${name}, args: { text: '${name}' } }\nexport const Typical = {}\n`,
+})
+
+/** A project whose preview loads Tailwind's stylesheet, with a story, compiled one way or another. */
+const tailwindProject = async (files: Record<string, string>, packages: string[]) => {
+  const root = await makeProject({
+    'melzin.preview.js': "import './client/main.css'\nexport default {}\n",
+    'client/main.css': "@import 'tailwindcss';\n",
+    ...TAILWIND_VIEW('Note', 'text-red-600'),
+    ...files,
+  })
+  await linkPackages(root, ['tailwindcss', ...packages])
+  return root
+}
+
+/** Tailwind compiled by its PostCSS plugin, as in the issue, and by its Vite plugin, in Melzin's config or the app's own Vite config. */
+const TAILWIND_SETUPS: Record<string, { files: Record<string, string>; packages: string[] }> = {
+  'through PostCSS': {
+    // It scans the files under its `base`, the current folder unless it's given
+    files: { 'postcss.config.js': "import tailwind from '@tailwindcss/postcss'\nexport default { plugins: [tailwind({ base: import.meta.dirname })] }\n" },
+    packages: ['@tailwindcss/postcss'],
+  },
+  "through its Vite plugin, in Melzin's config": {
+    files: { 'melzin.config.js': "import tailwind from '@tailwindcss/vite'\nexport default { vite: { plugins: [tailwind()] } }\n" },
+    packages: ['@tailwindcss/vite'],
+  },
+  "through its Vite plugin, in the app's Vite config": {
+    files: {
+      'vite.config.js': "import { svelte } from '@sveltejs/vite-plugin-svelte'\nimport tailwind from '@tailwindcss/vite'\nexport default { plugins: [svelte(), tailwind()] }\n",
+      'melzin.config.js': 'export default { viteConfig: true }\n',
+    },
+    packages: ['@tailwindcss/vite', '@sveltejs/vite-plugin-svelte'],
+  },
+}
+
+for (const [how, setup] of Object.entries(TAILWIND_SETUPS)) {
+  describe.skipIf(BROWSER_PATH === undefined)(`while it runs, with Tailwind ${how}`, () => {
+    let root: string
+    let server: MelzinServer
+    let browser: Browser
+    /** The frame of a story there was when the server started. */
+    let page: Page
+
+    beforeAll(async () => {
+      root = await tailwindProject(setup.files, setup.packages)
+      server = await startServer({ root, port: 0, logLevel: 'silent', cacheDir: join(root, 'node_modules', '.cache', 'melzin'), browser: null })
+      browser = await launchBrowser()
+      page = await browser.newPage()
+      await openFrame(page, server, 'src/Note.stories.js', 'Typical')
+      await watchFrame(page)
+    }, HOOK_TIMEOUT)
+    afterAll(async () => {
+      await browser?.close()
+      await server?.close()
+      if (root !== undefined) await rm(root, { recursive: true, force: true })
+    }, HOOK_TIMEOUT)
+
+    test("a class only a file added uses is built, and the frames open get it in place, without loading again or rendering their story again", async () => {
+      expect(await styleOf(page, 'p', 'color')).toBe('oklch(0.577 0.245 27.325)') // Tailwind's red-600
+      await writeAll(root, TAILWIND_VIEW('Tall', 'min-h-[372px]'))
+      const added = await browser.newPage()
+      await eventually(async () => {
+        await openFrame(added, server, 'src/Tall.stories.js', 'Typical')
+        expect(await styleOf(added, 'p', 'min-height')).toBe('372px')
+      })
+      await added.close()
+      await eventually(async () => expect(await classStyle(page, 'min-h-[372px]', 'min-height')).toBe('372px'))
+      expect(await frameSince(page)).toEqual({ loadedAgain: false, statuses: [] })
+    })
+
+    test('files added together compile the stylesheet once, and the frames get it once', async () => {
+      const before = await stylesheetUpdates(page)
+      await writeAll(root, { ...TAILWIND_VIEW('Wide', 'min-w-[251px]'), ...TAILWIND_VIEW('Narrow', 'max-w-[37px]'), ...TAILWIND_VIEW('Lined', 'underline') })
+      await eventually(async () => expect(await classStyle(page, 'underline', 'text-decoration-line')).toBe('underline'))
+      expect([await classStyle(page, 'min-w-[251px]', 'min-width'), await classStyle(page, 'max-w-[37px]', 'max-width')]).toEqual(['251px', '37px'])
+      await Bun.sleep(AFTER_BURST_MS)
+      expect(await stylesheetUpdates(page)).toBe(before + 1)
+    })
+
+    test('files added one by one, closer together than a burst lasts, compile the stylesheet once, after the last', async () => {
+      const before = await stylesheetUpdates(page)
+      for (const height of [61, 62, 63, 64]) {
+        await writeFile(join(root, 'src', `Step${height}.svelte`), `<p class="min-h-[${height}px]">Step</p>\n`)
+        await Bun.sleep(50)
+      }
+      await eventually(async () => expect(await classStyle(page, 'min-h-[64px]', 'min-height')).toBe('64px'))
+      expect(await classStyle(page, 'min-h-[61px]', 'min-height')).toBe('61px')
+      await Bun.sleep(AFTER_BURST_MS)
+      expect(await stylesheetUpdates(page)).toBe(before + 1)
+    })
+
+    test("a stylesheet added, and files of kinds Tailwind doesn't scan, compile nothing", async () => {
+      const before = await stylesheetUpdates(page)
+      await writeAll(root, { 'src/extra.css': '.extra { color: red }\n', 'src/notes.txt': 'min-h-[401px]\n', 'src/.Note.svelte.swp': 'min-h-[402px]\n' })
+      await Bun.sleep(AFTER_BURST_MS)
+      expect(await stylesheetUpdates(page)).toBe(before)
+      // One that counts, after them: a single update, so they made none on their way
+      await writeAll(root, TAILWIND_VIEW('Short', 'max-h-[19px]'))
+      await eventually(async () => expect(await classStyle(page, 'max-h-[19px]', 'max-height')).toBe('19px'))
+      await Bun.sleep(AFTER_BURST_MS)
+      expect(await stylesheetUpdates(page)).toBe(before + 1)
+    })
+
+    test("files of kinds Tailwind doesn't scan, added on and on, don't hold back the classes of a file added before them", async () => {
+      await writeFile(join(root, 'src', 'Held.svelte'), '<p class="min-h-[87px]">Held</p>\n')
+      let streaming = true
+      const stream = (async () => {
+        for (let file = 0; streaming && file < 50; file++) {
+          await writeFile(join(root, 'src', `log-${file}.txt`), '')
+          await Bun.sleep(100)
+        }
+      })()
+      try {
+        await eventually(async () => expect(await classStyle(page, 'min-h-[87px]', 'min-height')).toBe('87px'), 2500)
+      } finally {
+        streaming = false
+        await stream
+      }
+    })
+
+    test('a file of a kind Tailwind scans but no file had when the stylesheet compiled counts, as a first TypeScript file', async () => {
+      await writeFile(join(root, 'src', 'sizes.ts'), "export const tall = 'min-h-[211px]'\n")
+      await eventually(async () => expect(await classStyle(page, 'min-h-[211px]', 'min-height')).toBe('211px'))
+    })
+
+    test('a file added in a folder new at the top of the project counts, as Tailwind scans the whole project', async () => {
+      await mkdir(join(root, 'explore', 'bold'), { recursive: true })
+      await writeFile(join(root, 'explore', 'bold', 'Note.svelte'), '<p class="min-h-[97px]">Bold</p>\n')
+      await eventually(async () => expect(await classStyle(page, 'min-h-[97px]', 'min-height')).toBe('97px'))
+    })
+
+    test('a file added that makes the stylesheet follow the system mode shows the stories in light and dark', async () => {
+      expect(server.themes().values).toEqual([])
+      await writeAll(root, TAILWIND_VIEW('Shaded', 'dark:bg-black'))
+      await eventually(async () => expect(server.themes().values).toEqual(['light', 'dark']))
+      expect(await frameSince(page)).toEqual({ loadedAgain: false, statuses: [] })
+    })
+  })
+}
+
+describe.skipIf(BROWSER_PATH === undefined)('while it runs, with a plugin that sends a stylesheet scanning the project again itself', () => {
+  let root: string
+  let server: MelzinServer
+  let browser: Browser
+  let page: Page
+
+  beforeAll(async () => {
+    // As a Tailwind plugin that knows of files added would: it sends the stylesheet when one is, here
+    // in src/sent only
+    const sends = `{ name: 'sends-again', hotUpdate({ type, file, modules }) { if (type === 'create' && file.includes('/src/sent/')) return [...modules, ...this.environment.moduleGraph.getModulesByFile(import.meta.dirname + '/client/main.css')] } }`
+    root = await tailwindProject(
+      {
+        ...TAILWIND_SETUPS['through PostCSS']!.files,
+        'vite.config.js': `import { svelte } from '@sveltejs/vite-plugin-svelte'\nexport default { plugins: [svelte(), ${sends}] }\n`,
+        'melzin.config.js': 'export default { viteConfig: true }\n',
+      },
+      ['@tailwindcss/postcss', '@sveltejs/vite-plugin-svelte'],
+    )
+    await mkdir(join(root, 'src', 'sent'))
+    server = await startServer({ root, port: 0, logLevel: 'silent', cacheDir: join(root, 'node_modules', '.cache', 'melzin'), browser: null })
+    browser = await launchBrowser()
+    page = await browser.newPage()
+    await openFrame(page, server, 'src/Note.stories.js', 'Typical')
+  }, HOOK_TIMEOUT)
+  afterAll(async () => {
+    await browser?.close()
+    await server?.close()
+    if (root !== undefined) await rm(root, { recursive: true, force: true })
+  }, HOOK_TIMEOUT)
+
+  test("a file added gets the frames the stylesheet once, the plugin's", async () => {
+    const before = await stylesheetUpdates(page)
+    await writeFile(join(root, 'src', 'sent', 'Tall.svelte'), '<p class="min-h-[372px]">Tall</p>\n') // one file: the plugin sends it for each
+    await eventually(async () => expect(await classStyle(page, 'min-h-[372px]', 'min-height')).toBe('372px'))
+    await Bun.sleep(AFTER_BURST_MS)
+    expect(await stylesheetUpdates(page)).toBe(before + 1)
+  })
+
+  test('a file added after the plugin sent the stylesheet, while files are still being added, gets its classes built', async () => {
+    const before = await stylesheetUpdates(page)
+    await writeFile(join(root, 'src', 'sent', 'First.svelte'), '<p class="min-h-[41px]">First</p>\n')
+    // Files the stylesheet scans, with no class of their own, keep the burst going, until the frame
+    // has the stylesheet the plugin sent, compiled before the next file was added
+    for (let filler = 0; (await stylesheetUpdates(page)) === before; filler++) {
+      await writeFile(join(root, 'src', `Filler${filler}.svelte`), '<p>Filler</p>\n')
+      await Bun.sleep(20)
+    }
+    await writeFile(join(root, 'src', 'Second.svelte'), '<p class="min-h-[43px]">Second</p>\n')
+    await eventually(async () => expect(await classStyle(page, 'min-h-[43px]', 'min-height')).toBe('43px'))
+    expect(await classStyle(page, 'min-h-[41px]', 'min-height')).toBe('41px')
+  })
+})
+
+/** Tailwind compiled by its PostCSS plugin and by its Vite plugin, in an app at apps/web, scanning the package packages/ui beside it as `@source` says. */
+const OUTSIDE_SETUPS: Record<string, { files: Record<string, string>; packages: string[] }> = {
+  'through PostCSS': {
+    files: { 'apps/web/postcss.config.js': "import tailwind from '@tailwindcss/postcss'\nexport default { plugins: [tailwind({ base: import.meta.dirname })] }\n" },
+    packages: ['@tailwindcss/postcss'],
+  },
+  "through its Vite plugin, in Melzin's config": {
+    files: { 'apps/web/melzin.config.js': "import tailwind from '@tailwindcss/vite'\nexport default { vite: { plugins: [tailwind()] } }\n" },
+    packages: ['@tailwindcss/vite'],
+  },
+}
+
+for (const [how, setup] of Object.entries(OUTSIDE_SETUPS)) {
+  describe.skipIf(BROWSER_PATH === undefined)(`while it runs, with Tailwind ${how} scanning a folder outside the root`, () => {
+    /** The monorepo; the root is its apps/web. */
+    let mono: string
+    let server: MelzinServer
+    let browser: Browser
+    let page: Page
+
+    beforeAll(async () => {
+      mono = await makeProject({
+        'package.json': '{ "name": "mono", "private": true, "type": "module", "workspaces": ["apps/*", "packages/*"] }\n',
+        'apps/web/package.json': '{ "name": "web", "private": true, "type": "module" }\n',
+        'apps/web/melzin.preview.js': "import './client/main.css'\nexport default {}\n",
+        'apps/web/client/main.css': "@import 'tailwindcss';\n@source '../../../packages/ui';\n",
+        ...Object.fromEntries(Object.entries(TAILWIND_VIEW('Note', 'text-red-600')).map(([path, content]) => [`apps/web/${path}`, content])),
+        'packages/ui/package.json': '{ "name": "ui", "private": true, "type": "module" }\n',
+        'packages/ui/Button.svelte': '<button class="min-w-[83px]">Button</button>\n',
+        ...setup.files,
+      })
+      await linkPackages(mono, ['tailwindcss', ...setup.packages])
+      const root = join(mono, 'apps', 'web')
+      server = await startServer({ root, port: 0, logLevel: 'silent', cacheDir: join(root, 'node_modules', '.cache', 'melzin'), browser: null })
+      browser = await launchBrowser()
+      page = await browser.newPage()
+      await openFrame(page, server, 'src/Note.stories.js', 'Typical')
+    }, HOOK_TIMEOUT)
+    afterAll(async () => {
+      await browser?.close()
+      await server?.close()
+      if (mono !== undefined) await rm(mono, { recursive: true, force: true })
+    }, HOOK_TIMEOUT)
+
+    test('a class only a file added there uses is built, in the folder or in a folder new in it', async () => {
+      expect(await classStyle(page, 'min-w-[83px]', 'min-width')).toBe('83px') // from the file there at the start
+      await writeFile(join(mono, 'packages', 'ui', 'Tall.svelte'), '<p class="min-h-[372px]">Tall</p>\n')
+      await eventually(async () => expect(await classStyle(page, 'min-h-[372px]', 'min-height')).toBe('372px'))
+      await mkdir(join(mono, 'packages', 'ui', 'forms'))
+      await writeFile(join(mono, 'packages', 'ui', 'forms', 'Field.svelte'), '<p class="min-h-[373px]">Field</p>\n')
+      await eventually(async () => expect(await classStyle(page, 'min-h-[373px]', 'min-height')).toBe('373px'))
+    })
+  })
+}
+
+/** Marks a frame, and keeps what its status says from now on: see frameSince. */
+async function watchFrame(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const statuses: string[] = []
+    Object.assign(window, { marker: true, statuses })
+    new MutationObserver(() => statuses.push(document.documentElement.dataset.melzinStatus ?? '')).observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-melzin-status'],
+    })
+  })
+}
+
+/** Whether a frame watched (watchFrame) loaded again since, and what its status has said: none, if it didn't render its story again. */
+function frameSince(page: Page): Promise<{ loadedAgain: boolean; statuses: string[] }> {
+  return page.evaluate(() => ({ loadedAgain: !('marker' in window), statuses: (window as unknown as { statuses?: string[] }).statuses ?? [] }))
+}
+
+/** How many times a frame has fetched the preview's stylesheet again, as Vite's hot updates have it. */
+function stylesheetUpdates(page: Page): Promise<number> {
+  return page.evaluate(() => performance.getEntriesByType('resource').filter((entry) => entry.name.includes('/client/main.css?t=')).length)
+}
+
+/** Links packages of Melzin's own node_modules into a project's. */
+async function linkPackages(root: string, names: string[]): Promise<void> {
+  for (const name of names) {
+    await mkdir(dirname(join(root, 'node_modules', name)), { recursive: true })
+    await symlink(await realpath(join(import.meta.dir, '..', 'node_modules', name)), join(root, 'node_modules', name))
+  }
+}
+
+/** Writes files, by their paths from the root, at once. */
+async function writeAll(root: string, files: Record<string, string>): Promise<void> {
+  await Promise.all(Object.entries(files).map(([path, content]) => writeFile(join(root, path), content)))
+}
+
+/** A style an element with these classes gets in a page, as the browser computes it. */
+function classStyle(page: Page, classes: string, property: string): Promise<string> {
+  return page.evaluate(
+    ([classes, property]) => {
+      const element = document.createElement('div')
+      element.className = classes!
+      document.body.append(element)
+      const value = getComputedStyle(element).getPropertyValue(property!)
+      element.remove()
+      return value
+    },
+    [classes, property],
+  )
+}

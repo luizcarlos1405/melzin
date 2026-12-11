@@ -18,6 +18,11 @@
 //
 // Each story shows at each size and in each theme. The themes are found in the CSS the preview file
 // loads (themes.ts), when the server starts and again when that CSS or the preview file changes.
+//
+// A stylesheet whose compile scans the project's files, as Tailwind's does, is compiled again when a
+// file it would scan is added (scans.ts), which Vite alone doesn't do: in the root, or in a folder
+// outside it that the compile read files in, which the server then watches. The frames get its new
+// CSS in place, through Vite's hot update.
 
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
@@ -26,10 +31,12 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { svelte } from '@sveltejs/vite-plugin-svelte'
 import {
   createServer as createViteServer,
+  isCSSRequest,
   loadConfigFromFile,
   mergeConfig,
   normalizePath,
   searchForWorkspaceRoot,
+  type EnvironmentModuleNode,
   type InlineConfig,
   type LogLevel,
   type Plugin,
@@ -48,6 +55,7 @@ import { FRAME_PATH, INDEX_JSON_PATH, frameErrorHtml, frameHtml, frameUrl, pageU
 import { DEFAULT_PORT, PACKAGE_ROOT, VERSION } from './package.ts'
 import { servePageViews } from './page-views.ts'
 import { commandRoutes, type CommandRoutes } from './routes/index.ts'
+import { scanOf, scansFile, type Scan } from './scans.ts'
 import { htmlDesigns, serveHtmlFolders } from './sources/html.ts'
 import { isPage } from './sources/htmlboard.ts'
 import { storyDesigns } from './sources/stories.ts'
@@ -76,6 +84,12 @@ const FRAME_MODULE = '/@melzin/frame.js'
 export const SCOPING_CLASS = '^svelte-[a-z0-9]+$'
 /** Saves this close together find the themes once. */
 const THEMES_MS = 50
+/**
+ * Files added this close together compile the stylesheets that scan them once. As long as a page waits
+ * for its quiet (QUIET_MS), so that files written one by one don't hold a check back with a new
+ * stylesheet each.
+ */
+const ADDED_MS = 300
 
 export interface ServerOptions {
   /** The project's root. Default: the current folder. */
@@ -398,6 +412,7 @@ async function flatPlugins(option: PluginOption): Promise<Plugin[]> {
 function melzinPlugin(state: State, canvas: CanvasRoutes, commands: CommandRoutes): Plugin {
   let vite: ViteDevServer
   let themesTimer: ReturnType<typeof setTimeout> | undefined
+  let scanned: ReturnType<typeof scannedStylesheets> | undefined
   const pages = {
     root: state.config.root,
     page: (file: string) => {
@@ -430,13 +445,26 @@ function melzinPlugin(state: State, canvas: CanvasRoutes, commands: CommandRoute
       const file = new URLSearchParams(id.slice(id.indexOf('?') + 1)).get('file') ?? ''
       return frameModule(state, file)
     },
+    // After Vite's own hook has put what a stylesheet's compile read in the module graph
+    transform: {
+      order: 'post',
+      handler(_code, id) {
+        if (this.environment.name === 'client' && isCSSRequest(id)) scanned?.compiled(id)
+      },
+    },
     configureServer(server) {
       vite = server
-      server.httpServer?.on('close', () => clearTimeout(themesTimer))
+      // The themes come from the CSS the preview loads, found again once it compiles anew
+      const stylesheets = (scanned = scannedStylesheets(state, server, findAgain))
+      server.httpServer?.on('close', () => {
+        clearTimeout(themesTimer)
+        stylesheets.close()
+      })
       server.middlewares.use((request, response, next) => {
         if (canvas.handle(request, response) || commands.handle(request, response) || servePageViews(request, response, pages) || serveHtmlFolders(state.config.root, state.config.html, request, response)) return
         route(state, vite, request, response).then((handled) => handled || next(), next)
       })
+      server.watcher.on('add', stylesheets.added)
       // The stories and the themes as they are now; then the canvases hear of the file, and of the
       // board if it changed. A frame takes the change itself, through Vite's hot reload.
       const changed = (removed: boolean) => (path: string) => {
@@ -449,6 +477,78 @@ function melzinPlugin(state: State, canvas: CanvasRoutes, commands: CommandRoute
       server.watcher.on('add', changed(false))
       server.watcher.on('change', changed(false))
       server.watcher.on('unlink', changed(true))
+    },
+  }
+}
+
+/**
+ * Compiles again the stylesheets whose compile scans the project's files, as Tailwind's does, when a
+ * file they would scan is added (scans.ts): Vite compiles a stylesheet again when a file its last
+ * compile read changes, but it doesn't know of a file added since. What each compile read is noted as
+ * it compiles, and from then on the server watches the folders outside the root it read files in, as
+ * Vite watches only the root. Once a burst of such files is over, each stylesheet that scans them goes
+ * to the frames open through Vite's hot update, which they take in place, and compiles anew as they
+ * ask for it; then `sent` is called, as it is when Vite or a plugin sent them already.
+ */
+function scannedStylesheets(state: State, vite: ViteDevServer, sent: () => void) {
+  /** Where each stylesheet's last compile read files of the kinds Tailwind scans, for those that read any. */
+  const scans = new Map<EnvironmentModuleNode, Scan>()
+  /** The folders outside the root the server watches for them, from the root. */
+  const watched = new Set<string>()
+  /** The stylesheets that scan the files added in this burst, each with when Vite last sent it, as it was when the last of them was added. */
+  const burst = new Map<EnvironmentModuleNode, number>()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  // From the root as the watcher names its files, or from its real path as Vite names the files a
+  // compile read, and from where the root really is for a file outside it. A path on another drive is
+  // left out.
+  const fromProject = (path: string) => {
+    const from = fromRoot(state.config.root, path) ?? normalizePath(relative(state.realRoot, path))
+    return isAbsolute(from) ? undefined : from
+  }
+  // Once a burst, as a stylesheet may have read a thousand files, and a checkout add as many
+  const send = () => {
+    timer = undefined
+    for (const [stylesheet, sentThen] of burst) {
+      // Unless Vite, or a plugin, sent it since, compiled with the files added
+      if (stylesheet.lastHMRTimestamp === sentThen) void vite.environments.client.reloadModule(stylesheet)
+    }
+    const any = burst.size > 0
+    burst.clear()
+    if (any) sent()
+  }
+  return {
+    /** Notes what the stylesheet `id` read as it compiled, once Vite has put it in the module graph. */
+    compiled(id: string) {
+      const stylesheet = vite.environments.client.moduleGraph.getModuleById(id)
+      if (stylesheet === undefined) return
+      const scan = scanOf([...stylesheet.importedModules].flatMap((imported) => (imported.file === null ? [] : (fromProject(imported.file) ?? []))))
+      if (scan.folders.size === 0 && scan.outside.length === 0) {
+        scans.delete(stylesheet)
+        return
+      }
+      scans.set(stylesheet, scan)
+      for (const folder of scan.outside) {
+        if (watched.has(folder)) continue
+        watched.add(folder)
+        vite.watcher.add(resolve(state.realRoot, folder))
+      }
+    },
+    added(path: string) {
+      const file = fromProject(path)
+      if (file === undefined) return
+      let scannedBy = 0
+      for (const [stylesheet, scan] of scans) {
+        if (!scansFile(scan, file)) continue
+        burst.set(stylesheet, stylesheet.lastHMRTimestamp)
+        scannedBy++
+      }
+      // A file no stylesheet scans doesn't make the burst last longer
+      if (scannedBy === 0) return
+      clearTimeout(timer)
+      timer = setTimeout(send, ADDED_MS)
+    },
+    close() {
+      clearTimeout(timer)
     },
   }
 }
