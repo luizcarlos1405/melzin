@@ -97,8 +97,9 @@ agent check its own work from the terminal: `melzin check` renders every story o
 view has to follow and says what's wrong, and `shot`, `inspect`, `state` and `catalog` take a picture of a story,
 measure its elements, say what's selected on the canvas and sum up the project. ESLint can check the same rules. And
 `melzin skills install` gives a project's agents a skill that teaches them the stages, the stories, the rules and
-the commands.
-Alternatives in `explore/` and the pictures of approved designs aren't built yet.
+the commands. A pre-commit hook can run `melzin check --changed HEAD`, which checks only the designs that the changes
+since the last commit touch, as the files are on disk. Alternatives in `explore/` and the pictures of approved designs
+aren't built yet.
 
 1. **Explore.** Write designs as static `.svelte` files, with alternatives in `explore/`. The canvas shows them side
    by side, with no story file once the config's `views` names them

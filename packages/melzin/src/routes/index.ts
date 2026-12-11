@@ -8,6 +8,7 @@
 //   GET  /__melzin/catalog.json   what the views share
 //   GET  /__melzin/rules.json     what breaks the isolation rules, by file; POSTed stories: in their views only
 //   GET  /__melzin/views.json     the views, each with its stories
+//   POST /__melzin/changed        the story files and HTML designs that files changed touch
 //
 // Each route is a module of its own, loaded the first time it's asked for, so the server loads none
 // it isn't asked for. They answer only this machine: a command always asks from it, and a server
@@ -29,7 +30,7 @@ import { sourceReads, type SourceReads } from '../rules/reads.ts'
 import type { Themes } from '../server.ts'
 import type { StoryIndex } from '../stories.ts'
 import { sendJson } from './http.ts'
-import { CATALOG_PATH, CHECK_PATH, HEALTH_PATH, INSPECT_PATH, RULES_PATH, SHOT_PATH, VIEWS_PATH } from './paths.ts'
+import { CATALOG_PATH, CHANGED_PATH, CHECK_PATH, HEALTH_PATH, INSPECT_PATH, RULES_PATH, SHOT_PATH, VIEWS_PATH } from './paths.ts'
 import { throughReloads } from './reloads.ts'
 
 /** What the routes know of the server. */
@@ -42,6 +43,10 @@ export interface RoutesContext {
   configFile(): string | undefined
   /** The preview file, absolute, as it is now; undefined for none. */
   preview(): string | undefined
+  /** The Vite config the config names by its path (`viteConfig: 'config/vite.app.js'`), absolute, a real path; undefined for none. */
+  viteConfig(): string | undefined
+  /** The folders of HTML designs, the config's `html`: absolute. */
+  html: readonly string[]
   /** The story files and their stories, as they are now. */
   index: StoryIndex
   /** What the canvas shows, as it is now: the designs, story designs first, then HTML designs. */
@@ -66,7 +71,7 @@ export interface RoutesContext {
 export interface Shared {
   /** One pool of pages, made on first use, for check, shot and inspect: a page Vite loads again as it loads or is used is used again. */
   pages(): Pages
-  /** The project's files as the rules read them, kept while they don't change. */
+  /** The project's files as the rules read them, kept while they don't change: for the rules, and for what a change touches. */
   reads(): SourceReads
 }
 
@@ -89,6 +94,7 @@ const ROUTES: Readonly<Record<string, { methods: readonly string[]; load(): Prom
   [CATALOG_PATH]: { methods: ['GET', 'HEAD'], load: () => import('./catalog.ts') },
   [RULES_PATH]: { methods: ['GET', 'HEAD', 'POST'], load: () => import('./rules.ts') },
   [VIEWS_PATH]: { methods: ['GET', 'HEAD'], load: () => import('./views.ts') },
+  [CHANGED_PATH]: { methods: ['POST'], load: () => import('./changed.ts') },
 }
 
 /** The page script that measures inside a page, built by build.ts. */

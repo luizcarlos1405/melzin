@@ -91,6 +91,28 @@ export default defineConfig({
 In CI, `melzin check` renders every story in headless Chrome or Chromium and checks the isolation rules: it starts
 its own Melzin and stops it after. Run the type check beside it, since `melzin check` doesn't check types.
 
+## A pre-commit hook
+
+When the user wants commits checked, a git pre-commit hook runs `melzin check --changed HEAD`. It checks only the
+stories and HTML designs that the changes since the last commit touch, so it takes seconds, and it passes when they
+touch none. It reads the files on disk, not what's staged: tell the user that a change left out of a commit is checked
+too, and one staged and then undone on disk isn't. A change to what every design loads or builds with checks
+everything: the preview file, the config, package.json, a build config or a `.env` file, an image or stylesheet that
+no design imports, a deleted file, or a git submodule. It can't see what a script fetches or imports by a name only
+known as it runs, what a Vite plugin reads by itself, the classes Tailwind finds by scanning files, or files git
+ignores, so CI still runs the whole `melzin check`.
+
+```sh
+#!/bin/sh
+exec npx melzin check --changed HEAD
+```
+
+Write it to the file that `git rev-parse --git-path hooks/pre-commit` names, which is `.git/hooks/pre-commit` in most
+repositories, and make it executable with `chmod +x`. Use the project's package manager in place of npx. When the
+project is a folder of a bigger repository, start the hook with `cd` to it, like `cd web && exec npx melzin check
+--changed HEAD`. When the project already runs its hooks with a tool, like husky or lefthook, add the command there. A
+hook in `.git/hooks` isn't committed, so tell the user it's on this machine only.
+
 ## Type checks
 
 svelte-check checks the types of the views, their stories and their hosts:

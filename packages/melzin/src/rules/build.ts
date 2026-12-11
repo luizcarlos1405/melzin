@@ -43,7 +43,7 @@ async function targetOf(vite: ViteDevServer, specifier: string, importer: string
 }
 
 /** Whether Vite's answer stands for what isn't there: one of Node's modules, which it gives the browser empty, or an alias that leads to no file. */
-function isMissing({ id, meta }: Rolldown.PartialResolvedId): boolean {
+export function isMissing({ id, meta }: Rolldown.PartialResolvedId): boolean {
   return id.startsWith('__vite-browser-external') || meta?.['vite:alias']?.noResolved === true
 }
 
@@ -52,6 +52,6 @@ function isMissing({ id, meta }: Rolldown.PartialResolvedId): boolean {
  * Vite's cache folder, which can be anywhere. A package of the same workspace is, as it is to Vite: its link
  * leads to its real folder, and what's wrong there can be fixed there.
  */
-function isProjects(file: string, cacheDir: string): boolean {
+export function isProjects(file: string, cacheDir: string): boolean {
   return packageOf(file) === undefined && !file.startsWith(`${normalizePath(cacheDir)}/`)
 }

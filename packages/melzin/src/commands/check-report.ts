@@ -59,12 +59,24 @@ export interface FileReport {
   problems: Problem[]
 }
 
+/** What --changed found: since which ref, how many files changed, and one that touches every design, if one did. */
+export interface ChangedReport {
+  since: string
+  /** The files changed since then, deleted and untracked ones included. */
+  files: number
+  /** A file that every design loads, or that says how they build, and why: then everything named was checked. */
+  all?: { file: string; why: string }
+}
+
 export interface CheckReport {
   version: string
   root: string
-  server: { url: string; own: boolean }
+  /** null when there was no need for one: nothing changed since --changed's ref. */
+  server: { url: string; own: boolean } | null
   /** The browser the pages loaded in; null when there were none to load. */
   browser: string | null
+  /** With --changed: what changed, which narrowed what was checked to what that touches. */
+  changed?: ChangedReport
   /** Why the isolation rules couldn't be checked in the stories' views, like "Melzin itself failed: …"; without it, they were. */
   rulesError?: string
   /** failing and noted: the stories and HTML designs with problems, and with notes only. */
@@ -84,8 +96,9 @@ export interface FrameOutcome {
 export interface ReportInput {
   version: string
   root: string
-  server: { url: string; own: boolean }
+  server: { url: string; own: boolean } | null
   browser: string | null
+  changed?: ChangedReport
   known: Known
   /** The designs checked, in the board's order. */
   checked: readonly Design[]
@@ -147,6 +160,7 @@ export function buildReport(input: ReportInput, options: { quiet?: boolean } = {
     root: input.root,
     server: input.server,
     browser: input.browser,
+    ...(input.changed === undefined ? {} : { changed: input.changed }),
     ...('error' in input.rules && storyReports.length > 0 ? { rulesError: input.rules.error } : {}),
     summary: {
       stories: storyReports.length,
@@ -338,7 +352,11 @@ export function exitCodeOf(report: CheckReport): 0 | 1 | 2 {
   return report.rulesError === undefined ? 0 : 2
 }
 
-/** "Checked 6 stories (24 frames: mobile, desktop · light, dark) and 1 HTML design, in headless Chrome 142, on …: 3 stories with problems." */
+/**
+ * "Checked 6 stories (24 frames: mobile, desktop · light, dark) and 1 HTML design, in headless Chrome 142, on …: 3 stories with
+ * problems." With --changed: "Checked what the 3 files changed since HEAD touch: 2 stories (…", or "Checked everything, as …
+ * changed since HEAD and …: 6 stories (…".
+ */
 function headline(report: CheckReport): string {
   const frames = report.stories.flatMap((story) => story.frames)
   const shown = [unique(frames.map((frame) => frame.size)), unique(frames.map((frame) => frame.theme))]
@@ -350,7 +368,7 @@ function headline(report: CheckReport): string {
     ...(report.designs.length > 0 ? [count(report.designs.length, 'HTML design')] : []),
   ]
   const browser = report.browser === null ? '' : `, in headless ${report.browser.replaceAll(' ', WHOLE)}`
-  const server = report.server.own ? 'on a Melzin started for the check' : `on the Melzin at ${report.server.url}`
+  const server = report.server === null ? '' : report.server.own ? ', on a Melzin started for the check' : `, on the Melzin at ${report.server.url}`
 
   const failingStories = report.stories.filter((story) => failing(story.problems)).length
   const failingDesigns = report.designs.filter((design) => failing(design.problems)).length
@@ -361,7 +379,19 @@ function headline(report: CheckReport): string {
   ]
   const found = problems.length === 0 ? 'no problems found' : `${list(problems)} with problems`
   const noted = report.summary.noted > 0 ? `, ${report.summary.noted} with notes` : ''
-  return `Checked ${list(checked)}${browser}, ${server}: ${found}${noted}.`
+  return `Checked ${scopeOf(report.changed)}${list(checked)}${browser}${server}: ${found}${noted}.`
+}
+
+/** What --changed narrowed the check to, before what was checked: "what the 3 files changed since HEAD touch: ". */
+function scopeOf(changed: ChangedReport | undefined): string {
+  if (changed === undefined) return ''
+  if (changed.all !== undefined) return `everything, as ${changed.all.file} changed since ${changed.since} and ${changed.all.why}: `
+  return `what ${filesChanged(changed)}: `
+}
+
+/** "the one file changed since HEAD touches", "the 3 files changed since HEAD touch" */
+export function filesChanged(changed: Pick<ChangedReport, 'since' | 'files'>): string {
+  return changed.files === 1 ? `the one file changed since ${changed.since} touches` : `the ${changed.files} files changed since ${changed.since} touch`
 }
 
 /** '  error  console.error: …', the text's other lines under it. */

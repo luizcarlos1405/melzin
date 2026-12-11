@@ -122,6 +122,28 @@ export function resolveTargets(args: readonly string[], known: Known, cwd: strin
   return { designs: [first], files: [...files] }
 }
 
+/**
+ * What a change touches of what's named, for check --changed: the designs of the story files and the HTML
+ * designs it touches (`touched`, as the server says), in order, and the story files whose problems go with
+ * them, those touched and those `changed` (from the root).
+ */
+export function touchedOf(
+  named: { designs: readonly Design[]; files: readonly string[] },
+  touched: { storyFiles: readonly string[]; designs: readonly string[] },
+  changed: ReadonlySet<string>,
+  known: Pick<Known, 'stories'>,
+): { designs: Design[]; files: string[] } {
+  const storyFiles = new Set(touched.storyFiles)
+  const htmlDesigns = new Set(touched.designs)
+  return {
+    designs: named.designs.filter((design) => {
+      const story = storyOf(design, known)
+      return story === undefined ? htmlDesigns.has(design.id) : storyFiles.has(story.file)
+    }),
+    files: named.files.filter((file) => storyFiles.has(file) || changed.has(file)),
+  }
+}
+
 /** A story design's story, from its frame's address (sources/stories.ts); undefined for another design. */
 export function storyOf(design: Design, known: Pick<Known, 'stories'>): IndexStory | undefined {
   const frame = frameOf(design)

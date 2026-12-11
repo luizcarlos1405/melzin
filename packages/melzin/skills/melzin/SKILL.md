@@ -20,8 +20,8 @@ Read these when the task needs them:
 - [references/hosts.md](references/hosts.md): the app code that renders a view, with a `mount` call or a SvelteKit
   page, and types that follow the view's props. For stage 3.
 - [references/setup.md](references/setup.md): adding Melzin to a project, the preview file, the config (SvelteKit,
-  Tailwind, themes), type checks, ESLint and CI. When the project has no Melzin yet, or a story looks bare or doesn't
-  load.
+  Tailwind, themes), type checks, ESLint, CI and a pre-commit hook. When the project has no Melzin yet, or a story
+  looks bare or doesn't load.
 
 ## The canvas
 
@@ -214,7 +214,11 @@ Before you report back:
    that doesn't load or throws, a `play` that fails, script errors, missing files, fonts that didn't load, text cut
    off or spilling out of its box, and broken isolation rules. Each finding says what to write instead. Fix them,
    and check again until it passes. Notes don't fail the check: raise the contrast of text it calls too faint, unless
-   it's meant to be, like a placeholder.
+   it's meant to be, like a placeholder. When you changed a module or styles that other views use too,
+   `npx melzin check --changed HEAD` checks every story your changes touch while they aren't committed. Once you
+   commit them, name the commit or branch your work started from: `npx melzin check --changed main`. It can't see
+   what a script fetches or imports by a name only known as it runs, or the classes Tailwind finds by scanning files
+   no story loads: check everything when you changed those.
 2. **Look at it,** the hostile stories too, and text you moved past its box with a negative margin, a relative offset
    or a translation, which check takes as meant where it crosses no edge and covers nothing:
    `npx melzin shot src/lib/MemberCard.stories.ts:LongName` saves a PNG and prints where. An image costs you by its

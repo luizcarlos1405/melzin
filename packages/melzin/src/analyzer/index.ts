@@ -5,6 +5,7 @@
 // Svelte's compiler.
 
 import { parseSync } from 'vite'
+import { loadsOf, type SourceLoads } from './loads.ts'
 import { moduleImports, valueImports, type ValueImport } from './rules/script/imports.ts'
 import { exportedFunctions, type ModuleExports } from './rules/script/network.ts'
 import type { Node } from './rules/script/tree.ts'
@@ -57,8 +58,10 @@ export interface SourceRead {
   source: string
   /** What breaks the rules in a component, if it's a view. Empty for a module: what counts there is what it loads and exports. */
   findings: Finding[]
-  /** What it loads. */
+  /** What it loads, as the rules count it. */
   imports: ValueImport[]
+  /** All it loads when it runs, for what a change touches. */
+  loads: SourceLoads
   /** What a module's functions do, for who imports them. */
   exports?: ModuleExports
 }
@@ -72,13 +75,15 @@ export async function readSource(file: string, source: string, root: string): Pr
     const [{ loadCompiler, readView }, { codeOf, viewFindings }] = await Promise.all([import('./svelte.ts'), import('./rules/svelte/index.ts')])
     const compiler = await loadCompiler(root)
     const view = parsed(() => readView(compiler, source, file))
-    return view && { source: view.reading.source, findings: viewFindings(view, file), imports: valueImports(codeOf(view)) }
+    if (view === undefined) return undefined
+    const roots = codeOf(view)
+    return { source: view.reading.source, findings: viewFindings(view, file), imports: valueImports(roots), loads: loadsOf(roots, view.reading.source) }
   }
   if (!/\.[cm]?[jt]sx?$/.test(file)) return undefined
   const module = parsed(() => parseSync(file, source))
   if (module === undefined || module.errors.length > 0) return undefined
   const program = module.program as unknown as Node
-  return { source, findings: [], imports: moduleImports(program), exports: exportedFunctions(program) }
+  return { source, findings: [], imports: moduleImports(program), loads: loadsOf(program), exports: exportedFunctions(program) }
 }
 
 /** What a parser makes of a file, undefined when it can't. Only the parser's errors: a rule's own would be a bug. */

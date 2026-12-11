@@ -207,6 +207,22 @@ describe('the report', () => {
     expect(exitCodeOf(noted)).toBe(0)
   })
 
+  test('--changed: what the files changed touch, or everything and why, before what was checked', () => {
+    const fine: Partial<ReportInput> = { checked: designsOf(FINE), results: results({}), fileProblems: [] }
+    const text = (more: Partial<ReportInput>) => formatCheck(buildReport(input({ ...fine, ...more }))).replace(/\s+/g, ' ')
+    expect(text({ changed: { since: 'HEAD', files: 3 } })).toBe(
+      'Checked what the 3 files changed since HEAD touch: 1 story (4 frames: mobile, desktop · light, dark), in headless Chrome 142, on a Melzin started for the check: no problems found.',
+    )
+    expect(text({ changed: { since: 'main', files: 1 } })).toStartWith('Checked what the one file changed since main touches: 1 story (4 frames')
+    const all = { file: 'src/app.css', why: 'the preview file loads it' }
+    expect(text({ changed: { since: 'HEAD', files: 2, all } })).toStartWith('Checked everything, as src/app.css changed since HEAD and the preview file loads it: 1 story (4 frames')
+    expect(buildReport(input({ ...fine, changed: { since: 'HEAD', files: 2, all } })).changed).toEqual({ since: 'HEAD', files: 2, all })
+    // Nothing changed: nothing checked, on no Melzin, and it passes
+    const none = buildReport(input({ checked: [], results: new Map(), fileProblems: [], browser: null, server: null, changed: { since: 'HEAD', files: 0 } }))
+    expect(none).toMatchObject({ server: null, browser: null, changed: { since: 'HEAD', files: 0 }, summary: { stories: 0, designs: 0, frames: 0, failing: 0, files: 0 } })
+    expect(exitCodeOf(none)).toBe(0)
+  })
+
   test('--quiet leaves the notes out of the text and the JSON', () => {
     const quiet = buildReport(input(), { quiet: true })
     expect(quiet.stories.find((entry) => entry.id === FAINT.id)!.problems).toEqual([])

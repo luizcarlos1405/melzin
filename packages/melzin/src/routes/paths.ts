@@ -15,3 +15,5 @@ export const CATALOG_PATH = '/__melzin/catalog.json'
 export const RULES_PATH = '/__melzin/rules.json'
 /** melzin check: the views, each with its stories, to know a view by its file. */
 export const VIEWS_PATH = '/__melzin/views.json'
+/** melzin check --changed: POST the files changed, and it answers the story files and HTML designs they touch. */
+export const CHANGED_PATH = '/__melzin/changed'

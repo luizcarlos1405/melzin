@@ -217,11 +217,14 @@ export async function startServer(options: ServerOptions = {}): Promise<MelzinSe
     origin,
   })
   const configFile = config.configFile === undefined ? undefined : realPath(config.configFile)
+  const viteConfigFile = typeof config.viteConfig === 'string' ? realPath(config.viteConfig) : undefined
   const commands = commandRoutes({
     version: VERSION,
     root: realPath(config.root),
     configFile: () => configFile,
     preview: () => state.preview,
+    viteConfig: () => viteConfigFile,
+    html: config.html,
     index,
     board: () => boardOf(state),
     themes: () => state.themes,

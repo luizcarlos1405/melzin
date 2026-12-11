@@ -188,6 +188,46 @@ no frame imported before, and does when the preview file changes, that frame is 
 rather than said to be broken. It loads three times at most. `melzin shot` and `melzin inspect` do the same with their
 page.
 
+`--changed <ref>` checks only what the files changed since a git ref touch: committed or not, deleted, and new files
+git doesn't ignore. A file a story loads at any depth touches that story: its story file, its view, and the modules,
+stylesheets, fonts and images they import, `@import`, `composes` or name in `url()`, along with what an
+`import.meta.glob` pattern or a `new URL(…, import.meta.url)` names. A file an HTML design loads, or one in its folder,
+touches that design. A `package.json` or a `tsconfig.json` touches the designs that load a file in its folder.
+
+A file every design loads or builds with touches every design: the preview file and what it loads, the config, a build
+config such as `vite.config.ts` and what it imports, the Vite config `viteConfig` names, `tsconfig.json` and the
+tsconfig it extends, `package.json` and the lockfiles, `.env` files, and the files in Vite's public folder. A build
+config, a `.env` file, `package.json` and the lockfiles count in the root and in the folders above it, and build
+configs and `.env` files also in Vite's `envDir` and where `css.postcss` says to look. When the Vite config gives a
+preprocessor options, like Sass's `additionalData` or `loadPaths`, which can make any stylesheet of its kind load a
+file, every stylesheet of that kind touches every design. So does what Melzin can't place: a stylesheet, image, font or
+other asset that no design imports or links, since a page can load it by its address, a file deleted, since a design
+may have loaded it by a name that leads nowhere now, or to another file, and a git submodule whose commit or files
+changed, since git doesn't say which files did. The report names the file and says why. A file no design can load,
+like a module no story imports, docs or tests, touches nothing, unless it's deleted. When nothing changed touches a
+design, there's nothing to check, and it passes. Names, `--size` and `--theme` narrow it further.
+
+`--changed HEAD` checks the work that isn't committed yet. Once it's committed, name the commit or branch the work
+started from, like `--changed main`. It can't see what a script fetches, or imports by a name only known as it runs,
+such as `import(name)`, what a Vite plugin reads by itself, such as an i18n plugin's translations, the classes Tailwind
+finds by scanning files, where a file no story loads can add or take away a class a view uses, a picture a view's
+markup names by its address, like `<img src="/logo.png">`, once Melzin finds it loaded elsewhere, or files git
+ignores, such as `.env.local`. A full `melzin check`, as in CI, sees those.
+
+A git pre-commit hook can run it on the work about to be committed:
+
+```sh
+#!/bin/sh
+# .git/hooks/pre-commit, made executable with chmod +x
+exec npx melzin check --changed HEAD
+```
+
+It checks the files as they are on disk, not what's staged: a change left out of the commit is checked too, and one
+staged and then undone on disk isn't. In a project that's a folder of a bigger repository, the hook goes to it first:
+`cd web && exec npx melzin check --changed HEAD`. A project with a hook manager, such as husky or lefthook, adds the
+command there instead. With Melzin running, the check takes a few seconds; without, it starts one, which takes a few
+more.
+
 ### melzin shot
 
 Saves a PNG of a story, or of one element in it, for an AI agent to look at, and prints where it went and its size.

@@ -2,23 +2,26 @@
 // isolation rules in their views, and says what's wrong, for an AI agent or CI. It asks the Melzin
 // running for the project (or one it starts out of sight) what it shows, has it check the designs named
 // (routes/check.ts: each loads in a tab of the server's headless browser) and the rules in their views,
-// and reports what it found (check-report.ts).
+// and reports what it found (check-report.ts). With --changed, git says which files changed (git.ts),
+// and the server which designs those touch (routes/changed.ts): only those are checked.
 
 import { existsSync, realpathSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { BOARD_PATH } from '../canvas/paths.ts'
 import type { Board, Design } from '../canvas/core/types.ts'
 import { INDEX_JSON_PATH } from '../html.ts'
 import { VERSION } from '../package.ts'
+import type { ChangedJson } from '../routes/changed.ts'
 import type { CheckLine } from '../routes/check.ts'
-import { CHECK_PATH, RULES_PATH, VIEWS_PATH } from '../routes/paths.ts'
+import { CHANGED_PATH, CHECK_PATH, RULES_PATH, VIEWS_PATH } from '../routes/paths.ts'
 import type { ViewsJson } from '../routes/views.ts'
 import type { RulesJson } from '../rules/types.ts'
-import { addressOf, knownOf, resolveTargets, storyOf, type IndexJson, type Known, type KnownView, type Wanted } from './addresses.ts'
+import { addressOf, knownOf, resolveTargets, storyOf, touchedOf, type IndexJson, type Known, type KnownView, type Wanted } from './addresses.ts'
 import { listOption, parseCommand, portOption, SHARED, UsageError } from './args.ts'
-import { buildReport, exitCodeOf, formatCheck, type FrameOutcome } from './check-report.ts'
+import { buildReport, exitCodeOf, filesChanged, formatCheck, type ChangedReport, type FrameOutcome } from './check-report.ts'
+import { changedSince } from './git.ts'
 import { getJson, HttpError, postJson, postLines } from './http.ts'
-import { CommandError, withServer, type UsedServer } from './project.ts'
+import { CommandError, projectRoot, withServer, type UsedServer } from './project.ts'
 import { list } from './text.ts'
 import { EXIT, exitCode, type Command, type CommandContext } from './types.ts'
 
@@ -46,12 +49,27 @@ It checks every story and every HTML design, or only those you name:
   src/forms                       a folder: its stories, its views' stories and its HTML designs
   designs/home.html               an HTML design, which has no isolation rules
 
+With --changed <ref>, it checks only what the files changed since a git ref touch, committed or
+not, and new files git doesn't ignore: the stories that load a changed file at any depth, and the
+HTML designs that load one or have it in their folder. What every design loads or builds with
+touches everything: the preview file and what it loads, the config, the build configs, tsconfigs,
+package.json and .env files, in the root or above it, Vite's public folder, and with a
+preprocessor's options in the Vite config, every stylesheet of its kind. So does what Melzin can't
+place: an asset no design imports or links, like an image, which a page can load by its address,
+a file deleted, and a git submodule. It can't see what a script fetches, or imports by a name
+only known as it runs, what a Vite plugin reads by itself, the classes Tailwind finds by scanning
+files, or files git ignores. When the changes touch nothing, it passes. --changed HEAD checks the
+work not committed yet, as a pre-commit hook does, from the files on disk rather than what's
+staged; once it's committed, name the ref the work started from: --changed main. Names, --size
+and --theme narrow it further.
+
 It runs on the Melzin running for the project, or starts one out of sight for the check and stops
 it after. MELZIN_BROWSER names the browser: Chrome, Chromium or Edge.
 
 Exits with 1 when it finds problems, 2 when it can't check the stories or the isolation rules.
 
 Options:
+      --changed <ref>  only what changed since this git ref touches: --changed HEAD, --changed main
       --size <names>   only at these sizes: --size mobile,desktop
       --theme <names>  only in these themes: --theme dark
       --quiet          leave the notes out
@@ -62,6 +80,7 @@ Options:
 
 const OPTIONS = {
   ...SHARED,
+  changed: { type: 'string' },
   size: { type: 'string' },
   theme: { type: 'string' },
   quiet: { type: 'boolean' },
@@ -84,13 +103,23 @@ export const command: Command = {
       const port = portOption(values.port)
       const sizes = namesOption(values.size, '--size', 'mobile,desktop')
       const themes = namesOption(values.theme, '--theme', 'dark')
+      const since = refOption(values.changed)
       const wanted: Wanted = { ...(sizes === undefined ? {} : { sizes }), ...(themes === undefined ? {} : { themes }) }
       const json = values.json === true
+      const quiet = values.quiet === true
       const options = { ...(values.config === undefined ? {} : { config: values.config }), ...(port === undefined ? {} : { port }), start: true, browser: true }
+      const cwd = realPath(context.cwd)
+
+      // What changed, before any Melzin: when nothing did, there's nothing to start
+      const changed = since === undefined ? undefined : await changedSince(since, cwd, context.env, context.signal)
+      if (since !== undefined && changed !== undefined && changed.files.length === 0) {
+        const report = emptyReport(projectRoot(cwd), null, { since, files: 0 })
+        context.out(json ? JSON.stringify(report, null, 2) : `Nothing to check: nothing changed since ${since}.`)
+        return EXIT.ok
+      }
 
       return withServer(context, options, async (server) => {
-        const shown = await readShown(server, context.signal, { views: positionals.length > 0 })
-        const cwd = realPath(context.cwd)
+        const shown = await readShown(server, context.signal, { views: positionals.length > 0, changed: changed?.files })
         const onDisk = positionals.filter((arg) => [cwd, server.root].some((from) => existsSync(resolve(from, arg))))
         const resolution = resolveTargets(positionals, { ...shown.known, onDisk }, cwd, wanted)
         if ('error' in resolution) {
@@ -98,17 +127,25 @@ export const command: Command = {
           const unread = shown.viewsError === undefined ? '' : `couldn't read the views (${shown.viewsError}), and `
           throw new CommandError(`${unread}${resolution.error}`, resolution.exit)
         }
+        const touched = shown.touched
+        const changes: ChangedReport | undefined = since === undefined || changed === undefined ? undefined : { since, files: changed.files.length, ...(touched?.all ? { all: touched.all } : {}) }
+        const named = touched === undefined || touched.all !== null ? resolution : touchedOf(resolution, touched, fromRoot(server.root, changed?.files ?? []), shown.known)
         // The problems of the story files named, and of the preview, which every story loads
-        const files = new Set(resolution.files)
-        const stories = resolution.designs.some((design) => storyOf(design, shown.known) !== undefined)
+        const files = new Set(named.files)
+        const stories = named.designs.some((design) => storyOf(design, shown.known) !== undefined)
         const fileProblems = shown.problems.filter((problem) => files.has(problem.file) || (stories && problem.file === shown.preview))
-        if (resolution.designs.length === 0 && fileProblems.length === 0) throw new CommandError(nothingToCheck(positionals, wanted, server.root), 2)
+        if (named.designs.length === 0 && fileProblems.length === 0) {
+          if (changes === undefined) throw new CommandError(nothingToCheck(positionals, wanted, server.root), 2)
+          const report = emptyReport(server.root, { url: server.url, own: server.own }, changes)
+          context.out(json ? JSON.stringify(report, null, 2) : nothingTouched(positionals, changes))
+          return EXIT.ok
+        }
 
         // The rules of the views of the stories checked, while the server checks their frames
-        const checkedStories = [...new Set(resolution.designs.flatMap((design) => storyOf(design, shown.known) ?? []).map(addressOf))]
+        const checkedStories = [...new Set(named.designs.flatMap((design) => storyOf(design, shown.known) ?? []).map(addressOf))]
         const [rules, checked] = await Promise.all([
           checkedStories.length === 0 ? ({ views: [], imported: [] } satisfies RulesJson) : readRules(server, checkedStories, context.signal),
-          resolution.designs.length === 0 ? { browser: null, results: new Map<string, FrameOutcome>() } : check(server, resolution.designs, context, context.tty && !json),
+          named.designs.length === 0 ? { browser: null, results: new Map<string, FrameOutcome>() } : check(server, named.designs, context, context.tty && !json),
         ])
         const report = buildReport(
           {
@@ -116,13 +153,14 @@ export const command: Command = {
             root: server.root,
             server: { url: server.url, own: server.own },
             browser: checked.browser,
+            ...(changes === undefined ? {} : { changed: changes }),
             known: shown.known,
-            checked: resolution.designs,
+            checked: named.designs,
             results: checked.results,
             fileProblems,
             rules,
           },
-          { quiet: values.quiet === true },
+          { quiet },
         )
         context.out(json ? JSON.stringify(report, null, 2) : formatCheck(report))
         return exitCodeOf(report)
@@ -138,14 +176,17 @@ interface Shown {
   preview: string | null
   /** Why the views couldn't be had, when they were asked for: then a view's file names nothing. */
   viewsError?: string
+  /** With --changed: what the files changed touch. */
+  touched?: ChangedJson
 }
 
-/** What the server shows, and the views too when `views` (for names). */
-async function readShown(server: UsedServer, signal: AbortSignal, asked: { views: boolean }): Promise<Shown> {
-  const [index, board, views] = await Promise.all([
+/** What the server shows; the views too when `views` (for names), and what the files `changed` touch. */
+async function readShown(server: UsedServer, signal: AbortSignal, asked: { views: boolean; changed?: readonly string[] | undefined }): Promise<Shown> {
+  const [index, board, views, touched] = await Promise.all([
     getJson<IndexJson & { problems?: { file: string; message: string }[] }>(new URL(INDEX_JSON_PATH, server.url), signal),
     getJson<Board>(new URL(BOARD_PATH, server.url), signal),
     asked.views ? readViews(server, signal) : undefined,
+    asked.changed === undefined ? undefined : readTouched(server, asked.changed, signal),
   ])
   for (const answer of [index, board]) {
     if (answer.status !== 200) throw new CommandError(`${server.url} answered ${answer.status} when asked for what it shows`, 2)
@@ -155,6 +196,7 @@ async function readShown(server: UsedServer, signal: AbortSignal, asked: { views
     problems: index.body.problems ?? [],
     preview: index.body.preview ?? null,
     ...(views !== undefined && 'error' in views ? { viewsError: views.error } : {}),
+    ...(touched === undefined ? {} : { touched }),
   }
 }
 
@@ -181,6 +223,13 @@ async function readRules(server: UsedServer, stories: readonly string[], signal:
 /** What breaks the isolation rules in every view. */
 function readEveryRule(server: UsedServer, signal: AbortSignal): Promise<RulesJson | Unanswered> {
   return askServer(() => getJson<RulesJson | { error: string }>(new URL(RULES_PATH, server.url), signal), server)
+}
+
+/** What the files changed touch, as the server says. It has to say: else there's no telling what to check. */
+async function readTouched(server: UsedServer, files: readonly string[], signal: AbortSignal): Promise<ChangedJson> {
+  const answer = await askServer(() => postJson<ChangedJson | { error: string }>(new URL(CHANGED_PATH, server.url), { files }, signal), server)
+  if ('error' in answer) throw new CommandError(answer.older === true ? answer.error : `couldn't tell what the changes touch: ${answer.error}`, 2)
+  return answer
 }
 
 /** Why the server's answer isn't one: its own error, or that it's older than this command, which has no such route. */
@@ -243,6 +292,29 @@ function progressLine(context: CommandContext, total: number, on: boolean): (don
     context.err(`${shown ? '\x1b[1A\x1b[2K' : ''}checking ${done}/${total} frames`)
     shown = true
   }
+}
+
+/** --changed's ref; a usage error when it's empty. */
+function refOption(value: string | undefined): string | undefined {
+  if (value !== undefined && value.trim() === '') throw new UsageError('--changed takes a git ref, like --changed HEAD or --changed main')
+  return value?.trim()
+}
+
+/** The files changed, by their whole paths, as their paths from the root: the ones inside it. */
+function fromRoot(root: string, files: readonly string[]): Set<string> {
+  const inside = files.map((file) => relative(root, file)).filter((file) => file !== '' && file !== '..' && !file.startsWith(`..${sep}`) && !isAbsolute(file))
+  return new Set(inside.map((file) => file.split(sep).join('/')))
+}
+
+/** The report of a check with nothing to check, as --changed found it. `server`: null when none was needed. */
+function emptyReport(root: string, server: { url: string; own: boolean } | null, changed: ChangedReport) {
+  const known: Known = { root, stories: [], designs: [], storyFiles: [] }
+  return buildReport({ version: VERSION, root, server, browser: null, changed, known, checked: [], results: new Map(), fileProblems: [], rules: { views: [], imported: [] } })
+}
+
+/** Why --changed checks nothing, though files changed: they touch nothing named. */
+function nothingTouched(args: readonly string[], changed: ChangedReport): string {
+  return `Nothing to check: ${filesChanged(changed)} no story or HTML design${args.length === 0 ? '' : ` in ${list(args)}`}.`
 }
 
 /** --size's or --theme's names; a usage error when it names none. */
