@@ -7,7 +7,28 @@
 // What it can't show: images from another site that doesn't allow reading them (CORS), pages inside
 // the page (iframes), shadow DOM. A video shows the frame it is at, or its poster.
 
-import { DEFINED, FOREIGN_OBJECT_STYLE, ROOT, canvasBackground, imageCss, schemeOf, svgRootStyle, xmlAttribute, xmlName, xmlText, type Background } from '../core/drawing.ts'
+import {
+  DEFINED,
+  FOREIGN_OBJECT_STYLE,
+  MODAL,
+  POPOVER_OPEN,
+  ROOT,
+  anchoredStyle,
+  backdropStyle,
+  canvasBackground,
+  imageCss,
+  onTopStyle,
+  schemeOf,
+  svgRootStyle,
+  xmlAttribute,
+  xmlName,
+  xmlText,
+  type Backdrop,
+  type Background,
+  type OnTop,
+} from '../core/drawing.ts'
+import type { Rect } from '../core/types.ts'
+import { topLayer } from './fit.ts'
 
 /** px: the longest side browsers draw a canvas at. */
 const MAX_SIDE = 16384
@@ -433,7 +454,10 @@ export type StyleVars = Map<string, { name: string; data: string; reading: Promi
  * canvas's drawing) and its files inlined.
  */
 async function copyPage(doc: Document, files: Files): Promise<HTMLElement> {
+  const win = doc.defaultView!
   const root = doc.documentElement
+  // Where the frame shows what's open over the page, read before the page can change
+  const onTop = openOnTop(win, doc)
   const copy = root.cloneNode(true) as HTMLElement
   const live = [root, ...root.querySelectorAll('*')]
   const copies = [copy, ...copy.querySelectorAll('*')] // the same elements, in the same order
@@ -475,6 +499,9 @@ async function copyPage(doc: Document, files: Files): Promise<HTMLElement> {
     keepXml(out)
     // No custom element is defined in an image, where no script runs: the page's rules for :defined match this
     if (tag.includes('-') && element.matches(':defined')) out.setAttribute(DEFINED, '')
+    const lifted = onTop.get(element)
+    if (lifted !== undefined) lifted.copy = out
+    else holdAnchored(win, element, out)
     if (tag === 'img') {
       const img = element as HTMLImageElement
       const src = img.currentSrc || img.src
@@ -510,7 +537,14 @@ async function copyPage(doc: Document, files: Files): Promise<HTMLElement> {
     } else if (tag === 'video') {
       const video = element as HTMLVideoElement
       const frame = videoFrame(video)
-      waits.push((frame || !video.poster ? Promise.resolve(frame) : files.dataUrl(video.poster)).then((data) => asImage(video, out, data, 'contain')))
+      const img = asImage(video, out, frame, 'contain')
+      if (!frame && video.poster) {
+        waits.push(
+          files.dataUrl(video.poster).then((data) => {
+            if (data) img.setAttribute('src', data)
+          }),
+        )
+      }
     } else if (tag === 'iframe' || tag === 'frame' || tag === 'embed' || tag === 'object') {
       for (const attribute of ['src', 'srcdoc', 'data']) out.removeAttribute(attribute)
     } else if (tag === 'input') {
@@ -525,10 +559,14 @@ async function copyPage(doc: Document, files: Files): Promise<HTMLElement> {
       // Never shown, and what it holds is written out too, where XML may not hold it
       ;(out as HTMLTemplateElement).content.replaceChildren()
     }
-    const style = out.getAttribute('style')
-    if (style && /url\(/i.test(style)) waits.push(styleUrls(style, doc.baseURI, files, vars).then((css) => out.setAttribute('style', css)))
   })
   keepXmlText(doc, copy)
+  liftOnTop(doc, copy, [...onTop.values()])
+  // The files inline styles use, once each style has all it holds
+  for (const out of [copy, ...copy.querySelectorAll('[style]')]) {
+    const style = out.getAttribute('style')
+    if (style && /url\(/i.test(style)) waits.push(styleUrls(style, doc.baseURI, files, vars).then((css) => out.setAttribute('style', css)))
+  }
   await Promise.all(waits)
   if (vars.size > 0) {
     const held = [...vars.values()].map(({ name, data }) => `${name}: url("${data || 'data:,'}")`)
@@ -566,6 +604,116 @@ export async function styleUrls(css: string, base: string, files: Pick<Files, 'd
     const entry = urls.get(raw.trim())
     return entry === undefined ? whole : `var(${entry.name})`
   })
+}
+
+// ---------------------------------------------------------------- what's open over the page
+
+/** A box open in the page's top layer: where the frame shows it, its backdrop, and its copy once made. */
+interface Lifted {
+  onTop: OnTop
+  backdrop: Backdrop
+  popover: boolean
+  modal: boolean
+  copy: Element | null
+}
+
+/** What's open in the page's top layer and drawn, by element, in the order of the page. */
+function openOnTop(win: Window, doc: Document): Map<Element, Lifted> {
+  const found = new Map<Element, Lifted>()
+  for (const element of topLayer(doc)) {
+    if (element.getClientRects().length === 0) continue
+    const style = win.getComputedStyle(element)
+    const behind = win.getComputedStyle(element, '::backdrop')
+    found.set(element, {
+      onTop: {
+        box: layoutBox(element, style),
+        width: style.width,
+        height: style.height,
+        display: style.display,
+        overflowX: style.overflowX,
+        overflowY: style.overflowY,
+        visibility: style.visibility,
+      },
+      backdrop: {
+        backgroundColor: behind.backgroundColor,
+        backgroundImage: behind.backgroundImage,
+        backgroundPosition: behind.backgroundPosition,
+        backgroundSize: behind.backgroundSize,
+        backgroundRepeat: behind.backgroundRepeat,
+        opacity: behind.opacity,
+        filter: behind.filter,
+        mixBlendMode: behind.mixBlendMode,
+      },
+      popover: element.matches(':popover-open'),
+      modal: element.matches(':modal'),
+      copy: null,
+    })
+  }
+  return found
+}
+
+/** Where a box is in its window, its border included, before its transforms: as drawn, or else as its offsets say. */
+function layoutBox(element: Element, style: CSSStyleDeclaration): Rect {
+  const transformed = style.transform !== 'none' || style.translate !== 'none' || style.rotate !== 'none' || style.scale !== 'none'
+  if (transformed && 'offsetLeft' in element) {
+    const box = element as HTMLElement
+    return { x: box.offsetLeft, y: box.offsetTop, width: box.offsetWidth, height: box.offsetHeight }
+  }
+  const { x, y, width, height } = element.getBoundingClientRect()
+  return { x, y, width, height }
+}
+
+/**
+ * Draws what's open in the top layer over the page, as the frame does (core/drawing.ts), in the
+ * page's order (the frame's is the order they opened in, which a page can't read). Each moves to the
+ * end of the page, over the rest, with its backdrop under it, and is fixed where the frame shows it.
+ * It keeps its ancestors, as boxes that draw nothing, for the page's rules that find it in them, and
+ * the page's own fixed boxes, its transforms and its opacity can't be over it, nor fade it, as in the
+ * frame. In its place an empty box stays, which the page's rules can find as they found it (`:has()`).
+ */
+function liftOnTop(doc: Document, copy: HTMLElement, opened: Lifted[]): void {
+  const body = copy.querySelector(':scope > body')
+  if (body === null) return
+  for (const { onTop, backdrop, popover, modal, copy: out } of opened) {
+    if (out === null || !body.contains(out)) continue
+    if (popover) out.setAttribute(POPOVER_OPEN, '')
+    if (modal) out.setAttribute(MODAL, '')
+    const ancestors: Element[] = []
+    for (let at = out.parentElement; at !== null && at !== body; at = at.parentElement) ancestors.unshift(at)
+    const stand = out.cloneNode(false) as Element
+    pin(stand, [['display', 'none']])
+    out.replaceWith(stand)
+    const behind = backdropStyle(backdrop)
+    if (behind !== null) body.append(pin(doc.createElement('div'), behind))
+    let holder = body
+    for (const ancestor of ancestors) {
+      const wrapper = pin(ancestor.cloneNode(false) as Element, [['display', 'contents']])
+      holder.append(wrapper)
+      holder = wrapper
+    }
+    holder.append(pin(out, onTopStyle(onTop)))
+  }
+}
+
+/**
+ * A box placed against an anchor with a fallback, kept where the frame shows it: the browser keeps
+ * the place it took in the window it opened in, and the image's window can be taller (core/drawing.ts).
+ */
+function holdAnchored(win: Window, element: Element, out: Element): void {
+  if (!('offsetLeft' in element)) return
+  const style = win.getComputedStyle(element)
+  if (style.position !== 'absolute' && style.position !== 'fixed') return
+  const tries = style.getPropertyValue('position-try-fallbacks')
+  if (tries === '' || tries === 'none') return
+  const box = element as HTMLElement
+  pin(out, anchoredStyle({ x: box.offsetLeft, y: box.offsetTop, width: box.offsetWidth, height: box.offsetHeight }, style.width, style.height))
+}
+
+/** An element with these declarations in its own style, ahead of any of the page's. */
+function pin<T extends Element>(element: T, declarations: [property: string, value: string][]): T {
+  const { style } = element as unknown as ElementCSSInlineStyle
+  for (const [property, value] of declarations) style.setProperty(property, value, 'important')
+  return element
 }
 
 // An image is XML, and draws nothing at all from markup XML can't read (core/drawing.ts). These keep
@@ -618,7 +766,7 @@ function keepXmlText(doc: Document, copy: Element): void {
 
 // An <img> of what a canvas or a video shows, in its place: its attributes (for the page's CSS) and
 // the size the page gave it.
-function asImage(element: HTMLElement, out: Element, data: string, fit = 'fill'): void {
+function asImage(element: HTMLElement, out: Element, data: string, fit = 'fill'): HTMLImageElement {
   const img = element.ownerDocument.createElement('img')
   for (const { name, value } of out.attributes) {
     if (!['src', 'poster', 'autoplay', 'controls', 'width', 'height'].includes(name)) img.setAttribute(name, value)
@@ -629,6 +777,7 @@ function asImage(element: HTMLElement, out: Element, data: string, fit = 'fill')
   img.style.objectFit = fit
   img.src = data || TRANSPARENT
   out.replaceWith(img)
+  return img
 }
 
 function canvasData(canvas: HTMLCanvasElement): string {

@@ -1,29 +1,38 @@
 // What an image of a page changes in the page's copy, decided without the page. The browser draws a
 // design as an image from a copy of its page in an SVG <foreignObject> (client/picture.ts): a document
 // of its own, in XML, which reads nothing it can't parse, and whose root is the <svg>, not the page's
-// <html>. So the copy holds what the page's CSS asks of the page in attributes that CSS can match
-// instead. Pure: the page is read in the browser, and this says what to write.
+// <html>, and which has nothing in its top layer. So the copy holds what the page's CSS asks of the
+// page in attributes that CSS can match instead, and what's open in the top layer is drawn over the
+// page where the frame shows it. Pure: the page is read in the browser, and this says what to write.
 
 import { isClear } from './contrast.ts'
+import type { Rect } from './types.ts'
 
 /** On the copy of the page's <html>, which `:root` means in the page's CSS. */
 export const ROOT = 'data-melzin-root'
 /** On the copies of the custom elements the page had defined: in an image, none is. */
 export const DEFINED = 'data-melzin-defined'
+/** On the copies of the popovers open in the page's top layer. */
+export const POPOVER_OPEN = 'data-melzin-popover-open'
+/** On the copies of the dialogs open as modal ones, in the page's top layer. */
+export const MODAL = 'data-melzin-modal'
 
 /** The pseudo-classes of the page's CSS an image can't match, and what matches the same elements in the copy, with the same weight. */
 const STATES: Record<string, string> = {
   root: `[${ROOT}]`,
   defined: `:is(:defined, [${DEFINED}])`,
+  'popover-open': `[${POPOVER_OPEN}]`,
+  modal: `[${MODAL}]`,
 }
 
 /** A string, an unquoted url() or a comment, which stay as they are; or one of STATES, not escaped. */
-const IN_CSS = /"(?:[^"\\\n]|\\[\s\S])*"|'(?:[^'\\\n]|\\[\s\S])*'|\burl\(\s*[^\s"')][^)]*\)|\/\*[\s\S]*?\*\/|(?<!\\):(root|defined)(?![\w-])/gi
+const IN_CSS = /"(?:[^"\\\n]|\\[\s\S])*"|'(?:[^'\\\n]|\\[\s\S])*'|\burl\(\s*[^\s"')][^)]*\)|\/\*[\s\S]*?\*\/|(?<!\\):(root|defined|popover-open|modal)(?![\w-])/gi
 
 /**
  * The page's CSS for its copy: the pseudo-classes an image can't match as the attributes the copy
  * has in their place. In an image `:root` is the <svg>, so `:root[data-theme="dark"]` would never
- * match, and no custom element is defined. Strings, url()s and comments stay as they are.
+ * match; no custom element is defined; and nothing is open in the top layer, so the rules for an open
+ * popover or a modal dialog wouldn't apply. Strings, url()s and comments stay as they are.
  */
 export function imageCss(css: string): string {
   return css.replace(IN_CSS, (whole, state: string | undefined) => (state === undefined ? whole : STATES[state.toLowerCase()]!))
@@ -125,4 +134,100 @@ const EVERY_NOT_XML = new RegExp(NOT_XML.source, 'gu')
 /** Text as XML can hold it: each character it can't as U+FFFD, the replacement character, which shows where one was. */
 export function xmlText(text: string): string {
   return NOT_XML.test(text) ? text.replace(EVERY_NOT_XML, '\u{FFFD}') : text
+}
+
+/** A box open in the page's top layer, as the frame shows it. */
+export interface OnTop {
+  /** Where its layout puts it in the window, its border included, before its transforms: px. */
+  box: Rect
+  /** Its width and height as computed, for its box-sizing. */
+  width: string
+  height: string
+  /** Its computed display, overflow and visibility, which the browser's rules for the top layer set. */
+  display: string
+  overflowX: string
+  overflowY: string
+  visibility: string
+}
+
+/** Above whatever the page puts highest: the top layer is above it all. */
+export const ON_TOP = '2147483647'
+
+/**
+ * The declarations that draw a box open in the top layer over the page, where the frame shows it. An
+ * image has no top layer: there the box is fixed to the window where its layout put it, as wide and as
+ * tall, shown as it was (the browser hides a closed popover), and placed afresh by nothing (an anchor
+ * with a fallback, which the browser keeps once it's taken). Its transforms stay its CSS's.
+ */
+export function onTopStyle({ box, width, height, display, overflowX, overflowY, visibility }: OnTop): [property: string, value: string][] {
+  return [
+    ['display', display],
+    ['position', 'fixed'],
+    ...placed(box, width, height),
+    ['overflow-x', overflowX],
+    ['overflow-y', overflowY],
+    ['visibility', visibility],
+    ['z-index', ON_TOP],
+  ]
+}
+
+/**
+ * The declarations that keep a box placed against an anchor with a fallback where the frame shows it,
+ * at `box`, from where its containing block starts: the browser keeps the place a box took, and the
+ * image would find another for its own window, which can be taller than the one the box opened in.
+ */
+export function anchoredStyle(box: Rect, width: string, height: string): [property: string, value: string][] {
+  return placed(box, width, height)
+}
+
+function placed(box: Rect, width: string, height: string): [property: string, value: string][] {
+  return [
+    ['inset', 'auto'],
+    ['left', `${box.x}px`],
+    ['top', `${box.y}px`],
+    ['width', width],
+    ['height', height],
+    ['max-width', 'none'],
+    ['max-height', 'none'],
+    ['margin', '0'],
+    ['position-area', 'none'],
+    ['position-try-fallbacks', 'none'],
+  ]
+}
+
+/** What a ::backdrop draws, as its computed style gives it. */
+export interface Backdrop {
+  backgroundColor: string
+  backgroundImage: string
+  backgroundPosition: string
+  backgroundSize: string
+  backgroundRepeat: string
+  opacity: string
+  filter: string
+  mixBlendMode: string
+}
+
+/**
+ * The declarations of a box that draws a top-layer box's ::backdrop just under it, over the whole
+ * window; null when it draws nothing, as a popover's doesn't unless the page styles it. Reset first,
+ * so that the page's rules for the boxes it's among can't change it.
+ */
+export function backdropStyle(backdrop: Backdrop): [property: string, value: string][] | null {
+  if (isClear(backdrop.backgroundColor) && backdrop.backgroundImage === 'none') return null
+  if (Number.parseFloat(backdrop.opacity) === 0) return null
+  return [
+    ['all', 'initial'],
+    ['display', 'block'],
+    ['position', 'fixed'],
+    ['inset', '0'],
+    ['z-index', ON_TOP],
+    ['background-color', backdrop.backgroundColor],
+    ['background-image', backdrop.backgroundImage],
+    ['background-position', backdrop.backgroundPosition],
+    ['background-size', backdrop.backgroundSize],
+    ['background-repeat', backdrop.backgroundRepeat],
+    ['opacity', backdrop.opacity],
+    ['filter', backdrop.filter],
+    ['mix-blend-mode', backdrop.mixBlendMode],
+  ]
 }

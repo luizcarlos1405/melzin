@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
 import type { Browser, Page } from 'playwright-core'
 import type { drawDesign } from '../src/canvas/client/picture.ts'
-import { canvasBackground, imageCss, schemeOf, svgRootStyle, xmlAttribute, xmlName, xmlText, type Background } from '../src/canvas/core/drawing.ts'
+import { anchoredStyle, backdropStyle, canvasBackground, imageCss, onTopStyle, schemeOf, svgRootStyle, xmlAttribute, xmlName, xmlText, type Background } from '../src/canvas/core/drawing.ts'
 import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, launchBrowser } from './helpers.ts'
 
 setDefaultTimeout(TEST_TIMEOUT)
@@ -80,6 +80,64 @@ describe("the page's root, which is the image's <svg>", () => {
   })
 })
 
+describe('what an image has nothing of: the top layer', () => {
+  test(':popover-open and :modal in the CSS as the attributes the copy has in their place', () => {
+    expect(imageCss('.menu:popover-open { display: grid } dialog:modal::backdrop, .card:has(:popover-open) { color: red }')).toBe(
+      '.menu[data-melzin-popover-open] { display: grid } dialog[data-melzin-modal]::backdrop, .card:has([data-melzin-popover-open]) { color: red }',
+    )
+  })
+
+  test('a box open in the top layer: fixed where the frame shows it, as it was shown, over all', () => {
+    const box = { x: 24.5, y: 100, width: 168, height: 40 }
+    expect(Object.fromEntries(onTopStyle({ box, width: '152px', height: '24px', display: 'flex', overflowX: 'auto', overflowY: 'auto', visibility: 'visible' }))).toEqual({
+      display: 'flex',
+      position: 'fixed',
+      inset: 'auto',
+      left: '24.5px',
+      top: '100px',
+      width: '152px',
+      height: '24px',
+      'max-width': 'none',
+      'max-height': 'none',
+      margin: '0',
+      'position-area': 'none',
+      'position-try-fallbacks': 'none',
+      'overflow-x': 'auto',
+      'overflow-y': 'auto',
+      visibility: 'visible',
+      'z-index': '2147483647',
+    })
+    // One placed against an anchor outside the top layer keeps its place, and its position
+    expect(Object.fromEntries(anchoredStyle(box, '168px', '40px'))).toEqual({
+      inset: 'auto',
+      left: '24.5px',
+      top: '100px',
+      width: '168px',
+      height: '40px',
+      'max-width': 'none',
+      'max-height': 'none',
+      margin: '0',
+      'position-area': 'none',
+      'position-try-fallbacks': 'none',
+    })
+  })
+
+  test('a backdrop that draws something, reset first; none for one that draws nothing', () => {
+    const backdrop = { backgroundColor: 'rgba(0, 0, 0, 0.1)', backgroundImage: 'none', backgroundPosition: '0% 0%', backgroundSize: 'auto', backgroundRepeat: 'repeat', opacity: '1', filter: 'none', mixBlendMode: 'normal' }
+    expect(backdropStyle(backdrop)?.slice(0, 6)).toEqual([
+      ['all', 'initial'],
+      ['display', 'block'],
+      ['position', 'fixed'],
+      ['inset', '0'],
+      ['z-index', '2147483647'],
+      ['background-color', 'rgba(0, 0, 0, 0.1)'],
+    ])
+    expect(backdropStyle({ ...backdrop, backgroundColor: 'rgba(0, 0, 0, 0)' })).toBeNull()
+    expect(backdropStyle({ ...backdrop, backgroundColor: 'rgba(0, 0, 0, 0)', backgroundImage: 'linear-gradient(red, blue)' })).not.toBeNull()
+    expect(backdropStyle({ ...backdrop, opacity: '0' })).toBeNull()
+  })
+})
+
 type Drawing = { drawDesign: typeof drawDesign }
 interface Compared {
   /** Why it didn't draw. */
@@ -132,16 +190,17 @@ describe.skipIf(BROWSER_PATH === undefined)('an image of a page, beside a screen
   }, HOOK_TIMEOUT)
 
   /**
-   * Shows `html` in a frame `width` × `height` px, as the canvas does, then shoots the frame and draws
-   * it: why it didn't draw, or how much of it differs from the screenshot.
+   * Shows `html` in a frame `width` × `from` px, as the canvas does, makes it `height` px tall if that's
+   * another height, then shoots the frame and draws it: why it didn't draw, or how much of it differs
+   * from the screenshot.
    */
-  async function compare(html: string, { width = 320, height = 240 } = {}): Promise<Compared> {
+  async function compare(html: string, { width = 320, height = 240, from = height }: { width?: number; height?: number; from?: number } = {}): Promise<Compared> {
     const path = `/page-${++pages}.html`
     files.set(path, html)
     await page.evaluate(
-      async ([path, width, height]) => {
+      async ([path, width, height, from]) => {
         const iframe = document.createElement('iframe')
-        iframe.style.cssText = `position: absolute; left: 0; top: 0; width: ${width}px; height: ${height}px; border: 0`
+        iframe.style.cssText = `position: absolute; left: 0; top: 0; width: ${width}px; height: ${from}px; border: 0`
         iframe.src = path
         await new Promise((resolve) => {
           iframe.onload = resolve
@@ -149,9 +208,15 @@ describe.skipIf(BROWSER_PATH === undefined)('an image of a page, beside a screen
         })
         await iframe.contentDocument!.fonts.ready
         // What it does as it loads, and its first frames
-        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        const frames = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        await frames()
+        // A frame made taller once its page has opened what it shows, as the canvas fits a story's
+        if (from !== height) {
+          iframe.style.height = `${height}px`
+          await frames()
+        }
       },
-      [path, width, height] as const,
+      [path, width, height, from] as const,
     )
     const shot = (await page.screenshot({ clip: { x: 0, y: 0, width, height } })).toString('base64')
     return page.evaluate(
@@ -257,6 +322,85 @@ describe.skipIf(BROWSER_PATH === undefined)('an image of a page, beside a screen
     expectLike(await compare(page.replace('<head>', '<head>\n<meta name="color-scheme" content="dark">')))
     expectLike(await compare(page.replace('button {', ':root { color-scheme: dark } button {')))
     expectLike(await compare(page.replace('button {', ':root { color-scheme: light dark } button {')))
+  })
+
+  test("what's open in the top layer, over the page where the frame shows it: a popover placed against its button, with the page's rules for it open", async () => {
+    const page = html(
+      `<div class="holder">
+        <button class="swatch" popovertarget="picker">Color</button>
+        <div id="picker" class="picker" popover></div>
+      </div>
+      <div class="bar"></div>
+      <script>document.getElementById('picker').showPopover()</script>`,
+      `body { margin: 0; font: 16px sans-serif }
+      .swatch { anchor-name: --swatch; margin: 24px; width: 96px; height: 32px }
+      .picker { position-anchor: --swatch; position-area: bottom span-right; inset: auto; margin: 4px 0 0; border: 0; padding: 8px; width: 160px; height: 40px; background: #12b76a }
+      .picker:popover-open { outline: 4px solid #d92d20 }
+      .holder:has(:popover-open) .swatch { background: #d92d20 }
+      /* The page's own box fixed over the rest, which the top layer is over */
+      .bar { position: fixed; left: 0; right: 0; top: 64px; height: 40px; background: #2f6fde; z-index: 2147483647 }`,
+    )
+    expectLike(await compare(page))
+  })
+
+  test('a modal dialog, with its backdrop, over all and not faded or moved by the boxes it is in; and one with the browser\'s own backdrop', async () => {
+    const page = html(
+      `<p>Behind</p>
+      <div class="faded"><dialog id="confirm"><p>Delete this poll?</p></dialog></div>
+      <script>
+        document.getElementById('confirm').showModal()
+        document.activeElement.blur()
+      </script>`,
+      `body { margin: 0; font: 16px sans-serif }
+      .faded { opacity: 0.5; transform: translateX(40px); position: relative; z-index: 1 }
+      dialog { width: 200px; height: 100px; border: 0; padding: 16px; background: #d92d20; color: white }
+      dialog:modal { background: #2f6fde }
+      dialog::backdrop { background: rgb(0 0 0 / 0.5) }`,
+    )
+    expectLike(await compare(page))
+    expectLike(await compare(page.replace('dialog::backdrop { background: rgb(0 0 0 / 0.5) }', '')))
+  })
+
+  test('two popovers open at once, the later over the earlier, as they opened', async () => {
+    const page = html(
+      `<div id="first" popover="manual"></div>
+      <div id="second" popover="manual"></div>
+      <script>
+        document.getElementById('first').showPopover()
+        document.getElementById('second').showPopover()
+      </script>`,
+      `body { margin: 0 }
+      [popover] { inset: auto; margin: 0; border: 0; padding: 0; width: 120px; height: 80px }
+      #first { left: 40px; top: 40px; background: #d92d20 }
+      #second { left: 100px; top: 80px; background: #2f6fde }`,
+    )
+    expectLike(await compare(page))
+  })
+
+  test('a box fixed to the window, at its bottom, where the frame has it; and a popover centred with a transform', async () => {
+    const page = html('<p>Saved?</p><div class="toast" role="status"></div>', 'body { margin: 0 } .toast { position: fixed; left: 16px; right: 16px; bottom: 16px; height: 48px; background: #333 }')
+    expectLike(await compare(page))
+    const centred = html(
+      `<p>Behind</p><div id="note" popover></div><script>document.getElementById('note').showPopover()</script>`,
+      'body { margin: 0 } #note { inset: auto; top: 50%; left: 50%; margin: 0; border: 0; width: 160px; height: 80px; transform: translate(-50%, -50%) rotate(10deg); background: #2f6fde }',
+    )
+    expectLike(await compare(centred))
+  })
+
+  test("a popover, and a box placed against an anchor, that took their fallback above in a short window: where the frame keeps them once it's taller", async () => {
+    const page = html(
+      `<div class="space"></div>
+      <button class="swatch" popovertarget="picker">Color</button>
+      <div id="picker" class="picker" popover></div>
+      <div class="note"></div>
+      <script>document.getElementById('picker').showPopover()</script>`,
+      `body { margin: 0 }
+      .space { height: 140px }
+      .swatch { anchor-name: --swatch; margin: 0 24px; width: 96px; height: 32px }
+      .picker, .note { position-anchor: --swatch; position-area: bottom span-right; position-try-fallbacks: flip-block; inset: auto; margin: 4px 0; border: 0; width: 120px; height: 40px; background: #12b76a }
+      .note { position: absolute; position-area: bottom span-left; background: #d92d20 }`,
+    )
+    expectLike(await compare(page, { from: 200, height: 400 }))
   })
 
   test('a custom element the page defined, which no script defines in an image', async () => {
