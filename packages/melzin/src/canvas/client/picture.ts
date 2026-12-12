@@ -7,7 +7,7 @@
 // What it can't show: images from another site that doesn't allow reading them (CORS), pages inside
 // the page (iframes), shadow DOM. A video shows the frame it is at, or its poster.
 
-import { xmlName, xmlText } from '../core/drawing.ts'
+import { DEFINED, FOREIGN_OBJECT_STYLE, ROOT, imageCss, svgRootStyle, xmlName, xmlText } from '../core/drawing.ts'
 
 /** px: the longest side browsers draw a canvas at. */
 const MAX_SIDE = 16384
@@ -97,13 +97,17 @@ async function drawPage(iframe: HTMLIFrameElement, { width, height, scale, cache
   if (iframe.style.colorScheme) files.frame = win
   const [css, root] = await Promise.all([styles(doc, files), copyPage(doc, files)])
   if (files.frame !== null) root.style.colorScheme = usedScheme(doc, win)
+  // In an image the root is the <svg>: the copy of <html> is marked for the page's rules for :root
+  // (imageCss), and the <svg> has the font size of the page's root, for rem (svgRootStyle)
+  const fontSize = win.getComputedStyle(doc.documentElement).fontSize
+  root.setAttribute(ROOT, '')
   const style = doc.createElement('style')
   style.textContent = css
   ;(root.querySelector('head') ?? root).append(style)
   const markup = new XMLSerializer().serializeToString(root)
   const svg =
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">` +
-    `<foreignObject x="0" y="0" width="${width}" height="${height}">${markup}</foreignObject></svg>`
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" style="${svgRootStyle(fontSize)}">` +
+    `<foreignObject x="0" y="0" width="${width}" height="${height}" style="${FOREIGN_OBJECT_STYLE}">${markup}</foreignObject></svg>`
   const image = new Image()
   // A data: URL, not a blob: one, which would keep the canvas from being read (Chromium)
   image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
@@ -325,7 +329,7 @@ async function readSheet(sheet: CSSStyleSheet, base: string, files: Files, fonts
     // Another site's stylesheet, which the page can use but not read: fetched again, as most allow
     // (font services and CDNs do).
     const css = sheet.href ? await fetch(sheet.href).then((response) => (response.ok ? response.text() : '')).catch(() => '') : ''
-    return inlineUrls(css, base, files)
+    return inlineUrls(imageCss(css), base, files)
   }
 }
 
@@ -345,7 +349,7 @@ async function rulesCss(rules: CSSRuleList, base: string, files: Files, fonts: s
     } else if (rule.type === MEDIA_RULE && decided((rule as CSSMediaRule).media.mediaText, files) !== null) {
       if (decided((rule as CSSMediaRule).media.mediaText, files)) parts.push(await rulesCss((rule as CSSMediaRule).cssRules, base, files, fonts))
     } else {
-      parts.push(rule.cssText)
+      parts.push(imageCss(rule.cssText))
     }
   }
   return inlineUrls(parts.join('\n'), base, files)
@@ -427,6 +431,8 @@ async function copyPage(doc: Document, files: Files): Promise<HTMLElement> {
     }
     if (out.prefix === null && !xmlName(tag)) out = asSpan(out)
     keepXml(out)
+    // No custom element is defined in an image, where no script runs: the page's rules for :defined match this
+    if (tag.includes('-') && element.matches(':defined')) out.setAttribute(DEFINED, '')
     if (tag === 'img') {
       const img = element as HTMLImageElement
       const src = img.currentSrc || img.src
