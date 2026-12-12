@@ -1,11 +1,16 @@
-// A design as an image. The browser draws it from the page as its frame has it: the page's HTML and
-// CSS go into an SVG <foreignObject>, with the files they use (stylesheets, fonts, images) inlined,
-// since an image can't load anything. Scripts don't run in an image, so it shows the page as built
-// when it was taken. The canvas draws its own pictures this way when no browser out of sight can, and
-// so does Firefox out of sight; Chromium out of sight takes screenshots instead (server/makers.ts).
+// A design as an image. The browser draws it from the page as its frame has it: a copy of the page's
+// HTML and CSS goes into an SVG <foreignObject>, with the files they use (stylesheets, fonts, images)
+// inlined, since an image can't load anything. Scripts don't run in an image, so it shows the page as
+// built when it was taken. An image is a document of its own, in XML, whose root is the <svg>, with
+// nothing open in its top layer, where animations start again and nothing can be scrolled: the copy
+// makes up for each, as core/drawing.ts decides. The canvas draws its own pictures this way when no
+// browser out of sight can, and so does Firefox out of sight; Chromium out of sight takes screenshots
+// instead (server/makers.ts).
 //
-// What it can't show: images from another site that doesn't allow reading them (CORS), pages inside
-// the page (iframes), shadow DOM. A video shows the frame it is at, or its poster.
+// What it can't show: files from another site that doesn't allow reading them (CORS), pages inside
+// the page (iframes), shadow DOM, backdrop-filter, an SVG's own animations (SMIL), a page scrolled in
+// its frame, and a box scrolled right to left, in columns or with only text in it. A video shows the
+// frame it is at, or its poster.
 
 import {
   DEFINED,

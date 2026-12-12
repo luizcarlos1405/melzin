@@ -61,6 +61,14 @@ screen's density. `C` and `S` do the same for the design selected. Chrome and Ed
 time (`Shift + S` chooses another), never over an image there; other browsers download it. The last button opens the
 design on its own, in a new tab, as Enter does for the design selected.
 
+Your browser draws the image from the page as its frame shows it: with what's open over it, popovers and modal
+dialogs, its animations where they are, and its boxes scrolled where they are. What an image can't show: pages inside
+the page (iframes), shadow DOM, files from another site that doesn't let pages read them, `backdrop-filter`, and an
+SVG's own animations (SMIL), which show as the SVG is written. A page scrolled in its frame shows from its top, and a
+box scrolled right to left, in columns, or with only text in it, from its start. Popovers and dialogs open at once
+show in the page's order, which is the order they opened in unless a script opened a later one first, and a character
+XML can't hold, such as a control character, shows as �.
+
 Ctrl + C (⌘ + C on a Mac) copies a reference to the element picked, else to the design selected, to paste to an AI
 agent. It's one line that names them as the commands do, with the file, line and column the element is written at:
 
@@ -79,7 +87,8 @@ and Edge lay each page out with your browser's scrollbars, so its text wraps in 
 uses its own. Nothing is downloaded, and the browser quits a minute after the last picture. The pictures are kept in
 `node_modules/.cache/melzin/pictures`, so they show at once on the next visit, and a picture is made again only once
 a file its page used has changed. `MELZIN_BROWSER` names another browser (a path or a command), or
-`MELZIN_BROWSER=none` turns this off: the canvas then makes the pictures itself.
+`MELZIN_BROWSER=none` turns this off: the canvas then makes the pictures itself. Firefox, and the canvas itself, draw each
+picture as the canvas draws an image, with the same limits.
 
 A save shows on the canvas without reloading it. A story renders again in place, `play` and all, in the frames whose
 story uses a module that changed: a component, the story file or the preview file. A stylesheet changes in place,
