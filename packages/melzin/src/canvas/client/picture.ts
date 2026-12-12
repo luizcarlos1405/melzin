@@ -22,7 +22,9 @@ import {
   GROUPING,
   HELD,
   MODAL,
+  PAST_END,
   POPOVER_OPEN,
+  QUIET_END,
   ROOT,
   ROOT_SIZED,
   SCROLLED,
@@ -779,7 +781,7 @@ async function copyPage(doc: Document, files: Files): Promise<HTMLElement> {
           sprite = doc.createElementNS('http://www.w3.org/2000/svg', 'svg')
           sprite.setAttribute('aria-hidden', 'true')
           sprite.setAttribute('style', 'position: absolute; width: 0; height: 0; overflow: hidden')
-          ;(copy.querySelector('body') ?? copy).append(sprite)
+          pastEnd(copy).append(sprite)
         }
         const inlined = doc.importNode(symbol, true)
         inlined.id = `melzin-symbol-${++count}`
@@ -890,9 +892,10 @@ async function copyPage(doc: Document, files: Files): Promise<HTMLElement> {
   })
   withoutComments(doc, copy)
   // The page's animations stopped, where they'd start again, and what they make of its pseudo-elements
-  // held; and in a scrolled box, nothing snaps but what starts it where it is
+  // held; in a scrolled box, nothing snaps but what starts it where it is; and past the <body>, nothing
+  // of its own is drawn
   const still = doc.createElement('style')
-  still.textContent = [STILL, SNAP_ONLY, ...heldRules].join('\n')
+  still.textContent = [STILL, SNAP_ONLY, QUIET_END, ...heldRules].join('\n')
   ;(copy.querySelector(':scope > head') ?? copy).append(still)
   if (/url\(/i.test(still.textContent)) waits.push(inlineUrls(still.textContent, doc.baseURI, files).then((css) => (still.textContent = css)))
   liftOnTop(doc, copy, [...onTop.values()])
@@ -907,6 +910,21 @@ async function copyPage(doc: Document, files: Files): Promise<HTMLElement> {
     copy.setAttribute('style', [copy.getAttribute('style'), ...held].filter(Boolean).join('; '))
   }
   return copy
+}
+
+/**
+ * Where the copy keeps what it adds that isn't the page's: after its <body>, in a copy of the <body>
+ * that draws nothing, for the page's rules for what's in it (PAST_END).
+ */
+function pastEnd(copy: Element): Element {
+  const body = copy.querySelector(':scope > body')
+  if (body === null) return copy
+  const next = body.nextElementSibling
+  if (next?.hasAttribute(PAST_END)) return next
+  const end = pin(body.cloneNode(false) as Element, [['display', 'contents']])
+  end.setAttribute(PAST_END, '')
+  body.after(end)
+  return end
 }
 
 /**
@@ -1087,27 +1105,32 @@ function layoutBox(element: Element, style: CSSStyleDeclaration): Rect {
 
 /**
  * Draws what's open in the top layer over the page, as the frame does (core/drawing.ts), in the
- * page's order (the frame's is the order they opened in, which a page can't read). Each moves to the
- * end of the page, over the rest, with its backdrop under it, and is fixed where the frame shows it.
- * It keeps its ancestors, as boxes that draw nothing, for the page's rules that find it in them, and
- * the page's own fixed boxes, its transforms and its opacity can't be over it, nor fade it, as in the
- * frame. In its place an empty box stays, which the page's rules can find as they found it (`:has()`).
+ * page's order (the frame's is the order they opened in, which a page can't read). Each moves past
+ * the end of the page (pastEnd), over the rest, with its backdrop under it, and is fixed where the
+ * frame shows it. It keeps its ancestors, as boxes that draw nothing, for the page's rules that find it
+ * in them, and the page's own fixed boxes, its transforms and its opacity can't be over it, nor fade
+ * it, as in the frame. In its place an empty box stays, which the page's rules can find as they found
+ * it (`:has()`).
  */
 function liftOnTop(doc: Document, copy: HTMLElement, opened: Lifted[]): void {
   const body = copy.querySelector(':scope > body')
   if (body === null) return
   for (const { onTop, backdrop, popover, modal, copy: out } of opened) {
-    if (out === null || !body.contains(out)) continue
+    if (out === null) continue
+    // Its ancestors up to the <body>, or to what holds what's on top, where one in another is now
+    const ancestors: Element[] = []
+    let at = out.parentElement
+    for (; at !== null && at !== body && !at.hasAttribute(PAST_END); at = at.parentElement) ancestors.unshift(at)
+    if (at === null) continue
     if (popover) out.setAttribute(POPOVER_OPEN, '')
     if (modal) out.setAttribute(MODAL, '')
-    const ancestors: Element[] = []
-    for (let at = out.parentElement; at !== null && at !== body; at = at.parentElement) ancestors.unshift(at)
     const stand = out.cloneNode(false) as Element
     pin(stand, [['display', 'none']])
     out.replaceWith(stand)
+    const end = pastEnd(copy)
     const behind = backdropStyle(backdrop)
-    if (behind !== null) body.append(pin(doc.createElement('div'), behind))
-    let holder = body
+    if (behind !== null) end.append(pin(doc.createElement('div'), behind))
+    let holder = end
     for (const ancestor of ancestors) {
       const wrapper = pin(ancestor.cloneNode(false) as Element, [['display', 'contents']])
       holder.append(wrapper)

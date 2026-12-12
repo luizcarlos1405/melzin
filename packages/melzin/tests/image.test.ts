@@ -879,6 +879,38 @@ describe.skipIf(BROWSER_PATH === undefined)('an image of a page, beside a screen
     expectLike(await compare(html(short, `html { padding: 20px; background: ${square('d92d20')} no-repeat right 10px bottom / 40px content-box, ${square('2f6fde')} 0 0 / 50% auto repeat-x } body { margin: 0 }`)))
   })
 
+  test("what's added past the page, out of the <body>: the page's rules for its last child find the page's own, and its ::before is drawn once", async () => {
+    const page = html(
+      `<div class="a"></div><div class="b"><div id="note" popover></div></div>
+      <script>document.getElementById('note').showPopover()</script>`,
+      `body { margin: 0 }
+      body::before { content: ''; display: block; height: 20px; background: #12b76a }
+      .a, .b { height: 40px; margin: 10px; background: #2f6fde }
+      body > div:last-of-type, body > :last-child { background: #d92d20 }
+      #note { inset: auto; left: 200px; top: 10px; margin: 0; border: 0; width: 60px; height: 60px; background: #12b76a }`,
+    )
+    expectLike(await compare(page))
+    // A popover in a modal dialog, and one in another, each over the one it's in
+    const nested = html(
+      `<dialog id="confirm"><p>Delete?</p><div id="menu" popover>Menu</div></dialog>
+      <div id="outer" popover="manual">Outer<div id="inner" popover="manual">Inner</div></div>
+      <script>
+        document.getElementById('confirm').showModal()
+        document.getElementById('menu').showPopover()
+        document.getElementById('outer').showPopover()
+        document.getElementById('inner').showPopover()
+        document.activeElement.blur()
+      </script>`,
+      `body { margin: 0; font: 14px sans-serif }
+      dialog { width: 160px; height: 80px; border: 0; background: #2f6fde; color: white }
+      [popover] { inset: auto; margin: 0; border: 0; padding: 4px }
+      #menu { left: 140px; top: 120px; width: 80px; height: 40px; background: #12b76a }
+      #outer { left: 10px; top: 150px; width: 120px; height: 80px; background: #d92d20 }
+      #inner { left: 90px; top: 190px; width: 80px; height: 40px; background: #f79009 }`,
+    )
+    expectLike(await compare(nested, { height: 260 }))
+  })
+
   test('a dark row of the canvas, where only the frame says dark: the probe makes the page dark, in Chromium too, and so does its image', async () => {
     const page = html(
       '<p>Dark</p><div class="card"></div>',
