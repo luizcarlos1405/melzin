@@ -91,18 +91,32 @@ export function schemeOf(colorScheme: string, prefersDark: boolean): 'light' | '
   return schemes.includes('light') && !prefersDark ? 'light' : 'dark'
 }
 
+/** The page's root's font, line height and colour, as computed. */
+export interface RootFont {
+  fontSize: string
+  lineHeight: string
+  fontFamily: string
+  color: string
+}
+
 /**
  * The style of the image's <svg>, its root. The page's rules for `svg` and `*` would style it too (a
  * colour for icons would be the whole page's, an opacity would fade it all), so it's reset, with the
- * font size the page's root has, which `rem` is a share of, and its colour, which the copy of the
- * page's root inherits where the page sets none: as a root, it takes the browser's text colour for its
- * color-scheme, and in an image, the <svg>'s, for light. And it paints the background the frame
- * paints all over behind the page, if there's one: in an image, the copy of the page's root is a box
- * like any other, and its background would cover only its box (placedBackground sizes and places its
- * images as the frame does).
+ * font, the font size and the line height the page's root has, which `rem`, `rch` and `rlh` are shares
+ * of, and its colour, which the copy of the page's root inherits where the page sets none: as a root,
+ * it takes the browser's text colour for its color-scheme, and in an image, the <svg>'s, for light.
+ * And it paints the background the frame paints all over behind the page, if there's one: in an
+ * image, the copy of the page's root is a box like any other, and its background would cover only its
+ * box (placedBackground sizes and places its images as the frame does).
  */
-export function svgRootStyle(fontSize: string, color: string, background: Background | null): string {
-  const declarations = [`all: initial !important`, `font-size: ${fontSize} !important`, `color: ${color} !important`]
+export function svgRootStyle(root: RootFont, background: Background | null): string {
+  const declarations = [
+    `all: initial !important`,
+    `font-family: ${root.fontFamily} !important`,
+    `font-size: ${root.fontSize} !important`,
+    `line-height: ${root.lineHeight} !important`,
+    `color: ${root.color} !important`,
+  ]
   if (background !== null) {
     declarations.push(
       `background-color: ${background.color} !important`,
@@ -118,27 +132,31 @@ export function svgRootStyle(fontSize: string, color: string, background: Backgr
   return declarations.join('; ')
 }
 
-/** Units that are a share of the root's font or line height. */
-const ROOT_UNITS = /\d(?:rem|rlh|rex|rch|rcap|ric)\b/i
-
-/** CSS that may give an element a font size in the root's units: a font or font-size declaration with one of them, or with var(). */
-export const ROOT_SIZED = /\bfont(?:-size)?\s*:[^;}]*(?:\d(?:rem|rlh|rex|rch|rcap|ric)\b|var\()/i
-
 /**
- * Whether declarations give an element a font size in the root's units (rem, rlh…), with the values
- * of the variables in it. For the page's root, rem is a share of the browser's font size, which the
- * copy of the root can't have: in an image, rem is a share of the <svg>'s, which has the root's
- * (svgRootStyle), so `html { font-size: 1.25rem }` would count it twice. Such a root's copy is given the
- * size the frame computed instead, which a size in em or % doesn't need: given in px, monospace text
- * in it would no longer show at its own size (FOREIGN_OBJECT_STYLE).
+ * Two boxes that tell whether the copy of the page's root, in an image, has the font size the frame
+ * computed for the root (`size`, px). For the page's root, rem is a share of the browser's font size,
+ * and in an image, of the <svg>'s, which has the root's (svgRootStyle): `html { font-size: 1.25rem }`
+ * would count it twice. Such a root's copy is given the size the frame computed instead, but only
+ * then: given in px, a size in em or % would no longer show monospace text at its own size
+ * (FOREIGN_OBJECT_STYLE). In a little image of the root's copy, each box is ten times as wide as one
+ * size is over the other, in its own row, from the left: the image differs if either has a width.
  */
-export function rootRelativeFont(declarations: string, variable: (name: string) => string): boolean {
-  for (const [, value] of declarations.matchAll(/(?:^|[\s;{])font(?:-size)?\s*:([^;}]*)/gi)) {
-    const resolved = value!.replace(/var\(\s*(--[\w-]+)\s*(?:,([^)]*))?\)/g, (_, name: string, fallback?: string) => variable(name) || fallback || '')
-    if (ROOT_UNITS.test(resolved)) return true
-  }
-  return false
+export function rootSizeProbes(size: string): [property: string, value: string][][] {
+  return [`calc((1em - ${size}) * 10)`, `calc((${size} - 1em) * 10)`].map((width, row) => [
+    ['all', 'initial'],
+    ['display', 'block'],
+    ['position', 'fixed'],
+    ['left', '0'],
+    ['top', `${row}px`],
+    ['width', width],
+    ['height', '1px'],
+    ['font-size', 'inherit'],
+    ['background', PROBE_COLOUR],
+  ])
 }
+
+/** What the boxes of rootSizeProbes are drawn in. */
+export const PROBE_COLOUR = 'rgb(255, 0, 0)'
 
 /** The root's boxes in the page, px from its corner, by the background-origin each is. */
 export interface RootBoxes {
@@ -154,32 +172,32 @@ export interface RootBoxes {
  * shorter than its frame is as tall as the page and repeats down the frame, and an image centred
  * against the root is centred on the page, not the frame. Placed on the <svg> against the whole
  * image, they'd be another size and elsewhere: here each layer gets the px from the image's corner it
- * has in the frame. A layer it can't work out stays as it was: one fixed to the window, one spaced or
- * rounded to fit, or a file of a size it doesn't know (`natural`, by layer, null for a gradient).
- * `x` and `y`: the computed background-position-x and -y.
+ * has in the frame. Only when that's sure for each: null when a layer is fixed to the window, spaced
+ * or rounded to fit, or a file of no size it knows (`natural`, by layer: null for a gradient, which
+ * has none, and for a file whose size it can't tell), and the images then stay on the box they're
+ * from. `x` and `y`: the computed background-position-x and -y.
  */
-export function placedBackground(background: Background, x: string, y: string, boxes: RootBoxes, natural: readonly (Size | null)[]): Background {
+export function placedBackground(background: Background, x: string, y: string, boxes: RootBoxes, natural: readonly (Size | null)[]): Background | null {
   const images = layersOf(background.image)
   const at = (list: string, i: number) => {
     const layers = layersOf(list)
     return layers[i % layers.length] ?? ''
   }
+  if (images.every((image) => image === 'none')) return background
   const positions: string[] = []
   const sizes: string[] = []
-  const origins: string[] = []
-  images.forEach((image, i) => {
-    const origin = at(background.origin, i)
-    const placed = placedLayer(image, at(x, i), at(y, i), at(background.size, i), at(background.repeat, i), at(background.attachment, i), boxes[origin as keyof RootBoxes], natural[i] ?? null)
-    positions.push(placed?.position ?? `${at(x, i)} ${at(y, i)}`)
-    sizes.push(placed?.size ?? at(background.size, i))
-    origins.push(placed === null ? origin : 'padding-box')
-  })
-  return { ...background, position: positions.join(', '), size: sizes.join(', '), origin: origins.join(', ') }
+  for (const [i, image] of images.entries()) {
+    const placed = image === 'none' ? { position: '0px 0px', size: 'auto' } : placedLayer(image, at(x, i), at(y, i), at(background.size, i), at(background.repeat, i), at(background.attachment, i), boxes[at(background.origin, i) as keyof RootBoxes], natural[i] ?? null)
+    if (placed === null) return null
+    positions.push(placed.position)
+    sizes.push(placed.size)
+  }
+  return { ...background, position: positions.join(', '), size: sizes.join(', '), origin: images.map(() => 'padding-box').join(', ') }
 }
 
 function placedLayer(image: string, x: string, y: string, size: string, repeat: string, attachment: string, area: Rect | undefined, natural: Size | null): { position: string; size: string } | null {
-  if (image === 'none' || area === undefined || attachment === 'fixed' || /space|round/.test(repeat)) return null
-  const gradient = /gradient\(/i.test(image)
+  if (area === undefined || attachment === 'fixed' || /space|round/.test(repeat)) return null
+  const gradient = /^(?:repeating-)?(?:linear|radial|conic)-gradient\(/i.test(image)
   if (!gradient && natural === null) return null
   const drawn = layerSize(size, area, gradient ? null : natural)
   if (drawn === null) return null
@@ -187,6 +205,23 @@ function placedLayer(image: string, x: string, y: string, size: string, repeat: 
   const top = offset(y, area.height - drawn.height)
   if (left === null || top === null) return null
   return { position: `${px(area.x + left)} ${px(area.y + top)}`, size: `${px(drawn.width)} ${px(drawn.height)}` }
+}
+
+/**
+ * The size an SVG file has of its own: its root's width and height, in px or with no unit. Null when
+ * it has none, as one with only a viewBox, which CSS sizes by its ratio and the box it's in, or one in
+ * % or em: placedBackground can't tell how it's drawn.
+ */
+export function svgFileSize(svg: string): Size | null {
+  const tag = /<svg\b[^>]*>/i.exec(svg)?.[0]
+  if (tag === undefined) return null
+  const length = (name: string) => {
+    const value = new RegExp(`\\s${name}\\s*=\\s*(["'])\\s*(\\d*\\.?\\d+)(?:px)?\\s*\\1`, 'i').exec(tag)?.[2]
+    return value === undefined ? 0 : Number(value)
+  }
+  const width = length('width')
+  const height = length('height')
+  return width > 0 && height > 0 ? { width, height } : null
 }
 
 const px = (value: number) => `${Math.round(value * 1000) / 1000}px`

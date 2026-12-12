@@ -10,7 +10,6 @@ import { extname, join } from 'node:path'
 import type { Browser, Page } from 'playwright-core'
 import type { drawDesign } from '../src/canvas/client/picture.ts'
 import {
-  ROOT_SIZED,
   anchoredStyle,
   animatedProperties,
   backdropStyle,
@@ -22,13 +21,14 @@ import {
   lostDeclarations,
   onTopStyle,
   placedBackground,
-  rootRelativeFont,
+  rootSizeProbes,
   ruleKey,
   rulesByKey,
   sameRule,
   schemeOf,
   scrollStyles,
   sourceRules,
+  svgFileSize,
   svgRootStyle,
   unreadImage,
   xmlAttribute,
@@ -84,25 +84,16 @@ describe("the page's root, which is the image's <svg>", () => {
     expect(imageCss(css)).toBe(css)
   })
 
-  test("the <svg>'s style: reset, with the font size and the colour of the page's root", () => {
-    expect(svgRootStyle('10px', 'rgb(255, 255, 255)', null)).toBe('all: initial !important; font-size: 10px !important; color: rgb(255, 255, 255) !important')
+  test("the <svg>'s style: reset, with the font, the font size, the line height and the colour of the page's root", () => {
+    expect(svgRootStyle({ fontSize: '10px', lineHeight: '25px', fontFamily: '"Inter", sans-serif', color: 'rgb(255, 255, 255)' }, null)).toBe(
+      'all: initial !important; font-family: "Inter", sans-serif !important; font-size: 10px !important; line-height: 25px !important; color: rgb(255, 255, 255) !important',
+    )
   })
 
-  test("a font size in the root's units, which the copy of the root can't have: rem, rlh, with the values of its variables", () => {
-    const none = () => ''
-    for (const declarations of ['font-size: 1.25rem;', 'font: 400 1.25rem / 1.5 sans-serif;', 'color: red; font-size: clamp(1rem, 0.9rem + 1vw, 2rem);', 'font-size: 2rlh', 'font-size: .875rem']) {
-      expect([declarations, rootRelativeFont(declarations, none)]).toEqual([declarations, true])
-    }
-    for (const declarations of ['font-size: 62.5%;', 'font-size: 1.25em;', 'font-size: 20px; margin: 1rem;', 'line-height: 1rem;', '--font: 1rem;', 'font-size-adjust: 0.5;', 'font-family: var(--rem);', '']) {
-      expect([declarations, rootRelativeFont(declarations, none)]).toEqual([declarations, false])
-    }
-    const variables: Record<string, string> = { '--size': '1.25rem', '--px': '20px' }
-    expect(rootRelativeFont('font-size: var(--size);', (name) => variables[name] ?? '')).toBe(true)
-    expect(rootRelativeFont('font-size: var(--px);', (name) => variables[name] ?? '')).toBe(false)
-    expect(rootRelativeFont('font-size: var(--unset, 1.25rem);', (name) => variables[name] ?? '')).toBe(true)
-    // What the CSS is looked through for first
-    expect(['html { font-size: 1.25rem; }', 'h1 { font: var(--title); }'].map((css) => ROOT_SIZED.test(css))).toEqual([true, true])
-    expect(['html { margin: 1rem; }', 'html { font-size: 20px; }', 'html { font-family: var(--x); }'].map((css) => ROOT_SIZED.test(css))).toEqual([false, false, false])
+  test("the probes that tell whether the root's copy has the font size the frame computed: each as wide as ten times what one is over the other", () => {
+    const [over, under] = rootSizeProbes('20px').map((probe) => Object.fromEntries(probe))
+    expect(over).toEqual({ all: 'initial', display: 'block', position: 'fixed', left: '0', top: '0px', width: 'calc((1em - 20px) * 10)', height: '1px', 'font-size': 'inherit', background: 'rgb(255, 0, 0)' })
+    expect([under!.top, under!.width]).toEqual(['1px', 'calc((20px - 1em) * 10)'])
   })
 
   test("the root's background, sized and placed against the root's box as the frame does, then painted all over", () => {
@@ -110,31 +101,43 @@ describe("the page's root, which is the image's <svg>", () => {
     const boxes: RootBoxes = { 'border-box': box, 'padding-box': box, 'content-box': { x: 10, y: 10, width: 300, height: 30 } }
     const background: Background = { color: 'rgb(238, 238, 238)', image: 'linear-gradient(rgb(255, 255, 255), rgb(47, 111, 222))', position: '0% 0%', size: 'auto', repeat: 'repeat', origin: 'padding-box', clip: 'border-box', attachment: 'scroll' }
     // A gradient on a page shorter than its frame: as tall as the root, and repeated
-    const gradient = placedBackground(background, '0%', '0%', boxes, [null])
+    const gradient = placedBackground(background, '0%', '0%', boxes, [null])!
     expect([gradient.position, gradient.size, gradient.origin, gradient.repeat]).toEqual(['0px 0px', '320px 50px', 'padding-box', 'repeat'])
     // A file of its own size, centred on the root, from its content box, and one at the right
     const file = 'url("data:image/png;base64,AAAA")'
-    const centred = placedBackground({ ...background, image: file, repeat: 'no-repeat', origin: 'content-box' }, '50%', '50%', boxes, [{ width: 40, height: 40 }])
+    const centred = placedBackground({ ...background, image: file, repeat: 'no-repeat', origin: 'content-box' }, '50%', '50%', boxes, [{ width: 40, height: 40 }])!
     expect([centred.position, centred.size, centred.origin]).toEqual(['140px 5px', '40px 40px', 'padding-box'])
-    const right = placedBackground({ ...background, image: file, size: '40px auto' }, 'calc(100% - 10px)', '0px', boxes, [{ width: 20, height: 10 }])
+    const right = placedBackground({ ...background, image: file, size: '40px auto' }, 'calc(100% - 10px)', '0px', boxes, [{ width: 20, height: 10 }])!
     expect([right.position, right.size]).toEqual(['270px 0px', '40px 20px'])
     // Covering and contained, by its ratio; a gradient fills the box
-    expect(placedBackground({ ...background, image: file, size: 'cover' }, '50%', '50%', boxes, [{ width: 100, height: 50 }]).size).toBe('320px 160px')
-    expect(placedBackground({ ...background, image: file, size: 'contain' }, '50%', '50%', boxes, [{ width: 100, height: 50 }]).size).toBe('100px 50px')
-    expect(placedBackground({ ...background, size: '50% auto' }, '0%', '0%', boxes, [null]).size).toBe('160px 50px')
+    expect(placedBackground({ ...background, image: file, size: 'cover' }, '50%', '50%', boxes, [{ width: 100, height: 50 }])!.size).toBe('320px 160px')
+    expect(placedBackground({ ...background, image: file, size: 'contain' }, '50%', '50%', boxes, [{ width: 100, height: 50 }])!.size).toBe('100px 50px')
+    expect(placedBackground({ ...background, size: '50% auto' }, '0%', '0%', boxes, [null])!.size).toBe('160px 50px')
     // Two layers, the second placed: each its own
-    const two = placedBackground({ ...background, image: `${file}, ${background.image}`, size: 'auto, contain', repeat: 'no-repeat, repeat', origin: 'padding-box, padding-box' }, '0%, 5px', '0%, 5px', boxes, [{ width: 16, height: 16 }, null])
+    const two = placedBackground({ ...background, image: `${file}, ${background.image}`, size: 'auto, contain', repeat: 'no-repeat, repeat', origin: 'padding-box, padding-box' }, '0%, 5px', '0%, 5px', boxes, [{ width: 16, height: 16 }, null])!
     expect([two.position, two.size]).toEqual(['0px 0px, 5px 5px', '16px 16px, 320px 50px'])
-    // What it can't work out stays as it was: fixed to the window, spaced or rounded, a file of no size it knows
-    for (const [changed, natural] of [
-      [{ attachment: 'fixed' }, null],
-      [{ repeat: 'space' }, null],
-      [{ repeat: 'round no-repeat' }, null],
-      [{ image: file }, null],
-      [{ size: 'calc(10px + 1em) auto' }, null],
-    ] as const) {
-      const kept = placedBackground({ ...background, ...changed }, '50%', 'calc(100% - 4px)', boxes, [natural])
-      expect([kept.position, kept.size, kept.origin]).toEqual(['50% calc(100% - 4px)', changed.size ?? 'auto', 'padding-box'])
+    // A background with no image is as it is
+    expect(placedBackground({ ...background, image: 'none' }, '0%', '0%', boxes, [null])).toEqual({ ...background, image: 'none' })
+    // What it can't work out leaves all its images where they were: fixed to the window, spaced or
+    // rounded, a file of no size it knows, another image, a size it can't work out, in any layer
+    for (const changed of [
+      { attachment: 'fixed' },
+      { repeat: 'space' },
+      { repeat: 'round no-repeat' },
+      { image: file },
+      { image: `image-set(${file} 1x)` },
+      { size: 'calc(10px + 1em) auto' },
+      { image: `${background.image}, ${file}` },
+    ]) {
+      expect([changed, placedBackground({ ...background, ...changed }, '50%', 'calc(100% - 4px)', boxes, [null, null])]).toEqual([changed, null])
+    }
+  })
+
+  test("an SVG file's own size: its root's width and height in px, and none with only a viewBox or in % or em", () => {
+    expect(svgFileSize('<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20.5"><rect width="1" height="1"/></svg>')).toEqual({ width: 40, height: 20.5 })
+    expect(svgFileSize("<svg xmlns='http://www.w3.org/2000/svg' height='16px' width='24px'/>")).toEqual({ width: 24, height: 16 })
+    for (const svg of ['<svg viewBox="0 0 40 20"></svg>', '<svg width="100%" height="20"></svg>', '<svg width="1em" height="1em"></svg>', '<svg width="40"></svg>', 'not an svg']) {
+      expect([svg, svgFileSize(svg)]).toEqual([svg, null])
     }
   })
 
@@ -149,8 +152,8 @@ describe("the page's root, which is the image's <svg>", () => {
     expect(canvasBackground(none, none)).toBeNull()
     expect(canvasBackground(none, null)).toBeNull()
     // Painted on the <svg> all over the image, reset as it is
-    expect(svgRootStyle('16px', 'rgb(0, 0, 0)', gradient)).toBe(
-      'all: initial !important; font-size: 16px !important; color: rgb(0, 0, 0) !important; background-color: rgba(0, 0, 0, 0) !important; background-image: linear-gradient(rgb(0, 0, 0), rgb(255, 255, 255)) !important; background-position: 0% 0% !important; background-size: auto !important; background-repeat: repeat !important; background-origin: padding-box !important; background-clip: border-box !important; background-attachment: scroll !important',
+    expect(svgRootStyle({ fontSize: '16px', lineHeight: 'normal', fontFamily: 'serif', color: 'rgb(0, 0, 0)' }, gradient)).toBe(
+      'all: initial !important; font-family: serif !important; font-size: 16px !important; line-height: normal !important; color: rgb(0, 0, 0) !important; background-color: rgba(0, 0, 0, 0) !important; background-image: linear-gradient(rgb(0, 0, 0), rgb(255, 255, 255)) !important; background-position: 0% 0% !important; background-size: auto !important; background-repeat: repeat !important; background-origin: padding-box !important; background-clip: border-box !important; background-attachment: scroll !important',
     )
   })
 
@@ -847,7 +850,7 @@ describe.skipIf(BROWSER_PATH === undefined)('an image of a page, beside a screen
     expectLike(await compare(page))
   })
 
-  test("a root font size in rem, which an image would count twice: the copy of the root has the size the frame computed, and monospace text its own", async () => {
+  test("a root font size in rem, which an image would count twice: the copy of the root has the size the frame computed, where a drawing of it says so", async () => {
     const body = `<div class="em"></div><p>Pizza or tacos?</p><pre>${'mmmmmmmmmmmmmmmmmmmmmmmm\n'.repeat(4)}</pre>`
     const css = 'body { margin: 0; font-family: sans-serif } .em { width: 10em; height: 2em; margin: 10px; background: #2f6fde } p, pre { margin: 4px 10px }'
     for (const root of [
@@ -856,17 +859,35 @@ describe.skipIf(BROWSER_PATH === undefined)('an image of a page, beside a screen
       ':root { --size: 1.25rem } html { font-size: var(--size) }',
       '@media (min-width: 1px) { :root { font: 1.25rem sans-serif } }',
       'html { font-size: 1.25em }',
-      // (in rem only where the frame is wider than any)
+      // In rem only where the frame is wider than any, and only in a rule nested in another
       'html { font-size: 62.5% } @media (min-width: 5000px) { html { font-size: 1.25rem } }',
+      'html { font-size: 16px; @media (min-width: 1px) { font-size: 1.25rem } }',
+      '@scope (html) { :scope { font-size: 1.25rem } }',
+      // In rem, but a rule in % wins, which keeps monospace text at its own size
+      'html { font-size: 1.25rem } html.small { font-size: 87.5% }',
+      // In %, on a root that paints itself red, which the drawing that tells mustn't take for its probes
+      'html { font-size: 62.5%; min-height: 100%; background: #d92d20 }',
     ]) {
-      expectLike(await compare(html(body, `${root} ${css}`)))
+      expectLike(await compare(html(body, `${root} ${css}`).replace('<html>', '<html class="small">')))
     }
     expectLike(await compare(html(body, css).replace('<html>', '<html style="font-size: 1.25rem">')))
+    // Only for print: in a <style>, and in what an @import brings
+    expectLike(await compare(html(body, css).replace('</head>', '<style media="print">html { font-size: 2rem }</style>\n</head>')))
+    files.set('/print.css', 'html { font-size: 2rem }')
+    expectLike(await compare(html(body, `@import url(/print.css) print; ${css}`)))
+    // In another site's stylesheet, which the drawing can only fetch
+    files.set(`${CDN}/rem.css`, 'html { font-size: 1.25rem }')
+    expectLike(await compare(html(body, css).replace('</head>', `<link rel="stylesheet" href="${CDN}/rem.css">\n</head>`)))
     // In a stylesheet the pictures share, drawn twice: the second time from what was read the first
     files.set('/rem.css', 'html { font-size: 1.25rem }')
     const linked = html(body, css).replace('</head>', '<link rel="stylesheet" href="/rem.css">\n</head>')
     expectLike(await compare(linked))
     expectLike(await compare(linked))
+  })
+
+  test("the root's line height and font, which rlh and rch are shares of", async () => {
+    expectLike(await compare(html('<div class="a"></div><div class="b"></div>', 'html { line-height: 2.5 } body { margin: 0 } .a, .b { height: 1rlh; margin-bottom: 1rlh; background: #2f6fde } .b { width: 50% }')))
+    expectLike(await compare(html('<div class="a"></div>', 'html { font: 16px/1.2 monospace } body { margin: 0 } .a { width: 30rch; height: 40px; background: #2f6fde }')))
   })
 
   test("the root's background on a page shorter than its frame: sized and placed against the root, and painted all over", async () => {
@@ -877,6 +898,11 @@ describe.skipIf(BROWSER_PATH === undefined)('an image of a page, beside a screen
     const square = (fill: string) => `url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='40' height='40'><rect width='40' height='40' fill='%23${fill}'/></svg>")`
     expectLike(await compare(html(short, `html { background: #eee ${square('d92d20')} no-repeat center } body { margin: 0 }`)))
     expectLike(await compare(html(short, `html { padding: 20px; background: ${square('d92d20')} no-repeat right 10px bottom / 40px content-box, ${square('2f6fde')} 0 0 / 50% auto repeat-x } body { margin: 0 }`)))
+    // A file of no size of its own (an SVG with only a viewBox) and another image (image-set()): left
+    // on the root's box, as tall as the frame here, and its see-through colour painted once, all over
+    files.set('/ratio.svg', '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 20"><rect width="40" height="20" fill="#d92d20"/></svg>')
+    expectLike(await compare(html(short, 'html { min-height: 100%; background: rgb(11 13 19 / 50%) url(/ratio.svg) no-repeat center } body { margin: 0; color: #fff }')))
+    expectLike(await compare(html(short, `html { min-height: 100%; background: #eee image-set(${square('2f6fde')} 1x) no-repeat center } body { margin: 0 }`)))
   })
 
   test("what's lifted past the page, out of the <body>: the page's rules find it where it was, find the page's own last child, and draw its ::before once", async () => {
