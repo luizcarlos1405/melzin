@@ -926,17 +926,16 @@ async function copyPage(doc: Document, files: Files): Promise<{ copy: HTMLElemen
 }
 
 /**
- * Where the copy keeps what it adds that isn't the page's: after its <body>, in a copy of the <body>
- * that draws nothing, for the page's rules for what's in it (PAST_END).
+ * Where the copy keeps something it adds that isn't the page's: past its end, after its <body> and what
+ * it added before, in a copy of the <body> of its own that draws nothing, for the page's rules for
+ * what's in the <body> (PAST_END).
  */
 function pastEnd(copy: Element): Element {
   const body = copy.querySelector(':scope > body')
   if (body === null) return copy
-  const next = body.nextElementSibling
-  if (next?.hasAttribute(PAST_END)) return next
   const end = pin(body.cloneNode(false) as Element, [['display', 'contents']])
   end.setAttribute(PAST_END, '')
-  body.after(end)
+  copy.append(end)
   return end
 }
 
@@ -1116,10 +1115,12 @@ function layoutBox(element: Element, style: CSSStyleDeclaration): Rect {
  * Draws what's open in the top layer over the page, as the frame does (core/drawing.ts), in the
  * page's order (the frame's is the order they opened in, which a page can't read). Each moves past
  * the end of the page (pastEnd), over the rest, with its backdrop under it, and is fixed where the
- * frame shows it. It keeps its ancestors, as boxes that draw nothing, for the page's rules that find it
- * in them, and the page's own fixed boxes, its transforms and its opacity can't be over it, nor fade
- * it, as in the frame. In its place an empty box stays, which the page's rules can find as they found
- * it (`:has()`).
+ * frame shows it. There it has the same place it had in the page: its ancestors, as boxes that draw
+ * nothing, and at each level the boxes beside them and beside it, which draw nothing either, so that
+ * the page's rules find it as they did, by what it's in and by its place among them (`:first-child`,
+ * `:nth-child()`, `.trigger + .menu`). The page's own fixed boxes, its transforms and its opacity
+ * can't be over it, nor fade it, as in the frame. In its place in the page an empty box stays, which
+ * the page's rules can find as they found it (`:has()`).
  */
 function liftOnTop(doc: Document, copy: HTMLElement, opened: Lifted[]): void {
   const body = copy.querySelector(':scope > body')
@@ -1128,24 +1129,26 @@ function liftOnTop(doc: Document, copy: HTMLElement, opened: Lifted[]): void {
     if (out === null) continue
     // Its ancestors up to the <body>, or to what holds what's on top, where one in another is now
     const ancestors: Element[] = []
-    let at = out.parentElement
-    for (; at !== null && at !== body && !at.hasAttribute(PAST_END); at = at.parentElement) ancestors.unshift(at)
-    if (at === null) continue
+    let top = out.parentElement
+    for (; top !== null && top !== body && !top.hasAttribute(PAST_END); top = top.parentElement) ancestors.unshift(top)
+    if (top === null) continue
     if (popover) out.setAttribute(POPOVER_OPEN, '')
     if (modal) out.setAttribute(MODAL, '')
-    const stand = out.cloneNode(false) as Element
-    pin(stand, [['display', 'none']])
+    const stand = pin(out.cloneNode(false) as Element, [['display', 'none']])
     out.replaceWith(stand)
-    const end = pastEnd(copy)
     const behind = backdropStyle(backdrop)
-    if (behind !== null) end.append(pin(doc.createElement('div'), behind))
-    let holder = end
-    for (const ancestor of ancestors) {
-      const wrapper = pin(ancestor.cloneNode(false) as Element, [['display', 'contents']])
-      holder.append(wrapper)
-      holder = wrapper
+    if (behind !== null) pastEnd(copy).append(pin(doc.createElement('div'), behind))
+    let into = pastEnd(copy)
+    let level: Element = top
+    for (const next of [...ancestors, stand]) {
+      let inner = into
+      for (const child of [...level.children]) {
+        if (child !== next) into.append(pin(child.cloneNode(false) as Element, [['display', 'none']]))
+        else into.append((inner = next === stand ? pin(out, onTopStyle(onTop)) : pin(next.cloneNode(false) as Element, [['display', 'contents']])))
+      }
+      into = inner
+      level = next
     }
-    holder.append(pin(out, onTopStyle(onTop)))
   }
 }
 

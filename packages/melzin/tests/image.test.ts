@@ -879,7 +879,7 @@ describe.skipIf(BROWSER_PATH === undefined)('an image of a page, beside a screen
     expectLike(await compare(html(short, `html { padding: 20px; background: ${square('d92d20')} no-repeat right 10px bottom / 40px content-box, ${square('2f6fde')} 0 0 / 50% auto repeat-x } body { margin: 0 }`)))
   })
 
-  test("what's added past the page, out of the <body>: the page's rules for its last child find the page's own, and its ::before is drawn once", async () => {
+  test("what's lifted past the page, out of the <body>: the page's rules find it where it was, find the page's own last child, and draw its ::before once", async () => {
     const page = html(
       `<div class="a"></div><div class="b"><div id="note" popover></div></div>
       <script>document.getElementById('note').showPopover()</script>`,
@@ -890,6 +890,37 @@ describe.skipIf(BROWSER_PATH === undefined)('an image of a page, beside a screen
       #note { inset: auto; left: 200px; top: 10px; margin: 0; border: 0; width: 60px; height: 60px; background: #12b76a }`,
     )
     expectLike(await compare(page))
+    // Rules for where it is among the boxes beside it: after its button, second, not first
+    const menu = (rule: string) =>
+      html(
+        `<div class="list"><button class="trigger">Menu</button><div class="menu" id="menu" popover>Item</div><div>Three</div></div>
+        <script>document.getElementById('menu').showPopover()</script>`,
+        `body { margin: 0; font: 14px sans-serif }
+        .menu { inset: auto; margin: 0; border: 0; padding: 4px; left: 20px; top: 50px; width: 120px; height: 60px; background: #eee }
+        ${rule}`,
+      )
+    for (const rule of ['.trigger + .menu { background: #2f6fde }', '.list > :nth-child(2) { background: #d92d20 }', '.list > :first-child { background: #12b76a }']) {
+      expectLike(await compare(menu(rule)))
+    }
+    // Two popovers, each where it was among the <body>'s boxes, and a modal dialog first in it, with its backdrop
+    const places = html(
+      `<dialog id="ask">Sure?</dialog><div class="a"><div id="one" popover>One</div></div><div class="b"><div id="two" popover>Two</div></div>
+      <script>
+        document.getElementById('ask').showModal()
+        document.getElementById('one').showPopover()
+        document.getElementById('two').showPopover()
+        document.activeElement.blur()
+      </script>`,
+      `body { margin: 0; font: 14px sans-serif }
+      [popover] { inset: auto; margin: 0; border: 0; padding: 4px; width: 80px; height: 40px; background: #eee }
+      #one { left: 20px; top: 150px } #two { left: 120px; top: 150px }
+      body > :nth-child(2) > [popover] { background: #2f6fde }
+      body > :nth-child(3) > [popover] { background: #12b76a }
+      dialog { width: 120px; height: 40px; border: 0; background: #eee }
+      body > :first-child { background: #d92d20 }
+      dialog::backdrop { background: rgb(0 0 0 / 0.2) }`,
+    )
+    expectLike(await compare(places))
     // A popover in a modal dialog, and one in another, each over the one it's in
     const nested = html(
       `<dialog id="confirm"><p>Delete?</p><div id="menu" popover>Menu</div></dialog>

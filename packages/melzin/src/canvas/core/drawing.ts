@@ -288,9 +288,9 @@ export const ON_TOP = '2147483647'
 
 /**
  * On a copy of the page's <body> after it, a box that draws nothing (display: contents), which holds
- * what the copy adds: what's open in the top layer, with its backdrop, and the icons it brings in. In
- * the <body>, it would be its last child, and the page's rules for `body > :last-child`,
- * `:nth-last-child()` or `~` would find it in place of the page's own.
+ * something the copy adds: what's open in the top layer, its backdrop, the icons it brings in, each in
+ * one of its own. In the <body>, they'd be its last children, and the page's rules for `body >
+ * :last-child`, `:nth-last-child()` or `~` would find them in place of the page's own.
  */
 export const PAST_END = 'data-melzin-end'
 
