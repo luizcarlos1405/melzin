@@ -8,6 +8,7 @@ import {
   contrastRatio,
   hex,
   imagesBehind,
+  isClear,
   layersOf,
   luminance,
   needs,
@@ -98,6 +99,11 @@ describe('colors as computed styles give them', () => {
     expect(rgbOf('oklch(0.5 0 0)')).toBeUndefined()
     expect(rgbOf('color(display-p3 1 0 0)')).toBeUndefined()
     expect(hex([254.6, 0.4, 16, 1])).toBe('#ff0010')
+  })
+
+  test('a colour that shows nothing: transparent, or no alpha in any syntax; black shows', () => {
+    for (const color of ['transparent', 'rgba(0, 0, 0, 0)', 'rgba(255, 0, 0, 0)', 'rgb(0 0 0 / 0%)', 'oklch(0.5 0.1 200 / 0)', 'color(display-p3 1 0 0 / 0.0)', '']) expect([color, isClear(color)]).toEqual([color, true])
+    for (const color of ['rgb(0, 0, 0)', 'rgb(0 0 0)', 'rgba(0, 0, 0, 0.5)', 'rgb(10, 20, 0)', 'oklch(0 0 0)', 'oklch(0.5 0.1 200 / 0.5)', 'color(srgb 0 0 0)']) expect([color, isClear(color)]).toEqual([color, false])
   })
 
   test('lists split at their top-level commas', () => {

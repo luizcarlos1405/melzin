@@ -4,6 +4,8 @@
 // <html>. So the copy holds what the page's CSS asks of the page in attributes that CSS can match
 // instead. Pure: the page is read in the browser, and this says what to write.
 
+import { isClear } from './contrast.ts'
+
 /** On the copy of the page's <html>, which `:root` means in the page's CSS. */
 export const ROOT = 'data-melzin-root'
 /** On the copies of the custom elements the page had defined: in an image, none is. */
@@ -35,13 +37,68 @@ export function imageCss(css: string): string {
  */
 export const FOREIGN_OBJECT_STYLE = 'font-size: medium !important'
 
+/** A value for an attribute XML holds in double quotes: what would end it or start markup, escaped. */
+export function xmlAttribute(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;')
+}
+
+/** A box's background, as its computed style gives it. */
+export interface Background {
+  color: string
+  image: string
+  position: string
+  size: string
+  repeat: string
+  origin: string
+  clip: string
+  attachment: string
+}
+
+/** Whether a background paints anything: a colour that shows, or an image. */
+function paints(background: Background): boolean {
+  return !isClear(background.color) || background.image !== 'none'
+}
+
 /**
- * The style of the image's <svg>, its root, which the page's rules for `svg` and `*` would style too
- * (a colour for icons would be the whole page's, an opacity would fade it all): reset, with the font
- * size the page's root has, which `rem` is a share of.
+ * Whose background the frame paints all over, behind the page: the root's, or the body's when the
+ * root has none, as browsers do; null when neither has one.
  */
-export function svgRootStyle(fontSize: string): string {
-  return `all: initial !important; font-size: ${fontSize} !important`
+export function canvasBackground(root: Background, body: Background | null): 'root' | 'body' | null {
+  if (paints(root)) return 'root'
+  return body !== null && paints(body) ? 'body' : null
+}
+
+/** The mode an element is in for its color-scheme: dark when it allows only dark, or both and dark is preferred. */
+export function schemeOf(colorScheme: string, prefersDark: boolean): 'light' | 'dark' {
+  const schemes = colorScheme.split(/\s+/)
+  if (!schemes.includes('dark')) return 'light'
+  return schemes.includes('light') && !prefersDark ? 'light' : 'dark'
+}
+
+/**
+ * The style of the image's <svg>, its root. The page's rules for `svg` and `*` would style it too (a
+ * colour for icons would be the whole page's, an opacity would fade it all), so it's reset, with the
+ * font size the page's root has, which `rem` is a share of. And it paints the background the frame
+ * paints all over behind the page, if there's one: in an image, the copy of the page's root is a box
+ * like any other, and its background would cover only its box. (Images in it are placed against the
+ * whole page, where the frame places them against the root's box: the same for a page as tall as
+ * its frame.)
+ */
+export function svgRootStyle(fontSize: string, background: Background | null): string {
+  const declarations = [`all: initial !important`, `font-size: ${fontSize} !important`]
+  if (background !== null) {
+    declarations.push(
+      `background-color: ${background.color} !important`,
+      `background-image: ${background.image} !important`,
+      `background-position: ${background.position} !important`,
+      `background-size: ${background.size} !important`,
+      `background-repeat: ${background.repeat} !important`,
+      `background-origin: ${background.origin} !important`,
+      `background-clip: ${background.clip} !important`,
+      `background-attachment: ${background.attachment} !important`,
+    )
+  }
+  return declarations.join('; ')
 }
 
 /**

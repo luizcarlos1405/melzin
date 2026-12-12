@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
 import type { Browser, Page } from 'playwright-core'
 import type { drawDesign } from '../src/canvas/client/picture.ts'
-import { imageCss, svgRootStyle, xmlName, xmlText } from '../src/canvas/core/drawing.ts'
+import { canvasBackground, imageCss, schemeOf, svgRootStyle, xmlAttribute, xmlName, xmlText, type Background } from '../src/canvas/core/drawing.ts'
 import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, launchBrowser } from './helpers.ts'
 
 setDefaultTimeout(TEST_TIMEOUT)
@@ -48,7 +48,35 @@ describe("the page's root, which is the image's <svg>", () => {
   })
 
   test("the <svg>'s style: reset, with the font size of the page's root", () => {
-    expect(svgRootStyle('10px')).toBe('all: initial !important; font-size: 10px !important')
+    expect(svgRootStyle('10px', null)).toBe('all: initial !important; font-size: 10px !important')
+  })
+
+  test("the background the frame paints behind the page: the root's, or else the body's", () => {
+    const none: Background = { color: 'rgba(0, 0, 0, 0)', image: 'none', position: '0% 0%', size: 'auto', repeat: 'repeat', origin: 'padding-box', clip: 'border-box', attachment: 'scroll' }
+    const black = { ...none, color: 'rgb(0, 0, 0)' }
+    const gradient = { ...none, image: 'linear-gradient(rgb(0, 0, 0), rgb(255, 255, 255))' }
+    expect(canvasBackground(black, gradient)).toBe('root')
+    expect(canvasBackground(gradient, black)).toBe('root')
+    expect(canvasBackground(none, black)).toBe('body')
+    expect(canvasBackground({ ...none, color: 'rgba(11, 13, 19, 0.8)' }, null)).toBe('root')
+    expect(canvasBackground(none, none)).toBeNull()
+    expect(canvasBackground(none, null)).toBeNull()
+    // Painted on the <svg> all over the image, reset as it is
+    expect(svgRootStyle('16px', gradient)).toBe(
+      'all: initial !important; font-size: 16px !important; background-color: rgba(0, 0, 0, 0) !important; background-image: linear-gradient(rgb(0, 0, 0), rgb(255, 255, 255)) !important; background-position: 0% 0% !important; background-size: auto !important; background-repeat: repeat !important; background-origin: padding-box !important; background-clip: border-box !important; background-attachment: scroll !important',
+    )
+  })
+
+  test('the mode a color-scheme puts an element in, and the frame its page', () => {
+    expect([schemeOf('normal', true), schemeOf('light', true), schemeOf('only light', true)]).toEqual(['light', 'light', 'light'])
+    expect([schemeOf('dark', false), schemeOf('only dark', false)]).toEqual(['dark', 'dark'])
+    expect([schemeOf('light dark', false), schemeOf('light dark', true), schemeOf('dark light', false)]).toEqual(['light', 'dark', 'light'])
+  })
+
+  test('a value in an attribute, as XML holds it in double quotes', () => {
+    expect(xmlAttribute(`background-image: url("data:image/svg+xml;utf8,<svg width='2'>&amp;</svg>")`)).toBe(
+      `background-image: url(&quot;data:image/svg+xml;utf8,&lt;svg width='2'>&amp;amp;&lt;/svg>&quot;)`,
+    )
   })
 })
 
@@ -209,6 +237,26 @@ describe.skipIf(BROWSER_PATH === undefined)('an image of a page, beside a screen
       .replace('<html>', '<html data-theme="dark">')
       .replace('</head>', `<link rel="stylesheet" href="${CDN}/theme.css">\n</head>`)
     expectLike(await compare(page))
+  })
+
+  test("the page's background, all over the image, as the frame paints it: black, see-through, a gradient, an image", async () => {
+    // Black was taken for transparent, with white behind the page, and the body's margins white
+    expectLike(await compare(html('<p>Black</p>', 'body { background: #000; color: #fff }'), { height: 300 }))
+    expectLike(await compare(html('<p>Black</p>', 'html { background: rgb(0 0 0) } body { color: #fff }'), { height: 300 }))
+    // See-through, over the frame's white: painted twice, it was darker
+    expectLike(await compare(html('<p>Gray</p>', 'html { background: rgba(11, 13, 19, 0.8) } body { color: #fff }'), { height: 300 }))
+    expectLike(await compare(html('<p>Gray</p>', 'body { background: rgb(11 13 19 / 50%) }'), { height: 300 }))
+    // Images, a file's and one written in the CSS, placed against the page
+    files.set('/dot.svg', `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="10" height="10" fill="#d92d20"/></svg>`)
+    const dots = `url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16'><circle cx='8' cy='8' r='4' fill='%232f6fde'/></svg>")`
+    expectLike(await compare(html('<p>Dots</p>', `html { height: 100% } body { background: ${dots}, url(dot.svg) 4px 4px, linear-gradient(#ffffff, #12b76a) }`), { height: 300 }))
+  })
+
+  test("a dark page with no background of its own, in a light frame: the browser's dark behind it, and its controls dark", async () => {
+    const page = html('<p>Dark</p><button>Vote</button>', 'button { width: 200px; height: 60px }')
+    expectLike(await compare(page.replace('<head>', '<head>\n<meta name="color-scheme" content="dark">')))
+    expectLike(await compare(page.replace('button {', ':root { color-scheme: dark } button {')))
+    expectLike(await compare(page.replace('button {', ':root { color-scheme: light dark } button {')))
   })
 
   test('a custom element the page defined, which no script defines in an image', async () => {

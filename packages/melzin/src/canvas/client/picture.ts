@@ -7,7 +7,7 @@
 // What it can't show: images from another site that doesn't allow reading them (CORS), pages inside
 // the page (iframes), shadow DOM. A video shows the frame it is at, or its poster.
 
-import { DEFINED, FOREIGN_OBJECT_STYLE, ROOT, imageCss, svgRootStyle, xmlName, xmlText } from '../core/drawing.ts'
+import { DEFINED, FOREIGN_OBJECT_STYLE, ROOT, canvasBackground, imageCss, schemeOf, svgRootStyle, xmlAttribute, xmlName, xmlText, type Background } from '../core/drawing.ts'
 
 /** px: the longest side browsers draw a canvas at. */
 const MAX_SIDE = 16384
@@ -96,17 +96,27 @@ async function drawPage(iframe: HTMLIFrameElement, { width, height, scale, cache
   // frame, and its <html> keeps the mode it has there (light-dark(), the browser's own colours).
   if (iframe.style.colorScheme) files.frame = win
   const [css, root] = await Promise.all([styles(doc, files), copyPage(doc, files)])
-  if (files.frame !== null) root.style.colorScheme = usedScheme(doc, win)
+  const scheme = usedScheme(doc, win)
+  if (files.frame !== null) root.style.colorScheme = scheme
   // In an image the root is the <svg>: the copy of <html> is marked for the page's rules for :root
   // (imageCss), and the <svg> has the font size of the page's root, for rem (svgRootStyle)
-  const fontSize = win.getComputedStyle(doc.documentElement).fontSize
+  const rootStyle = win.getComputedStyle(doc.documentElement)
   root.setAttribute(ROOT, '')
+  // The background the frame paints all over behind the page is the <svg>'s, and not the box's it's from
+  const behind = canvasBackground(backgroundOf(rootStyle), doc.body === null ? null : backgroundOf(win.getComputedStyle(doc.body)))
+  let background: Background | null = null
+  if (behind !== null) {
+    const own = backgroundOf(behind === 'root' ? rootStyle : win.getComputedStyle(doc.body!))
+    background = { ...own, image: own.image === 'none' ? 'none' : await inlineUrls(own.image, doc.baseURI, files) }
+    const box = behind === 'root' ? root : root.querySelector(`:scope > ${doc.body!.localName}`)
+    ;(box as HTMLElement | null)?.style.setProperty('background', 'none', 'important')
+  }
   const style = doc.createElement('style')
   style.textContent = css
   ;(root.querySelector('head') ?? root).append(style)
   const markup = new XMLSerializer().serializeToString(root)
   const svg =
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" style="${svgRootStyle(fontSize)}">` +
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" style="${xmlAttribute(svgRootStyle(rootStyle.fontSize, background))}">` +
     `<foreignObject x="0" y="0" width="${width}" height="${height}" style="${FOREIGN_OBJECT_STYLE}">${markup}</foreignObject></svg>`
   const image = new Image()
   // A data: URL, not a blob: one, which would keep the canvas from being read (Chromium)
@@ -120,8 +130,7 @@ async function drawPage(iframe: HTMLIFrameElement, { width, height, scale, cache
   scale = Math.min(scale, most)
   const canvas = sized(width * scale, height * scale)
   const context = canvas.getContext('2d')!
-  // The page's background fills the frame in a browser; in an image it would cover only its box.
-  context.fillStyle = backdrop(doc, win)
+  context.fillStyle = behindPage(iframe, scheme)
   context.fillRect(0, 0, canvas.width, canvas.height)
   // Drawn smaller than its size, Firefox lays the page out in a window that small, so its media
   // queries and vw/vh units would make another page (a desktop design in its phone layout): there
@@ -284,11 +293,44 @@ async function styles(doc: Document, files: Files): Promise<string> {
   return parts.join('\n')
 }
 
-/** The mode a page is in: light or dark, from its color-scheme and the one its frame prefers. */
-function usedScheme(doc: Document, win: Window): string {
-  const own = (win.getComputedStyle(doc.documentElement).colorScheme || 'normal').split(/\s+/)
-  if (own.includes('light') && own.includes('dark')) return win.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
-  return own.includes('dark') ? 'dark' : 'light'
+/** The mode a page is in: light or dark, from its root's color-scheme, or else its <meta name="color-scheme">, and the one its frame prefers. */
+function usedScheme(doc: Document, win: Window): 'light' | 'dark' {
+  let own = win.getComputedStyle(doc.documentElement).colorScheme || 'normal'
+  if (own === 'normal') own = doc.querySelector('meta[name="color-scheme" i]')?.getAttribute('content') ?? 'normal'
+  return schemeOf(own, win.matchMedia('(prefers-color-scheme: dark)').matches)
+}
+
+/**
+ * What the frame shows behind its page, where the page paints nothing: the canvas's white. But a page
+ * in a mode its frame isn't in gets the browser's own background for its mode behind it, which for a
+ * dark page in a light frame is dark.
+ */
+function behindPage(iframe: HTMLIFrameElement, scheme: 'light' | 'dark'): string {
+  if (scheme === 'light' || schemeOf(getComputedStyle(iframe).colorScheme, matchMedia('(prefers-color-scheme: dark)').matches) === 'dark') return '#FFFFFF'
+  darkCanvas ??= (() => {
+    const probe = document.createElement('div')
+    probe.style.cssText = 'display: none; color-scheme: dark; background-color: Canvas'
+    document.body.append(probe)
+    const color = getComputedStyle(probe).backgroundColor
+    probe.remove()
+    return color
+  })()
+  return darkCanvas
+}
+let darkCanvas: string | undefined
+
+/** A box's background, as its computed style gives it. */
+function backgroundOf(style: CSSStyleDeclaration): Background {
+  return {
+    color: style.backgroundColor,
+    image: style.backgroundImage,
+    position: style.backgroundPosition,
+    size: style.backgroundSize,
+    repeat: style.backgroundRepeat,
+    origin: style.backgroundOrigin,
+    clip: style.backgroundClip,
+    attachment: style.backgroundAttachment,
+  }
 }
 
 /** Whether rules for `media` apply, when the frame decides (prefers-color-scheme, see drawPage); else null. */
@@ -608,14 +650,4 @@ function videoFrame(video: HTMLVideoElement): string {
   } catch {
     return ''
   }
-}
-
-/** The colour that fills the page behind its content: the root's background, or the body's, or white. */
-function backdrop(doc: Document, win: Window): string {
-  for (const element of [doc.documentElement, doc.body]) {
-    if (element === null) continue
-    const color = win.getComputedStyle(element).backgroundColor
-    if (color && !/^transparent$|,\s*0\)$|\/\s*0\)$/.test(color)) return color
-  }
-  return '#FFFFFF'
 }

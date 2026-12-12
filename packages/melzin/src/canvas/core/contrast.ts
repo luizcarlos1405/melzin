@@ -63,6 +63,14 @@ export function rgbOf(color: string): Rgba | undefined {
   return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3]), Math.min(1, alpha)]
 }
 
+/** Whether a colour shows nothing: transparent, or with an alpha of 0, in any syntax. Black, rgb(0, 0, 0), shows. */
+export function isClear(color: string): boolean {
+  const value = color.trim()
+  if (value === '' || /^transparent$/i.test(value)) return true
+  const rgb = rgbOf(value)
+  return rgb === undefined ? /\/\s*0(?:\.0*)?%?\s*\)$/.test(value) : rgb[3] === 0
+}
+
 /** A computed list (background-image, -size or -repeat) split at its top-level commas. */
 export function layersOf(list: string): string[] {
   const layers: string[] = []
