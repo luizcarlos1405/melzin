@@ -9,7 +9,22 @@ import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
 import type { Browser, Page } from 'playwright-core'
 import type { drawDesign } from '../src/canvas/client/picture.ts'
-import { anchoredStyle, backdropStyle, canvasBackground, imageCss, onTopStyle, schemeOf, svgRootStyle, xmlAttribute, xmlName, xmlText, type Background } from '../src/canvas/core/drawing.ts'
+import {
+  anchoredStyle,
+  animatedProperties,
+  backdropStyle,
+  canvasBackground,
+  cssProperty,
+  heldRule,
+  imageCss,
+  onTopStyle,
+  schemeOf,
+  svgRootStyle,
+  xmlAttribute,
+  xmlName,
+  xmlText,
+  type Background,
+} from '../src/canvas/core/drawing.ts'
 import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, launchBrowser } from './helpers.ts'
 
 setDefaultTimeout(TEST_TIMEOUT)
@@ -135,6 +150,33 @@ describe('what an image has nothing of: the top layer', () => {
     expect(backdropStyle({ ...backdrop, backgroundColor: 'rgba(0, 0, 0, 0)' })).toBeNull()
     expect(backdropStyle({ ...backdrop, backgroundColor: 'rgba(0, 0, 0, 0)', backgroundImage: 'linear-gradient(red, blue)' })).not.toBeNull()
     expect(backdropStyle({ ...backdrop, opacity: '0' })).toBeNull()
+  })
+})
+
+describe('animations, which an image would start again from their start', () => {
+  test('the properties keyframes animate, by their names in CSS', () => {
+    expect(['backgroundColor', 'cssFloat', 'cssOffset', '--angle', 'webkitTextStrokeColor', 'opacity'].map(cssProperty)).toEqual([
+      'background-color',
+      'float',
+      'offset',
+      '--angle',
+      '-webkit-text-stroke-color',
+      'opacity',
+    ])
+    const keyframes = [
+      { offset: 0, computedOffset: 0, easing: 'ease', composite: 'auto', transform: 'none', backgroundColor: 'red' },
+      { offset: 1, computedOffset: 1, easing: 'linear', composite: 'replace', transform: 'rotate(1turn)', '--angle': '1turn' },
+    ]
+    expect(animatedProperties(keyframes)).toEqual(['transform', 'background-color', '--angle'])
+    expect(animatedProperties([])).toEqual([])
+  })
+
+  test('what an animation makes of a pseudo-element, held by a rule for its element', () => {
+    expect(heldRule(3, '::after', [['transform', 'matrix(1, 0, 0, 1, 100, 0)'], ['opacity', '0.5']])).toBe(
+      '[data-melzin-held="3"]::after { transform: matrix(1, 0, 0, 1, 100, 0) !important; opacity: 0.5 !important }',
+    )
+    expect(heldRule(3, '::after', [])).toBeNull()
+    expect(heldRule(3, '::view-transition', [['opacity', '0.5']])).toBeNull()
   })
 })
 
@@ -401,6 +443,52 @@ describe.skipIf(BROWSER_PATH === undefined)('an image of a page, beside a screen
       .note { position: absolute; position-area: bottom span-left; background: #d92d20 }`,
     )
     expectLike(await compare(page, { from: 200, height: 400 }))
+  })
+
+  test('animations and transitions as the frame shows them, not from their start', async () => {
+    const frames = `@keyframes grow { from { width: 0 } }
+      @keyframes spin { to { transform: rotate(1turn) } }
+      @keyframes slide { to { transform: translateX(160px) } }`
+    // An intro that ended, without filling: in the frame it ended long ago
+    expectLike(await compare(html('<div class="box"></div><script>for (const animation of document.getAnimations()) animation.finish()</script>', `${BOXES} ${frames} .box { animation: grow 60s }`)))
+    // A spinner a quarter of the way round, and an ::after half way along
+    const spinner = html(
+      `<div class="bar"></div><div class="badge"></div>
+      <script>
+        for (const animation of document.getAnimations()) {
+          animation.pause()
+          animation.currentTime = animation.animationName === 'spin' ? 15000 : 30000
+        }
+      </script>`,
+      `${frames} body { margin: 0 }
+      .bar { margin: 80px 40px; width: 160px; height: 40px; background: #2f6fde; animation: spin 60s linear infinite }
+      .badge::after { content: ''; display: block; width: 40px; height: 40px; background: #d92d20; animation: slide 60s linear }`,
+    )
+    expectLike(await compare(spinner))
+    // A script's intro, which fills forwards: there's nothing of it in the page's CSS
+    expectLike(
+      await compare(
+        html('<div class="box" id="reveal"></div><script>document.getElementById("reveal").animate({ opacity: [0, 1] }, { duration: 60000, fill: "forwards" }).finish()</script>', `${BOXES} #reveal { opacity: 0 }`),
+      ),
+    )
+    // A transition half way, and an intro from @starting-style that ended
+    const transition = html(
+      `<div class="box" id="fading"></div><div class="box" id="entering"></div>
+      <script>
+        const fading = document.getElementById('fading')
+        fading.getBoundingClientRect()
+        fading.classList.add('on')
+        for (const animation of fading.getAnimations()) {
+          animation.pause()
+          animation.currentTime = 30000
+        }
+        for (const animation of document.getElementById('entering').getAnimations()) animation.finish()
+      </script>`,
+      `${BOXES} #fading { transition: background-color 60s linear }
+      #entering { transition: opacity 60s }
+      @starting-style { #entering { opacity: 0 } }`,
+    )
+    expectLike(await compare(transition))
   })
 
   test('a custom element the page defined, which no script defines in an image', async () => {

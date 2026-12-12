@@ -1,9 +1,10 @@
 // What an image of a page changes in the page's copy, decided without the page. The browser draws a
 // design as an image from a copy of its page in an SVG <foreignObject> (client/picture.ts): a document
-// of its own, in XML, which reads nothing it can't parse, and whose root is the <svg>, not the page's
-// <html>, and which has nothing in its top layer. So the copy holds what the page's CSS asks of the
-// page in attributes that CSS can match instead, and what's open in the top layer is drawn over the
-// page where the frame shows it. Pure: the page is read in the browser, and this says what to write.
+// of its own, in XML, which reads nothing it can't parse, whose root is the <svg>, not the page's
+// <html>, which has nothing in its top layer, and where each animation starts again. So the copy
+// holds what the page's CSS asks of the page in attributes that CSS can match instead, what's open in
+// the top layer is drawn over the page where the frame shows it, and each animation is held where the
+// frame has it. Pure: the page is read in the browser, and this says what to write.
 
 import { isClear } from './contrast.ts'
 import type { Rect } from './types.ts'
@@ -230,4 +231,48 @@ export function backdropStyle(backdrop: Backdrop): [property: string, value: str
     ['filter', backdrop.filter],
     ['mix-blend-mode', backdrop.mixBlendMode],
   ]
+}
+
+/**
+ * The CSS that stops the page's animations and transitions in an image, where each would start again
+ * from its start: an intro that ended in the frame would show as it begins, hidden or out of place,
+ * and a spinner at its first turn. What they make of each box in the frame is held in its place
+ * instead: in the copy's own style, and for a ::before, an ::after or a ::marker in `heldRule`'s.
+ */
+export const STILL = '*, ::before, ::after, ::marker { animation: none !important; transition: none !important }'
+
+/** On the copies of the elements whose ::before, ::after or ::marker an animation holds: the number `heldRule` finds them by. */
+export const HELD = 'data-melzin-held'
+
+/** The keys of a keyframe that time it, and aren't properties. */
+const TIMING = new Set(['offset', 'computedOffset', 'easing', 'composite'])
+
+/** The properties keyframes animate, by their names in CSS, as `getKeyframes()` gives them. */
+export function animatedProperties(keyframes: readonly object[]): string[] {
+  const names = new Set<string>()
+  for (const keyframe of keyframes) {
+    for (const key of Object.keys(keyframe)) if (!TIMING.has(key)) names.add(cssProperty(key))
+  }
+  return [...names]
+}
+
+/** A property's name in CSS, from its name in keyframes: `background-color` for `backgroundColor`, `float` for `cssFloat`. */
+export function cssProperty(key: string): string {
+  if (key.startsWith('--')) return key
+  if (key === 'cssFloat') return 'float'
+  if (key === 'cssOffset') return 'offset'
+  const name = key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)
+  return name.startsWith('webkit-') ? `-${name}` : name
+}
+
+/** The pseudo-elements whose animations the copy holds: those a page animates. */
+const ANIMATED_PSEUDOS = new Set(['::before', '::after', '::marker'])
+
+/**
+ * The rule that holds what animations make of a pseudo-element in the frame, for the copy of its
+ * element marked `n` (HELD); null for a pseudo-element the copy doesn't hold.
+ */
+export function heldRule(n: number, pseudo: string, declarations: readonly [property: string, value: string][]): string | null {
+  if (!ANIMATED_PSEUDOS.has(pseudo) || declarations.length === 0) return null
+  return `[${HELD}="${n}"]${pseudo} { ${declarations.map(([property, value]) => `${property}: ${value} !important`).join('; ')} }`
 }

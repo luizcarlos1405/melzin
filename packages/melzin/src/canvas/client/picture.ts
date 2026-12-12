@@ -10,12 +10,16 @@
 import {
   DEFINED,
   FOREIGN_OBJECT_STYLE,
+  HELD,
   MODAL,
   POPOVER_OPEN,
   ROOT,
+  STILL,
   anchoredStyle,
+  animatedProperties,
   backdropStyle,
   canvasBackground,
+  heldRule,
   imageCss,
   onTopStyle,
   schemeOf,
@@ -456,8 +460,11 @@ export type StyleVars = Map<string, { name: string; data: string; reading: Promi
 async function copyPage(doc: Document, files: Files): Promise<HTMLElement> {
   const win = doc.defaultView!
   const root = doc.documentElement
-  // Where the frame shows what's open over the page, read before the page can change
+  // Where the frame shows what's open over the page, and what its animations make of it now, read
+  // before the page can change
   const onTop = openOnTop(win, doc)
+  const held = heldAnimations(win, doc)
+  const heldRules: string[] = []
   const copy = root.cloneNode(true) as HTMLElement
   const live = [root, ...root.querySelectorAll('*')]
   const copies = [copy, ...copy.querySelectorAll('*')] // the same elements, in the same order
@@ -499,6 +506,16 @@ async function copyPage(doc: Document, files: Files): Promise<HTMLElement> {
     keepXml(out)
     // No custom element is defined in an image, where no script runs: the page's rules for :defined match this
     if (tag.includes('-') && element.matches(':defined')) out.setAttribute(DEFINED, '')
+    const hold = held.get(element)
+    if (hold !== undefined) {
+      pin(out, hold.own)
+      const n = heldRules.length + 1
+      const rules = [...hold.pseudos].flatMap(([pseudo, declarations]) => heldRule(n, pseudo, declarations) ?? [])
+      if (rules.length > 0) {
+        out.setAttribute(HELD, String(n))
+        heldRules.push(rules.join('\n'))
+      }
+    }
     const lifted = onTop.get(element)
     if (lifted !== undefined) lifted.copy = out
     else holdAnchored(win, element, out)
@@ -561,6 +578,11 @@ async function copyPage(doc: Document, files: Files): Promise<HTMLElement> {
     }
   })
   keepXmlText(doc, copy)
+  // The page's animations stopped, where they'd start again, and what they make of its pseudo-elements held
+  const still = doc.createElement('style')
+  still.textContent = [STILL, ...heldRules].join('\n')
+  ;(copy.querySelector(':scope > head') ?? copy).append(still)
+  if (/url\(/i.test(still.textContent)) waits.push(inlineUrls(still.textContent, doc.baseURI, files).then((css) => (still.textContent = css)))
   liftOnTop(doc, copy, [...onTop.values()])
   // The files inline styles use, once each style has all it holds
   for (const out of [copy, ...copy.querySelectorAll('[style]')]) {
@@ -604,6 +626,45 @@ export async function styleUrls(css: string, base: string, files: Pick<Files, 'd
     const entry = urls.get(raw.trim())
     return entry === undefined ? whole : `var(${entry.name})`
   })
+}
+
+// ---------------------------------------------------------------- what animations make of the page
+
+/** What the page's animations and transitions make of an element in the frame: its own properties, and its pseudo-elements'. */
+interface Held {
+  own: [property: string, value: string][]
+  pseudos: Map<string, [property: string, value: string][]>
+}
+
+/**
+ * What the page's animations and transitions make of each element now, as the frame shows it: an
+ * intro that ended, a spinner half way round, a script's element.animate(). An image would start
+ * each again from its start (core/drawing.ts), so the copy holds the values they give.
+ */
+function heldAnimations(win: Window, doc: Document): Map<Element, Held> {
+  const held = new Map<Element, Held>()
+  let animations: Animation[]
+  try {
+    animations = doc.getAnimations()
+  } catch {
+    return held // a browser without them
+  }
+  for (const animation of animations) {
+    const effect = animation.effect as KeyframeEffect | null
+    const target = effect?.target
+    if (effect === null || !target || typeof effect.getKeyframes !== 'function') continue
+    const style = win.getComputedStyle(target, effect.pseudoElement)
+    const declarations: [property: string, value: string][] = []
+    for (const property of animatedProperties(effect.getKeyframes())) {
+      const value = style.getPropertyValue(property)
+      if (value !== '') declarations.push([property, value])
+    }
+    let found = held.get(target)
+    if (found === undefined) held.set(target, (found = { own: [], pseudos: new Map() }))
+    if (effect.pseudoElement === null) found.own.push(...declarations)
+    else found.pseudos.set(effect.pseudoElement, [...(found.pseudos.get(effect.pseudoElement) ?? []), ...declarations])
+  }
+  return held
 }
 
 // ---------------------------------------------------------------- what's open over the page
