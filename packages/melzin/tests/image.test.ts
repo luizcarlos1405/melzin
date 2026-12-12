@@ -24,6 +24,7 @@ import {
   scrollStyles,
   sourceRules,
   svgRootStyle,
+  unreadImage,
   xmlAttribute,
   xmlName,
   xmlText,
@@ -244,6 +245,15 @@ describe("a rule a browser can't write back whole, which the copy takes from its
   })
 })
 
+describe("an image whose file the copy can't read", () => {
+  test('nothing, at the size the frame has it, for a file the frame shows; an empty file, for a missing one, which the frame shows broken', () => {
+    const shown = unreadImage(200, 100)
+    expect(shown.startsWith('data:image/svg+xml,')).toBe(true)
+    expect(decodeURIComponent(shown.slice(shown.indexOf(',') + 1))).toBe('<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"/>')
+    expect(unreadImage(0, 0)).toBe('data:,')
+  })
+})
+
 type Drawing = { drawDesign: typeof drawDesign }
 interface Compared {
   /** Why it didn't draw. */
@@ -255,6 +265,7 @@ interface Compared {
 describe.skipIf(BROWSER_PATH === undefined)('an image of a page, beside a screenshot of its frame', () => {
   const ORIGIN = 'http://melzin.test'
   const CDN = 'http://cdn.melzin.test'
+  const OTHER = 'http://other.melzin.test'
   const TYPES: Record<string, string> = { '.html': 'text/html', '.css': 'text/css', '.svg': 'image/svg+xml' }
   const files = new Map<string, string>()
   let browser: Browser
@@ -286,6 +297,13 @@ describe.skipIf(BROWSER_PATH === undefined)('an image of a page, beside a screen
     await page.route(`${CDN}/**`, (route) => {
       const body = files.get(`${CDN}${new URL(route.request().url()).pathname}`)
       const headers = { 'Access-Control-Allow-Origin': '*' }
+      return body === undefined ? route.fulfill({ status: 404, headers }) : route.fulfill({ status: 200, contentType: TYPES[extname(route.request().url())] ?? 'text/plain', body, headers })
+    })
+    // And one that doesn't, whose files a page can show but not read: it lets another site read them
+    // (with none, Playwright would let any)
+    await page.route(`${OTHER}/**`, (route) => {
+      const body = files.get(`${OTHER}${new URL(route.request().url()).pathname}`)
+      const headers = { 'Access-Control-Allow-Origin': 'http://elsewhere.melzin.test' }
       return body === undefined ? route.fulfill({ status: 404, headers }) : route.fulfill({ status: 200, contentType: TYPES[extname(route.request().url())] ?? 'text/plain', body, headers })
     })
     await page.goto(`${ORIGIN}/`)
@@ -632,6 +650,24 @@ describe.skipIf(BROWSER_PATH === undefined)('an image of a page, beside a screen
       @media (prefers-color-scheme: dark) { .night { border: 10px solid var(--blue); border-left-width: 40px } }`,
     )
     expectLike(await compare(dark, { scheme: 'dark' }))
+  })
+
+  test("images the drawing can't read: a missing file, broken as in the frame, and another site's, in the place the frame gives it", async () => {
+    files.set(`${OTHER}/wide.svg`, '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><rect width="200" height="100" fill="#2f6fde"/></svg>')
+    const page = html(
+      `<div class="box"><img src="/missing.png" alt="The logo, in orange"></div>
+      <p>Below the logo</p>
+      <div class="box"><img class="hidden" src="${OTHER}/wide.svg" alt=""></div>
+      <p>Below the picture</p>`,
+      `body { margin: 0; font: 14px sans-serif }
+      .box { width: 300px; background: #111; color: #eee }
+      .box img { display: block; width: 100%; height: auto }
+      .hidden { visibility: hidden }
+      p { margin: 4px 0; background: #fdecea }`,
+    )
+    expectLike(await compare(page, { height: 320 }))
+    // A missing file with no alt text, which the frame lays out as a broken image, not as no image
+    expectLike(await compare(page.replace(' alt="The logo, in orange"', ''), { height: 320 }))
   })
 
   test('a custom element the page defined, which no script defines in an image', async () => {

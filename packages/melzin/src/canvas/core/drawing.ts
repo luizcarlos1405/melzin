@@ -320,6 +320,18 @@ export function scrollStyles({ top, left, target }: Scrolled): { scroller: [prop
 }
 
 /**
+ * The file of an image whose own the copy can't read, for it to show as the frame does: for a file the
+ * frame shows but the page can't read (another site's), nothing, at its size, which keeps the layout
+ * around it; for a missing file, which the frame shows broken, an empty file (`data:,`), which an image
+ * shows broken the same way, with its alt text. (With no file at all, one without alt text would be
+ * laid out as no image.)
+ */
+export function unreadImage(naturalWidth: number, naturalHeight: number): string {
+  if (naturalWidth <= 0 || naturalHeight <= 0) return 'data:,'
+  return `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${naturalWidth}" height="${naturalHeight}"/>`)}`
+}
+
+/**
  * Whether CSS a browser wrote back (cssText) lost declarations. A browser keeps a shorthand that uses
  * var() as its text, to read once it knows the variables, and when the rule sets one of its longhands
  * after it ("border: 1px solid var(--line); border-left-width: 4px"), it writes each of the others
