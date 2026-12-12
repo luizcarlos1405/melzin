@@ -10,11 +10,14 @@
 // What it can't show: files from another site that doesn't allow reading them (CORS), pages inside
 // the page (iframes), shadow DOM, backdrop-filter, an SVG's own animations (SMIL), a page scrolled in
 // its frame, and a box scrolled right to left, in columns or with only text in it. A video shows the
-// frame it is at, or its poster.
+// frame it is at, or its poster. A rule a script added or changed, or with rules nested in it, loses a
+// shorthand that uses var() when it sets one of its longhands after it (lostDeclarations in
+// core/drawing.ts).
 
 import {
   DEFINED,
   FOREIGN_OBJECT_STYLE,
+  GROUPING,
   HELD,
   MODAL,
   POPOVER_OPEN,
@@ -28,9 +31,12 @@ import {
   canvasBackground,
   heldRule,
   imageCss,
+  lostDeclarations,
   onTopStyle,
+  ruleKey,
   schemeOf,
   scrollStyles,
+  sourceRules,
   svgRootStyle,
   xmlAttribute,
   xmlName,
@@ -38,6 +44,7 @@ import {
   type Backdrop,
   type Background,
   type OnTop,
+  type SourceRule,
 } from '../core/drawing.ts'
 import type { Rect } from '../core/types.ts'
 import { topLayer } from './fit.ts'
@@ -51,6 +58,7 @@ const FULL_AREA = 16e6
 const LOAD_MS = 10_000
 const TRANSPARENT = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
 const URL_RE = /url\(\s*(['"]?)(.*?)\1\s*\)/gi
+const STYLE_RULE = 1
 const IMPORT_RULE = 3
 const MEDIA_RULE = 4
 const FONT_FACE_RULE = 5
@@ -65,15 +73,17 @@ interface SheetEntry {
 
 /**
  * What pictures of several designs share, read once for all of them: the files (fonts, images) as
- * data: URLs, each linked stylesheet's CSS, and the SVG files icons are drawn from.
+ * data: URLs, each linked stylesheet's CSS, the SVG files icons are drawn from, and the stylesheets'
+ * own text, where their CSS needs it.
  */
 interface Cache {
   files: Map<string, Promise<string>>
   sheets: Map<string, SheetEntry>
   svgs: Map<string, Promise<Document | null>>
+  texts: Map<string, Promise<string>>
 }
 
-const newCache = (): Cache => ({ files: new Map(), sheets: new Map(), svgs: new Map() })
+const newCache = (): Cache => ({ files: new Map(), sheets: new Map(), svgs: new Map(), texts: new Map() })
 const shared = newCache()
 
 /** Forgets the files the pictures shared: after a file changes, or once every picture is made. */
@@ -81,6 +91,7 @@ export function forgetFiles(): void {
   shared.files.clear()
   shared.sheets.clear()
   shared.svgs.clear()
+  shared.texts.clear()
 }
 
 /** Reads the files a page uses, each once (once for all the pictures sharing its cache). */
@@ -94,6 +105,10 @@ export interface Files {
   dataUrl(url: string): Promise<string>
   /** An SVG file, parsed (a sprite of icons that <use> draws from); null when it can't be read. */
   svg(url: string): Promise<Document | null>
+  /** A file's text, '' when it can't be read. */
+  text(url: string): Promise<string>
+  /** The style rules of each stylesheet's own text read for this page (see restored). */
+  sources: Map<CSSStyleSheet, Promise<Source | null>>
 }
 
 export interface DrawOptions {
@@ -130,7 +145,7 @@ async function drawPage(iframe: HTMLIFrameElement, { width, height, scale, cache
   if (iframe.style.colorScheme) files.frame = win
   const [css, root] = await Promise.all([styles(doc, files), copyPage(doc, files)])
   const scheme = usedScheme(doc, win)
-  if (files.frame !== null) root.style.colorScheme = scheme
+  if (files.frame !== null) addStyle(root, [`color-scheme: ${scheme}`])
   // In an image the root is the <svg>: the copy of <html> is marked for the page's rules for :root
   // (imageCss), and the <svg> has the font size of the page's root, for rem, and its colour, which a
   // root takes from its color-scheme (svgRootStyle)
@@ -143,7 +158,7 @@ async function drawPage(iframe: HTMLIFrameElement, { width, height, scale, cache
     const own = backgroundOf(behind === 'root' ? rootStyle : win.getComputedStyle(doc.body!))
     background = { ...own, image: own.image === 'none' ? 'none' : await inlineUrls(own.image, doc.baseURI, files) }
     const box = behind === 'root' ? root : root.querySelector(`:scope > ${doc.body!.localName}`)
-    ;(box as HTMLElement | null)?.style.setProperty('background', 'none', 'important')
+    if (box !== null) pin(box, [['background', 'none']])
   }
   const style = doc.createElement('style')
   style.textContent = css
@@ -279,6 +294,17 @@ function reader(win: Window, cache: Cache): Files {
       }
       return reading
     },
+    text(url) {
+      let reading = cache.texts.get(url)
+      if (reading === undefined) {
+        reading = fetch(url)
+          .then((response) => (response.ok ? response.text() : ''))
+          .catch(() => '')
+        cache.texts.set(url, reading)
+      }
+      return reading
+    },
+    sources: new Map(),
   }
 }
 
@@ -409,7 +435,8 @@ async function readSheet(sheet: CSSStyleSheet, base: string, files: Files, fonts
   }
 }
 
-async function rulesCss(rules: CSSRuleList, base: string, files: Files, fonts: string[]): Promise<string> {
+// `within`: the at-rules these rules are in, in their stylesheet's text (see restored).
+async function rulesCss(rules: CSSRuleList, base: string, files: Files, fonts: string[], within: string[] = []): Promise<string> {
   const parts: string[] = []
   for (const rule of rules) {
     if (rule.type === IMPORT_RULE) {
@@ -423,12 +450,84 @@ async function rulesCss(rules: CSSRuleList, base: string, files: Files, fonts: s
       fonts.push(...urls)
       if (!unusedFont(urls, files.used)) parts.push(rule.cssText)
     } else if (rule.type === MEDIA_RULE && decided((rule as CSSMediaRule).media.mediaText, files) !== null) {
-      if (decided((rule as CSSMediaRule).media.mediaText, files)) parts.push(await rulesCss((rule as CSSMediaRule).cssRules, base, files, fonts))
+      const { mediaText } = (rule as CSSMediaRule).media
+      if (decided(mediaText, files)) parts.push(await rulesCss((rule as CSSMediaRule).cssRules, base, files, fonts, [...within, `@media ${mediaText}`]))
     } else {
-      parts.push(imageCss(rule.cssText))
+      const css = rule.cssText
+      if (!lostDeclarations(css)) {
+        parts.push(imageCss(css))
+      } else if (rule.type === STYLE_RULE) {
+        parts.push(imageCss(await restored(rule as CSSStyleRule, files, within)))
+      } else {
+        // An at-rule with rules in it that lost declarations: written rule by rule
+        const prelude = css.slice(0, Math.max(0, css.indexOf('{'))).trim()
+        const inner = GROUPING.test(prelude) && 'cssRules' in rule ? (rule.cssRules as CSSRuleList) : null
+        parts.push(inner === null ? imageCss(css) : `${imageCss(prelude)} {\n${await rulesCss(inner, base, files, fonts, [...within, prelude])}\n}`)
+      }
     }
   }
   return inlineUrls(parts.join('\n'), base, files)
+}
+
+/** A stylesheet's own text, as its style rules and their keys (ruleKey), and the next of them a rule can be. */
+interface Source {
+  rules: SourceRule[]
+  keys: string[]
+  next: number
+}
+
+/**
+ * A style rule that lost declarations as the browser wrote it back (lostDeclarations), as its
+ * stylesheet's text has it: the next rule there with its key whose declarations the browser reads as
+ * this rule's. A rule the page's scripts changed, one with rules in it, and one in a stylesheet with no
+ * text to read (a script's) stay as the browser wrote them.
+ */
+async function restored(rule: CSSStyleRule, files: Files, within: string[]): Promise<string> {
+  const sheet = rule.parentStyleSheet
+  const nested = (rule as CSSStyleRule & { cssRules?: CSSRuleList }).cssRules
+  if (sheet === null || (nested !== undefined && nested.length > 0)) return rule.cssText
+  const source = await sourceOf(sheet, files)
+  if (source === null) return rule.cssText
+  const key = ruleKey(within, rule.selectorText)
+  const written = rule.style.cssText
+  for (let i = source.next; i < source.rules.length; i++) {
+    if (source.keys[i] !== key) continue
+    const { declarations } = source.rules[i]!
+    if (writtenBack(rule.selectorText, declarations) !== written) continue
+    source.next = i + 1
+    return `${rule.selectorText} { ${declarations} }`
+  }
+  return rule.cssText
+}
+
+// The style rules of a stylesheet's own text: a <style>'s, or the file of a <link> or an @import
+function sourceOf(sheet: CSSStyleSheet, files: Files): Promise<Source | null> {
+  let reading = files.sources.get(sheet)
+  if (reading === undefined) {
+    const owner = sheet.ownerNode
+    const text = owner?.nodeName.toLowerCase() === 'style' ? Promise.resolve(owner.textContent ?? '') : sheet.href ? files.text(sheet.href) : Promise.resolve('')
+    reading = text.then((css) => {
+      if (css === '') return null
+      const rules = sourceRules(css)
+      return { rules, keys: rules.map((rule) => ruleKey(rule.within, rule.selector)), next: 0 }
+    })
+    files.sources.set(sheet, reading)
+  }
+  return reading
+}
+
+let probe: CSSStyleSheet | undefined
+
+// How the browser writes back the declarations of a rule with this selector; null when it can't read them
+function writtenBack(selector: string, declarations: string): string | null {
+  try {
+    probe ??= new CSSStyleSheet()
+    probe.replaceSync(`${selector} { ${declarations} }`)
+    const rule = probe.cssRules[0]
+    return rule?.type === STYLE_RULE ? (rule as CSSStyleRule).style.cssText : null
+  } catch {
+    return null
+  }
 }
 
 // The files a font face loads from (not the ones inside it, as data: URLs)
@@ -835,8 +934,16 @@ function holdAnchored(win: Window, element: Element, out: Element): void {
 
 /** An element with these declarations in its own style, ahead of any of the page's. */
 function pin<T extends Element>(element: T, declarations: [property: string, value: string][]): T {
-  const { style } = element as unknown as ElementCSSInlineStyle
-  for (const [property, value] of declarations) style.setProperty(property, value, 'important')
+  return addStyle(element, declarations.map(([property, value]) => `${property}: ${value} !important`))
+}
+
+/**
+ * An element with these declarations added to its own style, as text: set through its style object,
+ * the browser would write all of its style again, and lose what it can't write back (lostDeclarations).
+ */
+function addStyle<T extends Element>(element: T, declarations: string[]): T {
+  const own = (element.getAttribute('style') ?? '').trim().replace(/;$/, '')
+  element.setAttribute('style', [own, ...declarations].filter(Boolean).join('; '))
   return element
 }
 
@@ -896,9 +1003,7 @@ function asImage(element: HTMLElement, out: Element, data: string, fit = 'fill')
     if (!['src', 'poster', 'autoplay', 'controls', 'width', 'height'].includes(name)) img.setAttribute(name, value)
   }
   const style = element.ownerDocument.defaultView!.getComputedStyle(element)
-  img.style.width = style.width
-  img.style.height = style.height
-  img.style.objectFit = fit
+  addStyle(img, [`width: ${style.width}`, `height: ${style.height}`, `object-fit: ${fit}`])
   img.src = data || TRANSPARENT
   out.replaceWith(img)
   return img

@@ -67,7 +67,9 @@ the page (iframes), shadow DOM, files from another site that doesn't let pages r
 SVG's own animations (SMIL), which show as the SVG is written. A page scrolled in its frame shows from its top, and a
 box scrolled right to left, in columns, or with only text in it, from its start. Popovers and dialogs open at once
 show in the page's order, which is the order they opened in unless a script opened a later one first, and a character
-XML can't hold, such as a control character, shows as �.
+XML can't hold, such as a control character, shows as �. A rule that a script added or changed, or that has rules
+nested in it, loses a shorthand that uses `var()` when it sets one of the shorthand's longhands after it, as in
+`border: 1px solid var(--line); border-left-width: 4px`.
 
 Ctrl + C (⌘ + C on a Mac) copies a reference to the element picked, else to the design selected, to paste to an AI
 agent. It's one line that names them as the commands do, with the file, line and column the element is written at:

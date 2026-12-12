@@ -17,9 +17,12 @@ import {
   cssProperty,
   heldRule,
   imageCss,
+  lostDeclarations,
   onTopStyle,
+  ruleKey,
   schemeOf,
   scrollStyles,
+  sourceRules,
   svgRootStyle,
   xmlAttribute,
   xmlName,
@@ -203,6 +206,44 @@ describe('a scrolled box, which an image can only start where it snaps', () => {
   })
 })
 
+describe("a rule a browser can't write back whole, which the copy takes from its stylesheet's text", () => {
+  test('lost declarations: a property written with no value, and not an empty custom property', () => {
+    expect(lostDeclarations('.a { border-top-color: ; border-left: 4px solid var(--x); }')).toBe(true)
+    expect(lostDeclarations('right: ; top: 0px;')).toBe(true)
+    expect(lostDeclarations('@media (width > 1px) {\n  .f { -webkit-margin-end: ; margin-top: 0px; }\n}')).toBe(true)
+    expect(lostDeclarations('.a { border: 1px solid var(--x); border-radius: 4px; }')).toBe(false)
+    expect(lostDeclarations('.e { --x: ; margin: 0px; }')).toBe(false)
+    expect(lostDeclarations('.f { content: "a:b"; }')).toBe(false)
+  })
+
+  test("a stylesheet's style rules, in its order, with the at-rules that hold them, and comments as spaces", () => {
+    const css = `@charset "utf-8"; @import url(theme.css);
+      <!-- /* .old { color: red } */ .a, .b > .c { border: 1px solid var(--x); border-left: 0 }
+      @media (min-width: 600px) { @supports (display: grid) { .d { background: url(data:image/svg+xml;utf8,<svg><style>a{}</style></svg>) } } }
+      @font-face { font-family: X; src: url(x.woff2) }
+      @keyframes spin { to { rotate: 1turn } }
+      .e { content: "}{"; --y: ';'; background: url(img/*/x.png) }
+      .f { color: red; &:hover { color: blue } }
+      .g::before { margin: 0/* top */auto } -->`
+    expect(sourceRules(css)).toEqual([
+      { within: [], selector: '.a, .b > .c', declarations: 'border: 1px solid var(--x); border-left: 0' },
+      { within: ['@media (min-width: 600px)', '@supports (display: grid)'], selector: '.d', declarations: 'background: url(data:image/svg+xml;utf8,<svg><style>a{}</style></svg>)' },
+      { within: [], selector: '.e', declarations: `content: "}{"; --y: ';'; background: url(img/*/x.png)` },
+      { within: [], selector: '.g::before', declarations: 'margin: 0 auto' },
+    ])
+    // Not ended: what there is
+    expect(sourceRules('.a { color: red; ')).toEqual([{ within: [], selector: '.a', declarations: 'color: red;' }])
+  })
+
+  test('the key a rule is found by: the same for its text and for how a browser writes it back, and not for another at-rule', () => {
+    expect(ruleKey(['@media (min-width:600px)'], 'a>b:before,[type=text]')).toBe(ruleKey(['@media (min-width: 600px)'], 'a > b::before, [type="text"]'))
+    expect(ruleKey(['@MEDIA print'], 'DIV.Box')).toBe(ruleKey(['@media print'], 'div.box'))
+    expect(ruleKey(['@media all and (min-width: 1px)'], '.a')).toBe(ruleKey(['@media (min-width: 1px)'], '.a'))
+    expect(ruleKey(['@media all and (min-width: 1px)'], '.a')).not.toBe(ruleKey(['@media all'], '.a'))
+    expect(ruleKey([], '.a')).not.toBe(ruleKey(['@media print'], '.a'))
+  })
+})
+
 type Drawing = { drawDesign: typeof drawDesign }
 interface Compared {
   /** Why it didn't draw. */
@@ -257,15 +298,21 @@ describe.skipIf(BROWSER_PATH === undefined)('an image of a page, beside a screen
   /**
    * Shows `html` in a frame `width` × `from` px, as the canvas does, makes it `height` px tall if that's
    * another height, then shoots the frame and draws it: why it didn't draw, or how much of it differs
-   * from the screenshot.
+   * from the screenshot. A frame in a `scheme` prefers that mode, as the canvas's rows of themes do
+   * (Chromium needs its page to prefer it too).
    */
-  async function compare(html: string, { width = 320, height = 240, from = height }: { width?: number; height?: number; from?: number } = {}): Promise<Compared> {
+  async function compare(
+    html: string,
+    { width = 320, height = 240, from = height, scheme = null }: { width?: number; height?: number; from?: number; scheme?: 'light' | 'dark' | null } = {},
+  ): Promise<Compared> {
     const path = `/page-${++pages}.html`
     files.set(path, html)
+    await page.emulateMedia({ colorScheme: scheme ?? 'light' })
     await page.evaluate(
-      async ([path, width, height, from]) => {
+      async ([path, width, height, from, scheme]) => {
         const iframe = document.createElement('iframe')
         iframe.style.cssText = `position: absolute; left: 0; top: 0; width: ${width}px; height: ${from}px; border: 0`
+        if (scheme !== null) iframe.style.colorScheme = scheme
         iframe.src = path
         await new Promise((resolve) => {
           iframe.onload = resolve
@@ -281,7 +328,7 @@ describe.skipIf(BROWSER_PATH === undefined)('an image of a page, beside a screen
           await frames()
         }
       },
-      [path, width, height, from] as const,
+      [path, width, height, from, scheme] as const,
     )
     const shot = (await page.screenshot({ clip: { x: 0, y: 0, width, height } })).toString('base64')
     return page.evaluate(
@@ -549,6 +596,42 @@ describe.skipIf(BROWSER_PATH === undefined)('an image of a page, beside a screen
       .card:nth-child(odd) { background: #d92d20 }`,
     )
     expectLike(await compare(rows))
+  })
+
+  test("a shorthand with var() and a longhand of it after it, which a browser can't write back whole: in a <style>, a stylesheet and the one it imports, the rules for dark, and an element's own style", async () => {
+    files.set('/lost.css', '@import url(lost-more.css);\n.panel { background: var(--blue); background-clip: content-box; padding: 6px }\n')
+    files.set('/lost-more.css', '.wide { margin: 0 var(--gap); margin-top: 4px }\n')
+    const page = html(
+      `<p class="alert">Payment failed</p>
+      <div class="row"><span class="tag">New</span><span class="bar"></span></div>
+      <div class="panel wide">Panel</div>
+      <div class="spin" style="border: 10px solid var(--ring); border-top-color: var(--red)"></div>
+      <div class="row"><div class="card"></div><canvas width="40" height="20" style="border: 6px solid var(--blue); border-left-width: 20px"></canvas></div>
+      <script>document.styleSheets[0].insertRule('.card { border: 10px solid var(--blue); border-left-width: 0; background: #12b76a }', 0)</script>`,
+      `:root { --line: #8a1c12; --red: #d92d20; --blue: #2f6fde; --ring: #98a2b3; --gap: 40px }
+      body { margin: 0; font: 14px sans-serif }
+      .alert { margin: 8px; padding: 8px; border: 2px solid var(--line); border-left: 16px solid var(--red); background: #fdecea }
+      .row { display: flex; gap: 12px; margin: 8px }
+      @media (min-width: 1px) {
+        .tag { padding: 8px 12px; background: var(--blue); background-clip: padding-box; color: white }
+      }
+      .bar { width: 100px; height: 20px }
+      .bar { border: 10px solid var(--blue); border-right-width: 0 }
+      .bar { border: 10px solid var(--red); border-right-width: 0 }
+      .spin { width: 40px; height: 40px; margin: 8px; border-radius: 50%; animation: turn 1s linear -0.125s infinite paused }
+      @keyframes turn { to { rotate: 1turn } }
+      .card { width: 80px; height: 20px; border: 10px solid var(--red); border-left-width: 0 }`,
+    ).replace('</head>', '<link rel="stylesheet" href="/lost.css">\n</head>')
+    // (and the rule the script adds, which the <style>'s text doesn't have, keeps what the browser wrote)
+    expectLike(await compare(page, { height: 320 }))
+    // In a frame that prefers dark, the copy keeps the rules for dark, out of their @media
+    const dark = html(
+      '<div class="night"></div>',
+      `body { margin: 0 } :root { --blue: #2f6fde }
+      .night { width: 100px; height: 40px; margin: 10px }
+      @media (prefers-color-scheme: dark) { .night { border: 10px solid var(--blue); border-left-width: 40px } }`,
+    )
+    expectLike(await compare(dark, { scheme: 'dark' }))
   })
 
   test('a custom element the page defined, which no script defines in an image', async () => {

@@ -1,10 +1,13 @@
 // What an image of a page changes in the page's copy, decided without the page. The browser draws a
 // design as an image from a copy of its page in an SVG <foreignObject> (client/picture.ts): a document
 // of its own, in XML, which reads nothing it can't parse, whose root is the <svg>, not the page's
-// <html>, which has nothing in its top layer, and where each animation starts again. So the copy
-// holds what the page's CSS asks of the page in attributes that CSS can match instead, what's open in
-// the top layer is drawn over the page where the frame shows it, and each animation is held where the
-// frame has it. Pure: the page is read in the browser, and this says what to write.
+// <html>, which has nothing in its top layer, where each animation starts again, and where nothing can
+// be scrolled. So the copy holds what the page's CSS asks of the page in attributes that CSS can match
+// instead, what's open in the top layer is drawn over the page where the frame shows it, each
+// animation is held where the frame has it, and each scrolled box starts where the frame has it
+// scrolled. The copy's CSS is what the browser read of the page's, written back, and where the browser
+// can't write a rule back whole, the copy takes it from its stylesheet's text (lostDeclarations).
+// Pure: the page is read in the browser, and this says what to write.
 
 import { isClear } from './contrast.ts'
 import type { Rect } from './types.ts'
@@ -314,4 +317,130 @@ export function scrollStyles({ top, left, target }: Scrolled): { scroller: [prop
       ['scroll-margin-left', `${target.x - left}px`],
     ],
   }
+}
+
+/**
+ * Whether CSS a browser wrote back (cssText) lost declarations. A browser keeps a shorthand that uses
+ * var() as its text, to read once it knows the variables, and when the rule sets one of its longhands
+ * after it ("border: 1px solid var(--line); border-left-width: 4px"), it writes each of the others
+ * with no value ("border-top-color: ;"), which it drops when it reads the rule again: the copy would
+ * have no border. An empty custom property is no loss.
+ */
+export function lostDeclarations(css: string): boolean {
+  return /(?:^|[{;])\s*(?!--)[a-z-]+: ;/.test(css)
+}
+
+/** A style rule as a stylesheet's text has it: the at-rules it's in, outermost first, its selector and what its block declares. */
+export interface SourceRule {
+  within: string[]
+  selector: string
+  declarations: string
+}
+
+/** The at-rules whose blocks hold rules, whose style rules `sourceRules` lists too. */
+export const GROUPING = /^@(?:media|supports|layer|container|scope|starting-style)\b/i
+
+/**
+ * The style rules a stylesheet's text has, in its order, those in the at-rules that hold rules
+ * (GROUPING) too, with comments made spaces. A rule with a block in its block (rules nested in it) is
+ * left out, and so are the at-rules that hold anything else (@keyframes, @font-face, @page…).
+ */
+export function sourceRules(css: string): SourceRule[] {
+  const text = withoutComments(css)
+  const rules: SourceRule[] = []
+  readRules(text, 0, text.length, [], rules)
+  return rules
+}
+
+/**
+ * The key a style rule is found by in its stylesheet's text: the at-rules it's in and its selector,
+ * as they stay when a browser writes them back, without spaces, quotes or capitals, a
+ * pseudo-element's two colons as one, and no `all and` in a media query. Rules that aren't the same
+ * can share a key (`.a .b` and `.a.b`), which only gives more rules to compare.
+ */
+export function ruleKey(within: readonly string[], selector: string): string {
+  const key = (part: string) => part.replace(/::/g, ':').replace(/["'\s]/g, '').toLowerCase().replace(/^@mediaalland(?=\()/, '@media')
+  return [...within, selector].map(key).join('|')
+}
+
+function readRules(text: string, from: number, to: number, within: string[], rules: SourceRule[]): void {
+  let start = from
+  let i = from
+  while (i < to) {
+    const c = text[i]
+    if (c === '{') {
+      const [end, nested] = blockEnd(text, i, to)
+      // (HTML's comment marks, which a stylesheet's text may start with, aren't part of a selector)
+      const prelude = text.slice(start, i).replace(/^(?:\s|<!--|-->)+/, '').trim()
+      if (prelude.startsWith('@')) {
+        if (GROUPING.test(prelude)) readRules(text, i + 1, end, [...within, prelude], rules)
+      } else if (prelude !== '' && !nested) {
+        rules.push({ within, selector: prelude, declarations: text.slice(i + 1, end).trim() })
+      }
+      i = end + 1
+      start = i
+    } else if (c === ';' || c === '}') {
+      i++
+      start = i
+    } else {
+      i = past(text, i)
+    }
+  }
+}
+
+// Where the block that opens at `open` ends (its '}', or `to`), and whether a block opens in it.
+function blockEnd(text: string, open: number, to: number): [end: number, nested: boolean] {
+  let depth = 0
+  let nested = false
+  let i = open
+  while (i < to) {
+    const c = text[i]
+    if (c === '{') {
+      depth++
+      if (depth > 1) nested = true
+      i++
+    } else if (c === '}') {
+      depth--
+      if (depth === 0) return [i, nested]
+      i++
+    } else {
+      i = past(text, i)
+    }
+  }
+  return [to, nested]
+}
+
+function withoutComments(css: string): string {
+  if (!css.includes('/*')) return css
+  let out = ''
+  let from = 0
+  let i = 0
+  while (i < css.length) {
+    if (css[i] === '/' && css[i + 1] === '*') {
+      const end = css.indexOf('*/', i + 2)
+      out += `${css.slice(from, i)} `
+      i = end === -1 ? css.length : end + 2
+      from = i
+    } else {
+      i = past(css, i)
+    }
+  }
+  return out + css.slice(from)
+}
+
+// Just past what starts at `i`: a string, an escaped character or a url() without quotes, whose
+// braces, semicolons and slashes don't count (a data: URL has a ';'); else the next character.
+function past(text: string, i: number): number {
+  const c = text[i]
+  if (c === '"' || c === "'") {
+    let at = i + 1
+    while (at < text.length && text[at] !== c && text[at] !== '\n') at += text[at] === '\\' ? 2 : 1
+    return Math.min(at + 1, text.length)
+  }
+  if (c === '\\') return Math.min(i + 2, text.length)
+  if ((c === 'u' || c === 'U') && /^url\(\s*[^\s"')]/i.test(text.slice(i, i + 40)) && !/[\w-]/.test(text[i - 1] ?? '')) {
+    const end = text.indexOf(')', i)
+    return end === -1 ? text.length : end + 1
+  }
+  return i + 1
 }
