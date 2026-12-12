@@ -942,6 +942,27 @@ describe.skipIf(BROWSER_PATH === undefined)('an image of a page, beside a screen
     expectLike(await compare(ring, { width: 100, height: 50 }))
   })
 
+  test('a scrolled box whose first box a transform moves; and those an image draws from their start: reversed, right to left', async () => {
+    const cards = Array.from({ length: 8 }, (_, n) => `<div class="card">${n}</div>`).join('')
+    const css = `body { margin: 0; font: 12px sans-serif }
+      .row { display: flex; gap: 10px; width: 300px; margin: 10px; overflow-x: auto }
+      .track { display: flex; gap: 10px; transform: translateX(-20px) }
+      .card { flex: none; width: 80px; height: 60px; background: #2f6fde }
+      .card:nth-child(odd) { background: #d92d20 }`
+    expectLike(await compare(html(`<div class="row" id="row"><div class="track">${cards}</div></div><script>document.getElementById('row').scrollLeft = 100</script>`, css)))
+    // Shot, then scrolled: the drawing is the shot
+    const lines = Array.from({ length: 12 }, (_, n) => `<div class="line">${n}</div>`).join('')
+    const boxes = html(
+      `<div class="log" id="log">${lines}</div><div class="list" id="list" dir="rtl">${lines}</div>`,
+      `body { margin: 0; display: flex; gap: 10px; align-items: start; font: 12px sans-serif }
+      .log, .list { width: 120px; height: 150px; overflow: auto; margin: 10px; border: 2px solid #333 }
+      .log { display: flex; flex-direction: column-reverse }
+      .line { flex: none; height: 30px; background: #2f6fde }
+      .line:nth-child(odd) { background: #d92d20 }`,
+    )
+    expectLike(await compare(boxes, { then: "document.getElementById('log').scrollTop = -100; document.getElementById('list').scrollTop = 100" }))
+  })
+
   test('a dark row of the canvas, where only the frame says dark: the probe makes the page dark, in Chromium too, and so does its image', async () => {
     const page = html(
       '<p>Dark</p><div class="card"></div>',

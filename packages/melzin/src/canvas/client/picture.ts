@@ -1030,12 +1030,15 @@ function heldAnimations(win: Window, doc: Document): Map<Element, Held> {
 /**
  * Starts the copy of a box the frame shows scrolled where the frame has it (core/drawing.ts): the
  * declarations for it, and for the box in it that it snaps to, go in `pins`. Whether it could: not
- * for a box laid out right to left or in columns, nor one with no box in it to snap to (only text),
- * which an image draws from its start.
+ * for a box laid out right to left, from its end (a reversed flex box, which scrolls from there) or in
+ * columns, nor one with no box in it to snap to (only text), which an image draws from its start: a
+ * browser doesn't snap them as it lays them out.
  */
 function holdScroll(win: Window, element: Element, pins: Map<Element, [property: string, value: string][]>): boolean {
+  if (element.scrollTop < 0 || element.scrollLeft < 0) return false
   const style = win.getComputedStyle(element)
   if (style.writingMode !== 'horizontal-tb' || style.direction !== 'ltr') return false
+  if (style.display.includes('flex') && (style.flexDirection.endsWith('reverse') || style.flexWrap === 'wrap-reverse')) return false
   const target = snapTarget(win, element)
   if (target === null) return false
   const box = element.getBoundingClientRect()
@@ -1051,8 +1054,8 @@ function holdScroll(win: Window, element: Element, pins: Map<Element, [property:
 }
 
 /**
- * The first box in a scrolled box that scrolls with it and is where its layout puts it: in its flow,
- * drawn, and not moved by a transform (which a box snaps to as it may not draw it).
+ * The first box in a scrolled box that scrolls with it: in its flow and drawn. One a transform moves
+ * does too, as both browsers snap to the box as drawn, where its client rect is.
  */
 function snapTarget(win: Window, parent: Element): Element | null {
   for (const child of parent.children) {
@@ -1060,14 +1063,7 @@ function snapTarget(win: Window, parent: Element): Element | null {
     if (style.display === 'contents') {
       const inner = snapTarget(win, child)
       if (inner !== null) return inner
-    } else if (
-      (style.position === 'static' || style.position === 'relative') &&
-      style.transform === 'none' &&
-      style.translate === 'none' &&
-      style.rotate === 'none' &&
-      style.scale === 'none' &&
-      child.getClientRects().length > 0
-    ) {
+    } else if ((style.position === 'static' || style.position === 'relative') && child.getClientRects().length > 0) {
       return child
     }
   }
