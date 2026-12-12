@@ -18,6 +18,9 @@
 import { layersOf } from '../core/contrast.ts'
 import {
   DEFINED,
+  FOCUS,
+  FOCUS_VISIBLE,
+  FOCUS_WITHIN,
   FOREIGN_OBJECT_STYLE,
   GROUPING,
   HELD,
@@ -762,6 +765,9 @@ async function copyPage(doc: Document, files: Files): Promise<HTMLElement> {
   const held = heldAnimations(win, doc)
   const heldRules: string[] = []
   const scrollPins = new Map<Element, [property: string, value: string][]>() // what starts the scrolled boxes where they are
+  const focused = focusOf(doc)
+  const focusedIn = new Set<Element>()
+  for (let at: Element | null = focused; at !== null; at = at.parentElement) focusedIn.add(at)
   const copy = root.cloneNode(true) as HTMLElement
   const live = [root, ...root.querySelectorAll('*')]
   const copies = [copy, ...copy.querySelectorAll('*')] // the same elements, in the same order
@@ -810,6 +816,22 @@ async function copyPage(doc: Document, files: Files): Promise<HTMLElement> {
     }
     // No custom element is defined in an image, where no script runs: the page's rules for :defined match this
     if (tag.includes('-') && element.matches(':defined')) out.setAttribute(DEFINED, '')
+    // Nor is anything focused: the page's rules for :focus, :focus-visible and :focus-within match
+    // these, and the focused element keeps the outline the frame shows, the browser's own ring too
+    if (focusedIn.has(element)) {
+      out.setAttribute(FOCUS_WITHIN, '')
+      if (element === focused) {
+        out.setAttribute(FOCUS, '')
+        if (element.matches(':focus-visible')) out.setAttribute(FOCUS_VISIBLE, '')
+        const style = win.getComputedStyle(element)
+        pin(out, [
+          ['outline-style', style.outlineStyle],
+          ['outline-width', style.outlineWidth],
+          ['outline-color', style.outlineColor],
+          ['outline-offset', style.outlineOffset],
+        ])
+      }
+    }
     const hold = held.get(element)
     if (hold !== undefined) {
       pin(out, hold.own)
@@ -910,6 +932,12 @@ async function copyPage(doc: Document, files: Files): Promise<HTMLElement> {
     copy.setAttribute('style', [copy.getAttribute('style'), ...held].filter(Boolean).join('; '))
   }
   return copy
+}
+
+/** The element the frame shows focused, if its page has the focus (the canvas's button doesn't). */
+function focusOf(doc: Document): Element | null {
+  const active = doc.activeElement
+  return active !== null && active !== doc.body && active !== doc.documentElement && active.matches(':focus') ? active : null
 }
 
 /**

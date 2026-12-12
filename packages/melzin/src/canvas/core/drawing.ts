@@ -1,13 +1,13 @@
 // What an image of a page changes in the page's copy, decided without the page. The browser draws a
 // design as an image from a copy of its page in an SVG <foreignObject> (client/picture.ts): a document
 // of its own, in XML, which reads nothing it can't parse, whose root is the <svg>, not the page's
-// <html>, which has nothing in its top layer, where each animation starts again, and where nothing can
-// be scrolled. So the copy holds what the page's CSS asks of the page in attributes that CSS can match
-// instead, what's open in the top layer is drawn over the page where the frame shows it, each
-// animation is held where the frame has it, and each scrolled box starts where the frame has it
-// scrolled. The copy's CSS is what the browser read of the page's, written back, and where the browser
-// can't write a rule back whole, the copy takes it from its stylesheet's text (lostDeclarations).
-// Pure: the page is read in the browser, and this says what to write.
+// <html>, which has nothing in its top layer and nothing focused, where each animation starts again,
+// and where nothing can be scrolled. So the copy holds what the page's CSS asks of the page in
+// attributes that CSS can match instead, what's open in the top layer is drawn over the page where the
+// frame shows it, each animation is held where the frame has it, and each scrolled box starts where
+// the frame has it scrolled. The copy's CSS is what the browser read of the page's, written back, and
+// where the browser can't write a rule back whole, the copy takes it from its stylesheet's text
+// (lostDeclarations). Pure: the page is read in the browser, and this says what to write.
 
 import { isClear, layersOf } from './contrast.ts'
 import type { Rect, Size } from './types.ts'
@@ -20,6 +20,11 @@ export const DEFINED = 'data-melzin-defined'
 export const POPOVER_OPEN = 'data-melzin-popover-open'
 /** On the copies of the dialogs open as modal ones, in the page's top layer. */
 export const MODAL = 'data-melzin-modal'
+/** On the copy of the element the frame shows focused (:focus), and with its focus shown (:focus-visible). */
+export const FOCUS = 'data-melzin-focus'
+export const FOCUS_VISIBLE = 'data-melzin-focus-visible'
+/** On the copies of the boxes the focused element is in, itself too (:focus-within). */
+export const FOCUS_WITHIN = 'data-melzin-focus-within'
 
 /** The pseudo-classes of the page's CSS an image can't match, and what matches the same elements in the copy, with the same weight. */
 const STATES: Record<string, string> = {
@@ -27,16 +32,21 @@ const STATES: Record<string, string> = {
   defined: `:is(:defined, [${DEFINED}])`,
   'popover-open': `[${POPOVER_OPEN}]`,
   modal: `[${MODAL}]`,
+  focus: `[${FOCUS}]`,
+  'focus-visible': `[${FOCUS_VISIBLE}]`,
+  'focus-within': `[${FOCUS_WITHIN}]`,
 }
 
 /** A string, an unquoted url() or a comment, which stay as they are; or one of STATES, not escaped. */
-const IN_CSS = /"(?:[^"\\\n]|\\[\s\S])*"|'(?:[^'\\\n]|\\[\s\S])*'|\burl\(\s*[^\s"')][^)]*\)|\/\*[\s\S]*?\*\/|(?<!\\):(root|defined|popover-open|modal)(?![\w-])/gi
+const IN_CSS =
+  /"(?:[^"\\\n]|\\[\s\S])*"|'(?:[^'\\\n]|\\[\s\S])*'|\burl\(\s*[^\s"')][^)]*\)|\/\*[\s\S]*?\*\/|(?<!\\):(root|defined|popover-open|modal|focus-visible|focus-within|focus)(?![\w-])/gi
 
 /**
  * The page's CSS for its copy: the pseudo-classes an image can't match as the attributes the copy
  * has in their place. In an image `:root` is the <svg>, so `:root[data-theme="dark"]` would never
- * match; no custom element is defined; and nothing is open in the top layer, so the rules for an open
- * popover or a modal dialog wouldn't apply. Strings, url()s and comments stay as they are.
+ * match; no custom element is defined; nothing is open in the top layer, so the rules for an open
+ * popover or a modal dialog wouldn't apply; and nothing is focused. Strings, url()s and comments stay
+ * as they are.
  */
 export function imageCss(css: string): string {
   return css.replace(IN_CSS, (whole, state: string | undefined) => (state === undefined ? whole : STATES[state.toLowerCase()]!))
