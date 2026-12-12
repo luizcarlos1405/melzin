@@ -973,4 +973,59 @@ describe.skipIf(BROWSER_PATH === undefined)('an image of a page, beside a screen
     )
     expectLike(await compare(page, { scheme: 'dark', system: 'light', probe: true }))
   })
+
+  test('drawing leaves the frame and the canvas as they were: its markup, its CSS, what it scrolled, opened and focused, its animations', async () => {
+    const path = `/page-${++pages}.html`
+    files.set(
+      path,
+      html(
+        `<div class="list" id="list">${Array.from({ length: 12 }, (_, n) => `<p>${n}</p>`).join('')}</div>
+        <div class="spin"></div>
+        <div class="lost" style="border: 4px solid var(--c)"></div>
+        <div class="a"></div><div class="b"><div id="note" popover>Note</div></div>
+        <dialog id="confirm"><button>OK</button></dialog>
+        <img src="/missing.png"><svg><use href="/icons.svg#dot"></use></svg>
+        <script>
+          document.getElementById('list').scrollTop = 60
+          document.getElementById('note').showPopover()
+          document.getElementById('confirm').showModal()
+          document.querySelector('.lost').style.borderLeftColor = 'red'
+        </script>`,
+        `:root { --c: #2f6fde } html { font-size: 1.25rem; background: linear-gradient(#ffffff, #2f6fde) } body { margin: 0 }
+        .list { height: 80px; overflow: auto } .spin { width: 20px; height: 20px; background: #d92d20; animation: turn 1s linear infinite }
+        @keyframes turn { to { rotate: 1turn } }
+        .lost { width: 40px; height: 20px; border: 4px solid var(--c); border-left-width: 10px }
+        button:focus-visible { outline: 2px solid #d92d20 }`,
+      ),
+    )
+    files.set('/icons.svg', '<svg xmlns="http://www.w3.org/2000/svg"><symbol id="dot" viewBox="0 0 2 2"><circle cx="1" cy="1" r="1"/></symbol></svg>')
+    await page.emulateMedia({ colorScheme: 'light' })
+    const [before, after] = await page.evaluate(async (path) => {
+      const iframe = document.createElement('iframe')
+      iframe.style.cssText = 'position: absolute; left: 0; top: 0; width: 320px; height: 240px; border: 0'
+      iframe.src = path
+      await new Promise((resolve) => {
+        iframe.onload = resolve
+        document.body.replaceChildren(iframe)
+      })
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      const doc = iframe.contentDocument!
+      // Held still, so that what the drawing reads of them doesn't move on its own
+      for (const animation of doc.getAnimations()) animation.pause()
+      const state = () =>
+        JSON.stringify({
+          markup: doc.documentElement.outerHTML,
+          scrolled: [...doc.querySelectorAll('*')].map((element) => `${element.scrollTop},${element.scrollLeft}`).join(' '),
+          open: [...doc.querySelectorAll(':popover-open, :modal')].map((element) => element.id),
+          focused: [doc.activeElement?.outerHTML, doc.hasFocus()],
+          animations: doc.getAnimations().map((animation) => `${animation.playState} ${animation.currentTime}`),
+          css: [...doc.styleSheets].map((sheet) => [...sheet.cssRules].map((rule) => rule.cssText).join('\n')),
+          canvas: [document.head.innerHTML, [...document.body.children].map((child) => child.outerHTML), document.styleSheets.length, document.adoptedStyleSheets.length],
+        })
+      const before = state()
+      await (window as unknown as { drawing: Drawing }).drawing.drawDesign(iframe, { width: 320, height: 240, scale: 1, fresh: true })
+      return [before, state()]
+    }, path)
+    expect(after).toBe(before)
+  })
 })
