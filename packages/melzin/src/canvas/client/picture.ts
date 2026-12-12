@@ -7,6 +7,8 @@
 // What it can't show: images from another site that doesn't allow reading them (CORS), pages inside
 // the page (iframes), shadow DOM. A video shows the frame it is at, or its poster.
 
+import { xmlName, xmlText } from '../core/drawing.ts'
+
 /** px: the longest side browsers draw a canvas at. */
 const MAX_SIDE = 16384
 /** px: about 256 MB of pixels. */
@@ -417,12 +419,14 @@ async function copyPage(doc: Document, files: Files): Promise<HTMLElement> {
     return found
   }
   live.forEach((element, index) => {
-    const out = copies[index]!
+    let out = copies[index]!
     const tag = element.localName
     if (LEFT_OUT.has(tag)) {
       out.remove()
       return
     }
+    if (out.prefix === null && !xmlName(tag)) out = asSpan(out)
+    keepXml(out)
     if (tag === 'img') {
       const img = element as HTMLImageElement
       const src = img.currentSrc || img.src
@@ -464,15 +468,19 @@ async function copyPage(doc: Document, files: Files): Promise<HTMLElement> {
     } else if (tag === 'input') {
       const input = element as HTMLInputElement
       if (input.type === 'checkbox' || input.type === 'radio') out.toggleAttribute('checked', input.checked)
-      else if (input.type !== 'file') out.setAttribute('value', input.value)
+      else if (input.type !== 'file') out.setAttribute('value', xmlText(input.value))
     } else if (tag === 'textarea') {
       out.textContent = (element as HTMLTextAreaElement).value
     } else if (tag === 'option') {
       out.toggleAttribute('selected', (element as HTMLOptionElement).selected)
+    } else if (tag === 'template' && 'content' in out) {
+      // Never shown, and what it holds is written out too, where XML may not hold it
+      ;(out as HTMLTemplateElement).content.replaceChildren()
     }
     const style = out.getAttribute('style')
     if (style && /url\(/i.test(style)) waits.push(styleUrls(style, doc.baseURI, files, vars).then((css) => out.setAttribute('style', css)))
   })
+  keepXmlText(doc, copy)
   await Promise.all(waits)
   if (vars.size > 0) {
     const held = [...vars.values()].map(({ name, data }) => `${name}: url("${data || 'data:,'}")`)
@@ -510,6 +518,54 @@ export async function styleUrls(css: string, base: string, files: Pick<Files, 'd
     const entry = urls.get(raw.trim())
     return entry === undefined ? whole : `var(${entry.name})`
   })
+}
+
+// An image is XML, and draws nothing at all from markup XML can't read (core/drawing.ts). These keep
+// what the page shows and leave out the rest: attributes of names it can't hold, like Alpine's
+// `@click` and `x-on:click`, and comments, where `--` breaks it.
+
+// Its attributes as XML can hold them. One with a namespace (xlink:href on SVG) the serializer writes
+// with its own.
+function keepXml(out: Element): void {
+  const { attributes } = out
+  for (let at = attributes.length - 1; at >= 0; at--) {
+    const attribute = attributes[at]!
+    if (attribute.namespaceURI === null && !xmlName(attribute.name)) {
+      out.removeAttributeNode(attribute)
+      continue
+    }
+    const value = xmlText(attribute.value)
+    if (value !== attribute.value) attribute.value = value
+  }
+}
+
+// An element XML can't name, like Word's <o:p>, as a <span>: the page shows it as one, an element it
+// doesn't know. Its attributes and what it holds stay.
+function asSpan(out: Element): Element {
+  const span = out.ownerDocument.createElement('span')
+  for (const attribute of out.attributes) {
+    if (attribute.namespaceURI !== null) span.setAttributeNS(attribute.namespaceURI, attribute.name, attribute.value)
+    else if (xmlName(attribute.name)) span.setAttribute(attribute.name, attribute.value)
+  }
+  span.append(...out.childNodes)
+  out.replaceWith(span)
+  return span
+}
+
+// The copy's text as XML can hold it, and without its comments, which draw nothing.
+function keepXmlText(doc: Document, copy: Element): void {
+  const walker = doc.createTreeWalker(copy, NodeFilter.SHOW_COMMENT | NodeFilter.SHOW_TEXT)
+  const comments: Comment[] = []
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    if (node.nodeType === Node.COMMENT_NODE) {
+      comments.push(node as Comment)
+    } else {
+      const text = node as Text
+      const data = xmlText(text.data)
+      if (data !== text.data) text.data = data
+    }
+  }
+  for (const comment of comments) comment.remove()
 }
 
 // An <img> of what a canvas or a video shows, in its place: its attributes (for the page's CSS) and
