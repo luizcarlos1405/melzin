@@ -61,21 +61,25 @@ screen's density. `C` and `S` do the same for the design selected. Chrome and Ed
 time (`Shift + S` chooses another), never over an image there; other browsers download it. The last button opens the
 design on its own, in a new tab, as Enter does for the design selected.
 
-Your browser draws the image from the page as its frame shows it: with what's open over it, popovers and modal dialogs,
-its animations where they are, and its boxes scrolled where they are, in columns too. Nothing in it shows focused, as in
-a design's frame, which leaves the tab's focus to the canvas: focus rings aren't drawn. What an image can't show: pages
-inside the page (iframes), shadow DOM, files from another site that doesn't let pages read them, `backdrop-filter`, and
-an SVG's own animations (SMIL), which show at their start. A page scrolled in its frame shows from its top, and a box
-scrolled right to left, from its end (`column-reverse`, `row-reverse`), or with only text in it, from its start. The
-page's background is painted all over, as its frame paints it, but when one of its images is fixed to the window, spaced
-to fit (`space`, `round`), in `image-set()`, or a file with no size of its own (an SVG with only a `viewBox`), its
-images cover only the page's own box: on a page shorter than its frame, they stop where the page does. Popovers and
-dialogs open at once show in the page's order, which is the order they opened in unless a script opened a later one
-first, and a character XML can't hold, such as a control character, shows as �. A rule that a script added or changed,
-or with the selector of one a script added or deleted, and a rule nested in another or with rules nested in it, lose a
-shorthand that uses `var()` when they set one of the shorthand's longhands after it, as in
-`border: 1px solid var(--line); border-left-width: 4px`. An image from another site that doesn't let pages read it
-leaves its place empty, and a video shows the frame it's at, or its poster, without its controls.
+Your browser draws the image from the page as its frame shows it: with what's open over it (popovers and modal
+dialogs), its animations where they are, and its boxes scrolled where they are, in columns too. Nothing in it shows
+focused, as in a design's frame, which leaves the tab's focus to the canvas: focus rings aren't drawn. Where an image
+differs from its frame:
+
+- It can't show pages inside the page (iframes), shadow DOM, `backdrop-filter`, or files from another site that doesn't
+  let pages read them: an image from such a site leaves its place empty. An SVG's own animations (SMIL) show at their
+  start, and a video shows the frame it's at, or its poster, without its controls.
+- A page scrolled in its frame shows from its top. A box scrolled right to left, from its end (`column-reverse`,
+  `row-reverse`), or with only text in it, shows from its start.
+- The page's background is painted all over, as its frame paints it. But when one of its images is fixed to the window,
+  spaced to fit (`space`, `round`), in `image-set()`, or a file with no size of its own (an SVG with only a `viewBox`),
+  its images cover only the page's own box: on a page shorter than its frame, they stop where the page does.
+- Popovers and dialogs open at once show in the page's order, which is the order they opened in unless a script opened
+  a later one first.
+- A character XML can't hold, such as a control character, shows as �.
+- A rule that a script added or changed, or with the selector of one a script added or deleted, and a rule nested in
+  another or with rules nested in it, lose a shorthand that uses `var()` when they set one of the shorthand's longhands
+  after it, as in `border: 1px solid var(--line); border-left-width: 4px`.
 
 Ctrl + C (⌘ + C on a Mac) copies a reference to the element picked, else to the design selected, to paste to an AI
 agent. It's one line that names them as the commands do, with the file, line and column the element is written at:
