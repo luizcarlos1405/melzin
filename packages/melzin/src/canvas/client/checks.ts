@@ -5,7 +5,8 @@
 //   - custom elements nothing defines, fonts that didn't load, and icons drawn from a sprite
 //     (<use href="icons.svg#name">) that it doesn't have;
 //   - layout: content cut at the frame's right edge; text cut off by a box that hides what overflows
-//     it; text spilling out of its box;
+//     it; text spilling out of its box; in the page, and in what's open in its top layer (popovers
+//     and modal dialogs);
 //   - as notes, which don't fail the check: content below a frame with a height of its own, and text
 //     too close in color to its background (WCAG AA), since faint text can be meant.
 //
@@ -20,6 +21,7 @@ import type { InPageProblem } from '../core/checks.ts'
 import { colorsBehind, imagesBehind, needs, rgbOf, shownRatio, worstContrast, type Rgba } from '../core/contrast.ts'
 import type { CheckOptions } from '../core/inspector.ts'
 import { generatedPattern, selectorOf } from './elements.ts'
+import { inTopLayer, topLayer } from './fit.ts'
 import { toRest, travelOf } from './rest.ts'
 
 /** Elements listed for a problem; the rest are counted. */
@@ -155,7 +157,7 @@ export function layoutProblems(win: Window, doc: Document, measures: Measures = 
   const visit = (el: Element) => {
     for (const child of el.children) {
       const own = style(child)
-      if (NOT_TEXT.has(child.localName) || own.display === 'none' || own.position === 'fixed') continue
+      if (NOT_TEXT.has(child.localName) || own.display === 'none' || own.position === 'fixed' || inTopLayer(child)) continue
       const r = rect(child)
       const crosses = r.left < width - 1 && r.right > width + 1
       const past = r.left >= width && own.position === 'static' && own.transform === 'none'
@@ -165,6 +167,13 @@ export function layoutProblems(win: Window, doc: Document, measures: Measures = 
   }
   if (rect(body).right > width + 1 && hasContent(body)) beyond.push({ el: body, right: Math.round(rect(body).right) })
   else visit(body)
+  // What's open in the top layer is placed against the window, out of the boxes around it, and the
+  // window's edge cuts it as it does the page
+  for (const open of topLayer(doc)) {
+    const r = rect(open)
+    if (r.left < width - 1 && r.right > width + 1 && r.height > 0 && !hidden(open) && hasContent(open)) beyond.push({ el: open, right: Math.round(r.right) })
+    else if (style(open).overflowX === 'visible') visit(open)
+  }
 
   // The texts, each with its lines
   const texts: { node: Text; parent: Element; lines: Edges[] }[] = []
@@ -485,9 +494,10 @@ function passesThrough(text: Edges, parent: Element, hider: Element, axis: Axis,
 /**
  * The box a box positioned absolutely or fixed is placed in, its containing block: the nearest
  * around it that's positioned (for an absolute one), or transformed, filtered or contained; null for
- * the page's.
+ * the page's, and for what's open in the top layer, which nothing around it holds.
  */
 function containerOf(el: Element, style: Measures['style']): Element | null {
+  if (inTopLayer(el)) return null
   const absolute = style(el).position === 'absolute'
   for (let up = el.parentElement; up !== null && up !== el.ownerDocument.documentElement; up = up.parentElement) {
     const own = style(up)

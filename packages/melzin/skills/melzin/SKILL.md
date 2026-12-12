@@ -222,13 +222,13 @@ Before you report back:
 1. **Check it.** `npx melzin check src/lib/MemberCard.svelte`, or a stories file, a story, a folder, or nothing for
    all of them. It renders each story at each size and in each theme out of sight, and lists what's wrong: a story
    that doesn't load or throws, a `play` that fails, script errors, missing files, fonts that didn't load, text cut
-   off or spilling out of its box, and broken isolation rules. Each finding says what to write instead. Fix them,
-   and check again until it passes. Notes don't fail the check: raise the contrast of text it calls too faint, unless
-   it's meant to be, like a placeholder. When you changed a module or styles that other views use too,
-   `npx melzin check --changed HEAD` checks every story your changes touch while they aren't committed. Once you
-   commit them, name the commit or branch your work started from: `npx melzin check --changed main`. It can't see
-   what a script fetches or imports by a name only known as it runs, or the classes Tailwind finds by scanning files
-   no story loads: check everything when you changed those.
+   off or spilling out of its box (in a menu or a dialog it opens too), and broken isolation rules. Each finding says
+   what to write instead. Fix them, and check again until it passes. Notes don't fail the check: raise the contrast
+   of text it calls too faint, unless it's meant to be, like a placeholder. When you changed a module or styles that
+   other views use too, `npx melzin check --changed HEAD` checks every story your changes touch while they aren't
+   committed. Once you commit them, name the commit or branch your work started from:
+   `npx melzin check --changed main`. It can't see what a script fetches or imports by a name only known as it runs,
+   or the classes Tailwind finds by scanning files no story loads: check everything when you changed those.
 2. **Look at it,** the hostile stories too, and text you moved past its box with a negative margin, a relative offset
    or a translation, which check takes as meant where it crosses no edge and covers nothing:
    `npx melzin shot src/lib/MemberCard.stories.ts:LongName` saves a PNG and prints where. An image costs you by its

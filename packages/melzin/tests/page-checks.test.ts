@@ -739,6 +739,44 @@ describe.skipIf(BROWSER_PATH === undefined)('the page checks', () => {
       expect(await checkPage({ '/': page })).toEqual([{ level: 'layout', kind: 'spill', selector: 'p.answer', text: 'Supercalifragilistic' }])
     })
 
+    test("what's open in the top layer: a menu the window's edge cuts, and one placed out of the box that hides what overflows it", async () => {
+      const page = `<body style="margin: 0; font: 16px/24px sans-serif">
+        <p>Poll</p>
+        <div class="card" style="width: 200px; height: 80px; overflow: hidden; transform: translateX(0)">
+          <button popovertarget="sort">Sort by</button>
+          <div id="share" popover="manual" style="position: absolute; inset: 40px auto auto 300px; margin: 0; padding: 0; border: 0; width: 140px">Share this poll</div>
+          <div id="sort" popover style="inset: 120px auto auto 0; margin: 0; padding: 0; border: 0; width: 120px; overflow: visible"><p class="option">Supercalifragilisticexpialidocious</p></div>
+        </div>
+        <div id="more" popover="manual" style="position: absolute; inset: 80px auto auto 300px; margin: 0; padding: 0; border: 0; width: 140px">More options</div>
+        <script>for (const open of document.querySelectorAll('[popover]')) open.showPopover()</script>
+      </body>`
+      // The menus are in the top layer, out of the card that hides what overflows it, transformed as it
+      // is. The share menu, in the card, and the one after it cross the window's right edge, as a box in
+      // the page would, each once. The sort menu's word spills out of it.
+      expect(await checkPage({ '/': page })).toEqual([
+        {
+          level: 'layout',
+          kind: 'beyond',
+          frame: 390,
+          elements: [
+            { selector: '#share', right: 440 },
+            { selector: '#more', right: 440 },
+          ],
+        },
+        { level: 'layout', kind: 'spill', selector: 'p.option', text: 'Supercalifragilisticexpialidocious' },
+      ])
+    })
+
+    test("what's open in the top layer is checked inside, when it stays in the window: a row in it that the window's edge cuts", async () => {
+      const page = `<body style="margin: 0; font: 16px/24px sans-serif">
+        <div id="sort" popover style="inset: 40px auto auto 0; margin: 0; padding: 0; border: 0; width: 200px; overflow: visible">
+          <div class="row" style="width: 500px">Most voted first</div>
+        </div>
+        <script>document.getElementById('sort').showPopover()</script>
+      </body>`
+      expect(await checkPage({ '/': page })).toEqual([{ level: 'layout', kind: 'beyond', frame: 390, elements: [{ selector: '.row', right: 500 }] }])
+    })
+
     test("what's placed against an anchor counts as open, where it is: fixed against its anchor, or with a fallback to flip to; a box placed on its own is followed once it ends below the window a frame starts in", async () => {
       const page = `<style>
           body { margin: 0 }

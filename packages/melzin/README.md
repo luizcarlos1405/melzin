@@ -160,14 +160,15 @@ src/Noisy.stories.ts:Default
   that stops answering, like one whose script is stuck in a loop.
 - **Isolation rules** broken in the stories' views, or in what those import, with the line, the column and what to
   write instead. A file that several views import is listed once. A story that a rule keeps from loading points to it.
-- **Layout:** content cut at the frame's right edge, and text cut off or spilling out of its box. What's past its box
-  on purpose is left alone, such as a dropdown, a tooltip, a carousel's other slides or a ticker. So is text a box
-  moves past a box that draws no edge, onto nothing, like a status line tucked under a title: by a relative offset, a
-  translation, or a negative margin on a side the layout puts the box against, its top, the start of its line or
-  both sides of a full bleed. Text moved across a border, a background, a shadow or an outline, or onto other text, a
-  control or a picture, spills, but for a badge with a background of its own on a card's corner. A negative margin
-  at the bottom, or on a side the box isn't against, moves nothing: text a box has no room for spills all the same.
-  A list that goes on past its edge needs `overflow: auto`: with `hidden`, the rows it hides count as cut off.
+- **Layout:** content cut at the frame's right edge, and text cut off or spilling out of its box, in the page and in a
+  popover or a modal dialog open over it. What's past its box on purpose is left alone, such as a dropdown, a tooltip,
+  a carousel's other slides or a ticker. So is text a box moves past a box that draws no edge, onto nothing, like a
+  status line tucked under a title: by a relative offset, a translation, or a negative margin on a side the layout
+  puts the box against, its top, the start of its line or both sides of a full bleed. Text moved across a border, a
+  background, a shadow or an outline, or onto other text, a control or a picture, spills, but for a badge with a
+  background of its own on a card's corner. A negative margin at the bottom, or on a side the box isn't against, moves
+  nothing: text a box has no room for spills all the same. A list that goes on past its edge needs `overflow: auto`:
+  with `hidden`, the rows it hides count as cut off.
 - **Notes,** which don't fail the check: content below a fullscreen story's frame, and text too close in color to its
   background (WCAG AA). `--quiet` leaves them out.
 
