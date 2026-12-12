@@ -142,6 +142,20 @@ export function xmlText(text: string): string {
   return NOT_XML.test(text) ? text.replace(EVERY_NOT_XML, '\u{FFFD}') : text
 }
 
+/**
+ * CSS as XML can hold it, which a browser reads as it read the CSS: its line breaks (a form feed, a
+ * carriage return) as \n and NUL as U+FFFD, as CSS reads them anyway, and each other character XML
+ * can't hold as an escape (`\1 `), which CSS reads as that character. As U+FFFD, a form feed between
+ * two declarations would be part of the next one's name, and lose it.
+ */
+export function xmlCss(css: string): string {
+  if (!NOT_XML.test(css)) return css
+  return css
+    .replace(/\r\n?|\f/g, '\n')
+    .replace(/\0/g, '\u{FFFD}')
+    .replace(EVERY_NOT_XML, (char) => (/^[\u{D800}-\u{DFFF}]$/u.test(char) ? '\u{FFFD}' : `\\${char.codePointAt(0)!.toString(16)} `))
+}
+
 /** A box open in the page's top layer, as the frame shows it. */
 export interface OnTop {
   /** Where its layout puts it in the window, its border included, before its transforms: px. */
@@ -331,15 +345,33 @@ export function unreadImage(naturalWidth: number, naturalHeight: number): string
   return `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${naturalWidth}" height="${naturalHeight}"/>`)}`
 }
 
+/** A declaration a browser wrote back with no value (lostDeclarations): its property, and !important if it had it. */
+const LOST = /(?<=^|[{;])(\s*)((?!--)[a-z-]+):\s*(!important\s*)?;/g
+// (Told without looking behind each character, which costs a stylesheet of thousands of rules more)
+const ANY_LOST = /(?:^|[{;])\s*(?!--)[a-z-]+:\s*(?:!important\s*)?;/
+
 /**
  * Whether CSS a browser wrote back (cssText) lost declarations. A browser keeps a shorthand that uses
  * var() as its text, to read once it knows the variables, and when the rule sets one of its longhands
  * after it ("border: 1px solid var(--line); border-left-width: 4px"), it writes each of the others
- * with no value ("border-top-color: ;"), which it drops when it reads the rule again: the copy would
- * have no border. An empty custom property is no loss.
+ * with no value ("border-top-color: ;", "border-top-color:  !important;"), which it drops when it
+ * reads the rule again: the copy would have no border. An empty custom property is no loss. An
+ * element's own style a script set, as Svelte does, is written back the same way.
  */
 export function lostDeclarations(css: string): boolean {
-  return /(?:^|[{;])\s*(?!--)[a-z-]+: ;/.test(css)
+  return ANY_LOST.test(css)
+}
+
+/**
+ * An element's own style that lost declarations (lostDeclarations), with the value of each it lost:
+ * `value`, the element's computed value of a property, which the frame shows. One with no value to
+ * give is left out.
+ */
+export function filledStyle(style: string, value: (property: string) => string): string {
+  return style.replace(LOST, (_whole, space: string, property: string, important?: string) => {
+    const shown = value(property)
+    return shown === '' ? '' : `${space}${property}: ${shown}${important === undefined ? '' : ' !important'};`
+  })
 }
 
 /** A style rule as a stylesheet's text has it: the at-rules it's in, outermost first, its selector and what its block declares. */
@@ -367,12 +399,48 @@ export function sourceRules(css: string): SourceRule[] {
 /**
  * The key a style rule is found by in its stylesheet's text: the at-rules it's in and its selector,
  * as they stay when a browser writes them back, without spaces, quotes or capitals, a
- * pseudo-element's two colons as one, and no `all and` in a media query. Rules that aren't the same
- * can share a key (`.a .b` and `.a.b`), which only gives more rules to compare.
+ * pseudo-element's two colons as one, no `all and` in a media query, `odd` and `even` as `2n+1` and
+ * `2n`, and a number's 0 before its point (`.5em`). A frame's mode as the canvas's probe writes it in
+ * the page, `(width >= 0px)` or `(width < 0px)` for `(prefers-color-scheme: dark)` (probe.ts), is the
+ * mode as the text says it. Rules that aren't the same can share a key (`.a .b` and `.a.b`), which only
+ * gives more rules to compare.
  */
 export function ruleKey(within: readonly string[], selector: string): string {
-  const key = (part: string) => part.replace(/::/g, ':').replace(/["'\s]/g, '').toLowerCase().replace(/^@mediaalland(?=\()/, '@media')
-  return [...within, selector].map(key).join('|')
+  return [...within, selector].map(keyPart).join('|')
+}
+
+/** A part of a rule's key (ruleKey): an at-rule it's in, or its selector. Each change only where it can be, as a stylesheet can have thousands of rules. */
+export function keyPart(part: string): string {
+  let key = part.replace(/["'\s]/g, '').toLowerCase()
+  if (key.includes('::')) key = key.replace(/::/g, ':')
+  if (key.startsWith('@media')) key = key.replace(/^@mediaalland(?=\()/, '@media').replace(/\(prefers-color-scheme(?::[a-z-]+)?\)|\(width(?:>=|<)0px\)/g, '(mode)')
+  if (key.includes('(odd)') || key.includes('(even)')) key = key.replace(/\(odd\)/g, '(2n+1)').replace(/\(even\)/g, '(2n)')
+  if (/\.\d/.test(key)) key = key.replace(/(?<![\w.\\])\.(?=\d)/g, '0.')
+  return key
+}
+
+/** The rules of a stylesheet's text, found by their keys (ruleKey): the indexes of those with each, in order. */
+export function rulesByKey(rules: readonly SourceRule[]): Map<string, number[]> {
+  const byKey = new Map<string, number[]>()
+  rules.forEach((rule, i) => {
+    const key = ruleKey(rule.within, rule.selector)
+    const found = byKey.get(key)
+    if (found === undefined) byKey.set(key, [i])
+    else found.push(i)
+  })
+  return byKey
+}
+
+/**
+ * Which rule of a stylesheet's text a rule the browser has is, when that's sure: the rules with its key
+ * that the browser writes back as it writes this one, `mine` in the browser's stylesheet and `theirs`
+ * in the text, are the same ones in the same order when there are as many of each. When a script
+ * added or deleted one of them, or changed one, which rule is which can't be told (two rules that
+ * differ only in what the browser lost are written back the same): null, and the rule stays as the
+ * browser wrote it. `at`: where this rule is among `mine`.
+ */
+export function sameRule(at: number, mine: number, theirs: readonly number[]): number | null {
+  return mine === theirs.length && at >= 0 && at < mine ? theirs[at]! : null
 }
 
 function readRules(text: string, from: number, to: number, within: string[], rules: SourceRule[]): void {

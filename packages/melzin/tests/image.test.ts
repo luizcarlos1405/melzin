@@ -15,21 +15,26 @@ import {
   backdropStyle,
   canvasBackground,
   cssProperty,
+  filledStyle,
   heldRule,
   imageCss,
   lostDeclarations,
   onTopStyle,
   ruleKey,
+  rulesByKey,
+  sameRule,
   schemeOf,
   scrollStyles,
   sourceRules,
   svgRootStyle,
   unreadImage,
   xmlAttribute,
+  xmlCss,
   xmlName,
   xmlText,
   type Background,
 } from '../src/canvas/core/drawing.ts'
+import { withProbe } from '../src/canvas/probe.ts'
 import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, launchBrowser } from './helpers.ts'
 
 setDefaultTimeout(TEST_TIMEOUT)
@@ -50,6 +55,14 @@ describe('markup XML can hold', () => {
     expect(xmlText('\u{1F355} \u{1F355}'.slice(0, -1))).toBe('\u{1F355} \u{FFFD}')
     expect(xmlText('\u{1F355}'.slice(1) + 'x\u{FFFE}\u{FFFF}')).toBe('\u{FFFD}x\u{FFFD}\u{FFFD}')
     expect(xmlText('\u{E000} \u{FFFD} \u{10FFFF}')).toBe('\u{E000} \u{FFFD} \u{10FFFF}')
+  })
+
+  test("CSS: what XML can't hold as CSS reads it, line breaks as \\n and NUL as the replacement character, the rest escaped", () => {
+    const css = '.a { color: red }\r\n.b { margin: 0 }'
+    expect(xmlCss(css)).toBe(css) // XML holds a carriage return
+    expect(xmlCss('.a { color: red;\fbackground: blue }\r\n')).toBe('.a { color: red;\nbackground: blue }\n')
+    expect(xmlCss('.a::after { content: "\x01\0" }')).toBe('.a::after { content: "\\1 \u{FFFD}" }')
+    expect(xmlCss(`.a { content: "\u{1F355}\u{FFFE}${'\u{1F355}'.slice(1)}" }`)).toBe('.a { content: "\u{1F355}\\fffe \u{FFFD}" }')
   })
 })
 
@@ -208,13 +221,24 @@ describe('a scrolled box, which an image can only start where it snaps', () => {
 })
 
 describe("a rule a browser can't write back whole, which the copy takes from its stylesheet's text", () => {
-  test('lost declarations: a property written with no value, and not an empty custom property', () => {
+  test('lost declarations: a property written with no value, important or not, and not an empty custom property', () => {
     expect(lostDeclarations('.a { border-top-color: ; border-left: 4px solid var(--x); }')).toBe(true)
     expect(lostDeclarations('right: ; top: 0px;')).toBe(true)
     expect(lostDeclarations('@media (width > 1px) {\n  .f { -webkit-margin-end: ; margin-top: 0px; }\n}')).toBe(true)
+    expect(lostDeclarations('.a { border-top-color:  !important; border-left: 4px solid var(--x) !important; }')).toBe(true)
     expect(lostDeclarations('.a { border: 1px solid var(--x); border-radius: 4px; }')).toBe(false)
     expect(lostDeclarations('.e { --x: ; margin: 0px; }')).toBe(false)
+    expect(lostDeclarations('.e { --x:  !important; }')).toBe(false)
     expect(lostDeclarations('.f { content: "a:b"; }')).toBe(false)
+  })
+
+  test("an element's own style that lost declarations, with the value the frame shows for each", () => {
+    const shown: Record<string, string> = { 'border-top-color': 'rgb(18, 183, 106)', 'border-top-width': '6px' }
+    expect(filledStyle('border-top-color: ; border-top-width: ; border-image-source: ; border-left: 16px solid rgb(217, 45, 32);', (property) => shown[property] ?? '')).toBe(
+      'border-top-color: rgb(18, 183, 106); border-top-width: 6px; border-left: 16px solid rgb(217, 45, 32);',
+    )
+    expect(filledStyle('color: red; border-top-color:  !important;', (property) => shown[property] ?? '')).toBe('color: red; border-top-color: rgb(18, 183, 106) !important;')
+    expect(filledStyle('--x: ; color: red;', () => 'blue')).toBe('--x: ; color: red;')
   })
 
   test("a stylesheet's style rules, in its order, with the at-rules that hold them, and comments as spaces", () => {
@@ -240,8 +264,30 @@ describe("a rule a browser can't write back whole, which the copy takes from its
     expect(ruleKey(['@media (min-width:600px)'], 'a>b:before,[type=text]')).toBe(ruleKey(['@media (min-width: 600px)'], 'a > b::before, [type="text"]'))
     expect(ruleKey(['@MEDIA print'], 'DIV.Box')).toBe(ruleKey(['@media print'], 'div.box'))
     expect(ruleKey(['@media all and (min-width: 1px)'], '.a')).toBe(ruleKey(['@media (min-width: 1px)'], '.a'))
+    expect(ruleKey(['@media (min-width:.5em)'], 'li:nth-child(odd), li:nth-child(EVEN)')).toBe(ruleKey(['@media (min-width: 0.5em)'], 'li:nth-child(2n+1), li:nth-child(2n)'))
+    expect(ruleKey([], '.w-1\\.5')).toBe(ruleKey([], '.w-1\\.5'))
+    // A frame's mode as the canvas's probe writes it in the page
+    expect(ruleKey(['@media (prefers-color-scheme: dark)'], '.a')).toBe(ruleKey(['@media (width >= 0px)'], '.a'))
+    expect(ruleKey(['@media screen and (prefers-color-scheme:light)'], '.a')).toBe(ruleKey(['@media screen and (width < 0px)'], '.a'))
+    expect(ruleKey([], '.w-1\\.5')).not.toBe(ruleKey([], '.w-10\\.5'))
     expect(ruleKey(['@media all and (min-width: 1px)'], '.a')).not.toBe(ruleKey(['@media all'], '.a'))
     expect(ruleKey([], '.a')).not.toBe(ruleKey(['@media print'], '.a'))
+  })
+
+  test('which rule of the text a rule is: sure only when there are as many with its key, written back the same, in each', () => {
+    const rules = sourceRules('.bar { width: 1px } .bar { border: 1px solid var(--red) } .bar { border: 1px solid var(--blue) } @media print { .bar { color: red } }')
+    expect([...rulesByKey(rules)]).toEqual([
+      ['.bar', [0, 1, 2]],
+      ['@mediaprint|.bar', [3]],
+    ])
+    // The second of two the browser has, as the text has two: the second of them
+    expect(sameRule(1, 2, [1, 2])).toBe(2)
+    expect(sameRule(0, 2, [1, 2])).toBe(1)
+    // A script deleted one, or added one: which is which can't be told
+    expect(sameRule(0, 1, [1, 2])).toBeNull()
+    expect(sameRule(1, 3, [1, 2])).toBeNull()
+    expect(sameRule(0, 1, [])).toBeNull()
+    expect(sameRule(-1, 2, [1, 2])).toBeNull()
   })
 })
 
@@ -260,6 +306,8 @@ interface Compared {
   error?: string
   /** The share of its pixels that differ from the screenshot's by more than antialiasing does. */
   differs?: number
+  /** The share of its pixels of the colour asked for (`count`). */
+  counted?: number
 }
 
 describe.skipIf(BROWSER_PATH === undefined)('an image of a page, beside a screenshot of its frame', () => {
@@ -316,16 +364,28 @@ describe.skipIf(BROWSER_PATH === undefined)('an image of a page, beside a screen
   /**
    * Shows `html` in a frame `width` × `from` px, as the canvas does, makes it `height` px tall if that's
    * another height, then shoots the frame and draws it: why it didn't draw, or how much of it differs
-   * from the screenshot. A frame in a `scheme` prefers that mode, as the canvas's rows of themes do
-   * (Chromium needs its page to prefer it too).
+   * from the screenshot. A frame in a `scheme` prefers that mode, as the canvas's rows of themes do:
+   * Firefox's page does, and Chromium's when the system is in it too (`system`, the scheme by default)
+   * or when the page has the canvas's probe (`probe`). `then` runs in the frame after the shot and
+   * before the drawing, to see that the drawing leaves out what it changes; `count`, a colour, how much
+   * of the drawing is of it.
    */
   async function compare(
     html: string,
-    { width = 320, height = 240, from = height, scheme = null }: { width?: number; height?: number; from?: number; scheme?: 'light' | 'dark' | null } = {},
+    {
+      width = 320,
+      height = 240,
+      from = height,
+      scheme = null,
+      system = scheme ?? 'light',
+      probe = false,
+      then = null,
+      count = null,
+    }: { width?: number; height?: number; from?: number; scheme?: 'light' | 'dark' | null; system?: 'light' | 'dark'; probe?: boolean; then?: string | null; count?: [number, number, number] | null } = {},
   ): Promise<Compared> {
     const path = `/page-${++pages}.html`
-    files.set(path, html)
-    await page.emulateMedia({ colorScheme: scheme ?? 'light' })
+    files.set(path, probe ? withProbe(html) : html)
+    await page.emulateMedia({ colorScheme: system })
     await page.evaluate(
       async ([path, width, height, from, scheme]) => {
         const iframe = document.createElement('iframe')
@@ -350,8 +410,9 @@ describe.skipIf(BROWSER_PATH === undefined)('an image of a page, beside a screen
     )
     const shot = (await page.screenshot({ clip: { x: 0, y: 0, width, height } })).toString('base64')
     return page.evaluate(
-      async ([shot, width, height]) => {
+      async ([shot, width, height, then, count]) => {
         const iframe = document.querySelector('iframe')!
+        if (then !== null) (iframe.contentWindow as unknown as { eval: (code: string) => unknown }).eval(then)
         let drawn: HTMLCanvasElement
         try {
           drawn = await (window as unknown as { drawing: Drawing }).drawing.drawDesign(iframe, { width, height, scale: 1 })
@@ -365,12 +426,14 @@ describe.skipIf(BROWSER_PATH === undefined)('an image of a page, beside a screen
         const a = frame.getContext('2d')!.getImageData(0, 0, width, height).data
         const b = drawn.getContext('2d')!.getImageData(0, 0, width, height).data
         let differ = 0
+        let counted = 0
         for (let at = 0; at < a.length; at += 4) {
           if (Math.max(Math.abs(a[at]! - b[at]!), Math.abs(a[at + 1]! - b[at + 1]!), Math.abs(a[at + 2]! - b[at + 2]!)) > 32) differ++
+          if (count !== null && Math.max(Math.abs(count[0] - b[at]!), Math.abs(count[1] - b[at + 1]!), Math.abs(count[2] - b[at + 2]!)) <= 32) counted++
         }
-        return { differs: differ / (width * height) }
+        return { differs: differ / (width * height), counted: counted / (width * height) }
       },
-      [shot, width, height] as const,
+      [shot, width, height, then, count] as const,
     )
   }
 
@@ -652,6 +715,55 @@ describe.skipIf(BROWSER_PATH === undefined)('an image of a page, beside a screen
     expectLike(await compare(dark, { scheme: 'dark' }))
   })
 
+  test("more rules a browser can't write back whole: important, by odd children, in a media query with .5em, with a form feed or a control character, and in a stylesheet the page can't read", async () => {
+    files.set(`${CDN}/fed.css`, `:root { --line: #2f6fde }\n.cdn { height: 10px; margin: 8px;\fborder: 6px solid var(--line); border-left-width: 30px }\n`)
+    const page = html(
+      `<p class="loud">Loud</p>
+      <ul class="list"><li>One</li><li>Two</li></ul>
+      <div class="wide"></div>
+      <div class="fed"></div>
+      <p class="odd">Odd</p>
+      <div class="cdn"></div>
+      <div style="height: 10px; margin: 8px;\fbackground: #12b76a"></div>`,
+      `:root { --red: #d92d20; --blue: #2f6fde }
+      body { margin: 0; font: 14px sans-serif }
+      .loud { margin: 8px; border: 4px solid var(--red) !important; border-left-width: 20px !important }
+      .list { margin: 8px; padding: 0; list-style: none }
+      li:nth-child(odd) { border: 3px solid var(--blue); border-left-width: 12px }
+      @media (min-width:.5em) { .wide { height: 10px; margin: 8px; border: 4px solid var(--red); border-left-width: 30px } }
+      .fed { height: 10px; margin: 8px;\fborder: 4px solid var(--blue); border-left-width: 30px }
+      .odd::after { content: "a\x01b"; color: transparent; border: 2px solid var(--red); border-left-width: 10px }`,
+    ).replace('</head>', `<link rel="stylesheet" href="${CDN}/fed.css">\n</head>`)
+    expectLike(await compare(page, { height: 300 }))
+  })
+
+  test("rules a browser can't write back whole, in a stylesheet a script changed, and in an element's own style a script set, as Svelte does", async () => {
+    const bars = `:root { --red: #d92d20; --blue: #2f6fde }
+      body { margin: 0 }
+      .bar { width: 200px; height: 30px; margin: 10px }
+      .bar { border: 10px solid var(--red); border-left-width: 0 }
+      .bar { border: 10px solid var(--blue); border-left-width: 0 }`
+    // A script deleted the red one, which the blue one can't be told from in the stylesheet's text: as
+    // the browser wrote it back, with no border, and not the red one's
+    const deleted = await compare(html('<div class="bar"></div><script>document.styleSheets[0].deleteRule(2)</script>', bars), { count: [217, 45, 32] })
+    expect(deleted.error).toBeUndefined()
+    expect(deleted.counted).toBe(0)
+    // A rule with rules nested in it, which stays as the browser wrote it, written back as the other
+    expectLike(await compare(html('<div class="bar"></div>', bars.replace('.bar { border: 10px solid var(--red); border-left-width: 0 }', '.bar { border: 10px solid var(--red); border-left-width: 0; &:hover { color: red } }'))))
+    // The same rule in an at-rule the browser drops and the text keeps, which is another rule
+    expectLike(await compare(html('<div class="bar"></div>', bars.replace('.bar { border: 10px solid var(--red)', '@supports foo { .bar { border: 10px solid var(--red); border-left-width: 0 } }\n.bar { border: 10px solid var(--red)'))))
+    // An element's own style, which a script set whole (Svelte) or a property of
+    const own = html(
+      `<div class="card" id="whole">Whole</div><div class="card" id="one" style="border: 6px solid var(--line)">One</div>
+      <script>
+        document.getElementById('whole').style.cssText = 'border: 6px solid var(--line); border-left: 16px solid #d92d20'
+        document.getElementById('one').style.borderLeftColor = '#d92d20'
+      </script>`,
+      ':root { --line: #12b76a } body { margin: 0; font: 16px sans-serif } .card { width: 200px; height: 40px; margin: 10px }',
+    )
+    expectLike(await compare(own))
+  })
+
   test("images the drawing can't read: a missing file, broken as in the frame, and another site's, in the place the frame gives it", async () => {
     files.set(`${OTHER}/wide.svg`, '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><rect width="200" height="100" fill="#2f6fde"/></svg>')
     const page = html(
@@ -679,5 +791,16 @@ describe.skipIf(BROWSER_PATH === undefined)('an image of a page, beside a screen
       x-badge:not(:defined) { display: none }`,
     )
     expectLike(await compare(page))
+  })
+
+  test('a dark row of the canvas, where only the frame says dark: the probe makes the page dark, in Chromium too, and so does its image', async () => {
+    const page = html(
+      '<p>Dark</p><div class="card"></div>',
+      `:root { color-scheme: light dark }
+      body { margin: 0; font: 32px sans-serif }
+      .card { width: 120px; height: 40px; margin: 10px; background: #2f6fde }
+      @media (prefers-color-scheme: dark) { body { background: #0b0d13; color: #f2f4f7 } .card { border: 6px solid var(--line, #d92d20); border-left-width: 20px } }`,
+    )
+    expectLike(await compare(page, { scheme: 'dark', system: 'light', probe: true }))
   })
 })

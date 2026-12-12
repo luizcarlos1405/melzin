@@ -30,17 +30,21 @@ import {
   animatedProperties,
   backdropStyle,
   canvasBackground,
+  filledStyle,
   heldRule,
   imageCss,
+  keyPart,
   lostDeclarations,
   onTopStyle,
-  ruleKey,
+  rulesByKey,
+  sameRule,
   schemeOf,
   scrollStyles,
   sourceRules,
   svgRootStyle,
   unreadImage,
   xmlAttribute,
+  xmlCss,
   xmlName,
   xmlText,
   type Backdrop,
@@ -76,16 +80,17 @@ interface SheetEntry {
 /**
  * What pictures of several designs share, read once for all of them: the files (fonts, images) as
  * data: URLs, each linked stylesheet's CSS, the SVG files icons are drawn from, and the stylesheets'
- * own text, where their CSS needs it.
+ * own text, where their CSS needs it, with its rules read by the text.
  */
 interface Cache {
   files: Map<string, Promise<string>>
   sheets: Map<string, SheetEntry>
   svgs: Map<string, Promise<Document | null>>
   texts: Map<string, Promise<string>>
+  sources: Map<string, Source>
 }
 
-const newCache = (): Cache => ({ files: new Map(), sheets: new Map(), svgs: new Map(), texts: new Map() })
+const newCache = (): Cache => ({ files: new Map(), sheets: new Map(), svgs: new Map(), texts: new Map(), sources: new Map() })
 const shared = newCache()
 
 /** Forgets the files the pictures shared: after a file changes, or once every picture is made. */
@@ -94,6 +99,7 @@ export function forgetFiles(): void {
   shared.sheets.clear()
   shared.svgs.clear()
   shared.texts.clear()
+  shared.sources.clear()
 }
 
 /** Reads the files a page uses, each once (once for all the pictures sharing its cache). */
@@ -109,8 +115,11 @@ export interface Files {
   svg(url: string): Promise<Document | null>
   /** A file's text, '' when it can't be read. */
   text(url: string): Promise<string>
-  /** The style rules of each stylesheet's own text read for this page (see restored). */
-  sources: Map<CSSStyleSheet, Promise<Source | null>>
+  /** A stylesheet's text, as its style rules (read once for every picture). */
+  source(css: string): Source
+  /** For this page: each stylesheet's own text, read where its rules need it, and its rules as the browser has them (see restored). */
+  own: Map<CSSStyleSheet, Promise<Source | null>>
+  rules: Map<CSSStyleSheet, BrowserRules>
 }
 
 export interface DrawOptions {
@@ -165,7 +174,9 @@ async function drawPage(iframe: HTMLIFrameElement, { width, height, scale, cache
   const style = doc.createElement('style')
   style.textContent = css
   ;(root.querySelector('head') ?? root).append(style)
-  const markup = new XMLSerializer().serializeToString(root)
+  // Each character XML can't hold, in the page's text and attributes, as U+FFFD (core/drawing.ts):
+  // once for the whole copy, which is quicker than for each of its texts
+  const markup = xmlText(new XMLSerializer().serializeToString(root))
   const svg =
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" style="${xmlAttribute(svgRootStyle(rootStyle.fontSize, rootStyle.color, background))}">` +
     `<foreignObject x="0" y="0" width="${width}" height="${height}" style="${FOREIGN_OBJECT_STYLE}">${markup}</foreignObject></svg>`
@@ -306,7 +317,18 @@ function reader(win: Window, cache: Cache): Files {
       }
       return reading
     },
-    sources: new Map(),
+    source(css) {
+      let found = cache.sources.get(css)
+      if (found === undefined) {
+        // As XML can hold it, read the same (a form feed, a control character in a string)
+        const rules = sourceRules(xmlCss(css))
+        found = { rules, byKey: rulesByKey(rules), written: new Map() }
+        cache.sources.set(css, found)
+      }
+      return found
+    },
+    own: new Map(),
+    rules: new Map(),
   }
 }
 
@@ -431,9 +453,9 @@ async function readSheet(sheet: CSSStyleSheet, base: string, files: Files, fonts
     return await rulesCss(sheet.cssRules, base, files, fonts)
   } catch {
     // Another site's stylesheet, which the page can use but not read: fetched again, as most allow
-    // (font services and CDNs do).
+    // (font services and CDNs do), and as XML can hold it.
     const css = sheet.href ? await fetch(sheet.href).then((response) => (response.ok ? response.text() : '')).catch(() => '') : ''
-    return inlineUrls(imageCss(css), base, files)
+    return inlineUrls(imageCss(xmlCss(css)), base, files)
   }
 }
 
@@ -459,7 +481,7 @@ async function rulesCss(rules: CSSRuleList, base: string, files: Files, fonts: s
       if (!lostDeclarations(css)) {
         parts.push(imageCss(css))
       } else if (rule.type === STYLE_RULE) {
-        parts.push(imageCss(await restored(rule as CSSStyleRule, files, within)))
+        parts.push(imageCss(await restored(rule as CSSStyleRule, files)))
       } else {
         // An at-rule with rules in it that lost declarations: written rule by rule
         const prelude = css.slice(0, Math.max(0, css.indexOf('{'))).trim()
@@ -471,60 +493,126 @@ async function rulesCss(rules: CSSRuleList, base: string, files: Files, fonts: s
   return inlineUrls(parts.join('\n'), base, files)
 }
 
-/** A stylesheet's own text, as its style rules and their keys (ruleKey), and the next of them a rule can be. */
+/** What an at-rule that holds rules says before its block (`@media print`); null for another rule. */
+function preludeOf(rule: CSSRule): string | null {
+  switch (rule.constructor.name) {
+    case 'CSSMediaRule':
+      return `@media ${(rule as CSSMediaRule).media.mediaText}`
+    case 'CSSSupportsRule':
+      return `@supports ${(rule as CSSSupportsRule).conditionText}`
+    case 'CSSLayerBlockRule':
+      return `@layer ${(rule as CSSLayerBlockRule).name}`.trim()
+    case 'CSSContainerRule':
+    case 'CSSScopeRule':
+    case 'CSSStartingStyleRule': {
+      const css = rule.cssText
+      return css.slice(0, Math.max(0, css.indexOf('{'))).trim()
+    }
+    default:
+      return null
+  }
+}
+
+/** A stylesheet's own text, as its style rules, found by their keys (ruleKey), and how the browser writes back the declarations of each it was asked for. */
 interface Source {
   rules: SourceRule[]
-  keys: string[]
-  next: number
+  byKey: Map<string, number[]>
+  written: Map<number, string | null>
+}
+
+/** A stylesheet's style rules as the browser has them: each one's key, those with each key in order, and how it writes back each one asked for. */
+interface BrowserRules {
+  keys: Map<CSSStyleRule, string>
+  byKey: Map<string, CSSStyleRule[]>
+  written: Map<CSSStyleRule, string>
 }
 
 /**
  * A style rule that lost declarations as the browser wrote it back (lostDeclarations), as its
- * stylesheet's text has it: the next rule there with its key whose declarations the browser reads as
- * this rule's. A rule the page's scripts changed, one with rules in it, and one in a stylesheet with no
- * text to read (a script's) stay as the browser wrote them.
+ * stylesheet's text has it, when it's sure which rule there it is (sameRule): of the rules with its
+ * key that the browser writes back as this one, the one at its place. A rule a script added or
+ * changed, or with the selector of one a script added or deleted, a rule with rules in it or in
+ * another, and one in a stylesheet with no text to read (a script's) stay as the browser wrote them.
  */
-async function restored(rule: CSSStyleRule, files: Files, within: string[]): Promise<string> {
+async function restored(rule: CSSStyleRule, files: Files): Promise<string> {
   const sheet = rule.parentStyleSheet
-  const nested = (rule as CSSStyleRule & { cssRules?: CSSRuleList }).cssRules
-  if (sheet === null || (nested !== undefined && nested.length > 0)) return rule.cssText
+  if (sheet === null || hasRules(rule) || rule.parentRule?.type === STYLE_RULE) return rule.cssText
   const source = await sourceOf(sheet, files)
   if (source === null) return rule.cssText
-  const key = ruleKey(within, rule.selectorText)
-  const written = rule.style.cssText
-  for (let i = source.next; i < source.rules.length; i++) {
-    if (source.keys[i] !== key) continue
-    const { declarations } = source.rules[i]!
-    if (writtenBack(rule.selectorText, declarations) !== written) continue
-    source.next = i + 1
-    return `${rule.selectorText} { ${declarations} }`
-  }
-  return rule.cssText
+  const browser = browserRules(sheet, files)
+  const key = browser.keys.get(rule)
+  const candidates = key === undefined ? undefined : source.byKey.get(key)
+  if (key === undefined || candidates === undefined) return rule.cssText
+  const written = writtenOf(rule, browser)
+  const mine = browser.byKey.get(key)!.filter((other) => writtenOf(other, browser) === written)
+  const theirs = candidates.filter((i) => sourceWritten(source, i) === written)
+  const i = sameRule(mine.indexOf(rule), mine.length, theirs)
+  return i === null ? rule.cssText : `${rule.selectorText} { ${source.rules[i]!.declarations} }`
 }
+
+const hasRules = (rule: CSSStyleRule) => ((rule as CSSStyleRule & { cssRules?: CSSRuleList }).cssRules?.length ?? 0) > 0
 
 // The style rules of a stylesheet's own text: a <style>'s, or the file of a <link> or an @import
 function sourceOf(sheet: CSSStyleSheet, files: Files): Promise<Source | null> {
-  let reading = files.sources.get(sheet)
+  let reading = files.own.get(sheet)
   if (reading === undefined) {
     const owner = sheet.ownerNode
     const text = owner?.nodeName.toLowerCase() === 'style' ? Promise.resolve(owner.textContent ?? '') : sheet.href ? files.text(sheet.href) : Promise.resolve('')
-    reading = text.then((css) => {
-      if (css === '') return null
-      const rules = sourceRules(css)
-      return { rules, keys: rules.map((rule) => ruleKey(rule.within, rule.selector)), next: 0 }
-    })
-    files.sources.set(sheet, reading)
+    reading = text.then((css) => (css === '' ? null : files.source(css)))
+    files.own.set(sheet, reading)
   }
   return reading
 }
 
+// The style rules of a stylesheet as the browser has it, by their keys: read once a rule of it lost declarations
+function browserRules(sheet: CSSStyleSheet, files: Files): BrowserRules {
+  let found = files.rules.get(sheet)
+  if (found === undefined) {
+    const rules: BrowserRules = { keys: new Map(), byKey: new Map(), written: new Map() }
+    // `within`: the keys of the at-rules these rules are in (keyPart)
+    const walk = (list: CSSRuleList, within: string) => {
+      for (const rule of list) {
+        if (rule.type === STYLE_RULE) {
+          // As sourceRules leaves a rule with rules in it out, with what's in it
+          if (hasRules(rule as CSSStyleRule)) continue
+          const selector = keyPart((rule as CSSStyleRule).selectorText)
+          const key = within === '' ? selector : `${within}|${selector}`
+          rules.keys.set(rule as CSSStyleRule, key)
+          const same = rules.byKey.get(key)
+          if (same === undefined) rules.byKey.set(key, [rule as CSSStyleRule])
+          else same.push(rule as CSSStyleRule)
+        } else {
+          const prelude = preludeOf(rule)
+          if (prelude !== null) walk((rule as CSSGroupingRule).cssRules, within === '' ? keyPart(prelude) : `${within}|${keyPart(prelude)}`)
+        }
+      }
+    }
+    walk(sheet.cssRules, '')
+    files.rules.set(sheet, rules)
+    found = rules
+  }
+  return found
+}
+
+function writtenOf(rule: CSSStyleRule, rules: BrowserRules): string {
+  let written = rules.written.get(rule)
+  if (written === undefined) rules.written.set(rule, (written = rule.style.cssText))
+  return written
+}
+
+function sourceWritten(source: Source, i: number): string | null {
+  let written = source.written.get(i)
+  if (written === undefined) source.written.set(i, (written = writtenBack(source.rules[i]!.declarations)))
+  return written
+}
+
 let probe: CSSStyleSheet | undefined
 
-// How the browser writes back the declarations of a rule with this selector; null when it can't read them
-function writtenBack(selector: string, declarations: string): string | null {
+// How the browser writes back declarations; null when it can't read them
+function writtenBack(declarations: string): string | null {
   try {
     probe ??= new CSSStyleSheet()
-    probe.replaceSync(`${selector} { ${declarations} }`)
+    probe.replaceSync(`a { ${declarations} }`)
     const rule = probe.cssRules[0]
     return rule?.type === STYLE_RULE ? (rule as CSSStyleRule).style.cssText : null
   } catch {
@@ -615,6 +703,13 @@ async function copyPage(doc: Document, files: Files): Promise<HTMLElement> {
     }
     if (out.prefix === null && !xmlName(tag)) out = asSpan(out)
     keepXml(out)
+    // An element's own style a script set, which the browser wrote back without what it lost
+    // (lostDeclarations), with the values the frame shows; and as XML can hold it
+    const own = out.getAttribute('style')
+    if (own !== null) {
+      const kept = xmlCss(lostDeclarations(own) ? filledStyle(own, (property) => win.getComputedStyle(element).getPropertyValue(property)) : own)
+      if (kept !== own) out.setAttribute('style', kept)
+    }
     // No custom element is defined in an image, where no script runs: the page's rules for :defined match this
     if (tag.includes('-') && element.matches(':defined')) out.setAttribute(DEFINED, '')
     const hold = held.get(element)
@@ -697,7 +792,7 @@ async function copyPage(doc: Document, files: Files): Promise<HTMLElement> {
       ;(out as HTMLTemplateElement).content.replaceChildren()
     }
   })
-  keepXmlText(doc, copy)
+  withoutComments(doc, copy)
   // The page's animations stopped, where they'd start again, and what they make of its pseudo-elements
   // held; and in a scrolled box, nothing snaps but what starts it where it is
   const still = doc.createElement('style')
@@ -959,20 +1054,19 @@ function addStyle<T extends Element>(element: T, declarations: string[]): T {
 // what the page shows and leave out the rest: attributes of names it can't hold, like Alpine's
 // `@click` and `x-on:click`, and comments, where `--` breaks it.
 
-// Its attributes as XML can hold them. One with a namespace (xlink:href on SVG) the serializer writes
-// with its own.
+// Its attributes of names XML can hold (their values are made so with the rest, in drawPage). One with
+// a namespace (xlink:href on SVG) the serializer writes with its own. (By their names: reading each as
+// an attribute costs a page of thousands of elements more.)
 function keepXml(out: Element): void {
-  const { attributes } = out
-  for (let at = attributes.length - 1; at >= 0; at--) {
-    const attribute = attributes[at]!
-    if (attribute.namespaceURI === null && !xmlName(attribute.name)) {
-      out.removeAttributeNode(attribute)
-      continue
-    }
-    const value = xmlText(attribute.value)
-    if (value !== attribute.value) attribute.value = value
+  if (!out.hasAttributes()) return
+  for (const name of out.getAttributeNames()) {
+    if (PLAIN_NAME.test(name) || xmlName(name)) continue
+    if (out.getAttributeNode(name)?.namespaceURI === null) out.removeAttribute(name)
   }
 }
+
+/** A name of the letters, digits and marks most have, which XML holds: told quicker than xmlName can. */
+const PLAIN_NAME = /^[A-Za-z_][\w.-]*$/
 
 // An element XML can't name, like Word's <o:p>, as a <span>: the page shows it as one, an element it
 // doesn't know. Its attributes and what it holds stay.
@@ -987,20 +1081,12 @@ function asSpan(out: Element): Element {
   return span
 }
 
-// The copy's text as XML can hold it, and without its comments, which draw nothing.
-function keepXmlText(doc: Document, copy: Element): void {
-  const walker = doc.createTreeWalker(copy, NodeFilter.SHOW_COMMENT | NodeFilter.SHOW_TEXT)
-  const comments: Comment[] = []
-  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-    if (node.nodeType === Node.COMMENT_NODE) {
-      comments.push(node as Comment)
-    } else {
-      const text = node as Text
-      const data = xmlText(text.data)
-      if (data !== text.data) text.data = data
-    }
-  }
-  for (const comment of comments) comment.remove()
+// The copy without its comments, which draw nothing, and where `--` would break the XML.
+function withoutComments(doc: Document, copy: Element): void {
+  const walker = doc.createTreeWalker(copy, NodeFilter.SHOW_COMMENT)
+  const comments: Node[] = []
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) comments.push(node)
+  for (const comment of comments) (comment as Comment).remove()
 }
 
 // An <img> of what a canvas or a video shows, in its place: its attributes (for the page's CSS) and
