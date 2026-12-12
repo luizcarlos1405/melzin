@@ -8,12 +8,14 @@
 // instead (server/makers.ts).
 //
 // What it can't show: files from another site that doesn't allow reading them (CORS), pages inside
-// the page (iframes), shadow DOM, backdrop-filter, an SVG's own animations (SMIL), a page scrolled in
-// its frame, and a box scrolled right to left, in columns or with only text in it. An image of another
-// site that doesn't allow reading it leaves its place empty, and a video shows the frame it is at, or
-// its poster, without its controls. A rule a script added or changed, or with rules nested in it, loses
-// a shorthand that uses var() when it sets one of its longhands after it (lostDeclarations in
-// core/drawing.ts).
+// the page (iframes), shadow DOM, backdrop-filter, a page scrolled in its frame, and a box scrolled
+// right to left, from its end (a reversed flex box), in columns or with only text in it. An SVG's own
+// animations (SMIL) show at their start, and the page's background, fixed to the window or spaced to
+// fit, is placed against the whole image. An image of another site that doesn't allow reading it
+// leaves its place empty, and a video shows the frame it is at, or its poster, without its controls. A
+// rule a script added or changed, or with the selector of one a script added or deleted, and a rule
+// nested in another or with rules nested in it, lose a shorthand that uses var() when they set one of
+// its longhands after it (lostDeclarations in core/drawing.ts).
 
 import { layersOf } from '../core/contrast.ts'
 import {

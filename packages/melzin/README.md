@@ -62,15 +62,18 @@ time (`Shift + S` chooses another), never over an image there; other browsers do
 design on its own, in a new tab, as Enter does for the design selected.
 
 Your browser draws the image from the page as its frame shows it: with what's open over it, popovers and modal
-dialogs, its animations where they are, and its boxes scrolled where they are. What an image can't show: pages inside
-the page (iframes), shadow DOM, files from another site that doesn't let pages read them, `backdrop-filter`, and an
-SVG's own animations (SMIL), which show as the SVG is written. A page scrolled in its frame shows from its top, and a
-box scrolled right to left, in columns, or with only text in it, from its start. Popovers and dialogs open at once
-show in the page's order, which is the order they opened in unless a script opened a later one first, and a character
-XML can't hold, such as a control character, shows as �. A rule that a script added or changed, or that has rules
-nested in it, loses a shorthand that uses `var()` when it sets one of the shorthand's longhands after it, as in
-`border: 1px solid var(--line); border-left-width: 4px`. An image from another site that doesn't let pages read it
-leaves its place empty, and a video shows the frame it's at, or its poster, without its controls.
+dialogs, its animations where they are, its boxes scrolled where they are, and what's focused. What an image can't
+show: pages inside the page (iframes), shadow DOM, files from another site that doesn't let pages read them,
+`backdrop-filter`, and an SVG's own animations (SMIL), which show at their start. A page scrolled in its frame shows
+from its top, and a box scrolled right to left, from its end (`column-reverse`, `row-reverse`), in columns, or with
+only text in it, from its start. The page's background, when it's fixed to the window or spaced to fit (`space`,
+`round`), is placed against the whole image rather than the page. Popovers and dialogs open at once show in the page's
+order, which is the order they opened in unless a script opened a later one first, and a character XML can't hold,
+such as a control character, shows as �. A rule that a script added or changed, or with the selector of one a script
+added or deleted, and a rule nested in another or with rules nested in it, lose a shorthand that uses `var()` when
+they set one of the shorthand's longhands after it, as in `border: 1px solid var(--line); border-left-width: 4px`. An
+image from another site that doesn't let pages read it leaves its place empty, and a video shows the frame it's at, or
+its poster, without its controls.
 
 Ctrl + C (⌘ + C on a Mac) copies a reference to the element picked, else to the design selected, to paste to an AI
 agent. It's one line that names them as the commands do, with the file, line and column the element is written at:
