@@ -49,8 +49,11 @@ const IN_CSS =
  * as they are.
  */
 export function imageCss(css: string): string {
+  // (Most CSS has none of them: told at once, which costs a stylesheet of thousands of rules less)
+  if (!MAY_HAVE_STATES.test(css)) return css
   return css.replace(IN_CSS, (whole, state: string | undefined) => (state === undefined ? whole : STATES[state.toLowerCase()]!))
 }
+const MAY_HAVE_STATES = /:(?:root|defined|popover-open|modal|focus)/i
 
 /**
  * The style of the <foreignObject>, which the copy of the page's root inherits from: the font size a

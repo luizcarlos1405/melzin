@@ -168,9 +168,14 @@ async function drawPage(iframe: HTMLIFrameElement, { width, height, scale, cache
   // from it would prefer the system's: the page's rules for prefers-color-scheme are decided by the
   // frame, and its <html> keeps the mode it has there (light-dark(), the browser's own colours).
   if (iframe.style.colorScheme) files.frame = win
-  const [css, root] = await Promise.all([styles(doc, files), copyPage(doc, files)])
+  const [css, { copy: root, positioned }] = await Promise.all([styles(doc, files), copyPage(doc, files)])
   const scheme = usedScheme(doc, win)
   if (files.frame !== null) addStyle(root, [`color-scheme: ${scheme}`])
+  // A box placed against an anchor with a fallback keeps the place the frame shows; only a page whose
+  // CSS says so has one, and looking at every box costs a big page more than the rest of its copy
+  if (/position-try/i.test(css) || root.querySelector('[style*="position-try" i]') !== null) {
+    for (const [element, out] of positioned) holdAnchored(win, element, out)
+  }
   // In an image the root is the <svg>: the copy of <html> is marked for the page's rules for :root
   // (imageCss), and the <svg> has the font size of the page's root, for rem, and its colour, which a
   // root takes from its color-scheme (svgRootStyle)
@@ -754,9 +759,10 @@ export type StyleVars = Map<string, { name: string; data: string; reading: Promi
 /**
  * A copy of the page as it is now: without scripts and stylesheets (their CSS comes whole), with what
  * the page's elements hold but their markup doesn't say (the image each <img> chose, form values, a
- * canvas's drawing) and its files inlined.
+ * canvas's drawing, what's focused) and its files inlined. And the page's HTML elements with their
+ * copies, but what's open in the top layer, for what's placed against an anchor (holdAnchored).
  */
-async function copyPage(doc: Document, files: Files): Promise<HTMLElement> {
+async function copyPage(doc: Document, files: Files): Promise<{ copy: HTMLElement; positioned: [HTMLElement, Element][] }> {
   const win = doc.defaultView!
   const root = doc.documentElement
   // Where the frame shows what's open over the page, and what its animations make of it now, read
@@ -768,9 +774,14 @@ async function copyPage(doc: Document, files: Files): Promise<HTMLElement> {
   const focused = focusOf(doc)
   const focusedIn = new Set<Element>()
   for (let at: Element | null = focused; at !== null; at = at.parentElement) focusedIn.add(at)
-  const copy = root.cloneNode(true) as HTMLElement
   const live = [root, ...root.querySelectorAll('*')]
+  // The boxes the frame shows scrolled, read in one go, before the copy changes: read between its
+  // changes, each costs more, and so does scrollTop read before scrollLeft (Chromium). A box with no
+  // box in it can't be started where it's scrolled.
+  const scrolled = new Set(live.filter((element) => element.firstElementChild !== null && element !== doc.scrollingElement && (element.scrollLeft !== 0 || element.scrollTop !== 0)))
+  const copy = root.cloneNode(true) as HTMLElement
   const copies = [copy, ...copy.querySelectorAll('*')] // the same elements, in the same order
+  const positioned: [HTMLElement, Element][] = []
   const waits: Promise<unknown>[] = []
   const vars: StyleVars = new Map()
   const symbols = new Map<string, Promise<string>>() // another file's symbol that <use> draws (`file#id`) → its id in the copy
@@ -842,12 +853,12 @@ async function copyPage(doc: Document, files: Files): Promise<HTMLElement> {
         heldRules.push(rules.join('\n'))
       }
     }
-    if (element !== doc.scrollingElement && (element.scrollTop !== 0 || element.scrollLeft !== 0) && holdScroll(win, element, scrollPins)) out.setAttribute(SCROLLED, '')
+    if (scrolled.has(element) && holdScroll(win, element, scrollPins)) out.setAttribute(SCROLLED, '')
     const scrollPin = scrollPins.get(element)
     if (scrollPin !== undefined) pin(out, scrollPin)
     const lifted = onTop.get(element)
     if (lifted !== undefined) lifted.copy = out
-    else holdAnchored(win, element, out)
+    else if ('offsetLeft' in element) positioned.push([element as HTMLElement, out])
     if (tag === 'img') {
       const img = element as HTMLImageElement
       const src = img.currentSrc || img.src
@@ -931,7 +942,7 @@ async function copyPage(doc: Document, files: Files): Promise<HTMLElement> {
     const held = [...vars.values()].map(({ name, data }) => `${name}: url("${data || 'data:,'}")`)
     copy.setAttribute('style', [copy.getAttribute('style'), ...held].filter(Boolean).join('; '))
   }
-  return copy
+  return { copy, positioned }
 }
 
 /** The element the frame shows focused, if its page has the focus (the canvas's button doesn't). */
@@ -1168,13 +1179,11 @@ function liftOnTop(doc: Document, copy: HTMLElement, opened: Lifted[]): void {
  * A box placed against an anchor with a fallback, kept where the frame shows it: the browser keeps
  * the place it took in the window it opened in, and the image's window can be taller (core/drawing.ts).
  */
-function holdAnchored(win: Window, element: Element, out: Element): void {
-  if (!('offsetLeft' in element)) return
-  const style = win.getComputedStyle(element)
+function holdAnchored(win: Window, box: HTMLElement, out: Element): void {
+  const style = win.getComputedStyle(box)
   if (style.position !== 'absolute' && style.position !== 'fixed') return
   const tries = style.getPropertyValue('position-try-fallbacks')
   if (tries === '' || tries === 'none') return
-  const box = element as HTMLElement
   pin(out, anchoredStyle({ x: box.offsetLeft, y: box.offsetTop, width: box.offsetWidth, height: box.offsetHeight }, style.width, style.height))
 }
 
