@@ -5,15 +5,22 @@
 // last wrote it.
 //
 // It also measures the pages of the designs without a height of their own, and says what it found
-// (measured): once a page loads, once its fonts have come, when its content changes, and when it's
-// drawn again after being away or out of sight. Not when its frame grows, or a page always a bit
-// taller than its frame would grow forever. And it says when a page's content changes, for the
-// pictures the canvas makes of pages that have built themselves.
+// (measured): once a page loads, once its fonts have come, when its content changes, once it's done
+// building itself, and when it's drawn again after being away or out of sight. Not when its frame
+// grows, or a page always a bit taller than its frame would grow forever: it's measured as if its
+// window were as tall as its frame, with what's open over it (fit.ts), and its window is never shorter
+// than it measured. A story's page builds itself in a window exactly as tall as its size (its
+// buildHeight), cut to its frame or short of it, so what its play opens goes where it would on a
+// screen that size; once it's done, the frame is fitted to it (fit.ts, core/fit.ts), from the window
+// a frame starts in, so it can come out shorter than it was. And it says when a page's content
+// changes, for the pictures the canvas makes of pages that have built themselves.
 
+import { buildHeightOf, startHeightOf } from '../core/fit.ts'
 import type { Layout } from '../core/layout.ts'
 import type { Page } from '../core/pages.ts'
 import type { FrameLook, Overlay } from '../core/state.ts'
 import type { Board, Design, Rect } from '../core/types.ts'
+import { fitFrame, grownFrame, measureFrame } from './fit.ts'
 import { isBuilding } from './open.ts'
 
 /** A page's content changes this close together are measured once. */
@@ -51,6 +58,8 @@ interface Frame {
   /** Away (well off screen), or its page not drawn: either way, not drawn. */
   away: boolean
   still: boolean
+  /** How tall the layout made it last, if it has. */
+  box: number | undefined
   /** Measures its page again, once it has loaded. */
   measure: () => void
   /** Stops listening to the page: its content's changes, its fonts. */
@@ -199,6 +208,7 @@ export class Stage {
       const rect = layout.designs.get(id)
       this.#write.toggle(frame.frame, 'is-out', rect === undefined)
       if (rect === undefined) continue
+      frame.box = rect.height
       this.#write.style(frame.frame, 'left', `${rect.x}px`)
       this.#write.style(frame.frame, 'top', `${rect.y}px`)
       this.#write.style(frame.frame, 'width', `${rect.width}px`)
@@ -312,7 +322,7 @@ export class Stage {
     const label = element('div', 'label', design.name)
     label.hidden = true
     this.#elements.labels.append(label)
-    const made: Frame = { design, frame, page, iframe: null, picture, label, away: false, still: false, measure: () => {}, stop: () => {} }
+    const made: Frame = { design, frame, page, iframe: null, picture, label, away: false, still: false, box: undefined, measure: () => {}, stop: () => {} }
     this.#elements.world.append(frame)
     return made
   }
@@ -333,6 +343,8 @@ export class Stage {
     iframe.dataset.focus = 'own'
     iframe.setAttribute('scrolling', 'no')
     if (frame.design.scheme !== undefined) iframe.style.colorScheme = frame.design.scheme
+    // A story's page builds itself in a window exactly as tall as its size, whatever its frame's height
+    if (builds(frame.design)) iframe.style.height = `${buildHeightOf(frame.design)}px`
     iframe.addEventListener('load', () => {
       if (frame.iframe !== iframe) return
       this.#loaded(frame, iframe)
@@ -361,15 +373,68 @@ export class Stage {
     if (doc === null || view === null || doc.documentElement === null) return
     const id = frame.design.id
     const grows = frame.design.height === undefined
+    /** A story's page, built in a window as tall as its size and fitted once it's done. */
+    const fitted = builds(frame.design)
+    const start = startHeightOf(frame.design)
+    const build = buildHeightOf(frame.design)
     let stopped = false
     let timer: ReturnType<typeof setTimeout> | undefined
     let building = isBuilding(doc)
     let told = 0
-    const measure = () => {
-      if (grows && !stopped && frame.iframe === iframe && iframe.contentDocument === doc) this.#measure(id, doc)
+    /** The fit running, by its number, or 0; and whether one waits for the page to be drawn. */
+    let fitting = 0
+    let fits = 0
+    let waiting = false
+    /** Its window while its page builds itself: exactly as tall as its design asks. */
+    const toBuild = () => {
+      fitting = 0
+      waiting = false
+      iframe.style.height = `${build}px`
+      iframe.style.minHeight = ''
     }
-    frame.measure = measure
-    measure()
+    /**
+     * Its window once measured: as tall as it measured, whatever its frame's height until the layout
+     * follows, so what's open stays where it opened.
+     */
+    const toMeasured = (height: number) => {
+      iframe.style.height = `${height}px`
+      iframe.style.minHeight = ''
+    }
+    const current = () => !stopped && frame.iframe === iframe && iframe.contentDocument === doc
+    const measure = () => {
+      if (!grows || !current() || fitting !== 0 || waiting) return
+      // While its page builds itself, as if its window were as tall as its frame, and its window stays
+      // as its design asks; then as it is: it never comes out shorter than its window. Fitted, it
+      // grows only for what the fit would make it grow for.
+      const height =
+        fitted && building ? measureFrame(iframe, doc, frame.box ?? start) : fitted ? grownFrame(iframe, doc, start) : measureFrame(iframe, doc, view.innerHeight)
+      if (height === null) return
+      this.#report(frame, doc, height)
+      if (!(fitted && building)) toMeasured(height)
+    }
+    const fit = () => {
+      if (!current()) return
+      const run = (fitting = ++fits)
+      waiting = false
+      void fitFrame(iframe, doc, { start, build }, { stop: () => !current() || fitting !== run }).then((height) => {
+        if (fitting !== run || !current()) return
+        fitting = 0
+        if (height === null) {
+          // Not drawn, its window doesn't follow its frame: fitted once it's drawn, from the window it built in
+          toBuild()
+          waiting = true
+        } else {
+          this.#report(frame, doc, height)
+          toMeasured(height)
+        }
+        this.#events.changed(id, false)
+      })
+    }
+    frame.measure = () => (waiting ? fit() : measure())
+    if (fitted && !building) fit()
+    else measure()
+    // Loading again (a reload), it builds itself in the window its design asks from the start.
+    if (fitted) view.addEventListener('pagehide', toBuild)
     // Measured again once its fonts have come, and whenever more come (text a script adds later can
     // ask for a font the page hadn't used yet).
     void doc.fonts?.ready.then(measure)
@@ -382,12 +447,19 @@ export class Stage {
       if (now !== building || (told === 0 && this.#events.following(id))) {
         const said = now !== building
         building = now
-        if (said) this.#events.changed(id, building)
-        else
+        if (!said) {
           told = requestAnimationFrame(() => {
             told = 0
             if (!stopped) this.#events.changed(id, building)
           })
+        } else if (fitted && !building) {
+          fit() // it's told once fitted
+        } else {
+          // Building itself again (a hot reload), in the window its design asks
+          if (fitted) toBuild()
+          else measure()
+          this.#events.changed(id, building)
+        }
       }
       if (!grows || !records.some((record) => record.type === 'childList')) return
       clearTimeout(timer)
@@ -400,19 +472,26 @@ export class Stage {
       cancelAnimationFrame(told)
       observer.disconnect()
       doc.fonts?.removeEventListener('loadingdone', measure)
+      view.removeEventListener('pagehide', toBuild)
     }
   }
 
-  #measure(id: string, doc: Document): void {
+  /** Says how tall a page measured, with the width it's laid out at and whether its fonts have come. */
+  #report(frame: Frame, doc: Document, height: number): void {
     const root = doc.documentElement
     if (root === null) return
-    this.#events.measured(id, {
+    this.#events.measured(frame.design.id, {
       // Its window's width, from the page: the frame's would lay out the canvas too (Chrome)
       width: root.clientWidth,
-      height: Math.max(root.scrollHeight, doc.body?.scrollHeight ?? 0),
+      height,
       fonts: doc.fonts === undefined || doc.fonts.status === 'loaded',
     })
   }
+}
+
+/** Whether a design's page builds itself in a window taller than its frame starts, to be fitted once it's done (core/fit.ts). */
+function builds(design: Design): boolean {
+  return design.height === undefined && buildHeightOf(design) !== startHeightOf(design)
 }
 
 /**

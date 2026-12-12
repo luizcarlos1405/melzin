@@ -19,6 +19,7 @@ import {
   zoomAt,
 } from '../src/canvas/core/camera.ts'
 import { filterMenuOf, filtersOn, isShown, keptFilters, NO_FILTERS, optionsOf, toggled } from '../src/canvas/core/filters.ts'
+import { FIT_PASSES, buildHeightOf, fitStep, sameBoxes, startHeightOf, type Opened } from '../src/canvas/core/fit.ts'
 import { gridOf, labels, NAME_SPACE, TITLE_FONT, TITLE_MIN, TITLE_SPACE } from '../src/canvas/core/labels.ts'
 import { FRAME_GAP, layout, readingOrder, ROW_GAP, SECTION_GAP, START_HEIGHT } from '../src/canvas/core/layout.ts'
 import { commandOf, steppedTo } from '../src/canvas/core/keys.ts'
@@ -214,6 +215,72 @@ describe('layout', () => {
     expect(placed.designs.get('c-mobile')).toMatchObject({ x: 2 * (390 + FRAME_GAP), y: 0 })
     expect(placed.designs.get('c-desktop')).toMatchObject({ x: 2 * (1280 + FRAME_GAP), y: 844 + ROW_GAP })
     expect(placed.sections.get('poll')!.height).toBe(844 + ROW_GAP + 800)
+  })
+})
+
+describe('fitting a frame', () => {
+  test('a story builds itself in a window as tall as its size, while its frame starts short', () => {
+    const heights = (design: Pick<Design, 'height' | 'startHeight' | 'buildHeight'>) => [startHeightOf(design), buildHeightOf(design)]
+    expect(heights({})).toEqual([START_HEIGHT, START_HEIGHT])
+    expect(heights({ buildHeight: 844 })).toEqual([START_HEIGHT, 844])
+    // A frame that starts taller, as it was last measured, builds in that
+    expect(heights({ startHeight: 1200, buildHeight: 844 })).toEqual([1200, 1200])
+    // A design with a height of its own: that, always
+    expect(heights({ height: 800, buildHeight: 844 })).toEqual([800, 800])
+  })
+
+  test('boxes are where they were within a px: the same boxes, in the same order', () => {
+    const box = { x: 24, y: 100, width: 168, height: 40 }
+    expect(sameBoxes([], [])).toBe(true)
+    expect(sameBoxes([box], [{ ...box, y: 100.6 }])).toBe(true)
+    for (const moved of [{ ...box, y: 101 }, { ...box, x: 23 }, { ...box, width: 167 }, { ...box, height: 41.5 }]) expect(sameBoxes([box], [moved])).toBe(false)
+    expect(sameBoxes([box], [])).toBe(false)
+    expect(sameBoxes([box, { ...box, y: 0 }], [{ ...box, y: 0 }, box])).toBe(false)
+  })
+
+  describe('step by step, as the page answers each window', () => {
+    const list = { x: 16, y: 200, width: 200, height: 138 }
+    const opened: Opened = { bottom: 338, placed: 0, boxes: [list], fallbacks: false }
+    const nothing: Opened = { bottom: 0, placed: 0, boxes: [], fallbacks: false }
+
+    test("its window is made as tall as the content and what's open, then it's done once that's what it measures", () => {
+      expect(fitStep({ build: 844, window: 844, opened, open: opened, content: 212, pass: 1 })).toEqual({ resize: 338 })
+      expect(fitStep({ build: 844, window: 338, opened, open: opened, content: 212, pass: 2 })).toEqual({ done: 338 })
+      expect(fitStep({ build: 844, window: 844, opened: nothing, open: nothing, content: 120, pass: 1 })).toEqual({ resize: 120 })
+      // Already as tall as it needs: done at once
+      expect(fitStep({ build: 844, window: 844, opened: nothing, open: nothing, content: 844, pass: 1 })).toEqual({ done: 844 })
+      // A list a script placed against the window counts where it's drawn, so the window can hold it there
+      const placed: Opened = { bottom: 0, placed: 361, boxes: [list], fallbacks: false }
+      expect(fitStep({ build: 844, window: 844, opened: placed, open: placed, content: 212, pass: 1 })).toEqual({ resize: 361 })
+    })
+
+    test('what moved once the window changed keeps the window the page built itself in, or its content or what was open in it if taller', () => {
+      const flipped = { ...opened, bottom: 152, boxes: [{ ...list, y: 14 }] }
+      expect(fitStep({ build: 844, window: 338, opened, open: flipped, content: 212, pass: 2 })).toEqual({ done: 844 })
+      expect(fitStep({ build: 844, window: 1400, opened, open: flipped, content: 1400, pass: 2 })).toEqual({ done: 1400 })
+      // What was open below the window it built in, as a list placed against the page can be
+      const low = { ...opened, bottom: 1010, boxes: [{ ...list, y: 872 }] }
+      expect(fitStep({ build: 844, window: 1010, opened: low, open: { ...low, boxes: [list] }, content: 212, pass: 2 })).toEqual({ done: 1010 })
+      // Never where a box moved to, nor where a box followed that isn't open ends: only what was open
+      // as the page built itself makes the window it keeps taller
+      const away = { bottom: 1052, placed: 1260, boxes: [{ ...list, y: 1052 }], fallbacks: false }
+      expect(fitStep({ build: 844, window: 1052, opened: { ...opened, placed: 1052 }, open: away, content: 212, pass: 2 })).toEqual({ done: 844 })
+      // What closed, or opened since, moved too
+      expect(fitStep({ build: 844, window: 338, opened, open: nothing, content: 212, pass: 2 })).toEqual({ done: 844 })
+    })
+
+    test('a page that changed once its window did is fitted again, from its content now; if it never settles, it keeps the window it built in when it follows a box, and when it follows none, it is measured in the window it starts in, once it has answered it', () => {
+      // A header as tall as half the window: 400 px in a window of 844, 80 in one of 400
+      expect(fitStep({ build: 844, window: 844, opened: nothing, open: nothing, content: 420, pass: 1 })).toEqual({ resize: 420 })
+      expect(fitStep({ build: 844, window: 420, opened: nothing, open: nothing, content: 100, pass: 2 })).toEqual({ resize: 100 })
+      expect(fitStep({ build: 844, window: 100, opened: nothing, open: nothing, content: 100, pass: 3 })).toEqual({ done: 100 })
+      // Content always a bit taller than its window, with a list open
+      expect(fitStep({ build: 844, window: 500, opened, open: opened, content: 510, pass: FIT_PASSES })).toEqual({ done: 844 })
+      expect(fitStep({ build: 844, window: 2000, opened, open: opened, content: 2010, pass: FIT_PASSES })).toEqual({ done: 2010 })
+      // With nothing open or followed, no window could move anything: no blank space below the content,
+      // and none for content that grows with each window, as a box a script makes as tall as it does
+      expect(fitStep({ build: 844, window: 500, opened: nothing, open: nothing, content: 510, pass: FIT_PASSES })).toEqual({ atStart: true })
+    })
   })
 })
 

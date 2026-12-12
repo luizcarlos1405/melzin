@@ -6,7 +6,7 @@
 // server (the frame is at its top left, the only thing in it), and Firefox draws it as the canvas
 // would (picture.ts) and sends it, reading each file once for all its pictures until files are saved.
 
-import { START_HEIGHT } from '../core/layout.ts'
+import { startHeightOf } from '../core/fit.ts'
 import type { Design } from '../core/types.ts'
 import { PICTURES_PATH } from '../paths.ts'
 import { base64, filesOf, hiddenBox, openDesign, shownBox } from './open.ts'
@@ -67,7 +67,7 @@ async function make(job: Job, maker: number, engine: Engine): Promise<void> {
   const box = engine === 'firefox' ? hiddenBox() : shownBox()
   try {
     const page = await openDesign(
-      { url: design.url, width: design.width, height: design.height, frameHeight: design.height ?? design.startHeight ?? START_HEIGHT },
+      { url: design.url, width: design.width, height: design.height, frameHeight: startHeightOf(design), buildHeight: design.buildHeight },
       box,
       { grow: true, scheme: design.scheme ?? job.scheme, ownFocus: engine === 'firefox' },
     )

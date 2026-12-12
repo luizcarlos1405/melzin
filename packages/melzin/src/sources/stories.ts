@@ -82,6 +82,9 @@ export function storyDesigns(files: readonly StoryFile[], settings: StorySetting
           if (!page) design.updatesItself = true
           if (fullscreen) design.height = size.height
           else design.startHeight = page ? size.height : START_HEIGHT
+          // A story renders and plays in a window as tall as its size, so a popover it opens has a
+          // screen's room, then its frame fits it (canvas/core/fit.ts)
+          if (!fullscreen && !page) design.buildHeight = size.height
           if (theme !== undefined) {
             design.theme = theme
             if (SCHEMES.includes(theme)) design.scheme = theme as 'light' | 'dark'

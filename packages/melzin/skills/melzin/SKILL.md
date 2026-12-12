@@ -90,10 +90,10 @@ export const AsDesigned: Story = {}
 - Style with the project's global styles and the view's own `<style>`, in whatever the project uses. Style each
   state with a class or an attribute, like `.following` or `[aria-expanded='true']`, so the same CSS works once a
   prop sets it.
-- Stories show at mobile (390 × 844), tablet (768 × 1024) and desktop (1280 × 800), and in each theme of the CSS
-  the preview file loads. A story is as tall as it renders. A whole screen fills each size's height with
-  `parameters: { layout: 'fullscreen' }` in the default export. A part that's never wide, like a form, can show at
-  fewer sizes: `sizes: ['mobile']`.
+- Stories show at mobile (390 × 844), tablet (768 × 1024) and desktop (1280 × 800), and in each theme of the CSS the
+  preview file loads. A story is as tall as it renders, with what its `play` opens. A whole screen fills each size's
+  height with `parameters: { layout: 'fullscreen' }` in the default export. A part that's never wide, like a form, can
+  show at fewer sizes: `sizes: ['mobile']`.
 - A view that needs no data, like a static header, can stop here and ship.
 - A page that needs no framework, like a landing page, can be a plain HTML file instead: a whole page, from
   `<!doctype html>`, with its own stylesheets and scripts. Once `views` names it (`'pages/**/*.html'`), the canvas
@@ -178,7 +178,17 @@ export const LongName: Story = {
   ```
 
   `canvas` has Testing Library's queries: find elements by their role, label or text. A `play` can't change the
-  args, so a state the host brings, like the counts after a vote, is a story with those props.
+  args, so a state the host brings, like the counts after a vote, is a story with those props. A story renders and
+  plays in a window as tall as its size, and what it opens shows whole and where the app puts it, with no wrapper and
+  no `fullscreen`: a popover or a modal dialog, a box CSS anchors, an overlay fixed to the window with a role
+  (`dialog`, `alertdialog`, `menu`, `listbox`, `tooltip`, `alert`, `status`), a list a script places like Floating
+  UI's. In a shadow root, or fixed to the window and as tall as it with no such role, it needs a wrapper as tall as
+  it, or `layout: 'fullscreen'`. Only what's shown counts: not a drawer or a snackbar closed out of the window,
+  `aria-hidden` or `inert`, nor an empty live region. What a shorter window would move, like a centered dialog, and
+  app chrome fixed to the window, like a bottom bar or a toast, make the story as tall as its size, as a phone shows
+  it. A closed overlay left inside the window does too, with blank space below the content: unmount or hide it while
+  it's closed. A script that reads the window's height as the story renders gets the size's, and a list that loads
+  more once its end shows is fitted again, taller.
 - `sizes`, `themes` and `now` go at the top of a story or of the default export, next to `args`, written out as
   lists and strings: `sizes: ['mobile', 'desktop']`, `themes: ['dark']`, `now: '2030-05-01T08:00:00Z'`.
 

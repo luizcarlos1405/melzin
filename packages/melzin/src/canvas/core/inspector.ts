@@ -4,6 +4,7 @@
 // to know of a framework or a server comes with each call (Served).
 
 import type { InPageProblem } from './checks.ts'
+import type { Opened } from './fit.ts'
 import type { Rect } from './types.ts'
 
 /** Where the inspector is in the page: window.__melzinInspector. */
@@ -12,8 +13,28 @@ export const INSPECTOR_GLOBAL = '__melzinInspector'
 export interface Inspector {
   /** Until the page has built itself: it says it's done, if it says, then its fonts, quiet content and images. */
   settle(): Promise<void>
-  /** The page's height, as the canvas measures it. */
+  /** The page's content's height, as the canvas measures it: the document's, no less than its window. */
   contentHeight(): number
+  /**
+   * The page's content's height as soon as its window is this tall (half a second at most), without
+   * waiting for the page to answer; and from then on, whether it changes itself is watched (changed).
+   */
+  contentIn(height: number): Promise<number>
+  /** Whether the page has changed itself since its content was last measured (contentIn): its elements, their attributes or text. */
+  changed(): boolean
+  /**
+   * What's open in the page, where it ends, and where the boxes a window of another height could move
+   * are (client/fit.ts). With `start`, once what's opening has moved into place, the boxes to follow
+   * are found afresh: what's open, and the boxes placed against the window or the page that end below
+   * `start`, less those that move by themselves; without, the same boxes are measured again.
+   */
+  openIn(start: number | null): Promise<Opened>
+  /** Where what's open over the page ends, found at once: its top layer, and the overlays fixed to its window. */
+  overBottom(): number
+  /** Holds the boxes placed against an anchor where their first choice puts them, so a shorter window doesn't flip them, or lets them go. */
+  holdPlaces(hold: boolean): void
+  /** Until the page's window is this tall, half a second at most, then until it has drawn two frames, for the page to answer: whether it is. */
+  sized(height: number): Promise<boolean>
   /** What a Melzin frame says about itself on window.__melzin; null for any other page. */
   said(): PageSaid | null
   /** htmlboard's page checks, once the page is at rest: its animations finished or stopped. */

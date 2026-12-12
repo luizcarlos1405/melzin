@@ -24,6 +24,12 @@ export interface Design {
   /** How tall a frame without a height starts, until its page is measured. Default: 800. */
   startHeight?: number
   /**
+   * How tall the window of a frame without a height is while its page builds itself, when that's
+   * taller than it starts: a story renders and plays in a window as tall as its size, so what it opens
+   * goes where it would on a screen that size. Its frame then fits its page (fit.ts).
+   */
+  buildHeight?: number
+  /**
    * Its row in its section, an id from the section's `rows`. Rows go top to bottom; a section
    * without rows has one, and its designs go left to right in the order they come.
    */

@@ -32,6 +32,11 @@ const PAGES: Record<string, string> = {
     }, 300)
   </script></body></html>`,
   '/stuck.html': '<html data-melzin-status="loading"><body><p>Still loading</p></body></html>',
+  '/stuck-tall.html': '<html data-melzin-status="playing"><body style="margin: 0"><div style="height: 500px">Still playing</div></body></html>',
+  // Says how tall its window was as it built itself, and opens a menu past its content: 160 to 210, and its margin
+  '/opens.html': `<body style="margin: 0"><p id="built" style="margin: 0; height: 150px"></p>
+    <div id="menu" popover style="inset: 160px auto auto 0; margin: 0 0 8px; padding: 0; border: 0; width: 100px; height: 50px">Menu</div>
+    <script>built.textContent = 'Built in ' + innerHeight; menu.showPopover()</script></body>`,
   // Never answers: its script never ends
   '/hung.html': '<body><p>Hung</p><script>for (;;) {}</script></body>',
   // Once the page after it is open: whether it's visible and focused, and how many frames it draws in half
@@ -58,6 +63,13 @@ const PAGES: Record<string, string> = {
     sessionStorage.setItem('left', 'yes'); window.name = 'left'; history.pushState({}, '', '#pushed'); console.error('left behind')
     addEventListener('pagehide', () => console.error('gone'))
   </script></body>`,
+  // Loads once more by itself the first time its window changes, then builds itself a moment and
+  // says how tall its window was then
+  '/resizes.html': `<html data-melzin-status="loading"><body style="margin: 0"><p id="built" style="margin: 0; height: 150px"></p><script>
+    const done = () => { built.textContent = 'Built in ' + innerHeight; document.documentElement.setAttribute('data-melzin-status', 'ready') }
+    if (sessionStorage.getItem('resized')) setTimeout(done, 300)
+    else { addEventListener('resize', () => { sessionStorage.setItem('resized', '1'); location.reload() }, { once: true }); done() }
+  </script></body></html>`,
   // Loads once more by itself, as Vite does once it has optimized the dependencies
   '/reload.html': `<body><script>
     if (!sessionStorage.getItem('again')) { sessionStorage.setItem('again', '1'); console.error('before the reload'); setTimeout(() => location.reload(), 50) }
@@ -126,6 +138,15 @@ describe.skipIf(BROWSER_PATH === undefined)('in headless Chromium', () => {
     // A design with a height of its own keeps it
     expect(await pages.use(design('/tall.html', { height: 200 }), {}, async (page) => [page.height, await page.call('contentHeight')])).toEqual([200, 500])
     expect(await pages.use(design('/tall.html'), { grow: false }, async (page) => page.height)).toBe(100)
+  })
+
+  test('builds a design in a window as tall as its buildHeight, then fits its page and what it opened', async () => {
+    const built = (page: OpenPage) => page.call('inspect', { selector: '#built', depth: 0 }).then((inspection) => ('rows' in inspection ? inspection.rows[0]?.text : inspection))
+    expect(await pages.use(design('/opens.html', { buildHeight: 844 }), {}, async (page) => [page.height, await built(page)])).toEqual([218, 'Built in 844'])
+    // Without one, it builds itself in its frame, where what it opened below the window is out of
+    // sight, as on a screen that size: it fits its content, as it always has; not grown, it stays so
+    expect(await pages.use(design('/opens.html'), {}, async (page) => [page.height, await built(page)])).toEqual([150, 'Built in 100'])
+    expect(await pages.use(design('/opens.html', { buildHeight: 844 }), { grow: false }, async (page) => [page.height, await built(page)])).toEqual([100, 'Built in 100'])
   })
 
   test('shoots a part of the page as a PNG, at a scale', async () => {
@@ -200,6 +221,8 @@ describe.skipIf(BROWSER_PATH === undefined)('in headless Chromium', () => {
     expect(stuck.finished).toBe(false)
     expect(stuck.ms).toBeGreaterThanOrEqual(600)
     expect(stuck.said).toBeNull()
+    // Built in a window as tall as its size, it still fits its page
+    expect(await pages.use(design('/stuck-tall.html', { buildHeight: 844 }), { timeoutMs: 600 }, async (page) => [page.facts.finished, page.height])).toEqual([false, 500])
   })
 
   test('a page that stops answering says what it was asked and why that may be, and the next page loads', async () => {
@@ -220,6 +243,11 @@ describe.skipIf(BROWSER_PATH === undefined)('in headless Chromium', () => {
     } finally {
       await short.close()
     }
+  })
+
+  test('a page that loads again while its window is fitted builds itself again in the window it built in', async () => {
+    const built = (page: OpenPage) => page.call('inspect', { selector: '#built', depth: 0 }).then((inspection) => ('rows' in inspection ? inspection.rows[0]?.text : inspection))
+    expect(await pages.use(design('/resizes.html', { buildHeight: 844 }), {}, async (page) => [page.facts.reloads, page.height, await built(page)])).toEqual([1, 150, 'Built in 844'])
   })
 
   test('a page that loads again by itself settles again, with what it said before gone', async () => {

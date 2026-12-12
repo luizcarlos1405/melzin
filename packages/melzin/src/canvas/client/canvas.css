@@ -349,8 +349,9 @@ kbd {
 .frame.is-dimmed { opacity: 0.2; }
 
 /* Zoomed out, a picture of the page over it, and the page not drawn while the picture is up to date
-   (the core says which, see pictures.ts) */
-.page { position: absolute; inset: 0; }
+   (the core says which, see pictures.ts). Cut to the frame: a story's page builds itself in a window
+   as tall as its size (stage.ts) */
+.page { position: absolute; inset: 0; overflow: hidden; overflow: clip; }
 .frame.is-still .page { content-visibility: hidden; }
 .picture { position: absolute; inset: 0; display: none; width: 100%; height: 100%; pointer-events: none; user-select: none; }
 .frame.is-picture .picture { display: block; }

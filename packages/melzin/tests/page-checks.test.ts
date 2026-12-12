@@ -1,9 +1,10 @@
 // What the inspector measures in a design's page: the page checks (canvas/client/checks.ts), inspect's
 // rows and shot's box. Playwright loads the layout fixture's frames as the server's pages do, at the
-// frame's size and in its system mode, grown to the page's height when the design has no height of
-// its own, adds the built inspector (dist/canvas/client/inspector.js) and calls it. What needs no
-// story (a page that shows nothing, custom elements, fonts, icons, the rules of contrast, animations)
-// is measured on pages written here.
+// frame's size and in its system mode, a story's window as tall as its size while it builds itself,
+// then fitted to its page (canvas/server/fit.ts) when the design has no height of its own, adds the
+// built inspector (dist/canvas/client/inspector.js) and calls it. What needs no story (a page that
+// shows nothing, custom elements, fonts, icons, the rules of contrast, animations, what's open in the
+// top layer) is measured on pages written here.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { join } from 'node:path'
@@ -11,9 +12,11 @@ import type { Browser, Page } from 'playwright-core'
 import { snippet } from '../src/canvas/client/checks.ts'
 import { textOf } from '../src/canvas/client/elements.ts'
 import type { InPageProblem } from '../src/canvas/core/checks.ts'
+import { buildHeightOf, startHeightOf } from '../src/canvas/core/fit.ts'
 import { INSPECTOR_GLOBAL, type Inspector, type Served } from '../src/canvas/core/inspector.ts'
 import type { Board, Design } from '../src/canvas/core/types.ts'
 import { BOARD_PATH } from '../src/canvas/paths.ts'
+import { fitWindow } from '../src/canvas/server/fit.ts'
 import { servedOf } from '../src/routes/served.ts'
 import type { MelzinServer } from '../src/server.ts'
 import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, launchBrowser, serve } from './helpers.ts'
@@ -21,8 +24,6 @@ import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, launchBrowser, serve } from '
 setDefaultTimeout(TEST_TIMEOUT)
 
 const INSPECTOR = join(import.meta.dir, '..', 'dist', 'canvas', 'client', 'inspector.js')
-/** A story's frame starts this short, as on the canvas, and grows to its page. */
-const START_HEIGHT = 100
 
 /** Calls one of the inspector's functions in the page, awaited. */
 function call<K extends keyof Inspector>(page: Page, name: K, ...args: Parameters<Inspector[K]>): Promise<Awaited<ReturnType<Inspector[K]>>> {
@@ -59,15 +60,19 @@ describe.skipIf(BROWSER_PATH === undefined)('the page checks', () => {
   async function inDesign<T>(id: string, use: (page: Page, design: Design) => Promise<T>): Promise<T> {
     const design = designs.find((each) => each.id === id)
     if (design === undefined) throw new Error(`no design ${id}: ${designs.map((each) => each.id).join(', ')}`)
-    const page = await browser.newPage({ viewport: { width: design.width, height: design.height ?? START_HEIGHT }, colorScheme: design.scheme ?? 'light' })
+    const page = await browser.newPage({ viewport: { width: design.width, height: buildHeightOf(design) }, colorScheme: design.scheme ?? 'light' })
     try {
       await page.goto(new URL(design.url, server.url).href)
       await page.waitForFunction(() => ['ready', 'error'].includes(document.documentElement.getAttribute('data-melzin-status') ?? ''), null, { timeout: 20_000 })
       await page.addScriptTag({ path: INSPECTOR })
       await call(page, 'settle')
       if (design.height === undefined) {
-        await page.setViewportSize({ width: design.width, height: await call(page, 'contentHeight') })
-        await call(page, 'settle')
+        const tab = {
+          call: <K extends keyof Inspector>(name: K, ...args: Parameters<Inspector[K]>) => call(page, name, ...args),
+          resize: (height: number) => page.setViewportSize({ width: design.width, height }),
+          settle: () => call(page, 'settle'),
+        }
+        await fitWindow(tab, startHeightOf(design), buildHeightOf(design), 16_384)
       }
       expect(await call(page, 'said')).toMatchObject({ status: 'ready' })
       return await use(page, design)
@@ -732,6 +737,244 @@ describe.skipIf(BROWSER_PATH === undefined)('the page checks', () => {
         <details open><summary>What is it?</summary><p class="answer" style="width: 60px">Supercalifragilistic</p></details>
       </body>`
       expect(await checkPage({ '/': page })).toEqual([{ level: 'layout', kind: 'spill', selector: 'p.answer', text: 'Supercalifragilistic' }])
+    })
+
+    test("what's placed against an anchor counts as open, where it is: fixed against its anchor, or with a fallback to flip to; a box placed on its own is followed once it ends below the window a frame starts in", async () => {
+      const page = `<style>
+          body { margin: 0 }
+          #here { anchor-name: --here; height: 40px }
+          .box { width: 100px; height: 20px; margin: 0 0 4px }
+          #tip { position: fixed; position-anchor: --here; top: anchor(bottom); left: 0 }
+          #menu { position: absolute; top: anchor(--here bottom); left: 120px; position-try-fallbacks: flip-block }
+          #plain { position: absolute; top: 300px; left: 0 }
+          #empty { position: absolute; position-anchor: --here; top: anchor(bottom); left: 0; margin-top: 200px }
+        </style>
+        <div id="here">Here</div>
+        <div class="box" id="tip">Tip</div><div class="box" id="menu">Menu</div><div class="box" id="plain">Plain</div><div id="empty"></div>`
+      // Both below the anchor, at 40 to 60, and their margin, and the menu could flip. The box placed on
+      // its own in the page ends at 320: past a window 100 px tall, it's followed and counts where it
+      // ends; an empty one shows nothing.
+      const tip = { x: 0, y: 40, width: 100, height: 20 }
+      const menu = { x: 120, y: 40, width: 100, height: 20 }
+      const plain = { x: 0, y: 300, width: 100, height: 20 }
+      expect(await inPage({ '/': page }, (page) => Promise.all([call(page, 'openIn', 400), call(page, 'openIn', 100), call(page, 'openIn', null)]))).toEqual([
+        { bottom: 64, placed: 0, boxes: [tip, menu], fallbacks: true },
+        { bottom: 64, placed: 320, boxes: [tip, menu, plain], fallbacks: true },
+        { bottom: 64, placed: 320, boxes: [tip, menu, plain], fallbacks: true },
+      ])
+    })
+
+    test("the overlays fixed to the window that say what they are count as open, outside the top layer and shown; not what's in the page, hidden or out of sight", async () => {
+      const page = `<style>
+          body { margin: 0 }
+          .wrapper { position: fixed; left: 0; top: 0; transform: translate(20px, 200px) }
+          .box { width: 100px; height: 40px; margin: 0 }
+        </style>
+        <div class="wrapper"><div class="box" role="menu">Menu</div></div>
+        <div class="box" role="dialog" style="position: fixed; left: 0; top: 500px">Dialog</div>
+        <div class="box" role="status" style="margin-top: 500px">Saved</div>
+        <div class="box" role="tooltip" style="position: fixed; left: 0; top: 400px; opacity: 0">Tip</div>
+        <div class="box" role="listbox" style="position: fixed; left: 0; top: 400px; visibility: hidden">List</div>
+        <div role="status" style="position: fixed; left: 0; top: 560px; width: 1px; height: 1px; overflow: hidden">Read aloud</div>
+        <div id="share" popover="manual" style="inset: 450px auto auto 0; margin: 0; padding: 0; border: 0"><div class="box" role="dialog">Share</div></div>
+        <script>document.getElementById('share').showPopover()</script>`
+      // The popover with the dialog in it, at 450 to 490; the menu, placed by the wrapper it's in, at
+      // 200 to 240; the dialog at 500 to 540, the lowest. Not the status in the page, which the
+      // document's height counts, nor the tooltip and the listbox no one sees, nor what only a screen
+      // reader reads. The wrapper, fixed below 100 px, is followed too.
+      const [over, opened] = await inPage({ '/': page }, (page) => Promise.all([call(page, 'overBottom'), call(page, 'openIn', 100)]))
+      expect(over).toBe(540)
+      const menu = { x: 20, y: 200, width: 100, height: 40 }
+      expect(opened).toEqual({ bottom: 540, placed: 240, boxes: [{ x: 0, y: 450, width: 100, height: 40 }, menu, { x: 0, y: 500, width: 100, height: 40 }, menu], fallbacks: false })
+    })
+
+    test("only what's shown is open: not an overlay the page leaves out (aria-hidden, inert), one closed out of the window, nor one that shows nothing; and what's fixed to the window ends where the window does", async () => {
+      const page = `<style>
+          body { margin: 0 }
+          .box { width: 100px; height: 40px; margin: 0; background: #eee }
+        </style>
+        <div class="box" role="dialog" aria-hidden="true" style="position: fixed; left: 0; top: 100px">Hidden from a screen reader</div>
+        <div inert><div class="box" role="menu" style="position: fixed; left: 0; top: 150px">Out of reach</div></div>
+        <div class="box" role="status" style="position: fixed; left: 0; right: 0; bottom: 16px; transform: translateY(200%)">Closed snackbar</div>
+        <div class="box" style="position: fixed; left: 0; right: 0; bottom: 0; height: 200px; transform: translateY(100%)">Closed drawer</div>
+        <div class="box" role="dialog" style="position: fixed; top: 0; right: 0; height: 100vh; transform: translateX(100%)">Side drawer</div>
+        <div role="status" aria-live="polite" style="position: fixed; right: 0; bottom: 0; width: 320px; padding: 16px"></div>
+        <div role="status" style="position: fixed; left: 200px; top: 50px; width: 40px; height: 40px; background: #333"></div>
+        <div class="box" role="alert" style="position: fixed; left: 0; top: 300px; height: 500px">Tall alert</div>`
+      // The square that shows only its background, at 50 to 90, and the alert, at 300 to 800 but cut
+      // where the window ends, at 600. None of the others, nor the drawer below the window, followed.
+      const [over, opened] = await inPage({ '/': page }, (page) => Promise.all([call(page, 'overBottom'), call(page, 'openIn', 100)]))
+      expect(over).toBe(600)
+      expect(opened).toEqual({
+        bottom: 600,
+        placed: 0,
+        boxes: [
+          { x: 200, y: 50, width: 40, height: 40 },
+          { x: 0, y: 300, width: 100, height: 500 },
+        ],
+        fallbacks: false,
+      })
+    })
+
+    test("what shows something is open: text, an image, or a box painted in it, not what's hidden or transparent, or in a box that is; what's in the top layer stays fixed to the window in a moved box; and a box followed that's fixed to the window ends where the window does, and counts no more once it's hidden", async () => {
+      const page = `<style>
+          body { margin: 0 }
+          .box { position: fixed; left: 0; width: 100px; height: 40px; margin: 0 }
+        </style>
+        <div class="box" role="tooltip" style="top: 100px">Only text</div>
+        <div class="box" role="status" style="top: 150px"><svg width="20" height="20"></svg></div>
+        <div class="box" role="status" style="top: 200px"><div style="height: 4px; background: #333"></div></div>
+        <div class="box" role="dialog" style="top: 250px; background: #eee; visibility: hidden">Hidden</div>
+        <div class="box" role="dialog" style="top: 300px; background: #eee; opacity: 0">Transparent</div>
+        <div style="opacity: 0"><div class="box" role="dialog" style="top: 350px; background: #eee">In a transparent box</div></div>
+        <div style="transform: translateX(0)">
+          <div id="menu" popover="manual" style="inset: 450px auto auto 0; margin: 0; padding: 0; border: 0; width: 100px; height: 300px">In a moved box</div>
+        </div>
+        <div id="above" popover="manual" style="position: absolute; inset: -200px auto auto 0; margin: 0; padding: 0; border: 0; width: 100px; height: 40px">Above the page</div>
+        <div class="box" id="low" style="left: 200px; top: 500px; height: 300px; background: #eee">Low</div>
+        <script>
+          document.getElementById('menu').showPopover()
+          document.getElementById('above').showPopover()
+        </script>`
+      const [first, hidden] = await inPage({ '/': page }, async (page) => {
+        const first = await call(page, 'openIn', 100)
+        await page.evaluate(() => (document.getElementById('low')!.style.visibility = 'hidden'))
+        return [first, await call(page, 'openIn', null)] as const
+      })
+      // The popover, at 450 to 750 but cut where the window ends, at 600, then the tooltip, the two
+      // statuses, and the low box followed, at 500 to 800, cut there too; not the popover above the page
+      const boxes = [
+        { x: 0, y: 450, width: 100, height: 300 },
+        { x: 0, y: 100, width: 100, height: 40 },
+        { x: 0, y: 150, width: 100, height: 40 },
+        { x: 0, y: 200, width: 100, height: 40 },
+        { x: 200, y: 500, width: 100, height: 300 },
+      ]
+      expect(first).toEqual({ bottom: 600, placed: 600, boxes, fallbacks: false })
+      expect(hidden).toEqual({ bottom: 600, placed: 0, boxes, fallbacks: false })
+    })
+
+    test("the boxes followed: placed against the window or the page and ending below the window a frame starts in, not as tall as the window, and cut where a box around them cuts them", async () => {
+      const page = `<style>
+          body { margin: 0 }
+          .box { width: 100px; height: 40px; margin: 0 }
+        </style>
+        <div class="box" style="position: absolute; left: 0; top: 20px">Above</div>
+        <div class="box" style="position: absolute; left: 0; top: 150px">Below</div>
+        <div class="box" style="position: fixed; left: 200px; bottom: 16px">Toast</div>
+        <div style="position: fixed; inset: 0; background: rgb(0 0 0 / 0.2)"></div>
+        <div style="position: absolute; left: 0; top: 300px; width: 100px; height: 1px; background: black"></div>
+        <div style="position: relative; margin-top: 400px; height: 60px">
+          <div class="box" style="position: absolute; left: 0; top: 30px">Badge</div>
+        </div>
+        <div style="transform: translateX(0)"><div class="box" style="position: fixed; left: 0; top: 100px">Held</div></div>
+        <div style="position: fixed; left: 0; top: 380px; width: 150px; height: 100px; overflow: hidden">
+          <div class="box" style="position: absolute; left: 0; top: 80px; height: 200px">Shape</div>
+        </div>`
+      // In a window 600 px tall: the box below 100 px, the toast at 544 to 584, the card fixed at 380
+      // to 480, and the shape placed in it, cut at its bottom. Not the box above, the backdrop as tall
+      // as the window, nor the line; nor the badge placed in a box of the page's own, nor the box fixed
+      // in a transformed one, which holds it in place of the window.
+      expect(await inPage({ '/': page }, (page) => call(page, 'openIn', 100))).toEqual({
+        bottom: 0,
+        placed: 584,
+        boxes: [
+          { x: 0, y: 150, width: 100, height: 40 },
+          { x: 200, y: 544, width: 100, height: 40 },
+          { x: 0, y: 380, width: 150, height: 100 },
+          { x: 0, y: 460, width: 100, height: 200 },
+        ],
+        fallbacks: false,
+      })
+    })
+
+    test('a box that moves by itself, in the window the page built itself in, is no box to follow, then or later: one open counts only where it ends', async () => {
+      const page = `<style>
+          body { margin: 0 }
+          .box { width: 100px; height: 40px; margin: 0 }
+          @keyframes bob { to { top: 260px } }
+          @keyframes sway { to { left: 40px } }
+        </style>
+        <div class="box" id="ticker" style="position: fixed; left: 0; bottom: 0">Ticker</div>
+        <div class="box" style="position: absolute; left: 0; top: 200px; animation: bob 1s linear infinite alternate">Bob</div>
+        <div class="box" style="position: fixed; left: 200px; bottom: 16px">Toast</div>
+        <div class="box" id="hint" popover="manual" style="inset: 300px auto auto 0; padding: 0; border: 0; animation: sway 1s linear infinite alternate">Hint</div>
+        <script>
+          hint.showPopover()
+          let x = 0
+          const tick = () => { x = (x + 3) % 200; ticker.style.left = x + 'px'; requestAnimationFrame(tick) }
+          requestAnimationFrame(tick)
+        </script>`
+      // The ticker, the bobbing box and the hint open over the page move frame by frame: only the toast
+      // is followed, at 544 to 584, and the hint, open, ends at 340 wherever it sways
+      const opened = await inPage({ '/': page }, async (page) => [await call(page, 'openIn', 100), await call(page, 'openIn', null)])
+      const toast = { bottom: 340, placed: 584, boxes: [{ x: 200, y: 544, width: 100, height: 40 }], fallbacks: false }
+      expect(opened).toEqual([toast, toast])
+    })
+
+    test("what's open is where it is in the page, scrolled as the page may be; what's fixed to the window is where the window has it", async () => {
+      const page = `<style>
+          body { margin: 0 }
+          #field { anchor-name: --field; margin-top: 700px; height: 40px }
+          #list { position: absolute; position-anchor: --field; top: anchor(bottom); left: 0; width: 100px; height: 100px; margin: 0 }
+          #menu { inset: 50px auto auto 0; margin: 0; padding: 0; border: 0; width: 100px; height: 20px }
+        </style>
+        <div id="field">Field</div><div id="list">List</div><div style="height: 1200px"></div>
+        <div id="menu" popover="manual">Menu</div>`
+      const opened = await inPage({ '/': page }, async (page) => {
+        await page.evaluate(() => {
+          scrollTo(0, 400)
+          document.getElementById('menu')!.showPopover()
+        })
+        return call(page, 'openIn', 100)
+      })
+      expect(opened).toEqual({
+        bottom: 840,
+        placed: 0,
+        boxes: [
+          { x: 0, y: 50, width: 100, height: 20 },
+          { x: 0, y: 740, width: 100, height: 100 },
+        ],
+        fallbacks: false,
+      })
+    })
+
+    test("what's open ends where it's drawn, or, still moving into place as it opens, where it lands", async () => {
+      const page = `<style>
+          body { margin: 0 }
+          [popover] { inset: 100px auto auto 0; margin: 0 0 4px; padding: 0; border: 0; width: 100px; height: 50px }
+          #nudged { translate: 0 20px }
+          #sliding { transition: translate 60s linear }
+          @starting-style { #sliding:popover-open { translate: 0 -80px } }
+        </style>
+        <div id="nudged" popover="manual">Nudged</div>
+        <div id="sliding" popover="manual">Sliding</div>`
+      // Nudged, it's drawn 20 px below its place, at 120 to 170; sliding for longer than the fit waits,
+      // it lands at 100 to 150
+      const bottoms = await inPage({ '/': page }, async (page) => {
+        await page.evaluate(() => document.getElementById('nudged')!.showPopover())
+        const nudged = await call(page, 'openIn', 100)
+        await page.evaluate(() => {
+          document.getElementById('nudged')!.hidePopover()
+          document.getElementById('sliding')!.showPopover()
+        })
+        return [nudged.bottom, (await call(page, 'openIn', 100)).bottom]
+      })
+      expect(bottoms).toEqual([174, 154])
+    })
+
+    test('what opens is measured once it has moved into place, when that ends soon: where it lands, as drawn', async () => {
+      const page = `<style>
+          body { margin: 0 }
+          #menu { inset: 100px auto auto 0; margin: 0; padding: 0; border: 0; width: 100px; height: 50px; translate: 0 20px; transition: translate 0.3s linear }
+          @starting-style { #menu:popover-open { translate: 0 -80px } }
+        </style>
+        <div id="menu" popover="manual">Menu</div>`
+      const opened = await inPage({ '/': page }, async (page) => {
+        await page.evaluate(() => document.getElementById('menu')!.showPopover())
+        return call(page, 'openIn', 100)
+      })
+      expect(opened.boxes).toEqual([{ x: 0, y: 120, width: 100, height: 50 }])
     })
 
     test('the boxes listed for a problem are at most `most`, and the rest are counted', async () => {

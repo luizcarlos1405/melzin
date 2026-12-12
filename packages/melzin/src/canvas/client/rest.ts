@@ -47,7 +47,7 @@ export function travelOf(el: Element, side: 'left' | 'top'): number {
 }
 
 /** Until `count` frames have been drawn, or FRAME_MS for each. */
-function frames(win: Window, count: number): Promise<void> {
+export function frames(win: Window, count: number): Promise<void> {
   return new Promise((resolve) => {
     const timer = setTimeout(resolve, FRAME_MS * count)
     const next = (left: number) =>

@@ -245,14 +245,14 @@ src/Poll.stories.ts:AsDesigned at mobile, .option (the first of 3 matches): opti
 
 A story is its file and its export, or a design's id from the canvas's address, and an HTML design is its file. The
 shot is at the story's first size and in its first theme, or at the ones `--size` and `--theme` name. It's as wide as
-the size and as tall as the story, or as tall as the size for a fullscreen story. `-s` shoots the first element a CSS
-selector matches. `--scale 2` makes the image sharper, and `--max 1000` keeps its longest side within 1000 px: an
-agent pays for an image by its area. Without `-o`, the PNG goes in the project's `node_modules/.cache/melzin/shots`,
-and the next shot of the same replaces it. `-o` names a `.png` file, or a folder for it to go in by that name: one
-that's there, or a new one that ends with `/`. A story that stopped with an error gets its shot too, which shows the
-error, and a note says why: for a story that didn't load, Vite's reason, as check gives it. A story that isn't done in
-time, like one whose `play` never finishes, is shot as it was then, and a note says so. The shot exits with 1 when it
-can't shoot what was asked, like a selector that matches nothing.
+the size and as tall as the story, with what its `play` opens, or as tall as the size for a fullscreen story. `-s`
+shoots the first element a CSS selector matches. `--scale 2` makes the image sharper, and `--max 1000` keeps its
+longest side within 1000 px: an agent pays for an image by its area. Without `-o`, the PNG goes in the project's
+`node_modules/.cache/melzin/shots`, and the next shot of the same replaces it. `-o` names a `.png` file, or a folder
+for it to go in by that name: one that's there, or a new one that ends with `/`. A story that stopped with an error
+gets its shot too, which shows the error, and a note says why: for a story that didn't load, Vite's reason, as check
+gives it. A story that isn't done in time, like one whose `play` never finishes, is shot as it was then, and a note
+says so. The shot exits with 1 when it can't shoot what was asked, like a selector that matches nothing.
 
 ### melzin inspect
 
@@ -404,6 +404,40 @@ export const AtNight: Story = { themes: ['dark'] }
 
 A design is as tall as its story renders, unless its `parameters.layout` is `'fullscreen'`, as for a page: then it
 fills each size's height. The file's default export or the preview file can say it for all their stories.
+
+A story renders and runs its `play` in a window exactly as tall as its size, so what `play` opens goes where it would
+on a screen that size: a menu below its button, not above it. Its design is then as tall as what it shows, with
+what's open over it, so a story needs no wrapper or `fullscreen` to show these whole:
+
+- popovers and modal dialogs, which open in the top layer;
+- boxes CSS places against an anchor (`position-anchor`, `position-area`, `position-try-fallbacks`);
+- overlays fixed to the window that say what they are with a role (`dialog`, `alertdialog`, `menu`, `listbox`,
+  `tooltip`, `alert` or `status`), as a component library's menus, dialogs and toasts do;
+- boxes a script places against the window or the page, like a list Floating UI places below its field: fixed to the
+  window, or positioned absolutely with no positioned box around them.
+
+Only what's shown counts. Not what waits closed out of the window, like a drawer or a snackbar moved below it, nor
+what the page leaves out with `aria-hidden` or `inert`, nor a box that shows nothing, like an empty live region. A box
+fixed to the window ends where the window does, as on a phone: a dialog taller than the window is cut there.
+
+When a window of the design's height would move what's open, or a box a script places against the window, the design
+keeps the size's height, or its own if its content is taller: a dialog in the window's middle, a sheet at its bottom,
+a list that would flip above its field. App chrome fixed to the window does the same, like a bottom navigation bar, a
+cookie banner, a toast or a floating action button: the design is as tall as the size, as a phone shows it. So does a
+closed overlay that waits inside the window where no one sees it, behind the page or clipped away, and leaves blank
+space below the content. Unmount it while it's closed, or hide it (`display: none`, `hidden`, `aria-hidden` or
+`inert`), or give the story `layout: 'fullscreen'` when it's a whole screen.
+
+A script that reads the window's height as the story renders gets the size's, so a box made half as tall as the window
+is half as tall as the size; one that reads it again as the window changes sees the design's height. A page that
+changes itself once its window changes, like a list that loads more once its end shows, is fitted again, so it can
+end up taller than it renders in a short window. Heights are the same on the canvas and in `check`, `shot` and
+`inspect` once the page has settled; on the canvas, a design also grows with what its page adds later, which the
+commands don't wait for.
+
+Melzin doesn't look into shadow roots, and takes a box fixed to the window and as tall as it for a background, unless
+its role says it's open, like a drawer's `dialog`. For those, wrap what the story opens in a box as tall as it needs,
+or give the story `layout: 'fullscreen'`.
 
 Melzin reads `sizes`, `themes` and `layout` from the file without running it, so they have to be written there as
 lists and strings. One computed from other values or imported is reported when Melzin starts, as is a name that isn't

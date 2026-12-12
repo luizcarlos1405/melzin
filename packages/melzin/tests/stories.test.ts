@@ -173,6 +173,7 @@ describe('storyDesigns', () => {
       section: 'stories:src/Members.stories.ts',
       width: 390,
       startHeight: 100,
+      buildHeight: 844,
       row: 'mobile:light',
       column: 'src-members--typical',
       size: 'mobile',
@@ -180,9 +181,10 @@ describe('storyDesigns', () => {
       scheme: 'light',
       updatesItself: true,
     })
-    // A page fills each size's height; the rest are as tall as they render
+    // A page fills each size's height; the rest are as tall as they render, and render and play in a
+    // window as tall as their size
     const page = designs.find((design) => design.id === 'src-members--page:desktop:dark')!
-    expect([page.width, page.height, page.startHeight, page.scheme]).toEqual([1280, 800, undefined, 'dark'])
+    expect([page.width, page.height, page.startHeight, page.buildHeight, page.scheme]).toEqual([1280, 800, undefined, undefined, 'dark'])
   })
 
   test("the preview's layout, other themes, one size, and no themes", () => {

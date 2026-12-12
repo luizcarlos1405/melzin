@@ -1,8 +1,9 @@
 // Designs' pages loaded out of sight, for the commands (check, shot, inspect): each in a window of its
 // own of headless Chromium, driven over the DevTools pipe (cdp.ts) as the pictures are, at its frame's
-// size and in its system mode. The inspector (core/inspector.ts) is added to each page to measure it
-// from inside, and the facts the browser sees from outside (exceptions, console errors, failed
-// requests) are gathered as it loads.
+// size and in its system mode, a story's window as tall as its size while it builds itself, then
+// fitted to its page as the canvas fits it (fit.ts). The inspector (core/inspector.ts) is added to
+// each page to measure it from inside, and the facts the browser sees from outside (exceptions,
+// console errors, failed requests) are gathered as it loads.
 //
 // PAGE_TABS pages load at once, each in a window that shows one page after another (openWindow says
 // why). A browser just opened loads its first page alone, with three times as long: the server's first
@@ -12,12 +13,13 @@
 
 import { availableParallelism, cpus } from 'node:os'
 import type { FailedRequest, Note, PageFacts } from '../core/checks.ts'
+import { buildHeightOf, startHeightOf } from '../core/fit.ts'
 import { INSPECTOR_GLOBAL, type Inspector } from '../core/inspector.ts'
-import { START_HEIGHT } from '../core/layout.ts'
 import { LOAD_MS } from '../core/pictures.ts'
 import type { Design, Rect } from '../core/types.ts'
 import { findBrowser, launchBrowser, type FoundBrowser, type RunningBrowser } from './browser.ts'
 import type { Cdp, CdpMessage } from './cdp.ts'
+import { fitWindow } from './fit.ts'
 
 /**
  * How many pages load at once by default, each in a window: one for each core, 16 at most. A page spends
@@ -124,6 +126,12 @@ export class TimeUp extends Error {
 const ASKED: Readonly<Record<keyof Inspector, string>> = {
   settle: 'to settle',
   contentHeight: 'for its height',
+  contentIn: 'for its height in a window that tall',
+  changed: 'whether it changed',
+  openIn: "for what's open in it",
+  overBottom: "for what's open over it",
+  holdPlaces: "to hold what's anchored in it",
+  sized: "for its window's height",
   said: 'for its status',
   check: "what's wrong in it",
   inspect: 'for its elements',
@@ -552,11 +560,16 @@ async function openTab(cdp: Cdp, targetId: string, design: Design, options: TabO
     }
 
     const missing = `${INSPECTOR_GLOBAL} is missing`
-    const call = async <K extends keyof Inspector>(name: K, args: unknown[], deadline: number, late?: string): Promise<Awaited<ReturnType<Inspector[K]>>> => {
+    /**
+     * Calls one of the inspector's functions in the page. In a page loaded anew, the inspector goes in
+     * again, unless `anew` is false: then the page loaded while it was building itself or fitted, and
+     * it's to start over, from the window it builds itself in (the loop below).
+     */
+    const call = async <K extends keyof Inspector>(name: K, args: unknown[], deadline: number, late?: string, anew = true): Promise<Awaited<ReturnType<Inspector[K]>>> => {
       const expression = `(() => { const inspector = globalThis[${JSON.stringify(INSPECTOR_GLOBAL)}]; return inspector === undefined ? ${JSON.stringify(missing)} : inspector[${JSON.stringify(name)}](...${JSON.stringify(args)}) })()`
       let value = await evaluate(expression, deadline, late)
       if (value === missing) {
-        // A page loaded anew: the inspector goes in again
+        if (!anew) throw new Error('the page navigated or closed as it was measured')
         await evaluate(options.inspector, deadline, late)
         value = await evaluate(expression, deadline, late)
         if (value === missing) throw new Error("the inspector couldn't be added to the page")
@@ -567,7 +580,7 @@ async function openTab(cdp: Cdp, targetId: string, design: Design, options: TabO
     /** Until the page has built itself: as long as it says it's still building, while there's time. */
     const settle = async (deadline: number) => {
       for (;;) {
-        await call('settle', [], deadline)
+        await call('settle', [], deadline, undefined, false)
         const status = await evaluate(`document.documentElement?.getAttribute(${JSON.stringify(STATUS)}) ?? null`, deadline)
         if (status === null || status === 'ready' || status === 'error') return
         if (performance.now() >= deadline) throw new TimeUp()
@@ -575,11 +588,31 @@ async function openTab(cdp: Cdp, targetId: string, design: Design, options: TabO
     }
 
     let width = design.width
-    let height = design.height ?? design.startHeight ?? START_HEIGHT
-    const resize = (tall: number) => send('Emulation.setDeviceMetricsOverride', { width, height: tall, deviceScaleFactor: 1, mobile: false })
     const grows = options.grow && design.height === undefined
-    /** The page's height, as the canvas measures it, within what Chromium draws. */
-    const measure = async (deadline: number) => Math.min(MAX_HEIGHT, Math.max(1, Math.ceil(Number(await call('contentHeight', [], deadline)) || 1)))
+    const start = startHeightOf(design)
+    /** The window it builds itself in: a story's is as tall as its size. */
+    const built = grows ? buildHeightOf(design) : start
+    let height = built
+    const resize = (tall: number) => send('Emulation.setDeviceMetricsOverride', { width, height: tall, deviceScaleFactor: 1, mobile: false })
+    /**
+     * Fits its window to the page, as the canvas fits a frame, within what Chromium draws, the page
+     * settled in each window it's fitted to; `late`, for a page checked as it is, it draws two frames
+     * in each instead.
+     */
+    const fit = async (deadline: number, late = false) => {
+      const fitting = {
+        call: <K extends keyof Inspector>(name: K, ...args: Parameters<Inspector[K]>) => call(name, args, deadline, undefined, false),
+        resize: async (tall: number) => {
+          height = tall
+          await resize(tall)
+        },
+        settle: async () => {
+          if (late) await call('sized', [height], deadline, undefined, false)
+          else await settle(deadline)
+        },
+      }
+      await fitWindow(fitting, start, height, MAX_HEIGHT)
+    }
 
     for (const domain of ['Page', 'Runtime', 'Network', 'Log']) await send(`${domain}.enable`)
     await resize(height)
@@ -594,19 +627,17 @@ async function openTab(cdp: Cdp, targetId: string, design: Design, options: TabO
       if (navigated.errorText) throw new Error(`${options.url} couldn't be opened: ${navigated.errorText}`)
       // A page that loads again by itself (Vite's reload once it has optimized the dependencies) settles again, once
       for (let again = true; ; again = false) {
+        // Loading again, it builds itself in the window it built in before
+        if (height !== built) {
+          height = built
+          await resize(height)
+        }
         await until(() => navigations > 0 && loadedAt === navigations, deadline)
         const page = navigations
         try {
           await evaluate(options.inspector, deadline)
           await settle(deadline)
-          if (grows) {
-            const tall = await measure(deadline)
-            if (tall !== height) {
-              height = tall
-              await resize(height)
-              await settle(deadline)
-            }
-          }
+          if (grows) await fit(deadline)
         } catch (error) {
           if (error instanceof TimeUp || !(navigations !== page || LEFT.test(error instanceof Error ? error.message : ''))) throw error
           // It's loading again: what was asked of it went with the page before. A page that keeps
@@ -619,14 +650,10 @@ async function openTab(cdp: Cdp, targetId: string, design: Design, options: TabO
       facts.finished = true
     } catch (error) {
       if (!(error instanceof TimeUp)) throw error
-      // Checked as it is, at its height now
+      // Checked as it is, fitted from its window now
       if (grows) {
         try {
-          const tall = await measure(performance.now() + LATE_MS)
-          if (tall !== height) {
-            height = tall
-            await resize(height)
-          }
+          await fit(performance.now() + LATE_MS, true)
         } catch {
           // It doesn't answer: as it is
         }

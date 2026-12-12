@@ -4,6 +4,7 @@
 // once it has been quiet a moment, its fonts and images in.
 
 import { BUILD_MS, LOAD_MS, QUIET_MS } from '../core/pictures.ts'
+import { fitFrame, measureFrame } from './fit.ts'
 
 /** Where Melzin's frames say how far they've got: loading, rendering, playing, then ready or error. */
 const STATUS = 'data-melzin-status'
@@ -35,12 +36,16 @@ export function shownBox(): HTMLDivElement {
   return box
 }
 
-/** A design to open: its page's address, its width, its height if it has one, and its frame's height. */
+/**
+ * A design to open: its page's address, its width, its height if it has one, its frame's height, and
+ * how tall its window is while its page builds itself, if that's taller (core/fit.ts).
+ */
 export interface OpenDesign {
   url: string
   width: number
   height?: number | undefined
   frameHeight: number
+  buildHeight?: number | undefined
 }
 
 export interface OpenedPage {
@@ -54,7 +59,9 @@ export interface OpenedPage {
 
 /**
  * A design's page loaded afresh in a frame of its size in `box`, once it has settled. With `grow`, a
- * design without a height of its own gets a frame as tall as its page, as the canvas shows it.
+ * design without a height of its own gets a frame that fits its page, as the canvas shows it: a
+ * story's page builds itself in a window exactly as tall as its buildHeight, then its frame is fitted
+ * to it (fit.ts); another page is measured once, as it is.
  * `scheme`: the system mode its page sees (prefers-color-scheme). `ownFocus`: for a page that isn't
  * alone in its tab (focus.ts). The caller removes the frame.
  */
@@ -63,9 +70,12 @@ export async function openDesign(
   box: HTMLElement,
   { grow = false, scheme = 'light', ownFocus = false }: { grow?: boolean; scheme?: 'light' | 'dark'; ownFocus?: boolean } = {},
 ): Promise<OpenedPage> {
+  const grows = grow && design.height === undefined
+  const start = design.frameHeight
+  const window = Math.max(start, grows ? (design.buildHeight ?? 0) : 0)
   const frame = document.createElement('iframe')
   frame.setAttribute('scrolling', 'no')
-  frame.style.cssText = `position: absolute; left: 0; top: 0; border: 0; width: ${design.width}px; height: ${design.frameHeight}px;`
+  frame.style.cssText = `position: absolute; left: 0; top: 0; border: 0; width: ${design.width}px; height: ${window}px;`
   frame.style.colorScheme = scheme
   if (ownFocus) frame.dataset.focus = 'own'
   const loaded = new Promise<boolean>((resolve) => frame.addEventListener('load', () => resolve(true), { once: true }))
@@ -75,12 +85,16 @@ export async function openDesign(
   const doc = frame.contentDocument
   if (doc?.body == null) return { frame, finished, win: null, doc: null }
   if (finished) await settle(doc)
-  if (grow && design.height === undefined) {
+  if (grows && window !== start) {
+    // Settled in each window it's fitted to: a page that lays itself out again at its new size
+    const tall = await fitFrame(frame, doc, { start, build: window }, { settle: () => settle(doc) })
+    if (tall === null) frame.style.height = `${window}px`
+  } else if (grows) {
     // Measured once: a page always a bit taller than its frame would grow forever
-    const tall = Math.ceil(Math.max(doc.documentElement.scrollHeight, doc.body.scrollHeight))
-    if (tall > design.frameHeight) {
+    const tall = measureFrame(frame, doc, start)
+    if (tall !== null && tall !== window) {
       frame.style.height = `${tall}px`
-      await settle(doc) // a page that lays itself out again at its new size
+      await settle(doc)
     }
   }
   return { frame, finished, win: frame.contentWindow as Window & typeof globalThis, doc }

@@ -8,6 +8,7 @@
 
 import { INSPECTOR_GLOBAL, type Inspector, type PageSaid } from '../core/inspector.ts'
 import { checkPage } from './checks.ts'
+import { changedSince, contentHeight, holdPlaces, openIn, overBottom, sized, steadyIn, stopsMoving, watchChanges } from './fit.ts'
 import { inspectPage } from './inspect.ts'
 import { settle } from './open.ts'
 import { shootBox } from './shoot.ts'
@@ -18,6 +19,20 @@ const FAILED_WHILE: readonly NonNullable<PageSaid['failedWhile']>[] = ['loading'
 const inspector: Inspector = {
   settle: () => settle(document),
   contentHeight: () => contentHeight(document),
+  async contentIn(height) {
+    await sized(window, height, 0)
+    watchChanges(document)
+    return contentHeight(document)
+  },
+  changed: () => changedSince(document),
+  async openIn(start) {
+    if (start === null) return openIn(document, null)
+    await stopsMoving(document)
+    return (await steadyIn(document, start)) ?? openIn(document, null)
+  },
+  overBottom: () => overBottom(document),
+  holdPlaces: (hold) => holdPlaces(document, hold),
+  sized: (height) => sized(window, height),
   said: () => said(window),
   check(options) {
     removeOverlays(document, options.overlays)
@@ -34,11 +49,6 @@ const inspector: Inspector = {
 }
 
 ;(window as unknown as Record<string, Inspector>)[INSPECTOR_GLOBAL] = inspector
-
-/** The page's height, as the canvas measures it. */
-function contentHeight(doc: Document): number {
-  return Math.ceil(Math.max(doc.documentElement.scrollHeight, doc.body?.scrollHeight ?? 0))
-}
 
 /** What a Melzin frame says on window.__melzin (frame-state.ts), as plain data; null for any other page. */
 function said(win: Window): PageSaid | null {

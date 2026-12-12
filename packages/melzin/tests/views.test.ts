@@ -78,11 +78,11 @@ describe('which views show', () => {
 
   test("a page shows at each size and in each theme, as tall as the size at first, and loads again when it's saved", () => {
     const { designs } = storyDesigns([ownStories('pages/landing.html', 'page'), ownStories('src/Header.svelte', 'component')], { sizes: SIZES, themes: ['light'] })
-    expect(designs.map((design) => [design.id, design.url, design.startHeight, design.updatesItself])).toEqual([
-      ['pages-landing--as-designed:mobile:light', '/pages/landing.html?melzin-story=AsDesigned&melzin-theme=light', 844, undefined],
-      ['pages-landing--as-designed:desktop:light', '/pages/landing.html?melzin-story=AsDesigned&melzin-theme=light', 800, undefined],
-      ['src-header--as-designed:mobile:light', '/__melzin/frame?file=src/Header.svelte&story=AsDesigned&theme=light', 100, true],
-      ['src-header--as-designed:desktop:light', '/__melzin/frame?file=src/Header.svelte&story=AsDesigned&theme=light', 100, true],
+    expect(designs.map((design) => [design.id, design.url, design.startHeight, design.buildHeight, design.updatesItself])).toEqual([
+      ['pages-landing--as-designed:mobile:light', '/pages/landing.html?melzin-story=AsDesigned&melzin-theme=light', 844, undefined, undefined],
+      ['pages-landing--as-designed:desktop:light', '/pages/landing.html?melzin-story=AsDesigned&melzin-theme=light', 800, undefined, undefined],
+      ['src-header--as-designed:mobile:light', '/__melzin/frame?file=src/Header.svelte&story=AsDesigned&theme=light', 100, 844, true],
+      ['src-header--as-designed:desktop:light', '/__melzin/frame?file=src/Header.svelte&story=AsDesigned&theme=light', 100, 800, true],
     ])
     // Named for the commands as `melzin state` names them
     expect(designs.map((design) => design.ref)).toEqual(['pages/landing.html:AsDesigned', 'pages/landing.html:AsDesigned', 'src/Header.svelte:AsDesigned', 'src/Header.svelte:AsDesigned'])
