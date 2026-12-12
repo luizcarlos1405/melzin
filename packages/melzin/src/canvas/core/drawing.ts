@@ -9,8 +9,8 @@
 // can't write a rule back whole, the copy takes it from its stylesheet's text (lostDeclarations).
 // Pure: the page is read in the browser, and this says what to write.
 
-import { isClear } from './contrast.ts'
-import type { Rect } from './types.ts'
+import { isClear, layersOf } from './contrast.ts'
+import type { Rect, Size } from './types.ts'
 
 /** On the copy of the page's <html>, which `:root` means in the page's CSS. */
 export const ROOT = 'data-melzin-root'
@@ -95,9 +95,8 @@ export function schemeOf(colorScheme: string, prefersDark: boolean): 'light' | '
  * page's root inherits where the page sets none: as a root, it takes the browser's text colour for its
  * color-scheme, and in an image, the <svg>'s, for light. And it paints the background the frame
  * paints all over behind the page, if there's one: in an image, the copy of the page's root is a box
- * like any other, and its background would cover only its box. (Images in it are placed against the
- * whole page, where the frame places them against the root's box: the same for a page as tall as
- * its frame.)
+ * like any other, and its background would cover only its box (placedBackground sizes and places its
+ * images as the frame does).
  */
 export function svgRootStyle(fontSize: string, color: string, background: Background | null): string {
   const declarations = [`all: initial !important`, `font-size: ${fontSize} !important`, `color: ${color} !important`]
@@ -114,6 +113,117 @@ export function svgRootStyle(fontSize: string, color: string, background: Backgr
     )
   }
   return declarations.join('; ')
+}
+
+/** Units that are a share of the root's font or line height. */
+const ROOT_UNITS = /\d(?:rem|rlh|rex|rch|rcap|ric)\b/i
+
+/** CSS that may give an element a font size in the root's units: a font or font-size declaration with one of them, or with var(). */
+export const ROOT_SIZED = /\bfont(?:-size)?\s*:[^;}]*(?:\d(?:rem|rlh|rex|rch|rcap|ric)\b|var\()/i
+
+/**
+ * Whether declarations give an element a font size in the root's units (rem, rlh…), with the values
+ * of the variables in it. For the page's root, rem is a share of the browser's font size, which the
+ * copy of the root can't have: in an image, rem is a share of the <svg>'s, which has the root's
+ * (svgRootStyle), so `html { font-size: 1.25rem }` would count it twice. Such a root's copy is given the
+ * size the frame computed instead, which a size in em or % doesn't need: given in px, monospace text
+ * in it would no longer show at its own size (FOREIGN_OBJECT_STYLE).
+ */
+export function rootRelativeFont(declarations: string, variable: (name: string) => string): boolean {
+  for (const [, value] of declarations.matchAll(/(?:^|[\s;{])font(?:-size)?\s*:([^;}]*)/gi)) {
+    const resolved = value!.replace(/var\(\s*(--[\w-]+)\s*(?:,([^)]*))?\)/g, (_, name: string, fallback?: string) => variable(name) || fallback || '')
+    if (ROOT_UNITS.test(resolved)) return true
+  }
+  return false
+}
+
+/** The root's boxes in the page, px from its corner, by the background-origin each is. */
+export interface RootBoxes {
+  'border-box': Rect
+  'padding-box': Rect
+  'content-box': Rect
+}
+
+/**
+ * The background the frame paints all over behind the page, for the image's <svg> (svgRootStyle),
+ * with its images sized and placed as the frame does. The frame sizes and places them against the
+ * root's box, as if painted for the root alone, and then paints them all over: a gradient on a page
+ * shorter than its frame is as tall as the page and repeats down the frame, and an image centred
+ * against the root is centred on the page, not the frame. Placed on the <svg> against the whole
+ * image, they'd be another size and elsewhere: here each layer gets the px from the image's corner it
+ * has in the frame. A layer it can't work out stays as it was: one fixed to the window, one spaced or
+ * rounded to fit, or a file of a size it doesn't know (`natural`, by layer, null for a gradient).
+ * `x` and `y`: the computed background-position-x and -y.
+ */
+export function placedBackground(background: Background, x: string, y: string, boxes: RootBoxes, natural: readonly (Size | null)[]): Background {
+  const images = layersOf(background.image)
+  const at = (list: string, i: number) => {
+    const layers = layersOf(list)
+    return layers[i % layers.length] ?? ''
+  }
+  const positions: string[] = []
+  const sizes: string[] = []
+  const origins: string[] = []
+  images.forEach((image, i) => {
+    const origin = at(background.origin, i)
+    const placed = placedLayer(image, at(x, i), at(y, i), at(background.size, i), at(background.repeat, i), at(background.attachment, i), boxes[origin as keyof RootBoxes], natural[i] ?? null)
+    positions.push(placed?.position ?? `${at(x, i)} ${at(y, i)}`)
+    sizes.push(placed?.size ?? at(background.size, i))
+    origins.push(placed === null ? origin : 'padding-box')
+  })
+  return { ...background, position: positions.join(', '), size: sizes.join(', '), origin: origins.join(', ') }
+}
+
+function placedLayer(image: string, x: string, y: string, size: string, repeat: string, attachment: string, area: Rect | undefined, natural: Size | null): { position: string; size: string } | null {
+  if (image === 'none' || area === undefined || attachment === 'fixed' || /space|round/.test(repeat)) return null
+  const gradient = /gradient\(/i.test(image)
+  if (!gradient && natural === null) return null
+  const drawn = layerSize(size, area, gradient ? null : natural)
+  if (drawn === null) return null
+  const left = offset(x, area.width - drawn.width)
+  const top = offset(y, area.height - drawn.height)
+  if (left === null || top === null) return null
+  return { position: `${px(area.x + left)} ${px(area.y + top)}`, size: `${px(drawn.width)} ${px(drawn.height)}` }
+}
+
+const px = (value: number) => `${Math.round(value * 1000) / 1000}px`
+
+// A layer's size, as CSS draws it in `area`: an image of no size of its own (a gradient) fills it
+function layerSize(size: string, area: Rect, natural: Size | null): Size | null {
+  const ratio = natural !== null && natural.width > 0 && natural.height > 0 ? natural.width / natural.height : null
+  if (size === 'cover' || size === 'contain') {
+    if (ratio === null) return { width: area.width, height: area.height }
+    const wide = area.width / area.height > ratio
+    const byWidth = size === 'cover' ? wide : !wide
+    return byWidth ? { width: area.width, height: area.width / ratio } : { width: area.height * ratio, height: area.height }
+  }
+  const [w = 'auto', h = 'auto'] = size.split(/\s+(?![^(]*\))/)
+  const width = w === 'auto' ? null : offset(w, area.width)
+  const height = h === 'auto' ? null : offset(h, area.height)
+  if ((w !== 'auto' && width === null) || (h !== 'auto' && height === null)) return null
+  if (width !== null && height !== null) return { width, height }
+  if (width !== null) return { width, height: ratio === null ? area.height : width / ratio }
+  if (height !== null) return { width: ratio === null ? area.width : height * ratio, height }
+  return natural === null ? { width: area.width, height: area.height } : natural
+}
+
+// A length or a percentage of `whole`, as computed: 10px, 50%, calc(100% - 10px); null for another form
+function offset(value: string, whole: number): number | null {
+  const one = (term: string): number | null => {
+    const match = /^(-?[\d.]+(?:e-?\d+)?)(px|%)?$/i.exec(term.trim())
+    if (match === null) return null
+    const n = Number(match[1])
+    if (Number.isNaN(n)) return null
+    if (match[2] === '%') return (n / 100) * whole
+    return match[2] === undefined && n !== 0 ? null : n
+  }
+  const calc = /^calc\((.+)\)$/i.exec(value.trim())
+  if (calc === null) return one(value)
+  const terms = /^(.+?)\s+([+-])\s+(.+)$/.exec(calc[1]!)
+  if (terms === null) return one(calc[1]!)
+  const a = one(terms[1]!)
+  const b = one(terms[3]!)
+  return a === null || b === null ? null : terms[2] === '+' ? a + b : a - b
 }
 
 /**

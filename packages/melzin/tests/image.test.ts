@@ -10,6 +10,7 @@ import { extname, join } from 'node:path'
 import type { Browser, Page } from 'playwright-core'
 import type { drawDesign } from '../src/canvas/client/picture.ts'
 import {
+  ROOT_SIZED,
   anchoredStyle,
   animatedProperties,
   backdropStyle,
@@ -20,6 +21,8 @@ import {
   imageCss,
   lostDeclarations,
   onTopStyle,
+  placedBackground,
+  rootRelativeFont,
   ruleKey,
   rulesByKey,
   sameRule,
@@ -33,6 +36,7 @@ import {
   xmlName,
   xmlText,
   type Background,
+  type RootBoxes,
 } from '../src/canvas/core/drawing.ts'
 import { withProbe } from '../src/canvas/probe.ts'
 import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, launchBrowser } from './helpers.ts'
@@ -82,6 +86,56 @@ describe("the page's root, which is the image's <svg>", () => {
 
   test("the <svg>'s style: reset, with the font size and the colour of the page's root", () => {
     expect(svgRootStyle('10px', 'rgb(255, 255, 255)', null)).toBe('all: initial !important; font-size: 10px !important; color: rgb(255, 255, 255) !important')
+  })
+
+  test("a font size in the root's units, which the copy of the root can't have: rem, rlh, with the values of its variables", () => {
+    const none = () => ''
+    for (const declarations of ['font-size: 1.25rem;', 'font: 400 1.25rem / 1.5 sans-serif;', 'color: red; font-size: clamp(1rem, 0.9rem + 1vw, 2rem);', 'font-size: 2rlh', 'font-size: .875rem']) {
+      expect([declarations, rootRelativeFont(declarations, none)]).toEqual([declarations, true])
+    }
+    for (const declarations of ['font-size: 62.5%;', 'font-size: 1.25em;', 'font-size: 20px; margin: 1rem;', 'line-height: 1rem;', '--font: 1rem;', 'font-size-adjust: 0.5;', 'font-family: var(--rem);', '']) {
+      expect([declarations, rootRelativeFont(declarations, none)]).toEqual([declarations, false])
+    }
+    const variables: Record<string, string> = { '--size': '1.25rem', '--px': '20px' }
+    expect(rootRelativeFont('font-size: var(--size);', (name) => variables[name] ?? '')).toBe(true)
+    expect(rootRelativeFont('font-size: var(--px);', (name) => variables[name] ?? '')).toBe(false)
+    expect(rootRelativeFont('font-size: var(--unset, 1.25rem);', (name) => variables[name] ?? '')).toBe(true)
+    // What the CSS is looked through for first
+    expect(['html { font-size: 1.25rem; }', 'h1 { font: var(--title); }'].map((css) => ROOT_SIZED.test(css))).toEqual([true, true])
+    expect(['html { margin: 1rem; }', 'html { font-size: 20px; }', 'html { font-family: var(--x); }'].map((css) => ROOT_SIZED.test(css))).toEqual([false, false, false])
+  })
+
+  test("the root's background, sized and placed against the root's box as the frame does, then painted all over", () => {
+    const box = { x: 0, y: 0, width: 320, height: 50 }
+    const boxes: RootBoxes = { 'border-box': box, 'padding-box': box, 'content-box': { x: 10, y: 10, width: 300, height: 30 } }
+    const background: Background = { color: 'rgb(238, 238, 238)', image: 'linear-gradient(rgb(255, 255, 255), rgb(47, 111, 222))', position: '0% 0%', size: 'auto', repeat: 'repeat', origin: 'padding-box', clip: 'border-box', attachment: 'scroll' }
+    // A gradient on a page shorter than its frame: as tall as the root, and repeated
+    const gradient = placedBackground(background, '0%', '0%', boxes, [null])
+    expect([gradient.position, gradient.size, gradient.origin, gradient.repeat]).toEqual(['0px 0px', '320px 50px', 'padding-box', 'repeat'])
+    // A file of its own size, centred on the root, from its content box, and one at the right
+    const file = 'url("data:image/png;base64,AAAA")'
+    const centred = placedBackground({ ...background, image: file, repeat: 'no-repeat', origin: 'content-box' }, '50%', '50%', boxes, [{ width: 40, height: 40 }])
+    expect([centred.position, centred.size, centred.origin]).toEqual(['140px 5px', '40px 40px', 'padding-box'])
+    const right = placedBackground({ ...background, image: file, size: '40px auto' }, 'calc(100% - 10px)', '0px', boxes, [{ width: 20, height: 10 }])
+    expect([right.position, right.size]).toEqual(['270px 0px', '40px 20px'])
+    // Covering and contained, by its ratio; a gradient fills the box
+    expect(placedBackground({ ...background, image: file, size: 'cover' }, '50%', '50%', boxes, [{ width: 100, height: 50 }]).size).toBe('320px 160px')
+    expect(placedBackground({ ...background, image: file, size: 'contain' }, '50%', '50%', boxes, [{ width: 100, height: 50 }]).size).toBe('100px 50px')
+    expect(placedBackground({ ...background, size: '50% auto' }, '0%', '0%', boxes, [null]).size).toBe('160px 50px')
+    // Two layers, the second placed: each its own
+    const two = placedBackground({ ...background, image: `${file}, ${background.image}`, size: 'auto, contain', repeat: 'no-repeat, repeat', origin: 'padding-box, padding-box' }, '0%, 5px', '0%, 5px', boxes, [{ width: 16, height: 16 }, null])
+    expect([two.position, two.size]).toEqual(['0px 0px, 5px 5px', '16px 16px, 320px 50px'])
+    // What it can't work out stays as it was: fixed to the window, spaced or rounded, a file of no size it knows
+    for (const [changed, natural] of [
+      [{ attachment: 'fixed' }, null],
+      [{ repeat: 'space' }, null],
+      [{ repeat: 'round no-repeat' }, null],
+      [{ image: file }, null],
+      [{ size: 'calc(10px + 1em) auto' }, null],
+    ] as const) {
+      const kept = placedBackground({ ...background, ...changed }, '50%', 'calc(100% - 4px)', boxes, [natural])
+      expect([kept.position, kept.size, kept.origin]).toEqual(['50% calc(100% - 4px)', changed.size ?? 'auto', 'padding-box'])
+    }
   })
 
   test("the background the frame paints behind the page: the root's, or else the body's", () => {
@@ -791,6 +845,38 @@ describe.skipIf(BROWSER_PATH === undefined)('an image of a page, beside a screen
       x-badge:not(:defined) { display: none }`,
     )
     expectLike(await compare(page))
+  })
+
+  test("a root font size in rem, which an image would count twice: the copy of the root has the size the frame computed, and monospace text its own", async () => {
+    const body = `<div class="em"></div><p>Pizza or tacos?</p><pre>${'mmmmmmmmmmmmmmmmmmmmmmmm\n'.repeat(4)}</pre>`
+    const css = 'body { margin: 0; font-family: sans-serif } .em { width: 10em; height: 2em; margin: 10px; background: #2f6fde } p, pre { margin: 4px 10px }'
+    for (const root of [
+      'html { font-size: 1.25rem }',
+      'html { font-size: clamp(1rem, 0.9rem + 2vw, 2rem) }',
+      ':root { --size: 1.25rem } html { font-size: var(--size) }',
+      '@media (min-width: 1px) { :root { font: 1.25rem sans-serif } }',
+      'html { font-size: 1.25em }',
+      // (in rem only where the frame is wider than any)
+      'html { font-size: 62.5% } @media (min-width: 5000px) { html { font-size: 1.25rem } }',
+    ]) {
+      expectLike(await compare(html(body, `${root} ${css}`)))
+    }
+    expectLike(await compare(html(body, css).replace('<html>', '<html style="font-size: 1.25rem">')))
+    // In a stylesheet the pictures share, drawn twice: the second time from what was read the first
+    files.set('/rem.css', 'html { font-size: 1.25rem }')
+    const linked = html(body, css).replace('</head>', '<link rel="stylesheet" href="/rem.css">\n</head>')
+    expectLike(await compare(linked))
+    expectLike(await compare(linked))
+  })
+
+  test("the root's background on a page shorter than its frame: sized and placed against the root, and painted all over", async () => {
+    const short = '<p>Short</p>'
+    // A gradient as tall as the page, repeated down the frame
+    expectLike(await compare(html(short, 'body { margin: 0; background: linear-gradient(#ffffff, #2f6fde) }')))
+    // A file centred on the page, and one at its bottom right, from its content box
+    const square = (fill: string) => `url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='40' height='40'><rect width='40' height='40' fill='%23${fill}'/></svg>")`
+    expectLike(await compare(html(short, `html { background: #eee ${square('d92d20')} no-repeat center } body { margin: 0 }`)))
+    expectLike(await compare(html(short, `html { padding: 20px; background: ${square('d92d20')} no-repeat right 10px bottom / 40px content-box, ${square('2f6fde')} 0 0 / 50% auto repeat-x } body { margin: 0 }`)))
   })
 
   test('a dark row of the canvas, where only the frame says dark: the probe makes the page dark, in Chromium too, and so does its image', async () => {

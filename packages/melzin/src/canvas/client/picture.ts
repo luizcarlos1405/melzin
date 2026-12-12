@@ -15,6 +15,7 @@
 // a shorthand that uses var() when it sets one of its longhands after it (lostDeclarations in
 // core/drawing.ts).
 
+import { layersOf } from '../core/contrast.ts'
 import {
   DEFINED,
   FOREIGN_OBJECT_STYLE,
@@ -23,6 +24,7 @@ import {
   MODAL,
   POPOVER_OPEN,
   ROOT,
+  ROOT_SIZED,
   SCROLLED,
   SNAP_ONLY,
   STILL,
@@ -36,6 +38,8 @@ import {
   keyPart,
   lostDeclarations,
   onTopStyle,
+  placedBackground,
+  rootRelativeFont,
   rulesByKey,
   sameRule,
   schemeOf,
@@ -50,9 +54,10 @@ import {
   type Backdrop,
   type Background,
   type OnTop,
+  type RootBoxes,
   type SourceRule,
 } from '../core/drawing.ts'
-import type { Rect } from '../core/types.ts'
+import type { Rect, Size } from '../core/types.ts'
 import { topLayer } from './fit.ts'
 
 /** px: the longest side browsers draw a canvas at. */
@@ -74,6 +79,8 @@ const LEFT_OUT = new Set(['script', 'noscript', 'style', 'link', 'source', 'trac
 /** A linked stylesheet's CSS, read once for each set of its fonts the pages used (and each mode a frame decides). */
 interface SheetEntry {
   fonts: string[]
+  /** Its rules that may give the root a font size in the root's units. */
+  sizes: RootSize[]
   css: Map<string, string>
 }
 
@@ -120,6 +127,8 @@ export interface Files {
   /** For this page: each stylesheet's own text, read where its rules need it, and its rules as the browser has them (see restored). */
   own: Map<CSSStyleSheet, Promise<Source | null>>
   rules: Map<CSSStyleSheet, BrowserRules>
+  /** The page's rules that may give its root a font size in the root's units (see rootInRootUnits). */
+  sizes: RootSize[]
 }
 
 export interface DrawOptions {
@@ -162,12 +171,15 @@ async function drawPage(iframe: HTMLIFrameElement, { width, height, scale, cache
   // root takes from its color-scheme (svgRootStyle)
   const rootStyle = win.getComputedStyle(doc.documentElement)
   root.setAttribute(ROOT, '')
+  if (rootInRootUnits(doc.documentElement, rootStyle, win, files.sizes)) pin(root, [['font-size', rootStyle.fontSize]])
   // The background the frame paints all over behind the page is the <svg>'s, and not the box's it's from
   const behind = canvasBackground(backgroundOf(rootStyle), doc.body === null ? null : backgroundOf(win.getComputedStyle(doc.body)))
   let background: Background | null = null
   if (behind !== null) {
-    const own = backgroundOf(behind === 'root' ? rootStyle : win.getComputedStyle(doc.body!))
-    background = { ...own, image: own.image === 'none' ? 'none' : await inlineUrls(own.image, doc.baseURI, files) }
+    const from = behind === 'root' ? rootStyle : win.getComputedStyle(doc.body!)
+    const own = backgroundOf(from)
+    const image = own.image === 'none' ? 'none' : await inlineUrls(own.image, doc.baseURI, files)
+    background = placedBackground({ ...own, image }, from.backgroundPositionX, from.backgroundPositionY, rootBoxes(doc.documentElement, rootStyle, win), await naturalSizes(image))
     const box = behind === 'root' ? root : root.querySelector(`:scope > ${doc.body!.localName}`)
     if (box !== null) pin(box, [['background', 'none']])
   }
@@ -329,6 +341,7 @@ function reader(win: Window, cache: Cache): Files {
     },
     own: new Map(),
     rules: new Map(),
+    sizes: [],
   }
 }
 
@@ -373,7 +386,7 @@ async function inlineUrls(css: string, base: string, files: Files): Promise<stri
 async function styles(doc: Document, files: Files): Promise<string> {
   const parts: string[] = []
   for (const sheet of doc.styleSheets) if (!sheet.disabled) parts.push(await sheetCss(sheet, doc.baseURI, files, []))
-  for (const sheet of doc.adoptedStyleSheets ?? []) parts.push(await rulesCss(sheet.cssRules, doc.baseURI, files, []))
+  for (const sheet of doc.adoptedStyleSheets ?? []) parts.push(await rulesCss(sheet.cssRules, doc.baseURI, files, [], files.sizes))
   return parts.join('\n')
 }
 
@@ -417,6 +430,71 @@ function backgroundOf(style: CSSStyleDeclaration): Background {
   }
 }
 
+/** The root's boxes in the page, which its background is sized and placed against (placedBackground). */
+function rootBoxes(root: Element, style: CSSStyleDeclaration, win: Window): RootBoxes {
+  const { left, top, width, height } = root.getBoundingClientRect()
+  const border = { x: left + win.scrollX, y: top + win.scrollY, width, height }
+  const inside = (box: Rect, sides: string[]): Rect => {
+    const [t, r, b, l] = sides.map((side) => Number.parseFloat(side) || 0) as [number, number, number, number]
+    return { x: box.x + l, y: box.y + t, width: box.width - l - r, height: box.height - t - b }
+  }
+  const padding = inside(border, [style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth, style.borderLeftWidth])
+  return { 'border-box': border, 'padding-box': padding, 'content-box': inside(padding, [style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft]) }
+}
+
+/** The size of each file in a background (its layers), as data: URLs; null for a gradient or a file it can't read. */
+function naturalSizes(image: string): Promise<(Size | null)[]> {
+  return Promise.all(
+    layersOf(image).map(async (layer) => {
+      const url = /^url\(\s*(['"]?)(.*)\1\s*\)$/is.exec(layer)?.[2]
+      if (!url) return null
+      const file = new Image()
+      file.src = url
+      try {
+        await file.decode()
+      } catch {
+        return null
+      }
+      return file.naturalWidth > 0 && file.naturalHeight > 0 ? { width: file.naturalWidth, height: file.naturalHeight } : null
+    }),
+  )
+}
+
+/** A rule that may give the page's root a font size in the root's units (ROOT_SIZED): what it's for, where it is, and what it declares. */
+interface RootSize {
+  selector: string
+  /** The at-rules it's in that the copy keeps, which say when it applies. */
+  within: string[]
+  declarations: string
+}
+
+/** Whether the page's root has a font size in the root's units (rem, rlh…), which its copy can't have (rootRelativeFont). */
+function rootInRootUnits(root: Element, style: CSSStyleDeclaration, win: Window, sizes: readonly RootSize[]): boolean {
+  const variable = (name: string) => style.getPropertyValue(name).trim()
+  if (rootRelativeFont(root.getAttribute('style') ?? '', variable)) return true
+  return sizes.some(({ selector, within, declarations }) => within.every((at) => applies(at, win)) && matches(root, selector) && rootRelativeFont(declarations, variable))
+}
+
+/** Whether the rules in an at-rule apply in the frame: a media query it matches, a feature it supports, a layer. */
+function applies(prelude: string, win: Window): boolean {
+  const [, name = '', condition = ''] = /^@([\w-]+)\s*([\s\S]*)$/.exec(prelude) ?? []
+  try {
+    if (name.toLowerCase() === 'media') return win.matchMedia(condition).matches
+    if (name.toLowerCase() === 'supports') return (win as Window & typeof globalThis).CSS.supports(condition)
+  } catch {
+    return false
+  }
+  return name.toLowerCase() === 'layer'
+}
+
+function matches(element: Element, selector: string): boolean {
+  try {
+    return element.matches(selector)
+  } catch {
+    return false // a selector the browser keeps but can't match with (a pseudo-element)
+  }
+}
+
 /** Whether rules for `media` apply, when the frame decides (prefers-color-scheme, see drawPage); else null. */
 function decided(media: string, files: Files): boolean | null {
   return files.frame !== null && PREFERS_SCHEME.test(media) ? files.frame.matchMedia(media).matches : null
@@ -434,23 +512,26 @@ async function sheetCss(sheet: CSSStyleSheet, base: string, files: Files, fonts:
     if (saved !== undefined && key !== null && saved.css.has(key)) {
       css = saved.css.get(key)!
       fonts.push(...saved.fonts)
+      files.sizes.push(...saved.sizes)
     } else {
       const own: string[] = []
-      css = await readSheet(sheet, sheet.href, files, own)
+      const sizes: RootSize[] = []
+      css = await readSheet(sheet, sheet.href, files, own, sizes)
       fonts.push(...own)
-      const entry = saved ?? { fonts: own, css: new Map<string, string>() }
+      files.sizes.push(...sizes)
+      const entry = saved ?? { fonts: own, sizes, css: new Map<string, string>() }
       entry.css.set(sheetKey(entry.fonts, files), css)
       files.sheets.set(sheet.href, entry)
     }
   } else {
-    css = await readSheet(sheet, base, files, fonts)
+    css = await readSheet(sheet, base, files, fonts, files.sizes)
   }
   return media && media !== 'all' && decided(media, files) === null ? `@media ${media} {\n${css}\n}` : css
 }
 
-async function readSheet(sheet: CSSStyleSheet, base: string, files: Files, fonts: string[]): Promise<string> {
+async function readSheet(sheet: CSSStyleSheet, base: string, files: Files, fonts: string[], sizes: RootSize[]): Promise<string> {
   try {
-    return await rulesCss(sheet.cssRules, base, files, fonts)
+    return await rulesCss(sheet.cssRules, base, files, fonts, sizes)
   } catch {
     // Another site's stylesheet, which the page can use but not read: fetched again, as most allow
     // (font services and CDNs do), and as XML can hold it.
@@ -459,8 +540,9 @@ async function readSheet(sheet: CSSStyleSheet, base: string, files: Files, fonts
   }
 }
 
-// `within`: the at-rules these rules are in, in their stylesheet's text (see restored).
-async function rulesCss(rules: CSSRuleList, base: string, files: Files, fonts: string[], within: string[] = []): Promise<string> {
+// `sizes` collects the rules that may give the root a font size in the root's units, and `within`
+// says when they apply: the at-rules they're in that the copy keeps.
+async function rulesCss(rules: CSSRuleList, base: string, files: Files, fonts: string[], sizes: RootSize[], within: string[] = []): Promise<string> {
   const parts: string[] = []
   for (const rule of rules) {
     if (rule.type === IMPORT_RULE) {
@@ -475,9 +557,10 @@ async function rulesCss(rules: CSSRuleList, base: string, files: Files, fonts: s
       if (!unusedFont(urls, files.used)) parts.push(rule.cssText)
     } else if (rule.type === MEDIA_RULE && decided((rule as CSSMediaRule).media.mediaText, files) !== null) {
       const { mediaText } = (rule as CSSMediaRule).media
-      if (decided(mediaText, files)) parts.push(await rulesCss((rule as CSSMediaRule).cssRules, base, files, fonts, [...within, `@media ${mediaText}`]))
+      if (decided(mediaText, files)) parts.push(await rulesCss((rule as CSSMediaRule).cssRules, base, files, fonts, sizes, within))
     } else {
       const css = rule.cssText
+      if (ROOT_SIZED.test(css)) rootSizes(rule, within, sizes)
       if (!lostDeclarations(css)) {
         parts.push(imageCss(css))
       } else if (rule.type === STYLE_RULE) {
@@ -486,11 +569,24 @@ async function rulesCss(rules: CSSRuleList, base: string, files: Files, fonts: s
         // An at-rule with rules in it that lost declarations: written rule by rule
         const prelude = css.slice(0, Math.max(0, css.indexOf('{'))).trim()
         const inner = GROUPING.test(prelude) && 'cssRules' in rule ? (rule.cssRules as CSSRuleList) : null
-        parts.push(inner === null ? imageCss(css) : `${imageCss(prelude)} {\n${await rulesCss(inner, base, files, fonts, [...within, prelude])}\n}`)
+        // (its rules for the root's font size, if any, were found in it above)
+        parts.push(inner === null ? imageCss(css) : `${imageCss(prelude)} {\n${await rulesCss(inner, base, files, fonts, [], [...within, prelude])}\n}`)
       }
     }
   }
   return inlineUrls(parts.join('\n'), base, files)
+}
+
+// The style rules in `rule` (itself, or those in it) that may give the root a font size in the root's units
+function rootSizes(rule: CSSRule, within: string[], sizes: RootSize[]): void {
+  if (rule.type === STYLE_RULE) {
+    const style = rule as CSSStyleRule
+    sizes.push({ selector: style.selectorText, within, declarations: style.style.cssText })
+    return
+  }
+  const prelude = preludeOf(rule)
+  if (prelude === null) return
+  for (const inner of (rule as CSSGroupingRule).cssRules) if (ROOT_SIZED.test(inner.cssText)) rootSizes(inner, [...within, prelude], sizes)
 }
 
 /** What an at-rule that holds rules says before its block (`@media print`); null for another rule. */
