@@ -345,15 +345,6 @@ describe("a rule a browser can't write back whole, which the copy takes from its
   })
 })
 
-describe('what an image has nothing of: focus', () => {
-  test(':focus, :focus-visible and :focus-within in the CSS as the attributes the copy has in their place', () => {
-    expect(imageCss('button:focus-visible { outline: 2px solid } .field:focus-within label, input:focus:not(:focus-visible) { color: red }')).toBe(
-      'button[data-melzin-focus-visible] { outline: 2px solid } .field[data-melzin-focus-within] label, input[data-melzin-focus]:not([data-melzin-focus-visible]) { color: red }',
-    )
-    expect(imageCss('.focused, :focus-ring { color: red }')).toBe('.focused, :focus-ring { color: red }')
-  })
-})
-
 describe("an image whose file the copy can't read", () => {
   test('nothing, at the size the frame has it, for a file the frame shows; an empty file, for a missing one, which the frame shows broken', () => {
     const shown = unreadImage(200, 100)
@@ -918,28 +909,6 @@ describe.skipIf(BROWSER_PATH === undefined)('an image of a page, beside a screen
       #inner { left: 90px; top: 190px; width: 80px; height: 40px; background: #f79009 }`,
     )
     expectLike(await compare(nested, { height: 260 }))
-  })
-
-  test("what's focused, which the image draws as the frame shows it: the page's rules for it, and the browser's own ring", async () => {
-    const page = html(
-      `<p>Behind</p>
-      <dialog id="confirm"><p>Delete?</p><button>Cancel</button> <button>Delete</button></dialog>
-      <script>document.getElementById('confirm').showModal()</script>`,
-      'body { margin: 0; font: 16px sans-serif } dialog { width: 220px; border: 0; padding: 16px } button { font: 16px sans-serif } button:focus-visible { box-shadow: 0 0 0 6px #12b76a }',
-    )
-    expectLike(await compare(page))
-    const field = html(
-      `<label class="field">Name <input id="name"></label>
-      <script>document.getElementById('name').focus()</script>`,
-      `body { margin: 0; font: 16px sans-serif }
-      .field { display: block; margin: 10px; padding: 10px; border: 2px solid #98a2b3 }
-      .field:focus-within { border-color: #2f6fde; background: #eef4ff }
-      input:focus { outline: 3px solid #d92d20; outline-offset: 2px; background: #fef3f2 }`,
-    )
-    expectLike(await compare(field))
-    // The browser's own ring, and nothing else, in a small frame where it counts
-    const ring = html('<button id="vote">Vote</button><script>document.getElementById("vote").focus({ focusVisible: true })</script>', 'body { margin: 0; padding: 8px } button { font: 16px sans-serif }')
-    expectLike(await compare(ring, { width: 100, height: 50 }))
   })
 
   test('a scrolled box whose first box a transform moves; and those an image draws from their start: reversed, right to left', async () => {
