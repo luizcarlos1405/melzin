@@ -22,17 +22,19 @@ import type { Cdp, CdpMessage } from './cdp.ts'
 import { fitWindow } from './fit.ts'
 
 /**
- * How many pages load at once by default, each in a window: one for each core, 16 at most. A page spends
+ * How many pages load at once by default, each in a window: one for each core, 8 at most. A page spends
  * most of its time waiting for it to settle, so its window keeps at most half a core busy, and one for
- * each core leaves room for the server and whatever else the machine runs. On 16 cores, a check of 384
- * frames took 80 s with 4 at once, 44 s with 8 and 27 to 38 s with 16 (issue #26). The canvas's pictures
- * take fewer (PICTURE_MAKERS in makers.ts): the canvas shares the machine with the browser it's open in.
+ * each core leaves room for the server and whatever else the machine runs. Past 8, a window saves less
+ * time than the memory its page holds is worth: on 16 cores, with other work running, a check of 384
+ * frames took 67 s with 8 at once and 53 s with 16, while the browser's memory peaked at 1.3 GB and 2 GB
+ * (issue #26). The canvas's pictures take fewer (PICTURE_MAKERS in makers.ts): the canvas shares the
+ * machine with the browser it's open in.
  */
 export const PAGE_TABS = pageTabs(availableParallelism?.() ?? cpus().length)
 
 /** How many pages load at once on a machine with this many cores. */
 export function pageTabs(cores: number): number {
-  return Math.max(1, Math.min(16, cores))
+  return Math.max(1, Math.min(8, cores))
 }
 
 /** How long the browser stays open with no page to load. */

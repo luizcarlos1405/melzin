@@ -90,8 +90,8 @@ test('no browser to drive is NoBrowser', async () => {
   await Promise.all([none.close(), firefox.close()])
 })
 
-test('loads pages in a tab for each core, 16 at most, unless told how many', async () => {
-  expect([1, 2, 4, 8, 16, 64].map(pageTabs)).toEqual([1, 2, 4, 8, 16, 16])
+test('loads pages in a tab for each core, 8 at most, unless told how many', async () => {
+  expect([1, 2, 4, 8, 9, 16, 64].map(pageTabs)).toEqual([1, 2, 4, 8, 8, 8, 8])
   expect(PAGE_TABS).toBe(pageTabs(availableParallelism()))
   const pages = openPages({ browser: null, origin: () => 'http://127.0.0.1:1/', inspector })
   expect(pages.tabs).toBe(PAGE_TABS)

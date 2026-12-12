@@ -229,8 +229,8 @@ staged and then undone on disk isn't. In a project that's a folder of a bigger r
 command there instead. With Melzin running, the check takes a few seconds; without, it starts one, which takes a few
 more.
 
-A check loads as many frames at once as the machine has cores, up to 16. The canvas's pictures take fewer, at most 4,
-since the canvas shares the machine with the browser it's open in.
+A check loads as many frames at once as the machine has cores, up to 8, since each holds a page in memory. The canvas's
+pictures take fewer, at most 4, since the canvas shares the machine with the browser it's open in.
 
 ### melzin shot
 
