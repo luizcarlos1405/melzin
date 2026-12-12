@@ -968,7 +968,7 @@ describe.skipIf(BROWSER_PATH === undefined)('an image of a page, beside a screen
     expectLike(await compare(nested, { height: 260 }))
   })
 
-  test('a scrolled box whose first box a transform moves; and those an image draws from their start: reversed, right to left', async () => {
+  test('a scrolled box whose first box a transform moves, and one in columns; and those an image draws from their start: reversed, right to left', async () => {
     const cards = Array.from({ length: 8 }, (_, n) => `<div class="card">${n}</div>`).join('')
     const css = `body { margin: 0; font: 12px sans-serif }
       .row { display: flex; gap: 10px; width: 300px; margin: 10px; overflow-x: auto }
@@ -987,6 +987,21 @@ describe.skipIf(BROWSER_PATH === undefined)('an image of a page, beside a screen
       .line:nth-child(odd) { background: #d92d20 }`,
     )
     expectLike(await compare(boxes, { then: "document.getElementById('log').scrollTop = -100; document.getElementById('list').scrollTop = 100" }))
+    // A box in columns, scrolled down, and sideways
+    const lines40 = Array.from({ length: 40 }, (_, n) => `<p>Line ${n}</p>`).join('')
+    expectLike(
+      await compare(
+        html(
+          `<div class="down" id="down">${lines40}</div><div class="side" id="side">${lines40}</div>
+          <script>document.getElementById('down').scrollTop = 200; document.getElementById('side').scrollLeft = 150</script>`,
+          `body { margin: 0; font: 12px sans-serif }
+          .down, .side { width: 300px; height: 90px; margin: 10px; border: 1px solid #333 }
+          .down { columns: 2; overflow: auto }
+          .side { columns: 80px; column-fill: auto; overflow-x: auto }
+          p { margin: 0 0 4px; background: #2f6fde; color: white }`,
+        ),
+      ),
+    )
   })
 
   test('a dark row of the canvas, where only the frame says dark: the probe makes the page dark, in Chromium too, and so does its image', async () => {

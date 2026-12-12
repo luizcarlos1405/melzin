@@ -9,13 +9,15 @@
 //
 // What it can't show: files from another site that doesn't allow reading them (CORS), pages inside
 // the page (iframes), shadow DOM, backdrop-filter, a page scrolled in its frame, and a box scrolled
-// right to left, from its end (a reversed flex box), in columns or with only text in it. An SVG's own
-// animations (SMIL) show at their start, and the page's background, fixed to the window or spaced to
-// fit, is placed against the whole image. An image of another site that doesn't allow reading it
-// leaves its place empty, and a video shows the frame it is at, or its poster, without its controls. A
-// rule a script added or changed, or with the selector of one a script added or deleted, and a rule
-// nested in another or with rules nested in it, lose a shorthand that uses var() when they set one of
-// its longhands after it (lostDeclarations in core/drawing.ts).
+// right to left, from its end (a reversed flex box) or with only text in it. An SVG's own animations
+// (SMIL) show at their start, and nothing shows focused, as in a design's frame, which leaves the tab's
+// focus to the canvas (focus.ts). The page's background images, when one is fixed to the window,
+// spaced to fit, in image-set() or of no size of its own, cover only the box they're from
+// (placedBackground). An image of another site that doesn't allow reading it leaves its place empty,
+// and a video shows the frame it is at, or its poster, without its controls. A rule a script added or
+// changed, or with the selector of one a script added or deleted, and a rule nested in another or with
+// rules nested in it, lose a shorthand that uses var() when they set one of its longhands after it
+// (lostDeclarations in core/drawing.ts).
 
 import { layersOf } from '../core/contrast.ts'
 import {
@@ -1046,9 +1048,9 @@ function heldAnimations(win: Window, doc: Document): Map<Element, Held> {
 /**
  * Starts the copy of a box the frame shows scrolled where the frame has it (core/drawing.ts): the
  * declarations for it, and for the box in it that it snaps to, go in `pins`. Whether it could: not
- * for a box laid out right to left, from its end (a reversed flex box, which scrolls from there) or in
- * columns, nor one with no box in it to snap to (only text), which an image draws from its start: a
- * browser doesn't snap them as it lays them out.
+ * for a box laid out right to left or from its end (a reversed flex box, which scrolls from there),
+ * nor one with no box in it to snap to (only text), which an image draws from its start: a browser
+ * doesn't snap them as it lays them out. A box in columns snaps as any other.
  */
 function holdScroll(win: Window, element: Element, pins: Map<Element, [property: string, value: string][]>): boolean {
   if (element.scrollTop < 0 || element.scrollLeft < 0) return false
