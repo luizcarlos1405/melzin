@@ -1,6 +1,6 @@
 // What a story opens in play, written as an app writes it (the layout fixture's Open stories): a
-// popover anchored below its trigger, with a fallback above it, high in the page or low in a tall one;
-// a list below a field near the bottom of the page, in the top layer, placed absolutely, or placed by
+// popover anchored below its trigger, with a fallback above it, high in the page or low in a tall one,
+// on a card or shown only by its colors; a list below a field near the bottom of the page, in the top layer, placed absolutely, or placed by
 // a script of its own; a modal dialog, and a sheet at the window's bottom; what a component library
 // fixes to the window: a menu, a dialog in the window's middle, a sheet at its right edge; menus whose
 // long word doesn't fit. Its page builds itself in a window exactly as tall as its size, so what play
@@ -40,6 +40,8 @@ const story = (name: string) => `src/Open.stories.ts:${name}`
 const FRAMES: [story: string, size: string, frame: string][] = [
   // The picker, below its swatch: 100 to 140
   ['Picker', 'mobile', '390 × 140'],
+  // The same with no card, shown only by its colors, though none has any blue in it
+  ['BarePicker', 'mobile', '390 × 140'],
   // The list, below its field: 204 to 340, and its margin
   ['PopoverList', 'mobile', '390 × 344'],
   ['FloatingList', 'mobile', '390 × 344'],
@@ -140,6 +142,7 @@ describe.skipIf(BROWSER_PATH === undefined)('in check, shot and inspect', () => 
     const found = Object.fromEntries(report.stories.map((each) => [each.story.replace('src/Open.stories.ts:', ''), each.problems]))
     expect(found).toMatchObject({
       Picker: [],
+      BarePicker: [],
       PopoverList: [],
       FloatingList: [],
       Dialog: [],

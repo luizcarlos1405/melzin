@@ -1,6 +1,8 @@
 <!-- What a story opens in play, written the way an app writes it, with boxes in px:
        - picker: a color picker anchored below its swatch, which takes its fallback above when there's
          no room below (position-try-fallbacks). Below, it's at 24,100, 168 × 40.
+       - bare-picker: the picker with no card of its own, shown only by its colors, none with any blue
+         in it: red, yellow, green and black. It's at 24,100, 136 × 40.
        - popover-list: a list that opens below a field near the bottom of the page, in the top layer.
        - floating-list: the same list placed absolutely, with a fallback above the field. Either way
          the list is at 16,204, 358 × 136 at mobile, and the field at 16,160.
@@ -22,7 +24,7 @@
        - low-picker: the picker, low in a page 1400 px tall: its swatch at 24,780, with no room for it
          below in a window 844 px tall, so it opens above, at 24,736. -->
 <script lang="ts">
-  type Pattern = 'picker' | 'popover-list' | 'floating-list' | 'dialog' | 'sheet' | 'cut-menu' | 'spilling-menu'
+  type Pattern = 'picker' | 'bare-picker' | 'popover-list' | 'floating-list' | 'dialog' | 'sheet' | 'cut-menu' | 'spilling-menu'
   type Placed = 'scripted-list' | 'fixed-menu' | 'fixed-dialog' | 'side-sheet' | 'window-header' | 'mount-height' | 'low-picker'
   let { pattern }: { pattern: Pattern | Placed } = $props()
 
@@ -74,6 +76,16 @@
       <span class="color" style="background: #1d7a3a"></span>
       <span class="color" style="background: #1a5fb4"></span>
       <span class="color" style="background: #6a3d9a"></span>
+    </div>
+  </div>
+{:else if pattern === 'bare-picker'}
+  <div class="page tall">
+    <button class="swatch" type="button" popovertarget="picker">Color</button>
+    <div id="picker" class="picker bare" popover>
+      <span class="color" style="background: #ff0000"></span>
+      <span class="color" style="background: #ffcc00"></span>
+      <span class="color" style="background: #008000"></span>
+      <span class="color" style="background: #000000"></span>
     </div>
   </div>
 {:else if pattern === 'popover-list' || pattern === 'floating-list'}
@@ -217,6 +229,9 @@
     border: 0;
     background: var(--card);
     color: var(--ink);
+  }
+  .picker.bare {
+    background: none;
   }
   .color {
     width: 24px;

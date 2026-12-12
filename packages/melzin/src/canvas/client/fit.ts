@@ -23,6 +23,7 @@
 // size, sees no resize, and nothing in it moves, nor takes a fallback it would keep. A tab of its own
 // (server/fit.ts) is resized instead.
 
+import { isClear } from '../core/contrast.ts'
 import { fitStep, sameBoxes, type Opened } from '../core/fit.ts'
 import type { Rect } from '../core/types.ts'
 
@@ -136,20 +137,18 @@ function againstPage(win: Win, element: Element, style: CSSStyleDeclaration): bo
   return holder === null || fixedToWindow(win, holder)
 }
 
-/** Whether a colour shows nothing. */
-function clear(color: string): boolean {
-  return color === 'transparent' || /[,/]\s*0(\.0+)?\)$/.test(color)
-}
-
-/** Whether a box draws something of its own: a background, a border, an outline or a shadow. */
+/**
+ * Whether a box draws something of its own: a background, a border, an outline or a shadow. A colour
+ * shows nothing only when its alpha is 0: rgb(255, 0, 0) ends in 0 too, and it's red.
+ */
 function paints(style: CSSStyleDeclaration): boolean {
-  if (style.backgroundImage !== 'none' || !clear(style.backgroundColor) || style.boxShadow !== 'none') return true
-  if (style.outlineStyle !== 'none' && Number.parseFloat(style.outlineWidth) > 0 && !clear(style.outlineColor)) return true
+  if (style.backgroundImage !== 'none' || !isClear(style.backgroundColor) || style.boxShadow !== 'none') return true
+  if (style.outlineStyle !== 'none' && Number.parseFloat(style.outlineWidth) > 0 && !isClear(style.outlineColor)) return true
   return (
-    (style.borderTopStyle !== 'none' && Number.parseFloat(style.borderTopWidth) > 0 && !clear(style.borderTopColor)) ||
-    (style.borderRightStyle !== 'none' && Number.parseFloat(style.borderRightWidth) > 0 && !clear(style.borderRightColor)) ||
-    (style.borderBottomStyle !== 'none' && Number.parseFloat(style.borderBottomWidth) > 0 && !clear(style.borderBottomColor)) ||
-    (style.borderLeftStyle !== 'none' && Number.parseFloat(style.borderLeftWidth) > 0 && !clear(style.borderLeftColor))
+    (style.borderTopStyle !== 'none' && Number.parseFloat(style.borderTopWidth) > 0 && !isClear(style.borderTopColor)) ||
+    (style.borderRightStyle !== 'none' && Number.parseFloat(style.borderRightWidth) > 0 && !isClear(style.borderRightColor)) ||
+    (style.borderBottomStyle !== 'none' && Number.parseFloat(style.borderBottomWidth) > 0 && !isClear(style.borderBottomColor)) ||
+    (style.borderLeftStyle !== 'none' && Number.parseFloat(style.borderLeftWidth) > 0 && !isClear(style.borderLeftColor))
   )
 }
 

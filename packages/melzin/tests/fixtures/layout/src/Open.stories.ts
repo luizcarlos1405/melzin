@@ -14,6 +14,11 @@ export const Picker: Story = {
   },
 }
 
+export const BarePicker: Story = {
+  args: { pattern: 'bare-picker' },
+  play: Picker.play,
+}
+
 export const PopoverList: Story = {
   args: { pattern: 'popover-list' },
   play: async ({ canvas, userEvent }) => {
