@@ -63,8 +63,8 @@ describe("the page's root, which is the image's <svg>", () => {
     expect(imageCss(css)).toBe(css)
   })
 
-  test("the <svg>'s style: reset, with the font size of the page's root", () => {
-    expect(svgRootStyle('10px', null)).toBe('all: initial !important; font-size: 10px !important')
+  test("the <svg>'s style: reset, with the font size and the colour of the page's root", () => {
+    expect(svgRootStyle('10px', 'rgb(255, 255, 255)', null)).toBe('all: initial !important; font-size: 10px !important; color: rgb(255, 255, 255) !important')
   })
 
   test("the background the frame paints behind the page: the root's, or else the body's", () => {
@@ -78,8 +78,8 @@ describe("the page's root, which is the image's <svg>", () => {
     expect(canvasBackground(none, none)).toBeNull()
     expect(canvasBackground(none, null)).toBeNull()
     // Painted on the <svg> all over the image, reset as it is
-    expect(svgRootStyle('16px', gradient)).toBe(
-      'all: initial !important; font-size: 16px !important; background-color: rgba(0, 0, 0, 0) !important; background-image: linear-gradient(rgb(0, 0, 0), rgb(255, 255, 255)) !important; background-position: 0% 0% !important; background-size: auto !important; background-repeat: repeat !important; background-origin: padding-box !important; background-clip: border-box !important; background-attachment: scroll !important',
+    expect(svgRootStyle('16px', 'rgb(0, 0, 0)', gradient)).toBe(
+      'all: initial !important; font-size: 16px !important; color: rgb(0, 0, 0) !important; background-color: rgba(0, 0, 0, 0) !important; background-image: linear-gradient(rgb(0, 0, 0), rgb(255, 255, 255)) !important; background-position: 0% 0% !important; background-size: auto !important; background-repeat: repeat !important; background-origin: padding-box !important; background-clip: border-box !important; background-attachment: scroll !important',
     )
   })
 
@@ -383,7 +383,8 @@ describe.skipIf(BROWSER_PATH === undefined)('an image of a page, beside a screen
   })
 
   test("a dark page with no background of its own, in a light frame: the browser's dark behind it, and its controls dark", async () => {
-    const page = html('<p>Dark</p><button>Vote</button>', 'button { width: 200px; height: 60px }')
+    // Its text in the browser's colour for dark, which the page's root has, big enough to count
+    const page = html('<p>Dark</p><button>Vote</button>', 'p { margin: 0; font: 64px sans-serif } button { width: 200px; height: 60px }')
     expectLike(await compare(page.replace('<head>', '<head>\n<meta name="color-scheme" content="dark">')))
     expectLike(await compare(page.replace('button {', ':root { color-scheme: dark } button {')))
     expectLike(await compare(page.replace('button {', ':root { color-scheme: light dark } button {')))

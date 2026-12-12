@@ -132,7 +132,8 @@ async function drawPage(iframe: HTMLIFrameElement, { width, height, scale, cache
   const scheme = usedScheme(doc, win)
   if (files.frame !== null) root.style.colorScheme = scheme
   // In an image the root is the <svg>: the copy of <html> is marked for the page's rules for :root
-  // (imageCss), and the <svg> has the font size of the page's root, for rem (svgRootStyle)
+  // (imageCss), and the <svg> has the font size of the page's root, for rem, and its colour, which a
+  // root takes from its color-scheme (svgRootStyle)
   const rootStyle = win.getComputedStyle(doc.documentElement)
   root.setAttribute(ROOT, '')
   // The background the frame paints all over behind the page is the <svg>'s, and not the box's it's from
@@ -149,7 +150,7 @@ async function drawPage(iframe: HTMLIFrameElement, { width, height, scale, cache
   ;(root.querySelector('head') ?? root).append(style)
   const markup = new XMLSerializer().serializeToString(root)
   const svg =
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" style="${xmlAttribute(svgRootStyle(rootStyle.fontSize, background))}">` +
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" style="${xmlAttribute(svgRootStyle(rootStyle.fontSize, rootStyle.color, background))}">` +
     `<foreignObject x="0" y="0" width="${width}" height="${height}" style="${FOREIGN_OBJECT_STYLE}">${markup}</foreignObject></svg>`
   const image = new Image()
   // A data: URL, not a blob: one, which would keep the canvas from being read (Chromium)

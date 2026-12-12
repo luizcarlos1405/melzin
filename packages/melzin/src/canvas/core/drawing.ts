@@ -88,14 +88,16 @@ export function schemeOf(colorScheme: string, prefersDark: boolean): 'light' | '
 /**
  * The style of the image's <svg>, its root. The page's rules for `svg` and `*` would style it too (a
  * colour for icons would be the whole page's, an opacity would fade it all), so it's reset, with the
- * font size the page's root has, which `rem` is a share of. And it paints the background the frame
+ * font size the page's root has, which `rem` is a share of, and its colour, which the copy of the
+ * page's root inherits where the page sets none: as a root, it takes the browser's text colour for its
+ * color-scheme, and in an image, the <svg>'s, for light. And it paints the background the frame
  * paints all over behind the page, if there's one: in an image, the copy of the page's root is a box
  * like any other, and its background would cover only its box. (Images in it are placed against the
  * whole page, where the frame places them against the root's box: the same for a page as tall as
  * its frame.)
  */
-export function svgRootStyle(fontSize: string, background: Background | null): string {
-  const declarations = [`all: initial !important`, `font-size: ${fontSize} !important`]
+export function svgRootStyle(fontSize: string, color: string, background: Background | null): string {
+  const declarations = [`all: initial !important`, `font-size: ${fontSize} !important`, `color: ${color} !important`]
   if (background !== null) {
     declarations.push(
       `background-color: ${background.color} !important`,
