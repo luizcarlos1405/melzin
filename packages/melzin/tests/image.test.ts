@@ -390,8 +390,10 @@ describe.skipIf(BROWSER_PATH === undefined)('an image of a page, beside a screen
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
-    // With its scrollbars, as the image draws them
-    browser = await launchBrowser({ ignoreDefaultArgs: ['--hide-scrollbars'] })
+    // With its scrollbars, as the image draws them. And with its text in grey, as an image draws it: on
+    // a system that asks for subpixel text, as Ubuntu does in CI, the frame's text would have coloured
+    // edges, which an image never has, and a page with a lot of text would differ by more than 1%
+    browser = await launchBrowser({ ignoreDefaultArgs: ['--hide-scrollbars'], args: ['--disable-lcd-text'] })
     page = await browser.newPage({ viewport: { width: 800, height: 600 }, deviceScaleFactor: 1 })
     await page.route(`${ORIGIN}/**`, (route) => {
       const path = new URL(route.request().url()).pathname
