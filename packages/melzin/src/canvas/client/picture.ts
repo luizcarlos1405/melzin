@@ -14,6 +14,8 @@ import {
   MODAL,
   POPOVER_OPEN,
   ROOT,
+  SCROLLED,
+  SNAP_ONLY,
   STILL,
   anchoredStyle,
   animatedProperties,
@@ -23,6 +25,7 @@ import {
   imageCss,
   onTopStyle,
   schemeOf,
+  scrollStyles,
   svgRootStyle,
   xmlAttribute,
   xmlName,
@@ -465,6 +468,7 @@ async function copyPage(doc: Document, files: Files): Promise<HTMLElement> {
   const onTop = openOnTop(win, doc)
   const held = heldAnimations(win, doc)
   const heldRules: string[] = []
+  const scrollPins = new Map<Element, [property: string, value: string][]>() // what starts the scrolled boxes where they are
   const copy = root.cloneNode(true) as HTMLElement
   const live = [root, ...root.querySelectorAll('*')]
   const copies = [copy, ...copy.querySelectorAll('*')] // the same elements, in the same order
@@ -516,6 +520,9 @@ async function copyPage(doc: Document, files: Files): Promise<HTMLElement> {
         heldRules.push(rules.join('\n'))
       }
     }
+    if (element !== doc.scrollingElement && (element.scrollTop !== 0 || element.scrollLeft !== 0) && holdScroll(win, element, scrollPins)) out.setAttribute(SCROLLED, '')
+    const scrollPin = scrollPins.get(element)
+    if (scrollPin !== undefined) pin(out, scrollPin)
     const lifted = onTop.get(element)
     if (lifted !== undefined) lifted.copy = out
     else holdAnchored(win, element, out)
@@ -578,9 +585,10 @@ async function copyPage(doc: Document, files: Files): Promise<HTMLElement> {
     }
   })
   keepXmlText(doc, copy)
-  // The page's animations stopped, where they'd start again, and what they make of its pseudo-elements held
+  // The page's animations stopped, where they'd start again, and what they make of its pseudo-elements
+  // held; and in a scrolled box, nothing snaps but what starts it where it is
   const still = doc.createElement('style')
-  still.textContent = [STILL, ...heldRules].join('\n')
+  still.textContent = [STILL, SNAP_ONLY, ...heldRules].join('\n')
   ;(copy.querySelector(':scope > head') ?? copy).append(still)
   if (/url\(/i.test(still.textContent)) waits.push(inlineUrls(still.textContent, doc.baseURI, files).then((css) => (still.textContent = css)))
   liftOnTop(doc, copy, [...onTop.values()])
@@ -665,6 +673,55 @@ function heldAnimations(win: Window, doc: Document): Map<Element, Held> {
     else found.pseudos.set(effect.pseudoElement, [...(found.pseudos.get(effect.pseudoElement) ?? []), ...declarations])
   }
   return held
+}
+
+// ---------------------------------------------------------------- what's scrolled
+
+/**
+ * Starts the copy of a box the frame shows scrolled where the frame has it (core/drawing.ts): the
+ * declarations for it, and for the box in it that it snaps to, go in `pins`. Whether it could: not
+ * for a box laid out right to left or in columns, nor one with no box in it to snap to (only text),
+ * which an image draws from its start.
+ */
+function holdScroll(win: Window, element: Element, pins: Map<Element, [property: string, value: string][]>): boolean {
+  const style = win.getComputedStyle(element)
+  if (style.writingMode !== 'horizontal-tb' || style.direction !== 'ltr') return false
+  const target = snapTarget(win, element)
+  if (target === null) return false
+  const box = element.getBoundingClientRect()
+  const at = target.getBoundingClientRect()
+  const styles = scrollStyles({
+    top: element.scrollTop,
+    left: element.scrollLeft,
+    target: { x: at.left - box.left - element.clientLeft + element.scrollLeft, y: at.top - box.top - element.clientTop + element.scrollTop },
+  })
+  pins.set(element, [...(pins.get(element) ?? []), ...styles.scroller])
+  pins.set(target, [...(pins.get(target) ?? []), ...styles.target])
+  return true
+}
+
+/**
+ * The first box in a scrolled box that scrolls with it and is where its layout puts it: in its flow,
+ * drawn, and not moved by a transform (which a box snaps to as it may not draw it).
+ */
+function snapTarget(win: Window, parent: Element): Element | null {
+  for (const child of parent.children) {
+    const style = win.getComputedStyle(child)
+    if (style.display === 'contents') {
+      const inner = snapTarget(win, child)
+      if (inner !== null) return inner
+    } else if (
+      (style.position === 'static' || style.position === 'relative') &&
+      style.transform === 'none' &&
+      style.translate === 'none' &&
+      style.rotate === 'none' &&
+      style.scale === 'none' &&
+      child.getClientRects().length > 0
+    ) {
+      return child
+    }
+  }
+  return null
 }
 
 // ---------------------------------------------------------------- what's open over the page

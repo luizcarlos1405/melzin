@@ -276,3 +276,40 @@ export function heldRule(n: number, pseudo: string, declarations: readonly [prop
   if (!ANIMATED_PSEUDOS.has(pseudo) || declarations.length === 0) return null
   return `[${HELD}="${n}"]${pseudo} { ${declarations.map(([property, value]) => `${property}: ${value} !important`).join('; ')} }`
 }
+
+/** On the copies of the boxes the frame shows scrolled, which `SNAP_ONLY` finds. */
+export const SCROLLED = 'data-melzin-scrolled'
+
+/** In a scrolled box, no box snaps but the one `scrollStyles` says: the page's own would pull it elsewhere. */
+export const SNAP_ONLY = `[${SCROLLED}] * { scroll-snap-align: none !important }`
+
+/**
+ * A box the frame shows scrolled, from where its content starts (its padding box's corner, at no
+ * scroll), px: how far it's scrolled, and where a box in it is (its border box's corner), which
+ * it can snap to.
+ */
+export interface Scrolled {
+  top: number
+  left: number
+  target: { x: number; y: number }
+}
+
+/**
+ * The declarations that start a scrolled box where the frame shows it, and those of the box in it
+ * that it snaps to. An image can't be scrolled, but Chromium and Firefox snap a box that must snap as
+ * they lay it out: here to its one box that snaps, whose margin for snapping puts the place it snaps
+ * to at the scroll position.
+ */
+export function scrollStyles({ top, left, target }: Scrolled): { scroller: [property: string, value: string][]; target: [property: string, value: string][] } {
+  return {
+    scroller: [
+      ['scroll-snap-type', 'both mandatory'],
+      ['scroll-padding', '0'],
+    ],
+    target: [
+      ['scroll-snap-align', 'start start'],
+      ['scroll-margin-top', `${target.y - top}px`],
+      ['scroll-margin-left', `${target.x - left}px`],
+    ],
+  }
+}

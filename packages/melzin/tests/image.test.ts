@@ -19,6 +19,7 @@ import {
   imageCss,
   onTopStyle,
   schemeOf,
+  scrollStyles,
   svgRootStyle,
   xmlAttribute,
   xmlName,
@@ -177,6 +178,28 @@ describe('animations, which an image would start again from their start', () => 
     )
     expect(heldRule(3, '::after', [])).toBeNull()
     expect(heldRule(3, '::view-transition', [['opacity', '0.5']])).toBeNull()
+  })
+})
+
+describe('a scrolled box, which an image can only start where it snaps', () => {
+  test('it snaps to a box in it, whose margin for snapping is where the frame has it scrolled to', () => {
+    // Scrolled 130 px down, with the box it snaps to 8 px down, past the padding: it snaps 122 px above that box
+    expect(scrollStyles({ top: 130, left: 0, target: { x: 8, y: 8 } })).toEqual({
+      scroller: [
+        ['scroll-snap-type', 'both mandatory'],
+        ['scroll-padding', '0'],
+      ],
+      target: [
+        ['scroll-snap-align', 'start start'],
+        ['scroll-margin-top', '-122px'],
+        ['scroll-margin-left', '8px'],
+      ],
+    })
+    expect(scrollStyles({ top: 0, left: 260.5, target: { x: 390, y: 0 } }).target).toEqual([
+      ['scroll-snap-align', 'start start'],
+      ['scroll-margin-top', '0px'],
+      ['scroll-margin-left', '129.5px'],
+    ])
   })
 })
 
@@ -489,6 +512,42 @@ describe.skipIf(BROWSER_PATH === undefined)('an image of a page, beside a screen
       @starting-style { #entering { opacity: 0 } }`,
     )
     expectLike(await compare(transition))
+  })
+
+  test('boxes scrolled where the frame has them: by a script, to their end, and where they snap', async () => {
+    const lines = Array.from({ length: 12 }, (_, n) => `<div class="line">${n}</div>`).join('')
+    const page = html(
+      `<div class="list" id="list"><div class="head"></div>${lines}</div>
+      <div class="log" id="log"><div>${lines}</div></div>
+      <script>
+        document.getElementById('list').scrollTop = 130
+        const log = document.getElementById('log')
+        log.scrollTop = log.scrollHeight
+      </script>`,
+      `body { margin: 0; display: flex; gap: 10px; align-items: start; font: 12px sans-serif }
+      .list, .log { width: 120px; height: 150px; overflow: auto; margin: 10px; border: 2px solid #333 }
+      .list { padding: 8px; scroll-padding-top: 30px }
+      .head { position: sticky; top: 0; height: 24px; background: #12b76a }
+      .line { height: 30px; background: #2f6fde }
+      .line:nth-child(odd) { background: #d92d20 }`,
+    )
+    expectLike(await compare(page))
+    const cards = Array.from({ length: 6 }, (_, n) => `<div class="card">${n}</div>`).join('')
+    const rows = html(
+      `<div class="row" id="snapping">${cards}</div>
+      <div class="row" id="hidden">${cards}</div>
+      <script>
+        document.getElementById('snapping').scrollLeft = 250
+        document.getElementById('hidden').scrollLeft = 100
+      </script>`,
+      `body { margin: 0; font: 12px sans-serif }
+      .row { display: flex; gap: 10px; width: 300px; margin: 10px; overflow-x: auto }
+      #snapping { scroll-snap-type: x mandatory }
+      #hidden { overflow: hidden }
+      .card { flex: none; width: 120px; height: 60px; background: #2f6fde; scroll-snap-align: start }
+      .card:nth-child(odd) { background: #d92d20 }`,
+    )
+    expectLike(await compare(rows))
   })
 
   test('a custom element the page defined, which no script defines in an image', async () => {
