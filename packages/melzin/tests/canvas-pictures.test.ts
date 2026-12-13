@@ -114,10 +114,13 @@ if (${JSON.stringify(engine)} === 'firefox') {
   make(page, (maker, report) => post('${PICTURES_PATH}', { ...report, type: 'image/png', image: PNG }));
 } else {
   const shoot = (maker, report) => post('${PICTURES_PATH}?shoot&maker=' + maker, report);
-  const out = fs.createWriteStream(null, { fd: 4 });
+  // Sockets, not fs streams: a read of fd 3 waiting in Node's thread pool keeps it from exiting, so
+  // it would quit only when killed, 5 s after it's told to, where Chromium quits at once
+  const net = require('node:net');
+  const out = new net.Socket({ fd: 4, readable: false, writable: true }).on('error', () => {});
   const targets = [{ targetId: 't0', type: 'page', url: page.href }];
   let buffer = '';
-  fs.createReadStream(null, { fd: 3 })
+  new net.Socket({ fd: 3, readable: true, writable: false })
     .on('data', (chunk) => {
       buffer += chunk;
       for (let end = buffer.indexOf('\\0'); end >= 0; end = buffer.indexOf('\\0')) {
@@ -143,8 +146,12 @@ if (${JSON.stringify(engine)} === 'firefox') {
   return { path: executable(dir, `fake-${engine}${exit === undefined ? '' : `-${exit}`}`, script), name: `Fake ${engine}`, engine }
 }
 
-/** The canvas's routes on a server of their own, for a project in `root`, as Melzin's server has them. */
-async function serveCanvas(root: string, browser: FoundBrowser | null, idleMs = 300) {
+/**
+ * The canvas's routes on a server of their own, for a project in `root`, as Melzin's server has them.
+ * The browser stays open `idleMs` with nothing to make: a minute, as in Melzin, unless the test is
+ * about it quitting, so a slow machine doesn't close it between two steps.
+ */
+async function serveCanvas(root: string, browser: FoundBrowser | null, idleMs?: number) {
   let origin = ''
   const routes = canvasRoutes({
     board: () => BOARD,
@@ -153,7 +160,7 @@ async function serveCanvas(root: string, browser: FoundBrowser | null, idleMs = 
     picturesDir: join(root, 'node_modules', '.cache', 'melzin', 'pictures'),
     browser,
     origin: () => origin,
-    idleMs,
+    ...(idleMs === undefined ? {} : { idleMs }),
   })
   const server: Server = createServer((request, response) => {
     if (!routes.handle(request, response)) response.writeHead(404).end()
@@ -488,7 +495,7 @@ describe('pictures made out of sight', () => {
     writeFileSync(join(dir, 'styles.css'), 'p { color: red; }')
   }
 
-  test('Chromium: its tabs shoot each design at the scale asked, kept and told to the canvases; it quits once idle', async () => {
+  test('Chromium: its tabs shoot each design at the scale asked, kept and told to the canvases; a save makes one again', async () => {
     project()
     const log = join(fakes, 'chromium.log')
     rmSync(log, { force: true })
@@ -534,22 +541,42 @@ describe('pictures made out of sight', () => {
       const saved = await list(server.url, dark)
       expect(KEYS.map((key) => saved.pictures[key]!.fresh)).toEqual([false, true])
       expect((await postJson(`${server.url}${PICTURES_PATH}/wanted`, { ...dark, designs: KEYS })).queued).toBe(1)
-      expect(await until(() => events.picture.length === 3)).toBe(true)
+      // Made by the browser still open. A save in the same millisecond its page started loading can't
+      // be told from one after, so it may be made once more, out of date the first time
+      expect(await until(() => events.picture.at(-1)?.fresh === true && events.picture.length >= 3)).toBe(true)
+      expect(events.picture.slice(2).every((picture) => picture.design === KEYS[0])).toBe(true)
       expect(existsSync(join(dir, 'node_modules', '.cache', 'melzin', 'pictures', '.gitignore'))).toBe(true)
-
-      // A while without pictures to make, it quits; the next ones open it again
-      const [first] = logged(log).filter((entry) => entry.pid !== undefined) as [{ pid: number; args: string[] }]
-      expect(first.args.at(-1)).toBe(`${server.url}${MAKER_PATH}?maker=0&browser=1&engine=chromium`)
-      expect(await until(() => !alive(first.pid))).toBe(true)
-      writeFileSync(join(dir, 'about.html'), page('About, again'))
-      expect((await postJson(`${server.url}${PICTURES_PATH}/wanted`, { ...dark, designs: KEYS })).queued).toBe(1)
-      expect(await until(() => events.picture.length === 4)).toBe(true)
-      expect(logged(log).filter((entry) => entry.pid !== undefined)).toHaveLength(2)
+      const opened = logged(log).filter((entry) => entry.pid !== undefined)
+      expect(opened).toHaveLength(1)
+      expect(opened[0]!.args!.at(-1)).toBe(`${server.url}${MAKER_PATH}?maker=0&browser=1&engine=chromium`)
     } finally {
       events.stop()
       await server.close()
     }
     expect(logged(log).every(({ pid }) => pid === undefined || !alive(pid))).toBe(true) // the server quits it when it stops
+  })
+
+  test('a while with no pictures to make, the browser quits; the next ones open another', async () => {
+    project()
+    const log = join(fakes, 'idle.log')
+    const server = await serveCanvas(dir, fakeBrowser(fakes, 'chromium', log), 300)
+    const events = listen(server.url)
+    await events.ready
+    const want = (key: string) => postJson(`${server.url}${PICTURES_PATH}/wanted`, { designs: [key] })
+    const opened = () => logged(log).filter((entry) => entry.pid !== undefined) as { pid: number }[]
+    try {
+      expect(await want(KEYS[0]!)).toEqual({ maker: true, queued: 1 })
+      expect(await until(() => events.picture.length === 1)).toBe(true)
+      const [first] = opened() as [{ pid: number }]
+      expect(await until(() => !alive(first.pid))).toBe(true)
+      expect(await want(KEYS[1]!)).toEqual({ maker: true, queued: 1 })
+      expect(await until(() => events.picture.length === 2)).toBe(true)
+      expect(opened()).toHaveLength(2)
+    } finally {
+      events.stop()
+      await server.close()
+    }
+    expect(opened().every(({ pid }) => !alive(pid))).toBe(true)
   })
 
   test('Firefox: its page draws each design and sends it, with the files it used', async () => {
