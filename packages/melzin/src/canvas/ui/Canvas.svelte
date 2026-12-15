@@ -1,14 +1,17 @@
 <!--
-  The canvas's page: the list beside the canvas, and the canvas with its controls. The stage, which
-  draws the designs, their names and the outlines over them, is plain DOM (client/stage.ts): this view
-  only gives it its empty places, which it fills and moves, as it shows and places the buttons over the
-  design under the pointer. Over the stage, the toolbar, the shortcuts, what was just done, why the
-  canvas shows nothing when every design is in a hidden section, and why the designs couldn't load.
+  The canvas's page: the list beside the canvas, the canvas with its controls, and the panel for the
+  design selected at its right. The stage, which draws the designs, their names and the outlines over
+  them, is plain DOM (client/stage.ts): this view only gives it its empty places, which it fills and
+  moves, as it shows and places the buttons over the design under the pointer. Over the stage, the
+  toolbar, the shortcuts, what was just done, why the canvas shows nothing when every design is in a
+  hidden section, and why the designs couldn't load.
 -->
 <script lang="ts">
   import type { FilterChange } from '../core/filters.ts'
   import type { List } from '../core/list.ts'
+  import type { PanelView } from '../core/panel.ts'
   import DesignList from './DesignList.svelte'
+  import DesignPanel from './DesignPanel.svelte'
   import Icon from './Icon.svelte'
   import Shortcuts from './Shortcuts.svelte'
   import Toolbar from './Toolbar.svelte'
@@ -30,6 +33,12 @@
     toast: { text: string; shown: boolean }
     /** Why the designs couldn't load; null when they did, or until they do. */
     notice: string | null
+    /** Whether the panel for the design selected shows, at the canvas's right. */
+    panelShown: boolean
+    /** What it shows, as the core says it (core/panel.ts). */
+    panel: PanelView
+    /** Whether the design under the buttons over the canvas is in use: their Use is pressed. */
+    inUse: boolean
     onGo: (design: { id: string }) => void
     onFold: (sections: { ids: readonly string[]; folded: boolean }) => void
     onHide: (sections: { ids: readonly string[]; hidden: boolean }) => void
@@ -48,6 +57,17 @@
     onCopy: () => void
     /** Saves it as an image; `choose`: Shift was held, to choose the folder first. */
     onSave: (save: { choose: boolean }) => void
+    /** Uses the design under the buttons, or stops using it. */
+    onUse: () => void
+    onTogglePanel: () => void
+    /** The panel's Use: uses the design selected, or stops using it. */
+    onPanelUse: () => void
+    onClosePanel: () => void
+    /** An arg of the selected design's story, edited in the panel: JSON's value. */
+    onEditArg: (edit: { name: string; value: unknown }) => void
+    onResetArg: (arg: { name: string }) => void
+    onResetArgs: () => void
+    onClearEvents: () => void
   }
 
   let {
@@ -59,6 +79,9 @@
     help,
     toast,
     notice,
+    panelShown,
+    panel,
+    inUse,
     onGo,
     onFold,
     onHide,
@@ -74,6 +97,14 @@
     onHelp,
     onCopy,
     onSave,
+    onUse,
+    onTogglePanel,
+    onPanelUse,
+    onClosePanel,
+    onEditArg,
+    onResetArg,
+    onResetArgs,
+    onClearEvents,
   }: Props = $props()
 </script>
 
@@ -91,11 +122,12 @@
       <div class="picked-name" id="picked-name" hidden></div>
     </div>
     <div class="actions" id="actions" role="toolbar" aria-label="The design" hidden>
+      <button class="mini" id="use-design" type="button" title={inUse ? 'Stop using it (U, Esc)' : 'Use it: clicks and keys go to its page (U)'} aria-label="Use" aria-pressed={inUse} onclick={() => onUse()}><Icon name="use" /></button>
       <button class="mini" id="copy-image" type="button" title="Copy as an image (C)" aria-label="Copy as an image" onclick={() => onCopy()}><Icon name="copy" /></button>
       <button class="mini" id="save-image" type="button" title="Save as an image (S); Shift + click: choose the folder" aria-label="Save as an image" onclick={(event) => onSave({ choose: event.shiftKey })}><Icon name="save" /></button>
       <a class="mini" id="open" href={open} target="_blank" rel="noopener" title="Open on its own, in a new tab (Enter)" aria-label="Open on its own"><Icon name="open" /></a>
     </div>
-    <Toolbar {listShown} {zoom} {pictures} {help} {onToggleList} {onZoomOut} {onZoomTo} {onZoomIn} {onFitAll} {onReload} {onHelp} />
+    <Toolbar {listShown} {zoom} {pictures} {help} {panelShown} {onToggleList} {onZoomOut} {onZoomTo} {onZoomIn} {onFitAll} {onReload} {onHelp} {onTogglePanel} />
     {#if help}
       <Shortcuts />
     {/if}
@@ -106,4 +138,7 @@
     </div>
     <div class="notice" id="notice" role="alert" hidden={notice === null}>{notice}</div>
   </main>
+  {#if panelShown}
+    <DesignPanel {...panel} onUse={onPanelUse} onClose={onClosePanel} onEdit={onEditArg} {onResetArg} {onResetArgs} onClear={onClearEvents} />
+  {/if}
 </div>

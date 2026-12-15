@@ -92,7 +92,8 @@ handles `onfollow`.
 
 This is the plan the rebuild follows. So far, the `melzin` command renders each story in a frame of its own, from
 the project's own files, and shows them on a canvas at each size and in each theme, updated as files are saved,
-with htmlboard's list, search, links and keys ([packages/melzin](packages/melzin/README.md)). Its commands let an
+with htmlboard's list, search, links and keys, and a panel to use a design, edit its story's args and see the
+callbacks its view calls ([packages/melzin](packages/melzin/README.md)). Its commands let an
 agent check its own work from the terminal: `melzin check` renders every story out of sight, checks the rules its
 view has to follow and says what's wrong, and `shot`, `inspect`, `state` and `catalog` take a picture of a story,
 measure its elements, say what's selected on the canvas and sum up the project. ESLint can check the same rules. And

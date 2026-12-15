@@ -1,7 +1,7 @@
 <!--
   The toolbar at the bottom of the canvas: the list's button, the zoom, which a click lets you type,
-  fit everything, reload the designs, how far the pictures have got, and the shortcuts' button. The
-  core says what it shows (core/toolbar.ts), and the shell what each button does.
+  fit everything, reload the designs, how far the pictures have got, the shortcuts' button, and the
+  panel's. The core says what it shows (core/toolbar.ts), and the shell what each button does.
 -->
 <script lang="ts">
   import Icon from './Icon.svelte'
@@ -15,6 +15,8 @@
     pictures: string | null
     /** Whether the shortcuts show. */
     help: boolean
+    /** Whether the panel for the design selected shows, at the canvas's right. */
+    panelShown: boolean
     onToggleList: () => void
     onZoomOut: () => void
     /** Zooms to what was typed in the zoom's field, in %, once Enter or a click elsewhere ends it. */
@@ -23,9 +25,10 @@
     onFitAll: () => void
     onReload: () => void
     onHelp: () => void
+    onTogglePanel: () => void
   }
 
-  let { listShown, zoom, pictures, help, onToggleList, onZoomOut, onZoomTo, onZoomIn, onFitAll, onReload, onHelp }: Props = $props()
+  let { listShown, zoom, pictures, help, panelShown, onToggleList, onZoomOut, onZoomTo, onZoomIn, onFitAll, onReload, onHelp, onTogglePanel }: Props = $props()
 
   type ZoomEvent<E extends Event> = E & { currentTarget: HTMLInputElement }
 
@@ -72,4 +75,6 @@
   <!-- A live region stays in the page while it's hidden, so that screen readers say what's new in it -->
   <span class="pictures-note" id="pictures-note" role="status" title="Pictures of the designs, made out of sight to show them zoomed out" hidden={pictures === null}>{pictures}</span>
   <button class="tool" id="help-toggle" type="button" title="Shortcuts (?)" aria-label="Shortcuts" aria-expanded={help} aria-controls="help" onclick={onHelp}><Icon name="help" /></button>
+  <span class="sep" aria-hidden="true"></span>
+  <button class="tool" id="toggle-panel" type="button" title="Show or hide the panel (P)" aria-label="Show or hide the panel" aria-pressed={panelShown} onclick={onTogglePanel}><Icon name="panel" /></button>
 </div>

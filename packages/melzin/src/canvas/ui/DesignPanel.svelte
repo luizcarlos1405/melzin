@@ -1,148 +1,213 @@
 <!--
   The panel at the canvas's right, for the design selected (#9): its story's args, which an edit
-  changes in every frame of the story until the canvas reloads, and its frame's events, the callbacks
-  its view called and the links and forms it would have followed. A static design (stage 1), with the
-  poll's sample content and a log that has every kind of entry, beside a canvas with nothing on it, as
-  the canvas's page will hold it.
+  changes in every frame of the story until the canvas reloads, and what happened in its frame,
+  the callbacks its view called and the links, forms and pages it would have gone to. The core says
+  what it shows (core/panel.ts), and the shell what its buttons do. An arg is edited as JSON, sent as
+  it's typed whenever it's JSON; what isn't stays in its field, and says why.
 -->
 <script lang="ts">
+  import type { PanelArgs, PanelEntry, PanelView } from '../core/panel.ts'
   import Icon from './Icon.svelte'
 
-  // The sample's text, here because Svelte reads braces in markup as code
-  const question = '"What should we eat at the next team meetup?"'
-  const options = `[
-  {
-    "id": "pizza",
-    "label": "Pizza",
-    "emoji": "🍕",
-    "votes": "12",
-    "percent": "48%"
-  },
-  {
-    "id": "tacos",
-    "label": "Tacos",
-    "emoji": "🌮",
-    "votes": "9",
-    "percent": "36%"
-  },
-  {
-    "id": "sushi",
-    "label": "Sushi",
-    "emoji": "🍣",
-    "votes": "4",
-    "percent": "16%"
+  interface Props {
+    /** The design selected, as the panel names it; null when none is. */
+    design: PanelView['design']
+    /** Whether it's in use: clicks and keys go to its page. */
+    using: boolean
+    /** Its story's args, each edited or not; none for a page, and a wait until its frame says them. */
+    args: PanelArgs
+    /** What happened in its frame, oldest first, with marks where its page loaded or its story rendered again. */
+    events: PanelEntry[]
+    /** How many events, the marks left out. */
+    count: number
+    onUse: () => void
+    onClose: () => void
+    /** An arg edited: what its field says, as JSON's value. */
+    onEdit: (edit: { name: string; value: unknown }) => void
+    onResetArg: (arg: { name: string }) => void
+    onResetArgs: () => void
+    onClear: () => void
   }
-]`
-  const totalLabel = '"1,284,031 votes"'
-  const pizza = '{ optionId: "pizza" }'
-  const sushi = '{ optionId: "sushi" }'
-  const tacos = '{ optionId: "tacos" }'
+
+  let { design, using, args, events, count, onUse, onClose, onEdit, onResetArg, onResetArgs, onClear }: Props = $props()
+
+  /** What's typed in an arg's field, while it's typed or isn't JSON, by story and arg: the field shows it rather than the arg. */
+  let drafts: Record<string, string> = $state({})
+  /** Why what's typed in a field isn't JSON. */
+  let wrongs: Record<string, string> = $state({})
+  const keyOf = (name: string) => `${design?.ref ?? ''}\n${name}`
+
+  function typed(name: string, text: string): void {
+    const key = keyOf(name)
+    drafts[key] = text
+    let value: unknown
+    try {
+      value = JSON.parse(text)
+    } catch (error) {
+      wrongs[key] = error instanceof Error ? error.message : String(error)
+      return
+    }
+    delete wrongs[key]
+    onEdit({ name, value })
+  }
+
+  /** Done typing: the field shows the arg as its frame says it, unless what's typed isn't JSON. */
+  function left(name: string): void {
+    const key = keyOf(name)
+    if (wrongs[key] === undefined) delete drafts[key]
+  }
+
+  function reset(name: string): void {
+    delete drafts[keyOf(name)]
+    delete wrongs[keyOf(name)]
+    onResetArg({ name })
+  }
+
+  function resetAll(): void {
+    for (const key of Object.keys(drafts)) if (key.startsWith(keyOf(''))) delete drafts[key]
+    for (const key of Object.keys(wrongs)) if (key.startsWith(keyOf(''))) delete wrongs[key]
+    onResetArgs()
+  }
+
+  /** The rows a field takes for its text, up to 10: each line, and what it wraps to at about 42 characters a row. */
+  const rowsOf = (text: string) => Math.min(10, text.split('\n').reduce((rows, line) => rows + Math.max(1, Math.ceil(line.length / 42)), 0))
+  const fixedText = (fixed: string) => (fixed === 'a function' ? 'A function: what it’s called with shows in the events.' : `Not JSON, so it can’t be edited here: ${fixed}.`)
+
+  /** The log, which follows what's added at its end while it's scrolled there. */
+  let log: HTMLElement | undefined = $state()
+  let atEnd = true
+  $effect.pre(() => {
+    void events.length
+    if (log !== undefined) atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 8
+  })
+  $effect(() => {
+    void events.length
+    if (log !== undefined && atEnd) log.scrollTop = log.scrollHeight
+  })
 </script>
 
-<div class="app">
-  <main class="viewport" aria-label="Canvas">
-    <!-- Not the panel's: how the canvas shows the design in use, with a page drawn as a placeholder -->
-    <div class="sketch" aria-hidden="true">
-      <div class="sketch-label"><span class="sketch-badge">In use</span><span class="sketch-name">As Designed · mobile · light</span></div>
-      <div class="sketch-actions">
-        <span class="sketch-button is-on"><Icon name="use" /></span>
-        <span class="sketch-button"><Icon name="copy" /></span>
-        <span class="sketch-button"><Icon name="save" /></span>
-        <span class="sketch-button"><Icon name="open" /></span>
-      </div>
-      <div class="sketch-frame">
-        <span class="bar bar--title"></span>
-        <span class="bar bar--line"></span>
-        <span class="row"><span class="dot"></span><span class="bar"></span></span>
-        <span class="row"><span class="dot"></span><span class="bar"></span></span>
-        <span class="row"><span class="dot"></span><span class="bar"></span></span>
-        <span class="bar bar--small"></span>
-      </div>
-    </div>
-  </main>
-  <aside class="panel" aria-label="The design selected">
+<aside class="panel" id="panel" aria-label="The design selected">
+  {#if design === null}
     <header class="panel-head">
       <div class="panel-name">
-        <h2>As Designed</h2>
-        <p>Poll · mobile · light</p>
+        <h2>No design selected</h2>
+        <p>Click one on the canvas</p>
       </div>
-      <button class="use" type="button" aria-pressed="true" title="Use the design: clicks and keys go to its page (U)"><Icon name="use" />Use</button>
-      <button class="mini" type="button" title="Hide the panel (P)" aria-label="Hide the panel"><Icon name="close" /></button>
+      <button class="mini" type="button" title="Hide the panel (P)" aria-label="Hide the panel" onclick={() => onClose()}><Icon name="close" /></button>
     </header>
-    <p class="panel-ref">src/Poll.stories.ts:AsDesigned</p>
+    <p class="panel-empty">Its story’s args show here, to edit, and what happens in its frame: the callbacks its view calls, and the links and forms it would follow.</p>
+  {:else}
+    <header class="panel-head">
+      <div class="panel-name">
+        <h2>{design.name}</h2>
+        {#if design.frame !== ''}<p>{design.frame}</p>{/if}
+      </div>
+      <button class="use" type="button" aria-pressed={using} title={using ? 'Stop using the design (U, Esc)' : 'Use the design: clicks and keys go to its page (U)'} onclick={() => onUse()}><Icon name="use" />Use</button>
+      <button class="mini" type="button" title="Hide the panel (P)" aria-label="Hide the panel" onclick={() => onClose()}><Icon name="close" /></button>
+    </header>
+    {#if design.ref !== null}<p class="panel-ref" title={design.ref}>{design.ref}</p>{/if}
 
-    <section class="part part--args" aria-labelledby="args-title">
-      <div class="part-head">
-        <h3 id="args-title">Args</h3>
-        <span class="part-note">every frame of the story</span>
-        <button class="text-button" type="button">Reset</button>
-      </div>
-      <div class="args">
-        <div class="arg">
-          <label class="arg-name" for="arg-question">question</label>
-          <textarea class="code" id="arg-question" rows="2" spellcheck="false" value={question}></textarea>
+    {#if args.kind !== 'none'}
+      <section class="part part--args" aria-labelledby="args-title">
+        <div class="part-head">
+          <h3 id="args-title">Args</h3>
+          <span class="part-note">every frame of the story</span>
+          {#if args.kind === 'shown' && args.edited}
+            <button class="text-button" type="button" title="Put every arg back as the story sets it" onclick={resetAll}>Reset</button>
+          {/if}
         </div>
-        <div class="arg">
-          <label class="arg-name" for="arg-options">options</label>
-          <textarea class="code" id="arg-options" rows="8" spellcheck="false" value={options}></textarea>
-        </div>
-        <div class="arg is-edited">
-          <div class="arg-head">
-            <label class="arg-name" for="arg-total">totalLabel</label>
-            <span class="arg-edited">edited</span>
-            <button class="mini" type="button" title="Put it back as the story has it" aria-label="Put totalLabel back as the story has it"><Icon name="reset" /></button>
+        {#if args.kind === 'waiting'}
+          <p class="part-empty">They show once its page has loaded.</p>
+        {:else if args.list.length === 0}
+          <p class="part-empty">The story sets none.</p>
+        {:else}
+          <div class="args">
+            {#each args.list as arg, index (arg.name)}
+              {@const key = keyOf(arg.name)}
+              <div class="arg" class:is-edited={arg.edited} class:is-wrong={wrongs[key] !== undefined}>
+                <div class="arg-head">
+                  <label class="arg-name" for="arg-{index}">{arg.name}</label>
+                  {#if arg.edited}
+                    <span class="arg-edited">edited</span>
+                    <button class="mini" type="button" title="Put it back as the story sets it" aria-label="Put {arg.name} back as the story sets it" onclick={() => reset(arg.name)}><Icon name="reset" /></button>
+                  {/if}
+                </div>
+                {#if arg.json !== undefined}
+                  {@const text = drafts[key] ?? arg.json}
+                  <textarea
+                    class="code"
+                    id="arg-{index}"
+                    rows={rowsOf(text)}
+                    spellcheck="false"
+                    aria-invalid={wrongs[key] !== undefined}
+                    aria-describedby={wrongs[key] === undefined ? undefined : `arg-${index}-wrong`}
+                    value={text}
+                    oninput={(event) => typed(arg.name, event.currentTarget.value)}
+                    onblur={() => left(arg.name)}
+                  ></textarea>
+                  {#if wrongs[key] !== undefined}
+                    <p class="arg-wrong" id="arg-{index}-wrong">Not JSON: {wrongs[key]}. The frames show the last that was.</p>
+                  {/if}
+                {:else}
+                  <p class="arg-fixed">{fixedText(arg.fixed ?? 'not JSON')}</p>
+                {/if}
+              </div>
+            {/each}
           </div>
-          <textarea class="code" id="arg-total" rows="1" spellcheck="false" value={totalLabel}></textarea>
-        </div>
-        <div class="arg">
-          <span class="arg-name">onvote</span>
-          <p class="arg-fixed">Not set by the story: its calls show in the events.</p>
-        </div>
-      </div>
-    </section>
+        {/if}
+      </section>
+    {/if}
 
     <section class="part part--events" aria-labelledby="events-title">
       <div class="part-head">
         <h3 id="events-title">Events</h3>
-        <span class="part-count">7</span>
+        <span class="part-count">{count}</span>
         <span class="part-note">this frame</span>
-        <button class="text-button" type="button">Clear</button>
+        {#if events.length > 0}
+          <button class="text-button" type="button" title="Empty the log: what happens next goes on" onclick={() => onClear()}>Clear</button>
+        {/if}
       </div>
-      <div class="log" role="log" aria-labelledby="events-title">
-        <ol>
-          <li class="entry">
-            <span class="entry-what"><code class="entry-call">onvote</code><code class="entry-value"><span class="paren">(</span>{pizza}<span class="paren">)</span></code></span>
-            <span class="tag">play</span>
-            <time class="entry-time">14:03:09</time>
-          </li>
-          <li class="entry">
-            <span class="entry-what"><code class="entry-call">onvote</code><code class="entry-value"><span class="paren">(</span>{sushi}<span class="paren">)</span></code></span>
-            <time class="entry-time">14:03:12</time>
-          </li>
-          <li class="entry entry--page">
-            <span class="entry-what"><Icon name="link" /><span class="entry-kind">Link</span> <code class="entry-value">/polls</code> <span class="entry-text">“All polls”</span></span>
-            <time class="entry-time">14:03:20</time>
-          </li>
-          <li class="entry entry--page">
-            <span class="entry-what"><Icon name="send" /><span class="entry-kind">Form</span> <code class="entry-value">POST /api/suggestions</code> <code class="entry-value">option: "Ramen"</code></span>
-            <time class="entry-time">14:03:31</time>
-          </li>
-          <li class="entry entry--error">
-            <span class="entry-what"><Icon name="alert" /><span class="entry-kind">Error</span> <code class="entry-value">TypeError: Cannot read properties of undefined (reading 'id')</code></span>
-            <time class="entry-time">14:03:31</time>
-          </li>
-          <li class="entry-break">Rendered again after a save · 14:05:40</li>
-          <li class="entry">
-            <span class="entry-what"><code class="entry-call">onvote</code><code class="entry-value"><span class="paren">(</span>{tacos}<span class="paren">)</span></code></span>
-            <time class="entry-time">14:05:52</time>
-          </li>
-        </ol>
+      <div class="log" role="log" aria-labelledby="events-title" bind:this={log}>
+        {#if events.length === 0}
+          <p class="part-empty">Nothing yet. The callbacks its view calls show here, and the links and forms it would follow.</p>
+        {:else}
+          <ol>
+            {#each events as entry (entry.key)}
+              {#if entry.kind === 'mark'}
+                <li class="entry-break">{entry.text} · {entry.time}</li>
+              {:else}
+                <li class="entry" class:entry--page={entry.kind === 'link' || entry.kind === 'form' || entry.kind === 'navigation'} class:entry--error={entry.kind === 'error'}>
+                  <span class="entry-what">
+                    {#if entry.kind === 'call'}
+                      <code class="entry-call">{entry.prop}</code><code class="entry-value"><span class="paren">(</span>{entry.shown}<span class="paren">)</span></code>
+                    {:else if entry.kind === 'link'}
+                      <Icon name="link" /><span class="entry-kind">Link</span> <code class="entry-value">{entry.url}</code>
+                      {#if entry.label !== ''}<span class="entry-text">“{entry.label}”</span>{/if}
+                      {#if entry.target !== null}<span class="entry-text">in {entry.target}</span>{/if}
+                    {:else if entry.kind === 'form'}
+                      <Icon name="send" /><span class="entry-kind">Form</span> <code class="entry-value">{entry.method} {entry.url === '' ? '(its own page)' : entry.url}</code>
+                      {#if entry.fields !== ''}<code class="entry-value">{entry.fields}</code>{/if}
+                      {#if entry.target !== null}<span class="entry-text">in {entry.target}</span>{/if}
+                    {:else if entry.kind === 'navigation'}
+                      <Icon name="open" /><span class="entry-kind">Page</span> <code class="entry-value">{entry.url}</code>
+                      {#if entry.target !== null}<span class="entry-text">in {entry.target}</span>{/if}
+                    {:else}
+                      <Icon name="alert" /><span class="entry-kind">Error</span> <code class="entry-value">{entry.message}</code>
+                    {/if}
+                  </span>
+                  {#if entry.play}<span class="tag" title="The story's play did it">play</span>{/if}
+                  <time class="entry-time">{entry.time}</time>
+                </li>
+              {/if}
+            {/each}
+          </ol>
+        {/if}
       </div>
     </section>
 
-    <p class="panel-hint">Edits last until the canvas reloads. Links and forms are logged here, not followed.</p>
-  </aside>
-</div>
+    <p class="panel-hint">{args.kind === 'shown' ? 'Edits last until the canvas reloads. ' : ''}Links and forms are logged here, not followed.</p>
+  {/if}
+</aside>
 
 <style>
   .panel {
@@ -164,6 +229,7 @@
   .panel-name h2 { margin: 0; font-size: 16px; font-weight: 800; line-height: 1.25; overflow-wrap: anywhere; }
   .panel-name p { margin: 2px 0 0; font-size: 12px; color: var(--m-text-soft); }
   .panel-ref { margin: 6px 16px 0; overflow: hidden; font: 11px/1.5 var(--mono); color: var(--m-text-faint); white-space: nowrap; text-overflow: ellipsis; }
+  .panel-empty { margin: 0; padding: 14px 16px; font-size: 13px; line-height: 1.5; color: var(--m-text-soft); }
 
   /* Use: while it's pressed, clicks and keys on the canvas go to the design's page */
   .use {
@@ -195,6 +261,7 @@
   .part-head h3 { margin: 0; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--m-text-soft); }
   .part-count { font-size: 12px; color: var(--m-text-faint); font-variant-numeric: tabular-nums; }
   .part-note { flex: 1; font-size: 12px; color: var(--m-text-faint); }
+  .part-empty { margin: 0; padding: 0 16px 12px; font-size: 12px; line-height: 1.5; color: var(--m-text-faint); }
 
   .text-button {
     padding: 2px 6px;
@@ -213,15 +280,17 @@
   .args { min-height: 0; overflow-y: auto; padding: 0 12px 12px 16px; scrollbar-width: thin; scrollbar-color: var(--m-line) transparent; }
   .arg { padding: 6px 0; }
   .arg-head { display: flex; align-items: center; gap: 6px; }
-  .arg-name { display: block; padding: 2px 0 4px; font: 12px/1.5 var(--mono); color: var(--m-text-soft); }
-  .arg-head .arg-name { flex: 1; min-width: 0; }
+  .arg-name { display: block; flex: 1; min-width: 0; padding: 2px 0 4px; font: 12px/1.5 var(--mono); color: var(--m-text-soft); overflow-wrap: anywhere; }
   .arg-edited { font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--m-accent-text); }
   .arg.is-edited .arg-name { color: var(--m-accent-text); }
   .arg.is-edited .code { border-color: var(--m-accent); }
+  .arg.is-wrong .code, .arg.is-wrong .code:focus { border-color: var(--danger); }
   .arg-fixed { margin: 0; font-size: 12px; line-height: 1.5; color: var(--m-text-faint); }
+  .arg-wrong { margin: 4px 0 0; font-size: 12px; line-height: 1.5; color: var(--danger); overflow-wrap: anywhere; }
 
   .code {
     display: block;
+    box-sizing: border-box;
     width: 100%;
     margin: 0;
     padding: 6px 8px;
@@ -239,6 +308,7 @@
 
   /* The events, oldest first, as a log reads */
   .log { flex: 1; min-height: 0; overflow-y: auto; padding: 0 12px 8px 16px; scrollbar-width: thin; scrollbar-color: var(--m-line) transparent; }
+  .log .part-empty { padding: 0 0 12px; }
   .log ol { margin: 0; padding: 0; list-style: none; }
 
   .entry { display: flex; align-items: baseline; gap: 8px; padding: 6px 0; border-top: 1px solid var(--m-line-soft); }
@@ -282,34 +352,6 @@
 
   .panel-hint { flex: none; margin: 0; padding: 10px 16px 14px; border-top: 1px solid var(--m-line-soft); font-size: 12px; line-height: 1.5; color: var(--m-text-soft); }
 
-  /* The design in use on the canvas: its outline glows, its name says so, and Use is pressed among the
-     buttons over it. A sketch, at 75%: the stage draws these, not this view. */
-  .sketch { position: absolute; left: 50%; top: 88px; width: 293px; transform: translateX(-50%); }
-  .sketch-label { display: flex; align-items: center; gap: 6px; height: 16px; margin-bottom: 8px; font-size: 12px; font-weight: 600; line-height: 16px; color: var(--m-accent); }
-  .sketch-badge { padding: 0 5px; border-radius: 4px; background: var(--m-accent); color: var(--m-on-accent); font-size: 11px; }
-  .sketch-actions { position: absolute; right: 0; top: -10px; display: flex; gap: 2px; padding: 2px; border: 1px solid var(--m-line); border-radius: 8px; background: var(--m-glass); box-shadow: 0 4px 16px rgb(0 0 0 / 0.4); }
-  .sketch-button { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 5px; color: var(--m-text); }
-  .sketch-button.is-on { background: var(--m-accent); color: var(--m-on-accent); }
-  .sketch-button :global(svg) { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-
-  .sketch-frame {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-    height: 380px;
-    padding: 24px 20px;
-    background: #fff;
-    box-shadow: 0 0 0 2px var(--m-accent), 0 0 0 7px var(--m-accent-wash), 0 12px 40px rgb(0 0 0 / 0.4);
-  }
-
-  .bar { display: block; height: 10px; border-radius: 5px; background: #e7e0d6; }
-  .bar--title { width: 80%; height: 16px; background: #d6cbbb; }
-  .bar--line { width: 45%; }
-  .bar--small { width: 30%; margin-top: auto; }
-  .row { display: flex; align-items: center; gap: 10px; padding: 10px; border: 1px solid #ece6dd; border-radius: 10px; }
-  .row .bar { flex: 1; }
-  .dot { flex: none; width: 22px; height: 22px; border-radius: 50%; background: #f3d9a4; }
-
   /* A phone's: a sheet over the canvas's lower part, which scrolls as a whole */
   @media (max-width: 600px) {
     .panel {
@@ -328,6 +370,5 @@
 
     .panel > *, .part--args, .part--events { flex: none; max-height: none; }
     .args, .log { overflow: visible; }
-    .sketch { top: 64px; transform: translateX(-50%) scale(0.75); transform-origin: top center; }
   }
 </style>

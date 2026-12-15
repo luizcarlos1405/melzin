@@ -360,10 +360,13 @@ kbd {
    only hides it instead, so the page keeps its size (see shrinksPagesUndrawn in stage.ts) */
 .world.is-hiding :is(.frame.is-away, .frame.is-out, .frame.is-still .page) { content-visibility: visible; visibility: hidden; }
 
-/* The canvas takes every pointer event (the wheel too, so Ctrl + scroll never zooms a page).
-   color-scheme is inherited: without normal, the frames would take the canvas's dark, and pages that
-   follow the system's mode (prefers-color-scheme) would show dark whatever it is. */
+/* The canvas takes every pointer event (the wheel too, so Ctrl + scroll never zooms a page), but for
+   the design in use, whose page takes them: the shell gives the canvas the wheel over it, unless it
+   scrolls something there (use.ts). color-scheme is inherited: without normal, the frames would take
+   the canvas's dark, and pages that follow the system's mode (prefers-color-scheme) would show dark
+   whatever it is. */
 .page iframe { display: block; width: 100%; height: 100%; border: 0; pointer-events: none; color-scheme: normal; }
+.frame.is-live .page iframe { pointer-events: auto; }
 
 .overlay, .labels { position: absolute; inset: 0; overflow: hidden; overflow: clip; pointer-events: none; }
 
@@ -383,6 +386,17 @@ kbd {
 .label.is-selected { color: var(--m-accent); }
 .label.is-dimmed { opacity: 0.35; }
 
+/* The design in use: its name says so, and its outline glows */
+.label.is-using::before {
+  content: 'In use';
+  margin-right: 6px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--m-accent);
+  color: var(--m-on-accent);
+  font-size: 11px;
+}
+
 .section-title { font-weight: 700; font-size: 20px; line-height: 24px; letter-spacing: 0.01em; white-space: nowrap; color: var(--m-text); }
 
 /* Zoomed far out, a title goes over the top of its designs: on a backing, so it reads over them */
@@ -395,6 +409,7 @@ kbd {
 
 .outline--hover { box-shadow: 0 0 0 1px var(--m-accent); }
 .outline--selected { box-shadow: 0 0 0 2px var(--m-accent); }
+.outline--selected.is-using { box-shadow: 0 0 0 2px var(--m-accent), 0 0 0 7px var(--m-accent-wash); }
 
 /* The element picked in the design selected, and its selector above it: what melzin state says */
 .outline--picked { outline: 2px dashed var(--m-accent); outline-offset: 1px; background: var(--m-accent-wash); }
@@ -410,15 +425,16 @@ kbd {
   text-overflow: ellipsis;
 }
 
-/* The buttons over a design that copy and save it, and open it on its own (core: ACTIONS_SIZE,
-   82 × 30). The bridge below them keeps the pointer on them on its way up from the design. */
+/* The buttons over a design that use it, copy and save it, and open it on its own (core:
+   ACTIONS_SIZE, 108 × 30). The bridge below them keeps the pointer on them on its way up from the
+   design. */
 .actions {
   position: absolute;
   left: 0;
   top: 0;
   display: flex;
   gap: 2px;
-  width: 82px;
+  width: 108px;
   height: 30px;
   padding: 2px;
   border: 1px solid var(--m-line);
@@ -431,8 +447,9 @@ kbd {
 .actions::after { content: ''; position: absolute; left: 0; right: 0; top: 100%; height: 8px; }
 .actions.is-below::after { top: auto; bottom: 100%; }
 .actions .mini { color: var(--m-text); }
-/* While an image is made, the buttons that make one wait; Open doesn't */
-.actions[aria-busy='true'] button.mini { opacity: 0.5; cursor: progress; }
+.actions .mini[aria-pressed='true'] { background: var(--m-accent); color: var(--m-on-accent); }
+/* While an image is made, the buttons that make one wait; Use and Open don't */
+.actions[aria-busy='true'] :is(#copy-image, #save-image) { opacity: 0.5; cursor: progress; }
 
 .size {
   padding: 2px 6px;

@@ -20,6 +20,8 @@ const LARGE = { width: 2000, height: 1300 }
 const SMALL = { width: 1400, height: 900 }
 
 const VIEW_KEY = 'melzin:fixture-html:view'
+/** Where the canvas keeps whether its panel shows, which takes room from the designs on a wide screen. */
+const PANEL_KEY = 'melzin:fixture-html:panel'
 
 /** Each frame's design name and its box on the canvas, as the stage placed it. */
 function frames(page: Page): Promise<{ name: string; left: number; top: number; width: number; height: number }[]> {
@@ -246,7 +248,14 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas', () => {
 
     test("zoomed in, only the pages on or near the screen load, and designs away aren't drawn", async () => {
       await small.goto(server.url)
-      await small.evaluate((key) => localStorage.setItem(key, JSON.stringify({ x: 0, y: 0, z: 1 })), VIEW_KEY)
+      // The canvas as wide as the window less the list
+      await small.evaluate(
+        ({ view, panel }) => {
+          localStorage.setItem(view, JSON.stringify({ x: 0, y: 0, z: 1 }))
+          localStorage.setItem(panel, 'false')
+        },
+        { view: VIEW_KEY, panel: PANEL_KEY },
+      )
       await small.reload()
       await small.locator('iframe[title="Customers"]').waitFor({ state: 'attached' })
       await small.waitForTimeout(600)
@@ -823,9 +832,9 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas', () => {
       await opened.waitForLoadState('domcontentloaded')
       expect(opened.url()).toBe(new URL(url('From Preview · desktop · dark'), server.url).href)
       await opened.close()
-      // Three buttons, as wide as the core leaves room for
+      // Four buttons, as wide as the core leaves room for
       expect((await large.locator('#actions').boundingBox())!.width).toBe(ACTIONS_SIZE.width)
-      expect(await large.locator('#actions > :is(button, a)').evaluateAll((each) => each.map((one) => one.id))).toEqual(['copy-image', 'save-image', 'open'])
+      expect(await large.locator('#actions > :is(button, a)').evaluateAll((each) => each.map((one) => one.id))).toEqual(['use-design', 'copy-image', 'save-image', 'open'])
     })
 
     test('Ctrl + C copies a reference to the element picked, else the design selected, for an AI agent', async () => {
@@ -887,7 +896,8 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas', () => {
       // it, and gives the keyboard back to the canvas
       await large.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined }))
       await copy(element)
-      expect(await large.evaluate(() => [document.activeElement?.id, document.querySelectorAll('textarea').length])).toEqual(['viewport', 0])
+      // The field it copied from is gone (the panel's are the args')
+      expect(await large.evaluate(() => [document.activeElement?.id, document.querySelectorAll('body > textarea').length])).toEqual(['viewport', 0])
       await large.evaluate(() => delete (navigator as { clipboard?: unknown }).clipboard)
       await large.evaluate(() => {
         navigator.clipboard.writeText = () => Promise.reject(new DOMException('Write permission denied.', 'NotAllowedError'))

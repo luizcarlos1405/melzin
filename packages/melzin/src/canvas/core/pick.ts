@@ -64,7 +64,7 @@ export interface StateReport {
 }
 
 /** What Escape does, one thing at a time. */
-export type EscapeStep = 'help' | 'unpick' | 'deselect' | 'search'
+export type EscapeStep = 'help' | 'stop-using' | 'unpick' | 'deselect' | 'search'
 
 /** Whether a design's page shows, live: loaded and drawn a moment, not its picture instead (zoomed out). */
 export function showsPage(state: CanvasState, id: string): boolean {
@@ -170,11 +170,12 @@ export function referenceOf(state: CanvasState): string | null {
 }
 
 /**
- * What Escape does: closes the shortcuts, else drops the element picked, else deselects, else clears
- * the search. `help`: the shortcuts show.
+ * What Escape does: closes the shortcuts, else stops using the design in use, else drops the element
+ * picked, else deselects, else clears the search. `help`: the shortcuts show.
  */
 export function escapeOf(state: CanvasState, { help }: { help: boolean }): EscapeStep | null {
   if (help) return 'help'
+  if (state.using !== null) return 'stop-using'
   if (state.picked !== null) return 'unpick'
   if (state.selected !== null) return 'deselect'
   if (state.search !== '') return 'search'

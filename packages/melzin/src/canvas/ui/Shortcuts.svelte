@@ -16,12 +16,14 @@
     <div><dt><kbd>Shift</kbd> + <kbd>2</kbd>, double-click</dt><dd>Fit the design</dd></div>
     <div><dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Previous, next design</dd></div>
     <div><dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd>The design above, below</dd></div>
+    <div><dt><kbd>U</kbd></dt><dd>Use the design: clicks and keys go to its page</dd></div>
     <div><dt><kbd>Enter</kbd></dt><dd>Open the design on its own</dd></div>
     <div><dt><kbd>C</kbd> <kbd>S</kbd></dt><dd>Copy, save the design as an image</dd></div>
     <div><dt><kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>C</kbd></dt><dd>Copy a reference to the element or design, for an AI agent</dd></div>
     <div><dt><kbd>/</kbd></dt><dd>Search</dd></div>
     <div><dt><kbd>R</kbd></dt><dd>Reload the designs</dd></div>
     <div><dt><kbd>\</kbd></dt><dd>Show or hide the list</dd></div>
-    <div><dt><kbd>Esc</kbd></dt><dd>Drop the element picked, deselect, then clear the search</dd></div>
+    <div><dt><kbd>P</kbd></dt><dd>Show or hide the panel: the design's args and events</dd></div>
+    <div><dt><kbd>Esc</kbd></dt><dd>Stop using the design, drop the element picked, deselect, then clear the search</dd></div>
   </dl>
 </section>

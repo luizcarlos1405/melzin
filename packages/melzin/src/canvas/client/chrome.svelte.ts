@@ -10,6 +10,7 @@
 import { flushSync, mount } from 'svelte'
 import type { FilterChange } from '../core/filters.ts'
 import { LOADING_LIST, type List } from '../core/list.ts'
+import { NO_PANEL, type PanelView } from '../core/panel.ts'
 import Canvas from '../ui/Canvas.svelte'
 
 /** What the canvas's page shows, and what a click or a key in it does: ui/Canvas.svelte's props. */
@@ -22,6 +23,9 @@ export interface CanvasProps {
   help: boolean
   toast: { text: string; shown: boolean }
   notice: string | null
+  panelShown: boolean
+  panel: PanelView
+  inUse: boolean
   onGo: (design: { id: string }) => void
   onFold: (sections: { ids: readonly string[]; folded: boolean }) => void
   onHide: (sections: { ids: readonly string[]; hidden: boolean }) => void
@@ -37,14 +41,22 @@ export interface CanvasProps {
   onHelp: () => void
   onCopy: () => void
   onSave: (save: { choose: boolean }) => void
+  onUse: () => void
+  onTogglePanel: () => void
+  onPanelUse: () => void
+  onClosePanel: () => void
+  onEditArg: (edit: { name: string; value: unknown }) => void
+  onResetArg: (arg: { name: string }) => void
+  onResetArgs: () => void
+  onClearEvents: () => void
 }
 
 const nothing = () => {}
 
 /**
  * Puts the canvas's page in the document's body, as it is until the designs come: the list without
- * them (LOADING_LIST), with nothing to filter, the toolbar at 100%, and buttons that do nothing until
- * the shell says what they do.
+ * them (LOADING_LIST), with nothing to filter, the toolbar at 100%, the panel put away, and buttons
+ * that do nothing until the shell says what they do.
  */
 export function mountCanvas(body: HTMLElement): CanvasProps {
   const props = live<CanvasProps>({
@@ -56,6 +68,9 @@ export function mountCanvas(body: HTMLElement): CanvasProps {
     help: false,
     toast: { text: '', shown: false },
     notice: null,
+    panelShown: false,
+    panel: NO_PANEL,
+    inUse: false,
     onGo: nothing,
     onFold: nothing,
     onHide: nothing,
@@ -71,6 +86,14 @@ export function mountCanvas(body: HTMLElement): CanvasProps {
     onHelp: nothing,
     onCopy: nothing,
     onSave: nothing,
+    onUse: nothing,
+    onTogglePanel: nothing,
+    onPanelUse: nothing,
+    onClosePanel: nothing,
+    onEditArg: nothing,
+    onResetArg: nothing,
+    onResetArgs: nothing,
+    onClearEvents: nothing,
   })
   mount(Canvas, { target: body, props })
   return props

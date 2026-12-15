@@ -27,7 +27,11 @@ export type Command =
   | 'search'
   | 'list'
   | 'help'
-  /** Closes the shortcuts, else drops the element picked, else deselects, else clears the search. */
+  /** Uses the design selected, so clicks and keys go to its page, or stops using it. */
+  | 'use'
+  /** Shows or hides the panel for the design selected. */
+  | 'panel'
+  /** Closes the shortcuts, else stops using the design, else drops the element picked, else deselects, else clears the search. */
   | 'escape'
 
 export interface Key {
@@ -60,6 +64,8 @@ export function commandOf({ key, code, shift, ctrl }: Key): Command | null {
   if (key === '/') return 'search'
   if (key === '\\' || key === '[' || key === ']') return 'list'
   if (key === '?') return 'help'
+  if (key === 'u' || key === 'U') return 'use'
+  if (key === 'p' || key === 'P') return 'panel'
   if (key === 'Escape') return 'escape'
   return null
 }

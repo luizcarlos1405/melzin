@@ -28,6 +28,20 @@ import { steppedTo, type Direction } from './keys.ts'
 import { linkedDesign } from './links.ts'
 import { foldedNow, hiddenOn } from './list.ts'
 import { keepPages, loadingPage, pageChanged, pageLoaded, pageRebuilding, pagesReloading, type Page } from './pages.ts'
+import {
+  cleared,
+  logged,
+  NO_LOG,
+  panelView,
+  sameArgs,
+  withEdit,
+  withoutEdits,
+  type Edits,
+  type FrameEvent,
+  type FrameLog,
+  type PanelView,
+  type StoryArg,
+} from './panel.ts'
 import { keptPick, pagePoint, pickedOverlay, showsPage, withPicked, type PageElement, type Picked, type Picking } from './pick.ts'
 import {
   designKey,
@@ -55,8 +69,8 @@ export const DRAG_SLOP = 4
 export const DOUBLE_MS = 350
 /** The most an image of a design waits for its page to load and build before it's drawn as it is. */
 export const EXPORT_WAIT_MS = 15_000
-/** Screen px: the buttons over a design that copy and save it as an image, and open it on its own (see Overlay.actions). */
-export const ACTIONS_SIZE: Size = { width: 82, height: 30 }
+/** Screen px: the buttons over a design that use it, copy and save it as an image, and open it on its own (see Overlay.actions). */
+export const ACTIONS_SIZE: Size = { width: 108, height: 30 }
 
 /** One pointer down on the canvas: a click, or a drag that pans. */
 interface Press extends Point {
@@ -171,6 +185,17 @@ export interface CanvasState {
   hoverless: boolean
   /** The design an image is being made of, to copy or save it (see Exporting). */
   exporting: Exporting | null
+  /**
+   * The design in use: while its page shows, clicks and keys go to it rather than to the canvas (see
+   * Overlay.live). It's the one selected, for as long as it is.
+   */
+  using: string | null
+  /** What happened in each design's frame, as it said, by id (see panel.ts). */
+  logs: ReadonlyMap<string, FrameLog>
+  /** Each design's story's args, as its frame said them last, by id: null when it has none, as a page. */
+  args: ReadonlyMap<string, readonly StoryArg[] | null>
+  /** The edits to the stories' args, by story (a design's ref): every frame of the story shows them. */
+  edits: Edits
 }
 
 /**
@@ -234,6 +259,24 @@ export type CanvasEvent =
   | { type: 'picked'; id: string; element: PageElement | null; now: number }
   /** Drops the element picked. */
   | { type: 'unpick'; now: number }
+  /**
+   * Uses a design: it's selected, and fitted first when its page doesn't show (zoomed out, or well off
+   * screen), so its page takes clicks and keys. Null: stops using it.
+   */
+  | { type: 'use'; id: string | null; now: number }
+  /**
+   * What a design's frame said happened in it. `fresh`: all of it since its page loaded, which has just
+   * happened, at `time` by the real clock (ms since 1970).
+   */
+  | { type: 'frame-events'; id: string; events: readonly FrameEvent[]; fresh: boolean; time: number; now: number }
+  /** Empties a design's log. */
+  | { type: 'clear-events'; id: string; now: number }
+  /** What a design's frame says its story's args are now: null when it has none, as a page. */
+  | { type: 'args'; id: string; args: readonly StoryArg[] | null; now: number }
+  /** Edits one of a story's args (`ref`: a design's): every frame of the story shows the value. */
+  | { type: 'edit'; ref: string; name: string; value: unknown; now: number }
+  /** Puts a story's args back as it sets them: those named, or every one (null). */
+  | { type: 'reset-args'; ref: string; names: readonly string[] | null; now: number }
   /** Moves the canvas by screen px at once, as the list comes or goes beside it: what's on screen stays put. */
   | { type: 'pan'; dx: number; dy: number; now: number }
   /**
@@ -331,12 +374,21 @@ export function initialState(
     lastTap: { time: 0, id: null },
     hoverless,
     exporting: null,
+    using: null,
+    logs: new Map(),
+    args: new Map(),
+    edits: new Map(),
   }
 }
 
 export function update(state: CanvasState, event: CanvasEvent): CanvasState {
-  // A pick lasts while its design is selected, whatever event changed the selection
-  return refresh(keptPick(step(state, event)), event.now)
+  // A pick lasts while its design is selected, and so does using it, whatever event changed the selection
+  return refresh(keptUse(keptPick(step(state, event))), event.now)
+}
+
+/** The design in use, only while it's selected. */
+function keptUse(state: CanvasState): CanvasState {
+  return state.using !== null && state.using !== state.selected ? { ...state, using: null } : state
 }
 
 function step(state: CanvasState, event: CanvasEvent): CanvasState {
@@ -454,6 +506,37 @@ function step(state: CanvasState, event: CanvasEvent): CanvasState {
       return withPicked(state, event.id, event.element)
     case 'unpick':
       return state.picked === null && state.picking === null ? state : { ...state, picked: null, picking: null }
+    case 'use': {
+      if (event.id === null) return state.using === null ? state : { ...state, using: null }
+      const rect = state.layout.designs.get(event.id)
+      if (rect === undefined) return state
+      // Its page shows, to be used: zoomed out, or well off screen, it's fitted first
+      const fit = state.zoomedOut || isAway(rect, state.view, state.screen)
+      const selected = select({ ...state, autoFit: fit ? null : state.autoFit }, event.id, fit, now)
+      return withPages({ ...selected, using: event.id }, now)
+    }
+    case 'frame-events': {
+      if (!state.designs.has(event.id)) return state
+      const log = state.logs.get(event.id) ?? NO_LOG
+      const next = logged(log, event.events, event.fresh, event.time)
+      return next === log ? state : { ...state, logs: new Map(state.logs).set(event.id, next) }
+    }
+    case 'clear-events': {
+      const log = state.logs.get(event.id)
+      if (log === undefined || log.entries.length === 0) return state
+      return { ...state, logs: new Map(state.logs).set(event.id, cleared(log)) }
+    }
+    case 'args':
+      if (!state.designs.has(event.id) || (state.args.has(event.id) && sameArgs(state.args.get(event.id), event.args))) return state
+      return { ...state, args: new Map(state.args).set(event.id, event.args) }
+    case 'edit': {
+      const edits = withEdit(state.edits, event.ref, event.name, event.value)
+      return edits === state.edits ? state : { ...state, edits }
+    }
+    case 'reset-args': {
+      const edits = withoutEdits(state.edits, event.ref, event.names)
+      return edits === state.edits ? state : { ...state, edits }
+    }
     case 'pan':
       // While it fits what it fitted, the canvas fits it again in its new size instead
       if (state.autoFit !== null || (event.dx === 0 && event.dy === 0)) return state
@@ -553,10 +636,18 @@ export interface Overlay {
   /** The zoom, in percent. */
   zoom: number
   titles: Title[]
-  names: (Name & { mark?: 'selected' | 'hover' })[]
+  /** The designs' names; the one selected says whether it's in use. */
+  names: (Name & { mark?: 'selected' | 'hover'; using?: boolean })[]
   /** The outlines of the design under the pointer and of the one selected. */
   hover: Rect | null
   selection: Rect | null
+  /** The design selected is in use: its outline glows. */
+  using: boolean
+  /**
+   * The design whose page takes clicks and keys rather than the canvas: the one in use, while its page
+   * shows. Null for none.
+   */
+  live: string | null
   /** The selected design's size, under it. */
   size: (Point & { text: string }) | null
   /** The element picked in it, while its page shows, and its selector, shown above it. */
@@ -597,24 +688,50 @@ export function overlay(state: CanvasState): Overlay {
       const covered = actions !== null && actions.id === name.id && actions.y < name.y + NAME_SPACE && actions.y + ACTIONS_SIZE.height > name.y
       const width = covered ? Math.max(0, Math.min(name.width, actions.x - name.x - 8)) : name.width
       const shown = width === name.width ? name : { ...name, width }
-      return name.id === state.selected ? { ...shown, mark: 'selected' as const } : name.id === state.hover ? { ...shown, mark: 'hover' as const } : shown
+      if (name.id === state.selected) return { ...shown, mark: 'selected' as const, ...(name.id === state.using ? { using: true } : {}) }
+      return name.id === state.hover ? { ...shown, mark: 'hover' as const } : shown
     }),
     hover: state.hover === state.selected ? null : outline(state.hover),
     selection,
+    using: selection !== null && state.using !== null,
+    live: liveOf(state),
     size:
       selection === null || state.selected === null
         ? null
         : { x: selection.x + selection.width / 2, y: selection.y + selection.height + 8, text: sizeText(state, state.selected) },
-    picked: pickedOverlay(state),
+    // While the page is used, what's picked in it moves, and it's found again once the use stops
+    picked: state.using === null ? pickedOverlay(state) : null,
     away,
     dimmed: state.unfound,
     actions,
   }
 }
 
-/** The design the buttons that copy, save and open are over: the one under the pointer, else on a screen without hover the one selected. */
+/** The design the buttons that use, copy, save and open are over: the one under the pointer, else on a screen without hover the one selected. */
 export function actionsFor(state: CanvasState): string | null {
   return state.hover ?? (state.hoverless ? state.selected : null)
+}
+
+/** The design whose page takes clicks and keys (see Overlay.live): the one in use, while its page shows. */
+export function liveOf(state: CanvasState): string | null {
+  return state.using !== null && showsPage(state, state.using) ? state.using : null
+}
+
+/** What the panel shows of the design selected; `timeText` says a time (ms since 1970) as the panel shows it. */
+export function panelOf(state: CanvasState, timeText: (time: number) => string): PanelView {
+  const design = state.selected === null ? undefined : state.designs.get(state.selected)
+  if (design === undefined) return panelView({ design: null, section: '', using: false, log: NO_LOG, args: undefined, edits: {} }, timeText)
+  return panelView(
+    {
+      design,
+      section: state.board.sections.find((section) => section.id === design.section)?.name ?? '',
+      using: state.using === design.id,
+      log: state.logs.get(design.id) ?? NO_LOG,
+      args: state.args.get(design.id),
+      edits: (design.ref === undefined ? undefined : state.edits.get(design.ref)) ?? {},
+    },
+    timeText,
+  )
 }
 
 /** Where the buttons over a design go (see Overlay.actions), or null when there's no design for them. */
@@ -963,6 +1080,8 @@ function pointerUp(state: CanvasState, pointer: number, point: Point, cancel: bo
   const released = { ...next, press: null }
   if (press.moved || press.pan || cancel) return released
   const id = hit(released, point)
+  // In use, a click outside the design stops using it, and does nothing else: it's still selected
+  if (released.using !== null && id !== released.using) return { ...released, using: null }
   if (press.touch && id !== null && id === released.lastTap.id && now - released.lastTap.time < DOUBLE_MS) {
     return select(undoPick({ ...released, lastTap: { time: 0, id: null } }, now), id, true, now)
   }
@@ -1037,6 +1156,9 @@ function withBoard(state: CanvasState, board: Board, now: number): CanvasState {
   const failed = new Set([...state.failed].filter(sameKey))
   const picturing = new Map([...state.picturing].filter(([id]) => sameKey(id)))
   const unpictured = new Map([...state.unpictured].filter(([id]) => sameKey(id)))
+  // What a design's frame said goes with it; the edits stay with their story, which may come back
+  const logs = state.logs.size === 0 ? state.logs : new Map([...state.logs].filter(([id]) => designs.has(id)))
+  const args = state.args.size === 0 ? state.args : new Map([...state.args].filter(([id]) => designs.has(id)))
   return refit(
     {
       ...state,
@@ -1055,6 +1177,8 @@ function withBoard(state: CanvasState, board: Board, now: number): CanvasState {
       failed,
       picturing,
       unpictured,
+      logs,
+      args,
       selected: keep(state.selected),
       hover: keep(state.hover),
     },

@@ -56,7 +56,16 @@ sizes and themes. A story's id after `#` opens on its first design, and an HTML 
 row above or below, to the same story's design there. Enter opens the design selected on its own, `/` searches, and
 `R` loads every design again.
 
-The buttons over the design under the pointer copy it as an image, or save it: a PNG of its whole page, at the
+The panel at the right shows the design selected: its story's args, to edit as JSON, and what happened in its frame:
+the callbacks its view called, and the links, forms and pages it would have gone to, which the frame logs rather than
+follows. An edit shows in every frame of the story, at each size and theme, until the canvas reloads, and what isn't
+JSON says why and changes nothing. `P` shows and hides the panel, which shows at first on a wide screen.
+
+`U`, or the panel's Use button, uses the design selected, and the Use button over a design uses that one: its page
+takes the clicks and the keys, so you can fill its fields and press its buttons, while the wheel still moves the
+canvas, unless it scrolls something in the page. Escape, or a click outside the design, stops.
+
+The buttons over the design under the pointer use it, copy it as an image, or save it: a PNG of its whole page, at the
 screen's density. `C` and `S` do the same for the design selected. Chrome and Edge save in a folder chosen the first
 time (`Shift + S` chooses another), never over an image there; other browsers download it. The last button opens the
 design on its own, in a new tab, as Enter does for the design selected.
@@ -488,8 +497,8 @@ file's, then the preview file's.
   and `step`. On Melzin's canvas each page has a focus of its own, so stories that type side by side don't take it
   from each other, nor the keyboard from you. It goes where the browser moves it too: to a field with `autofocus`, into
   a dialog that opens. The browser doesn't know of it, so styles for `:focus`, `:focus-visible` and `:focus-within`,
-  and what they show (a menu that opens while it has the focus), show in `melzin shot` and in Chromium's pictures
-  zoomed out, but not in the pages zoomed in, nor in Firefox's pictures.
+  and what they show (a menu that opens while it has the focus), show in `melzin shot`, in Chromium's pictures
+  zoomed out and in the design in use, but not in the other pages zoomed in, nor in Firefox's pictures.
 - **The clock is frozen and randomness seeded,** so a story renders the same on every load. `Date.now()`, `new Date()`
   and `Temporal.Now` show 2026-01-15T12:00:00Z, or the instant the story says with `now: '2030-05-01T08:00:00Z'`, next
   to its `args` (or its file's default export, or the preview file, for all of their stories). Timers keep running.

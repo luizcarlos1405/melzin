@@ -1,9 +1,10 @@
 // Boards for the stories of the canvas's views: a project's story files as Melzin makes designs of
-// them, and the list the core makes of a board after what was done on the canvas, so the stories show
-// what the canvas would.
+// them, and the list and the panel the core makes of a board after what was done on the canvas, so
+// the stories show what the canvas would.
 
 import { listOf, type List } from '../core/list.ts'
-import { initialState, update, type CanvasEvent } from '../core/state.ts'
+import type { PanelView } from '../core/panel.ts'
+import { initialState, panelOf, update, type CanvasEvent } from '../core/state.ts'
 import type { Board, Design, NamedSize, Section } from '../core/types.ts'
 
 const SIZES: NamedSize[] = [
@@ -34,6 +35,7 @@ export function boardOf(title: string, files: Record<string, string[]>, sizes: N
             id: `${id}:${size.name}:${theme}`,
             url: `/__melzin/frame?file=${encodeURIComponent(file)}&story=${story.replaceAll(' ', '')}&theme=${theme}`,
             name: `${story} · ${size.name} · ${theme}`,
+            ref: `${file}:${story.replaceAll(' ', '')}`,
             section,
             width: size.width,
             height: size.height,
@@ -58,10 +60,25 @@ export function designOf(board: Board, file: string, name: string): Design {
 
 /** What the list shows of a board on a desktop's screen, after what was done on the canvas. */
 export function listAfter(board: Board, events: CanvasEvent[] = []): List {
+  return listOf(stateAfter(board, events))
+}
+
+/**
+ * What the panel shows of a board's design selected on a desktop's screen, after what was done on the
+ * canvas and what its frame said: its times as a clock in UTC says them, as in any time zone.
+ */
+export function panelAfter(board: Board, events: CanvasEvent[] = []): PanelView {
+  return panelOf(stateAfter(board, events), (time) => new Date(time).toISOString().slice(11, 19))
+}
+
+function stateAfter(board: Board, events: CanvasEvent[]) {
   let state = update(initialState({ width: 1280, height: 800 }), { type: 'board', board, now: 0 })
   for (const event of events) state = update(state, event)
-  return listOf(state)
+  return state
 }
+
+/** A poll's story file. */
+export const POLL = boardOf('poll', { 'src/Poll.stories.ts': ['As Designed', 'Empty'] })
 
 /** A small app's three story files. */
 export const CHORES = boardOf('chores', {

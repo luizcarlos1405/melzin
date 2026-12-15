@@ -1,11 +1,12 @@
-// The canvas's page, with its list and its controls, over a stage with nothing on it: the stage is
-// the shell's (client/stage.ts), which only the canvas fills with designs. What the list, with its
-// filters, and the toolbar show is what the core makes of a board (boards.ts, core/list.ts), so the
-// stories show what the canvas would.
+// The canvas's page, with its list, its controls and its panel, over a stage with nothing on it: the
+// stage is the shell's (client/stage.ts), which only the canvas fills with designs. What the list,
+// with its filters, the toolbar and the panel show is what the core makes of a board (boards.ts,
+// core/list.ts, core/panel.ts), so the stories show what the canvas would.
 
 import type { Meta, StoryObj } from 'melzin'
 import { LOADING_LIST, listShownAtStart } from '../core/list.ts'
-import { CHORES, designOf, listAfter } from './boards.ts'
+import { NO_PANEL } from '../core/panel.ts'
+import { CHORES, designOf, listAfter, panelAfter } from './boards.ts'
 import Canvas from './Canvas.svelte'
 
 const SELECTED = designOf(CHORES, 'src/Chores.stories.ts', 'Many Chores · desktop · dark')
@@ -23,6 +24,9 @@ const meta = {
     help: false,
     toast: { text: '', shown: false },
     notice: null,
+    panelShown: false,
+    panel: NO_PANEL,
+    inUse: false,
   },
 } satisfies Meta<typeof Canvas>
 export default meta
@@ -30,6 +34,33 @@ type Story = StoryObj<typeof meta>
 
 /** A project's designs in the list, one of them selected, and the toolbar under the canvas. */
 export const AsDesigned: Story = {}
+
+/** The panel at the canvas's right, for the design selected: its story's args, and what happened in its frame. */
+export const PanelShown: Story = {
+  args: {
+    panelShown: true,
+    panel: panelAfter(CHORES, [
+      { type: 'select', id: SELECTED.id, fit: false, now: 0 },
+      {
+        type: 'args',
+        id: SELECTED.id,
+        args: [
+          { name: 'chores', json: JSON.stringify([{ id: 1, title: 'Water the plants', done: false }], null, 2) },
+          { name: 'ontoggle', fixed: 'a function' },
+        ],
+        now: 0,
+      },
+      {
+        type: 'frame-events',
+        id: SELECTED.id,
+        events: [{ type: 'call', seq: 1, time: Date.parse('2026-12-15T10:12:04Z'), play: false, prop: 'ontoggle', shown: '{ id: 1, done: true }' }],
+        fresh: true,
+        time: Date.parse('2026-12-15T10:12:00Z'),
+        now: 0,
+      },
+    ]),
+  },
+}
 
 /** The shortcuts, which ? shows above the toolbar's right end. */
 export const ShortcutsShown: Story = {

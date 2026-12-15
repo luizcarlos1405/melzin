@@ -12,6 +12,7 @@ const meta = {
     zoom: 100,
     pictures: null,
     help: false,
+    panelShown: false,
   },
 } satisfies Meta<typeof Toolbar>
 export default meta
@@ -38,4 +39,9 @@ export const MakingPictures: Story = {
 /** The list put away: its button is no longer pressed. */
 export const ListHidden: Story = {
   args: { listShown: false },
+}
+
+/** The panel shown, at the canvas's right: its button is pressed. */
+export const PanelShown: Story = {
+  args: { panelShown: true },
 }

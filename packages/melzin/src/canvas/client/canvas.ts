@@ -34,11 +34,17 @@
 // its selector once the page has loaded or built itself again. A story's frame also says where the
 // element is written. The canvas tells the server what it shows, for `melzin state`: when that
 // changes, when the tab gets the focus, and when it connects.
+//
+// The panel at its right (ui/DesignPanel.svelte, P) shows the design selected: its story's args, which
+// an edit changes in every frame of the story, and what happened in its frame, which the canvas hears
+// from each page as it loads (frames.ts, core/panel.ts). U uses the design: its page takes clicks and
+// keys, until Escape or a click outside it (use.ts).
 
 import { MAX_ZOOM, MIN_ZOOM, ZOOM_STEP } from '../core/camera.ts'
 import { keptFilters } from '../core/filters.ts'
 import { linkFilters, linkOf } from '../core/links.ts'
 import { listOf, listShownAtStart } from '../core/list.ts'
+import { editsJson, panelShownAtStart } from '../core/panel.ts'
 import { escapeOf, referenceOf, sourceSaid, stateReport, type PageElement, type Picking, type Source } from '../core/pick.ts'
 import { designKey, pictureAsk, pictureParams, sameAsk, type KeptPicture, type PictureAsk } from '../core/pictures.ts'
 import {
@@ -48,6 +54,7 @@ import {
   initialState,
   nextTick,
   overlay,
+  panelOf,
   picturesToMake,
   update,
   wantedPictures,
@@ -60,13 +67,15 @@ import type { Board, Design, View } from '../core/types.ts'
 import { mountCanvas, writeNow } from './chrome.svelte.ts'
 import { copyText } from './clipboard.ts'
 import { generatedPattern, selectorOf, textOf } from './elements.ts'
+import { argsOfFrame, listenToFrame } from './frames.ts'
 import { copiesImages, copyPng, download, imageName, pngOf, saveFolder, savesInFolders, writePng, type Png } from './image.ts'
 import { wire } from './input.ts'
 import { keepKeyboard, listenKeys } from './keys.ts'
-import { base64, filesOf } from './open.ts'
+import { base64, filesOf, isBuilding } from './open.ts'
 import { drawDesign, forgetFiles } from './picture.ts'
 import { fetchBoard, keepPicture, listen, listPictures, reportState, wantPictures } from './server.ts'
 import { Stage } from './stage.ts'
+import { followUse } from './use.ts'
 
 /** The view is saved once it has stopped changing this long. */
 const SAVE_MS = 300
@@ -108,13 +117,13 @@ async function start(): Promise<void> {
   const hiddenKey = `melzin:${board.title}:hidden`
   const foldedKey = `melzin:${board.title}:folded`
   const listKey = `melzin:${board.title}:list`
+  const panelKey = `melzin:${board.title}:panel`
   const names = (value: unknown) => (Array.isArray(value) ? value.filter((name): name is string => typeof name === 'string') : [])
 
-  // The list shows as it did last time, else unless the screen is narrow
-  if (!listShownAtStart(readStore(listKey), innerWidth)) {
-    chrome.listShown = false
-    writeNow() // before the canvas is measured
-  }
+  // The list shows as it did last time, else unless the screen is narrow; the panel as it did, else on a wide one
+  chrome.listShown = listShownAtStart(readStore(listKey), innerWidth)
+  chrome.panelShown = panelShownAtStart(readStore(panelKey), innerWidth)
+  writeNow() // before the canvas is measured
 
   // A link's filters, else the tab's
   const query = new URLSearchParams(location.search)
@@ -146,14 +155,19 @@ async function start(): Promise<void> {
     },
     {
       measured: (id, measure) => dispatch({ type: 'measured', id, ...measure, now: performance.now() }),
-      // Built, a page's element picked is found again
+      // Built, a page's element picked is found again, and the selected one's args read
       loaded: (id, building) => {
         dispatch({ type: 'page-loaded', id, building, now: performance.now() })
-        if (!building) findPicked(id)
+        hearFrom(id)
+        if (building) return
+        findPicked(id)
+        if (id === state.selected) readArgs(id)
       },
       changed: (id, building) => {
         dispatch({ type: 'page-changed', id, building, now: performance.now() })
-        if (!building) findPicked(id)
+        if (building) return
+        findPicked(id)
+        if (id === state.selected) argsSoon()
       },
       // A page's changes matter to a picture the canvas is to make of it: whether it has built itself
       following: (id) => followsPage(state, id),
@@ -179,6 +193,69 @@ async function start(): Promise<void> {
 
   function showHelp(shown: boolean): void {
     chrome.help = shown
+  }
+
+  /** Shows or hides the panel; what's on the canvas stays where it is on the screen, as the canvas grows or shrinks at its right. */
+  function showPanel(shown: boolean): void {
+    chrome.panelShown = shown
+    writeStore(panelKey, shown)
+  }
+
+  // ---------------------------------------------------------------- the panel, and the design in use
+
+  /** Says a time (ms since 1970) as the panel's log shows it: 14:03:09. */
+  const clock = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
+  const timeText = (time: number) => clock.format(time)
+
+  const use = followUse(viewport, {
+    wheel: (event) => dispatch(event),
+    escape: () => dispatch({ type: 'use', id: null, now: performance.now() }),
+    // What's done in the page may change its args, as a view does with a bound prop
+    used: () => argsSoon(),
+  })
+
+  /** Uses a design, or stops using it when it's the one in use. */
+  function toggleUse(id: string | null): void {
+    if (id === null || !state.layout.designs.has(id)) {
+      toast('Select a design first')
+      return
+    }
+    dispatch({ type: 'use', id: state.using === id ? null : id, now: performance.now() })
+  }
+
+  /** Listens to a design's page as it loads: what happens in its frame. */
+  function hearFrom(id: string): void {
+    const iframe = stage.page(id)
+    if (iframe === null) return
+    listenToFrame(iframe, (events, fresh) => {
+      dispatch({ type: 'frame-events', id, events, fresh, time: Date.now(), now: performance.now() })
+      // A callback called may have changed the args, as the view sets a bound prop and says so
+      if (!fresh && id === state.selected) argsSoon()
+    })
+  }
+
+  /** Reads a design's args from its frame, once its page has loaded and built itself. */
+  function readArgs(id: string | null): void {
+    const iframe = id === null ? null : stage.page(id)
+    if (id === null || iframe === null || !state.pages.get(id)?.loaded) return
+    const doc = iframe.contentDocument // null for another site's page, which says none
+    if (doc !== null && isBuilding(doc)) return // read once it's done
+    dispatch({ type: 'args', id, args: argsOfFrame(iframe), now: performance.now() })
+  }
+
+  let argsFrame = 0
+  /** Reads the args of the design selected on the next frame, once what may have changed them is shown: an edit, a click in its page. */
+  function argsSoon(): void {
+    if (argsFrame !== 0) return
+    argsFrame = requestAnimationFrame(() => {
+      argsFrame = 0
+      readArgs(state.selected)
+    })
+  }
+
+  /** The story of the design selected, by its ref, whose args the panel edits. */
+  function selectedRef(): string | null {
+    return (state.selected === null ? undefined : state.designs.get(state.selected))?.ref ?? null
   }
 
   /** Fetches the board again and loads every page again, as after a save of every file. */
@@ -354,12 +431,21 @@ async function start(): Promise<void> {
       case 'help':
         showHelp(!chrome.help)
         return true
+      case 'use':
+        toggleUse(state.selected)
+        return true
+      case 'panel':
+        showPanel(!chrome.panelShown)
+        return true
       case 'escape':
         // One thing at a time, and not while a menu is open: Escape closes it
         if (document.querySelector('.menu:popover-open') !== null) return false
         switch (escapeOf(state, { help: chrome.help })) {
           case 'help':
             showHelp(false)
+            return true
+          case 'stop-using':
+            dispatch({ type: 'use', id: null, now })
             return true
           case 'unpick':
             dispatch({ type: 'unpick', now })
@@ -418,11 +504,27 @@ async function start(): Promise<void> {
       after.exporting !== before.exporting ||
       (after.press?.moved ?? false) !== (before.press?.moved ?? false) ||
       after.picked !== before.picked ||
-      // The element picked shows while its page does
-      (after.picked !== null && (after.pages !== before.pages || after.zoomedOut !== before.zoomedOut || after.failed !== before.failed))
+      after.using !== before.using ||
+      // The element picked shows while its page does, and the page in use takes clicks and keys while it shows
+      ((after.picked !== null || after.using !== null) && (after.pages !== before.pages || after.zoomedOut !== before.zoomedOut || after.failed !== before.failed))
     ) {
       paint(after)
     }
+    if (after.using !== before.using) {
+      const stopped = before.using
+      const design = after.using === null ? undefined : after.designs.get(after.using)
+      if (design !== undefined) toast(`Using ${design.name}: Escape, or a click outside it, stops`)
+      // Its element picked moved while it was used: found again, after this render
+      if (stopped !== null && after.using === null) queueMicrotask(() => findPicked(stopped))
+    }
+    if (after.edits !== before.edits || after.board !== before.board) {
+      stage.edits(editsJson(after.edits))
+      // Each frame of the story takes them as it renders again: the panel reads them then
+      if (after.edits !== before.edits) argsSoon()
+    }
+    // After this render: the args of the design selected now, as its frame says them
+    if (after.selected !== before.selected && after.selected !== null) queueMicrotask(() => readArgs(state.selected))
+    if (panelChanged(before, after)) chrome.panel = panelOf(after, timeText)
     if (after.picking !== before.picking && after.picking !== null) {
       // After this render: the element there, read from its page
       const asked = after.picking
@@ -458,10 +560,11 @@ async function start(): Promise<void> {
     if (after.folded !== before.folded) writeStore(foldedKey, [...after.folded])
     if (after.progress !== before.progress) chrome.pictures = picturesNote(after.progress)
     if (after.filters !== before.filters) writeStore(filtersKey, after.filters, () => sessionStorage)
-    if (after.hover !== before.hover || after.selected !== before.selected || after.board !== before.board) {
-      // The design under the buttons over the canvas, which their Open link opens
+    if (after.hover !== before.hover || after.selected !== before.selected || after.board !== before.board || after.using !== before.using) {
+      // The design under the buttons over the canvas, which their Open link opens, and whether it's in use
       const id = actionsFor(after)
       chrome.open = (id === null ? undefined : after.designs.get(id))?.url ?? null
+      chrome.inUse = id !== null && id === after.using
     }
     if (after.selected !== before.selected || after.filters !== before.filters || after.board !== before.board) {
       const link = linkOf(after)
@@ -500,11 +603,12 @@ async function start(): Promise<void> {
     }
   }
 
-  /** Writes what the canvas draws over its designs, and the zoom the toolbar says. */
+  /** Writes what the canvas draws over its designs, and the zoom the toolbar says; the page in use takes clicks and keys. */
   function paint(shown: CanvasState): void {
     const drawn = overlay(shown)
     stage.paint(drawn)
     chrome.zoom = drawn.zoom
+    use.live(drawn.live, drawn.live === null ? null : stage.page(drawn.live))
   }
 
   /** Tells the core the time when it asks: on the next frame, or at the moment it gave. */
@@ -738,6 +842,25 @@ async function start(): Promise<void> {
   chrome.onHelp = () => showHelp(!chrome.help)
   chrome.onCopy = () => copyImage(actionsFor(state))
   chrome.onSave = ({ choose }) => saveImage(actionsFor(state), choose)
+  chrome.onUse = () => toggleUse(actionsFor(state))
+  chrome.onTogglePanel = () => showPanel(!chrome.panelShown)
+  chrome.onPanelUse = () => toggleUse(state.selected)
+  chrome.onClosePanel = () => showPanel(false)
+  chrome.onEditArg = ({ name, value }) => {
+    const ref = selectedRef()
+    if (ref !== null) dispatch({ type: 'edit', ref, name, value, now: performance.now() })
+  }
+  chrome.onResetArg = ({ name }) => {
+    const ref = selectedRef()
+    if (ref !== null) dispatch({ type: 'reset-args', ref, names: [name], now: performance.now() })
+  }
+  chrome.onResetArgs = () => {
+    const ref = selectedRef()
+    if (ref !== null) dispatch({ type: 'reset-args', ref, names: null, now: performance.now() })
+  }
+  chrome.onClearEvents = () => {
+    if (state.selected !== null) dispatch({ type: 'clear-events', id: state.selected, now: performance.now() })
+  }
 
   listen(
     {
@@ -776,6 +899,13 @@ async function start(): Promise<void> {
     dispatch({ type: 'ask', ask: currentAsk(), now: performance.now() })
     void askPictures()
   })
+}
+
+/** Whether what the panel shows changed: the design selected, its use, its story's edits, its log or its args. */
+function panelChanged(before: CanvasState, after: CanvasState): boolean {
+  if (after.selected !== before.selected || after.using !== before.using || after.board !== before.board || after.edits !== before.edits) return true
+  const id = after.selected
+  return id !== null && (after.logs.get(id) !== before.logs.get(id) || after.args.get(id) !== before.args.get(id))
 }
 
 /** px: the room this browser's scrollbars take from a page; none when it draws them over the page. */

@@ -14,6 +14,10 @@
 // screen that size; once it's done, the frame is fitted to it (fit.ts, core/fit.ts), from the window
 // a frame starts in, so it can come out shorter than it was. And it says when a page's content
 // changes, for the pictures the canvas makes of pages that have built themselves.
+//
+// It writes the edits to a story's args on each frame of the story (`data-args`), which the frame
+// takes as it renders and as they change, and lets the page of the design in use take the pointer and
+// the tab's focus (`is-live`, data-focus="tab"): the shell does the rest (use.ts).
 
 import { buildHeightOf, startHeightOf } from '../core/fit.ts'
 import type { Layout } from '../core/layout.ts'
@@ -25,6 +29,8 @@ import { isBuilding } from './open.ts'
 
 /** A page's content changes this close together are measured once. */
 const MEASURE_MS = 50
+/** The attribute on a story's <iframe> that edits its args, as JSON (frame-state.ts says the same). */
+export const ARGS_ATTRIBUTE = 'data-args'
 
 export interface Measure {
   /** The width the page is laid out at: its window's, from inside it. */
@@ -116,6 +122,10 @@ export class Stage {
   /** The labels shown when it last painted. */
   #named = new Set<string>()
   #titled = new Set<string>()
+  /** The edits to each story's args, as JSON, by its ref. */
+  #edits: ReadonlyMap<string, string> = new Map()
+  /** The design whose page takes the pointer and the keyboard, or null. */
+  #live: string | null = null
 
   constructor(elements: StageElements, events: StageEvents) {
     this.#elements = elements
@@ -186,6 +196,15 @@ export class Stage {
     }
   }
 
+  /**
+   * Writes the edits to each story's args (as JSON, by its ref) on every frame of the story, which
+   * shows them; a frame of a story without any shows the story's own.
+   */
+  edits(edits: ReadonlyMap<string, string>): void {
+    this.#edits = edits
+    for (const frame of this.#frames.values()) if (frame.iframe !== null) this.#writeEdits(frame, frame.iframe)
+  }
+
   /** A design's page, loaded in its frame, or null. */
   page(id: string): HTMLIFrameElement | null {
     return this.#frames.get(id)?.iframe ?? null
@@ -249,6 +268,7 @@ export class Stage {
       this.#write.style(label, 'transform', `translate(${name.x}px, ${name.y}px)`)
       this.#write.toggle(label, 'is-selected', name.mark === 'selected')
       this.#write.toggle(label, 'is-hover', name.mark === 'hover')
+      this.#write.toggle(label, 'is-using', name.using === true)
     }
     for (const id of this.#named) if (!named.has(id)) this.#hide(this.#frames.get(id)?.label)
     this.#named = named
@@ -266,6 +286,14 @@ export class Stage {
 
     this.#outline(hover, overlay.hover)
     this.#outline(selection, overlay.selection)
+    this.#write.toggle(selection, 'is-using', overlay.using)
+    if (overlay.live !== this.#live) {
+      const was = this.#frames.get(this.#live ?? '')
+      this.#live = overlay.live
+      if (was !== undefined) this.#liven(was, false)
+      const now = this.#frames.get(overlay.live ?? '')
+      if (now !== undefined) this.#liven(now, true)
+    }
     this.#write.hidden(size, overlay.size === null)
     if (overlay.size !== null) {
       this.#write.text(size, overlay.size.text)
@@ -297,6 +325,19 @@ export class Stage {
     frame.away = away
     frame.still = still
     if (!was && !away && !still) requestAnimationFrame(() => frame.measure())
+  }
+
+  /** A design's page takes the pointer and the tab's focus, or leaves them to the canvas. */
+  #liven(frame: Frame, live: boolean): void {
+    this.#write.toggle(frame.frame, 'is-live', live)
+    if (frame.iframe !== null) frame.iframe.dataset.focus = live ? 'tab' : 'own'
+  }
+
+  /** Writes the edits to its story's args on a frame's <iframe>, or takes them off. */
+  #writeEdits(frame: Frame, iframe: HTMLIFrameElement): void {
+    const edits = frame.design.ref === undefined ? undefined : this.#edits.get(frame.design.ref)
+    if (edits === undefined) iframe.removeAttribute(ARGS_ATTRIBUTE)
+    else if (iframe.getAttribute(ARGS_ATTRIBUTE) !== edits) iframe.setAttribute(ARGS_ATTRIBUTE, edits)
   }
 
   #hide(node: HTMLElement | undefined): void {
@@ -340,7 +381,9 @@ export class Stage {
     const iframe = element('iframe')
     iframe.title = frame.design.name
     iframe.tabIndex = -1
-    iframe.dataset.focus = 'own'
+    iframe.dataset.focus = frame.design.id === this.#live ? 'tab' : 'own'
+    // Before its page loads, which takes the edits as it renders
+    this.#writeEdits(frame, iframe)
     iframe.setAttribute('scrolling', 'no')
     if (frame.design.scheme !== undefined) iframe.style.colorScheme = frame.design.scheme
     // A story's page builds itself in a window exactly as tall as its size, whatever its frame's height

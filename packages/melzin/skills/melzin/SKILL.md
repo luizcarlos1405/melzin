@@ -37,6 +37,10 @@ npx melzin        # or pnpm exec melzin, bunx --bun melzin, or the project's scr
 - A link with a story's id after `#` opens on it: `http://localhost:4321/#src-lib-membercard--as-designed` for the
   `AsDesigned` story in `src/lib/MemberCard.stories.ts`.
 - The commands don't need it: each one uses the Melzin running for the project, or starts one out of sight.
+- The user can try a design there: `U` uses the design selected, so its page takes clicks and keys, and the panel
+  at the right logs the callbacks its view calls and the links and forms it would follow. The panel also edits the
+  story's args, in every frame of the story, until the canvas reloads: an edit the user wants kept goes in the
+  stories file.
 
 The commands below are written `npx melzin`; run them as the project runs its packages.
 
@@ -322,8 +326,8 @@ syntax, and Svelte's own tools check the rest:
   contexts, like a locale.
 - **Errors show in the frame,** and `melzin check` reports them, with the first of the project's files in the stack.
 - **Each page on the canvas has a focus of its own,** which the browser doesn't know about, so `:focus`,
-  `:focus-visible` and `:focus-within` styles don't show there when zoomed in, nor what they open. `melzin shot`
-  shows them.
+  `:focus-visible` and `:focus-within` styles don't show there when zoomed in, nor what they open, but in the design
+  the user uses (`U`). `melzin shot` shows them.
 - **Story args are live,** as a host's `$state` bound to each prop: a view that changes a `$bindable()` prop, or part
   of one, shows it. A `play` that needs to show the view taking new props calls `await updateArgs({ … })`.
 - **In a form that `form.reset()` clears,** set a radio's or a checkbox's first value with `defaultChecked={…}`: with
