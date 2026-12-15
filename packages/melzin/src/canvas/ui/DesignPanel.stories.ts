@@ -4,62 +4,31 @@
 // (InPage.svelte): on a phone, as a sheet over the canvas's lower part.
 
 import type { Meta, StoryObj } from 'melzin'
-import { NO_PANEL, type FrameEvent, type StoryArg } from '../core/panel.ts'
+import { NO_PANEL, type FrameEvent } from '../core/panel.ts'
 import type { CanvasEvent } from '../core/state.ts'
 import type { Board } from '../core/types.ts'
-import { designOf, panelAfter, POLL } from './boards.ts'
+import { at, designOf, panelAfter, POLL, POLL_ARGS, pollVote } from './boards.ts'
 import DesignPanel from './DesignPanel.svelte'
 import InPage from './InPage.svelte'
 
 const DESIGN = designOf(POLL, 'src/Poll.stories.ts', 'As Designed · mobile · light')
 const REF = DESIGN.ref!
 
-/** A time of the day the stories show, in ms since 1970. */
-const at = (clock: string) => Date.parse(`2026-12-15T${clock}Z`)
-
-/** The poll's args, as its frame says them. */
-const ARGS: StoryArg[] = [
-  { name: 'question', json: JSON.stringify('What should we eat at the next team meetup?') },
-  {
-    name: 'options',
-    json: JSON.stringify(
-      [
-        { id: 'pizza', label: 'Pizza', emoji: '🍕', votes: '12', percent: '48%' },
-        { id: 'tacos', label: 'Tacos', emoji: '🌮', votes: '9', percent: '36%' },
-        { id: 'sushi', label: 'Sushi', emoji: '🍣', votes: '4', percent: '16%' },
-      ],
-      null,
-      2,
-    ),
-  },
-  { name: 'totalLabel', json: JSON.stringify('1,284,031 votes') },
-  { name: 'onvote', fixed: 'a function' },
-]
-
-const vote = (seq: number, clock: string, optionId: string, play = false): FrameEvent => ({
-  type: 'call',
-  seq,
-  time: at(clock),
-  play,
-  prop: 'onvote',
-  shown: `{ optionId: "${optionId}" }`,
-})
-
 /** What happened in its frame: its play's vote, then the person's, a link, a form and an error, then a save. */
 const EVENTS: FrameEvent[] = [
-  vote(1, '14:03:09', 'pizza', true),
-  vote(2, '14:03:12', 'sushi'),
+  pollVote(1, '14:03:09', 'pizza', true),
+  pollVote(2, '14:03:12', 'sushi'),
   { type: 'link', seq: 3, time: at('14:03:20'), play: false, url: '/polls', label: 'All polls' },
   { type: 'form', seq: 4, time: at('14:03:31'), play: false, url: '/api/suggestions', method: 'POST', fields: [['option', 'Ramen']] },
   { type: 'error', seq: 5, time: at('14:03:31'), play: false, message: "TypeError: Cannot read properties of undefined (reading 'id')" },
   { type: 'render', seq: 6, time: at('14:05:40'), play: false },
-  vote(7, '14:05:52', 'tacos'),
+  pollVote(7, '14:05:52', 'tacos'),
 ]
 
 /** The poll's design selected and in use, its args said, one of them edited, and what happened in its frame. */
 const USED: CanvasEvent[] = [
   { type: 'use', id: DESIGN.id, now: 0 },
-  { type: 'args', id: DESIGN.id, args: ARGS, now: 0 },
+  { type: 'args', id: DESIGN.id, args: POLL_ARGS, now: 0 },
   { type: 'edit', ref: REF, name: 'totalLabel', value: '1,284,031 votes', now: 0 },
   { type: 'frame-events', id: DESIGN.id, events: EVENTS, fresh: true, time: at('14:03:00'), now: 0 },
 ]
@@ -131,7 +100,7 @@ export const LongLog: Story = {
     {
       type: 'frame-events',
       id: DESIGN.id,
-      events: Array.from({ length: 40 }, (_, index) => vote(index + 1, `14:${String(10 + Math.floor(index / 6)).padStart(2, '0')}:${String((index * 7) % 60).padStart(2, '0')}`, ['pizza', 'tacos', 'sushi'][index % 3]!)),
+      events: Array.from({ length: 40 }, (_, index) => pollVote(index + 1, `14:${String(10 + Math.floor(index / 6)).padStart(2, '0')}:${String((index * 7) % 60).padStart(2, '0')}`, ['pizza', 'tacos', 'sushi'][index % 3]!)),
       fresh: true,
       time: at('14:10:00'),
       now: 0,

@@ -1,9 +1,10 @@
 <!--
-  The panel at the canvas's right, for the design selected (#9): its story's args, which an edit
-  changes in every frame of the story until the canvas reloads, and what happened in its frame,
-  the callbacks its view called and the links, forms and pages it would have gone to. The core says
-  what it shows (core/panel.ts), and the shell what its buttons do. An arg is edited as JSON, sent as
-  it's typed whenever it's JSON; what isn't stays in its field, and says why.
+  The panel for a design (#9), at the canvas's right for the design selected, and beside a design
+  opened on its own: its story's args, which an edit changes in every frame of the story until the
+  tab reloads, and what happened in its frame, the callbacks its view called and the links, forms
+  and pages it would have gone to. The core says what it shows (core/panel.ts), and the shell what
+  its buttons do. An arg is edited as JSON, sent as it's typed whenever it's JSON; what isn't stays
+  in its field, and says why.
 -->
 <script lang="ts">
   import type { PanelArgs, PanelEntry, PanelView } from '../core/panel.ts'
@@ -12,7 +13,7 @@
   interface Props {
     /** The design selected, as the panel names it; null when none is. */
     design: PanelView['design']
-    /** Whether it's in use: clicks and keys go to its page. */
+    /** Whether it's in use on the canvas: clicks and keys go to its page. */
     using: boolean
     /** Its story's args, each edited or not; none for a page, and a wait until its frame says them. */
     args: PanelArgs
@@ -20,7 +21,8 @@
     events: PanelEntry[]
     /** How many events, the marks left out. */
     count: number
-    onUse: () => void
+    /** Uses the design, or stops using it; none where its page always takes clicks and keys, as opened on its own. */
+    onUse?: () => void
     onClose: () => void
     /** An arg edited: what its field says, as JSON's value. */
     onEdit: (edit: { name: string; value: unknown }) => void
@@ -102,7 +104,9 @@
         <h2>{design.name}</h2>
         {#if design.frame !== ''}<p>{design.frame}</p>{/if}
       </div>
-      <button class="use" type="button" aria-pressed={using} title={using ? 'Stop using the design (U, Esc)' : 'Use the design: clicks and keys go to its page (U)'} onclick={() => onUse()}><Icon name="use" />Use</button>
+      {#if onUse !== undefined}
+        <button class="use" type="button" aria-pressed={using} title={using ? 'Stop using the design (U, Esc)' : 'Use the design: clicks and keys go to its page (U)'} onclick={() => onUse?.()}><Icon name="use" />Use</button>
+      {/if}
       <button class="mini" type="button" title="Hide the panel (P)" aria-label="Hide the panel" onclick={() => onClose()}><Icon name="close" /></button>
     </header>
     {#if design.ref !== null}<p class="panel-ref" title={design.ref}>{design.ref}</p>{/if}
@@ -205,7 +209,7 @@
       </div>
     </section>
 
-    <p class="panel-hint">{args.kind === 'shown' ? 'Edits last until the canvas reloads. ' : ''}Links and forms are logged here, not followed.</p>
+    <p class="panel-hint">{args.kind === 'shown' ? 'Edits last until the tab reloads. ' : ''}Links and forms are logged here, not followed.</p>
   {/if}
 </aside>
 

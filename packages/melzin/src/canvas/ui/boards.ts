@@ -3,7 +3,7 @@
 // the stories show what the canvas would.
 
 import { listOf, type List } from '../core/list.ts'
-import type { PanelView } from '../core/panel.ts'
+import type { FrameEvent, PanelView, StoryArg } from '../core/panel.ts'
 import { initialState, panelOf, update, type CanvasEvent } from '../core/state.ts'
 import type { Board, Design, NamedSize, Section } from '../core/types.ts'
 
@@ -79,6 +79,33 @@ function stateAfter(board: Board, events: CanvasEvent[]) {
 
 /** A poll's story file. */
 export const POLL = boardOf('poll', { 'src/Poll.stories.ts': ['As Designed', 'Empty'] })
+
+/** A time of the day the stories show, in ms since 1970. */
+export const at = (clock: string) => Date.parse(`2026-12-15T${clock}Z`)
+
+/** The poll's args, as its frame says them. */
+export const POLL_ARGS: StoryArg[] = [
+  { name: 'question', json: JSON.stringify('What should we eat at the next team meetup?') },
+  {
+    name: 'options',
+    json: JSON.stringify(
+      [
+        { id: 'pizza', label: 'Pizza', emoji: '🍕', votes: '12', percent: '48%' },
+        { id: 'tacos', label: 'Tacos', emoji: '🌮', votes: '9', percent: '36%' },
+        { id: 'sushi', label: 'Sushi', emoji: '🍣', votes: '4', percent: '16%' },
+      ],
+      null,
+      2,
+    ),
+  },
+  { name: 'totalLabel', json: JSON.stringify('1,284,031 votes') },
+  { name: 'onvote', fixed: 'a function' },
+]
+
+/** A vote in the poll's frame: its `seq`th event, at a time of the day, by its play or by the person. */
+export function pollVote(seq: number, clock: string, optionId: string, play = false): FrameEvent {
+  return { type: 'call', seq, time: at(clock), play, prop: 'onvote', shown: `{ optionId: "${optionId}" }` }
+}
 
 /** A small app's three story files. */
 export const CHORES = boardOf('chores', {
