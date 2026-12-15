@@ -39,8 +39,9 @@ export interface StoryContext<TArgs = Args> {
   /** The story file's title: its `title`, or its path without `.stories.ts`. */
   title: string
   /**
-   * The props the component gets. Every `on*` prop the story doesn't set reads as a logger, so the
-   * view's callbacks show up in the frame's console instead of failing.
+   * The props the component gets, as deep state. Every `on*` prop the story doesn't set reads as a
+   * logger, so the view's callbacks show up in the frame instead of failing, and one it sets is logged
+   * before it runs.
    */
   args: TArgs
   parameters: Parameters
@@ -65,6 +66,14 @@ export interface PlayContext<TArgs = Args> extends StoryContext<TArgs> {
   userEvent: UserEvent
   /** Runs part of a `play` function under a label, as Storybook's `step` does. */
   step: (label: string, play: (context: PlayContext<TArgs>) => unknown) => Promise<void>
+  /**
+   * Gives the view new args, as a parent that passes new props does: `await updateArgs({ count: 2 })`.
+   * The view keeps its own state, and the promise resolves once the page shows the change. Melzin's own;
+   * Storybook has `useArgs`.
+   */
+  updateArgs: (changes: Partial<TArgs>) => Promise<void>
+  /** Puts the args named, or all of them, back as the story set them. */
+  resetArgs: (names?: (keyof TArgs & string)[]) => Promise<void>
   context: PlayContext<TArgs>
 }
 

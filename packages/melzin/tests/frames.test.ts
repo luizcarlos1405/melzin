@@ -65,7 +65,9 @@ describe.skipIf(BROWSER_PATH === undefined)('frames', () => {
       const frame = await openFrame(page, server, 'src/Poll.stories.ts', 'AfterVoting')
       expect(frame.status).toBe('ready')
       expect(frame.text).toEndWith('Thanks for voting for Tacos!')
-      expect(frame.events).toEqual([{ name: 'vote', prop: 'onvote', args: [{ optionId: 'tacos' }] }])
+      expect(frame.events).toEqual([
+        { type: 'call', seq: 1, time: expect.any(Number), render: 1, play: true, name: 'vote', prop: 'onvote', args: [{ optionId: 'tacos' }], shown: '{ optionId: "tacos" }' },
+      ])
     })
 
     test('clicking in a ready frame logs too', async () => {
@@ -75,16 +77,19 @@ describe.skipIf(BROWSER_PATH === undefined)('frames', () => {
       await openFrame(page, server, 'src/Poll.stories.ts', 'AsDesigned')
       await page.getByRole('button', { name: 'Vote for Pizza' }).click()
       page.off('console', listener)
-      expect((await readFrame(page)).events).toEqual([{ name: 'vote', prop: 'onvote', args: [{ optionId: 'pizza' }] }])
+      expect((await readFrame(page)).events).toEqual([
+        { type: 'call', seq: 1, time: expect.any(Number), render: 1, play: false, name: 'vote', prop: 'onvote', args: [{ optionId: 'pizza' }], shown: '{ optionId: "pizza" }' },
+      ])
       expect(logs).toContain('[melzin] vote {optionId: pizza}')
     })
 
-    test('step labels parts of play, and a callback the story sets gets no logger', async () => {
+    test('step labels parts of play, and a callback the story sets runs, logged', async () => {
       const filled = await openFrame(page, server, 'src/Form.stories.ts', 'Filled')
       expect(filled.text).toEndWith('Subscribed ana@example.com')
-      expect(filled.events).toEqual([{ name: 'submit', prop: 'onsubmit', args: [{ email: 'ana@example.com' }] }])
+      const submitted = { type: 'call' as const, seq: 1, time: expect.any(Number), render: 1, play: true, name: 'submit', prop: 'onsubmit', args: [{ email: 'ana@example.com' }], shown: '{ email: "ana@example.com" }' }
+      expect(filled.events).toEqual([submitted])
       const own = await openFrame(page, server, 'src/Form.stories.ts', 'OwnCallback')
-      expect(own.events).toEqual([])
+      expect(own.events).toEqual([submitted])
       expect(await page.evaluate(() => (window as unknown as { submitted: string }).submitted)).toBe('ana@example.com')
     })
 
@@ -196,7 +201,7 @@ describe.skipIf(BROWSER_PATH === undefined)('frames', () => {
       expect((await openFrame(page, server, 'imports/ui/MemberCard.stories.ts', 'Following')).text).toBe('AS Ana Souza Following')
       expect((await openFrame(page, server, 'imports/ui/MemberCard.stories.ts', 'LongName')).text).toBe('MA Maria Aparecida dos Santos Albuquerque Follow')
       await page.getByRole('button', { name: 'Follow' }).click()
-      expect((await readFrame(page)).events).toEqual([{ name: 'follow', prop: 'onfollow', args: [{ handle: 'maria' }] }])
+      expect((await readFrame(page)).events).toMatchObject([{ type: 'call', name: 'follow', prop: 'onfollow', args: [{ handle: 'maria' }], play: false }])
     })
   })
 

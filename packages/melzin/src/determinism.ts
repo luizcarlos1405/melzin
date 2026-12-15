@@ -92,6 +92,7 @@ export function installDeterminism(global: any, seed: string, now: number): void
     status: 'loading',
     errors: [],
     events: [],
+    render: 0,
     now: frozen,
     seed,
     setClock(time: number) {

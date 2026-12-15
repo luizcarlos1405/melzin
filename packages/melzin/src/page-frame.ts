@@ -1,9 +1,10 @@
-// What a plain HTML page runs in its frame, after the probe and the frozen clock (determinism.ts),
-// before any of its own scripts: its theme on <html>, and the frame's status on `window.__melzin` and
-// `<html data-melzin-status>`, as a story's frame says them (client/frame.ts). The page is ready once
-// it has loaded, with its fonts. An error before that stops it, and one after is recorded. The page
-// shows either way: the error is for whatever drives the frame. The server inlines this function's
-// source into the page (page-views.ts), so it must not use anything from outside its own body.
+// What a plain HTML page runs in its frame, after the probe, the frozen clock (determinism.ts) and the
+// event log (frame-log.ts), before any of its own scripts: its theme on <html>, and the frame's status
+// on `window.__melzin` and `<html data-melzin-status>`, as a story's frame says them (client/frame.ts).
+// The page is ready once it has loaded, with its fonts. An error before that stops it, and one after
+// is recorded. The page shows either way: the error is for whatever drives the frame. The server
+// inlines this function's source into the page (page-views.ts), so it must not use anything from
+// outside its own body.
 
 import type { FrameState } from './frame-state.ts'
 
@@ -23,6 +24,7 @@ export function startPageFrame(global: any, options: PageFrameOptions): void {
     else html.setAttribute(options.attribute, options.theme)
   }
   frame.story = options.story
+  frame.render = 1
   const setStatus = (status: FrameState['status']) => {
     frame.status = status
     html.setAttribute('data-melzin-status', status)
@@ -46,6 +48,7 @@ export function startPageFrame(global: any, options: PageFrameOptions): void {
   const fail = (error: unknown) => {
     const message = describe(error)
     frame.errors.push(message)
+    frame.record?.({ type: 'error', message })
     global.console.error(`[melzin] ${message}`)
     if (frame.status === 'ready' || frame.status === 'error') return
     frame.error = message

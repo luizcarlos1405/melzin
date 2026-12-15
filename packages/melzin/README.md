@@ -473,8 +473,17 @@ The frame mounts the component with the merged args, inside its decorators: the 
 file's, then the preview file's.
 
 - **Callbacks log.** Every `on*` prop a story doesn't set gets a logger, so `onvote({ optionId })` shows up in the
-  frame's console as `[melzin] vote { optionId: 'pizza' }` instead of failing. A prop that starts with `on` and a
-  letter is a callback, so name other props differently.
+  frame's console as `[melzin] vote { optionId: 'pizza' }` instead of failing. One the story sets is logged as it
+  runs, so a story that answers a callback, with `onadd: () => Promise.resolve()`, still shows it called. A prop
+  that starts with `on` and a letter is a callback, so name other props differently.
+- **Links and forms are logged, not followed,** so a frame stays on its story: a link clicked, a form sent, and,
+  in a browser with the Navigation API, such as Chromium, a script's `location.href = …`.
+  `window.open(…)` opens nothing. What moves within the page still works: a link to a place on it,
+  `history.pushState`, a dialog's form, and a click or a submit that the view handles with `preventDefault()`.
+- **The args are live.** The view gets them as deep state, as a host's `$state` bound to each prop is: a view that
+  changes a `$bindable()` prop, or part of one, shows it. `play` gets `updateArgs` and `resetArgs`, Melzin's own,
+  to give the view new args as a parent passing new props would: `await updateArgs({ count: 2 })` shows the change
+  and keeps the view's own state.
 - **`play` runs after mount,** with the `canvas` (Testing Library's queries) and `userEvent` that Storybook passes,
   and `step`. On Melzin's canvas each page has a focus of its own, so stories that type side by side don't take it
   from each other, nor the keyboard from you. It goes where the browser moves it too: to a field with `autofocus`, into
@@ -491,9 +500,13 @@ file's, then the preview file's.
   shows what went wrong in the frame.
 
 A frame says where it is for whatever drives it: `<html data-melzin-status>` is `loading`, `rendering`,
-`playing`, `ready` or `error`, and `window.__melzin` has the status, the error, the story and the callbacks the
-view called. `/__melzin/index.json` lists every story with its frame's URL, the sizes and themes, and what's wrong in
-the story files and the preview file.
+`playing`, `ready` or `error`, and `window.__melzin` has the status, the error and the story. Its `events` are what
+happened in the frame, in order: the callbacks the view called, the links, forms and pages it would have gone to, its
+errors, and a mark where a save rendered the story again. Each one also comes to the window as a `melzin:event`.
+`args()` gives the story's args as they are now, as JSON where they can be, and `setEdits({ question: 'Lunch?' })`
+edits them while the view is shown, as a `data-args` attribute with the same JSON does on the frame's `<iframe>`.
+`/__melzin/index.json` lists every story with its frame's URL, the sizes and themes, and what's wrong in the story
+files and the preview file.
 
 ## The preview file
 

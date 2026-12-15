@@ -1,18 +1,98 @@
 // What a frame says about itself on `window.__melzin` and `<html data-melzin-status>`, for whatever
 // drives it: the canvas, `melzin check`, a test. The inline script at the top of every frame starts it
-// (see determinism.ts), and the frame's runtime fills it in.
+// (see determinism.ts), the next one starts its event log (frame-log.ts), and the frame's runtime
+// fills it in.
 
 /** Where a frame is: loading modules, rendering, running `play`, done, or stopped by an error. */
 export type FrameStatus = 'loading' | 'rendering' | 'playing' | 'ready' | 'error'
 
-/** A callback the view called that the story didn't set. */
-export interface FrameEvent {
+/** What every event in a frame's log says, besides what happened. */
+export interface Logged {
+  /** Its place in the frame's log, from 1. */
+  seq: number
+  /** When it happened, in milliseconds since 1970, by the real clock: the frame's own is frozen. */
+  time: number
+  /** The render it happened in, from 1: a save renders the story again, in place. */
+  render: number
+  /** Whether `play` was running: the story did it, rather than someone using the design. */
+  play: boolean
+}
+
+/** A callback the view called: a logger the story didn't set, or the story's own. */
+export interface CallEvent extends Logged {
+  type: 'call'
   /** The prop without `on`: `vote` for `onvote`. */
   name: string
   prop: string
   /** What the view passed, usually one object: `[{ optionId: 'pizza' }]`. */
   args: unknown[]
+  /** The args in one line, as JavaScript would write them, cut short: `{ optionId: "pizza" }`. */
+  shown: string
 }
+
+/** A link clicked, which the frame logs instead of following. */
+export interface LinkEvent extends Logged {
+  type: 'link'
+  /** Its address, as the view wrote it: `/polls`. */
+  url: string
+  /** Its text, or what names it. */
+  label: string
+  /** Where it would have opened, when not in the frame itself: `_blank`. */
+  target?: string
+}
+
+/** A form sent, which the frame logs instead of sending. */
+export interface FormEvent extends Logged {
+  type: 'form'
+  /** Its address, as the view wrote it; empty for the page's own. */
+  url: string
+  method: 'GET' | 'POST'
+  /** Its fields, as they would be sent, a file by its name. */
+  fields: [string, string][]
+  target?: string
+}
+
+/** A script that would have taken the frame to another page, with `location.href` or `window.open`; the frame stays. */
+export interface NavigationEvent extends Logged {
+  type: 'navigation'
+  /** The address, from the root on this site, whole on another. */
+  url: string
+  target?: string
+}
+
+/** An error, while the story rendered or after it was ready. */
+export interface ErrorEvent extends Logged {
+  type: 'error'
+  message: string
+}
+
+/** The story rendered again, in place, after a save. */
+export interface RenderEvent extends Logged {
+  type: 'render'
+}
+
+/** What happened in a frame, in its log. */
+export type FrameEvent = CallEvent | LinkEvent | FormEvent | NavigationEvent | ErrorEvent | RenderEvent
+
+/** An event to log: the log adds when and where it happened. */
+export type NewFrameEvent = FrameEvent extends infer Event ? (Event extends FrameEvent ? Omit<Event, keyof Logged> : never) : never
+
+/** One of the story's args as it is now, as a panel shows and edits it. */
+export interface FrameArg {
+  name: string
+  /** Its value as JSON, two spaces deep, when JSON can hold it, with a Date as its ISO text. */
+  json?: string
+  /** What it is when JSON can't hold it, so it can't be edited: `a function`, `a Map`, `holds a function at options[0].icon`. */
+  fixed?: string
+  /** Whether an edit sets it, rather than the story. */
+  edited: boolean
+}
+
+/** The attribute on a frame's <iframe> that edits its story's args, as JSON: the frame reads it as it renders, and as it changes. */
+export const ARGS_ATTRIBUTE = 'data-args'
+
+/** The event the frame's window gets for each event logged, with the event as its `detail`. */
+export const EVENT_NAME = 'melzin:event'
 
 export interface FrameState {
   status: FrameStatus
@@ -22,15 +102,27 @@ export interface FrameState {
   error?: string
   /** Where the frame was when that error stopped it: a failed load can't be told from a failed render by `status` alone. */
   failedWhile?: 'loading' | 'rendering' | 'playing'
-  /** Every error the frame saw, including those after it was ready. */
+  /** Every error the story's render saw, including those after it was ready. */
   errors: string[]
+  /** What happened in the frame since it loaded, the last 500 events: a save that renders the story again keeps them. */
   events: FrameEvent[]
+  /** How many times the story has rendered in this window: 1 at first, one more after each save. */
+  render: number
   /** The instant the frozen clock shows, in milliseconds. */
   now: number
   /** The text Math.random and crypto's random values are seeded from. */
   seed: string
   setClock(now: number): void
   reseed(seed: string): void
+  /** Logs an event, and sends it to the window as a `melzin:event` (frame-log.ts). */
+  record?(event: NewFrameEvent): FrameEvent
+  /** The story's args as they are now, for a panel. A story's frame has them, once its file has loaded; a page's doesn't. */
+  args?(): FrameArg[]
+  /**
+   * Edits the story's args, as a panel does: each one named takes its value, JSON as the panel writes it, over what
+   * the story sets. One edited before and not named now goes back to the story's. The frame's `data-args` does the same.
+   */
+  setEdits?(edits: Record<string, unknown>): void
   /**
    * Where an element of the page is written, when the renderer can tell: the canvas names the element
    * picked with it. A story's frame has it, a plain HTML page's doesn't yet.

@@ -55,6 +55,7 @@ import type { FoundBrowser } from './canvas/server/browser.ts'
 import { canvasRoutes, type CanvasRoutes } from './canvas/server/routes.ts'
 import { display, loadConfig, PREVIEW_FILES, resolveConfig, THEME_ATTRIBUTE, type MelzinConfig, type ResolvedConfig } from './config.ts'
 import { installDeterminism } from './determinism.ts'
+import { installEventLog } from './frame-log.ts'
 import { MelzinError } from './errors.ts'
 import { FRAME_PATH, INDEX_JSON_PATH, frameErrorHtml, frameHtml, frameUrl, pageUrl, scriptJson } from './html.ts'
 import { DEFAULT_PORT, PACKAGE_ROOT, VERSION } from './package.ts'
@@ -642,8 +643,12 @@ async function route(state: State, vite: ViteDevServer, request: IncomingMessage
     title,
     theme: theme === undefined ? undefined : { attribute: state.themes.attribute, value: theme },
     // The probe first, so the canvas hears of every file the story loads and the page is in its mode;
-    // then the frozen clock and seeded randomness
-    setup: `${probeScript(scheme)}\n(${installDeterminism.toString()})(globalThis, ${scriptJson(`${file}:${story}`)}, ${DEFAULT_NOW});`,
+    // then the frozen clock and seeded randomness, and the log of what happens in the frame
+    setup: [
+      probeScript(scheme),
+      `(${installDeterminism.toString()})(globalThis, ${scriptJson(`${file}:${story}`)}, ${DEFAULT_NOW});`,
+      `(${installEventLog.toString()})(globalThis);`,
+    ].join('\n'),
     module: `${FRAME_MODULE}?file=${encodeURIComponent(file)}`,
   })
   send(response, 200, 'text/html; charset=utf-8', await vite.transformIndexHtml(request.url ?? FRAME_PATH, html))
@@ -675,11 +680,12 @@ function frameModule(state: State, file: string): string {
   const stories = entry.view === 'component' ? `import(${module}).then((view) => ({ default: { component: view.default }, ${JSON.stringify(AS_DESIGNED)}: {} }))` : `import(${module})`
   return [
     `import { mount, unmount, tick } from "svelte";`,
-    `import Frame from ${JSON.stringify(specifier(root, join(CLIENT_DIR, 'Frame.svelte')))};`,
+    `import Frame, { stateOf } from ${JSON.stringify(specifier(root, join(CLIENT_DIR, 'Frame.svelte')))};`,
     `import { renderFrame } from ${JSON.stringify(specifier(root, join(CLIENT_DIR, 'frame.js')))};`,
     `renderFrame({`,
     `  svelte: { mount, unmount, tick },`,
     `  Frame,`,
+    `  stateOf,`,
     `  file: ${JSON.stringify(file)},`,
     `  stories: () => ${stories},`,
     `  preview: ${preview},`,

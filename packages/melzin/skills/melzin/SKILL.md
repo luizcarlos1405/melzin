@@ -204,9 +204,11 @@ The view gets a callback prop for each thing it sends out, and the app renders i
   stories reach those states with a promise that never settles, `onadd: () => new Promise(() => {})`, and one that
   fails, `onadd: () => Promise.reject(new Error('HTTP 500'))`. Write `await onadd(…)`, not `.then`: on the canvas, a
   callback that no story sets returns nothing.
-- A callback that no story sets is logged in the frame's console, as `[melzin] follow { handle: 'ana' }`.
+- Every callback is logged in the frame's console, as `[melzin] follow { handle: 'ana' }`: one that no story sets,
+  and one it sets, which then runs. A story whose view needs `.then` sets the callback, as
+  `onadd: () => Promise.resolve()`.
 - Links to the app's pages come in as props, `href: string`, one for each item of a list: only the host knows the
-  app's routes.
+  app's routes. In a frame, a link clicked or a form sent is logged, not followed, so the frame stays on its story.
 - The **host** is app code with no stories, like a `mount` call, a SvelteKit page or a container component. It
   fetches, subscribes, routes and calls the server, turns the app's data into the view's props and handles its
   callbacks. [references/hosts.md](references/hosts.md) has the recipes.
@@ -322,8 +324,8 @@ syntax, and Svelte's own tools check the rest:
 - **Each page on the canvas has a focus of its own,** which the browser doesn't know about, so `:focus`,
   `:focus-visible` and `:focus-within` styles don't show there when zoomed in, nor what they open. `melzin shot`
   shows them.
-- **Story args are plain data,** so a view that changes part of a `$bindable()` prop doesn't update on the canvas.
-  Keep what the view changes in its own `$state`, or in a prop with a default that the view sets.
+- **Story args are live,** as a host's `$state` bound to each prop: a view that changes a `$bindable()` prop, or part
+  of one, shows it. A `play` that needs to show the view taking new props calls `await updateArgs({ … })`.
 - **In a form that `form.reset()` clears,** set a radio's or a checkbox's first value with `defaultChecked={…}`: with
   `checked={…}`, a reset leaves none picked.
 - **A `{` or `}` in a `.svelte` file's text** has to be escaped, since `{` starts an expression: write `{'{'}` and

@@ -2,8 +2,8 @@
 // shows as its `AsDesigned` story, until #20 gives pages stories files of their own, in a frame that's
 // the page itself at its own address (html.ts' pageUrl). It's served as written, with Melzin's setup at
 // the top of its <head>: the canvas's probe, the frozen clock and seeded randomness (determinism.ts),
-// and its theme and status (page-frame.ts). Asked for without a story, it's served as written, with the
-// probe in a frame, as htmlboard's pages are.
+// the log of what happens in it (frame-log.ts), and its theme and status (page-frame.ts). Asked for
+// without a story, it's served as written, with the probe in a frame, as htmlboard's pages are.
 //
 // Its links to its own files work as they do when it's served on its own. The stylesheets it loads are
 // served as written too, the ones it links and the ones they @import, so the probe sees each file the
@@ -15,6 +15,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { resolve } from 'node:path'
 import { atTop, probeScript, withProbe } from './canvas/probe.ts'
 import { installDeterminism } from './determinism.ts'
+import { installEventLog } from './frame-log.ts'
 import { frameErrorHtml, PAGE_STORY_PARAM, PAGE_THEME_PARAM, scriptJson } from './html.ts'
 import { startPageFrame, type PageFrameOptions } from './page-frame.ts'
 import { fromRoot, type StoryFile } from './stories.ts'
@@ -71,6 +72,7 @@ function servePage(request: IncomingMessage, response: ServerResponse, context: 
   const setup = [
     probeScript(scheme),
     `(${installDeterminism.toString()})(globalThis, ${scriptJson(`${page.file}:${story.story}`)}, ${context.now});`,
+    `(${installEventLog.toString()})(globalThis);`,
     `(${startPageFrame.toString()})(globalThis, ${scriptJson(options)});`,
   ].join('\n')
   send(request, response, 200, 'text/html; charset=utf-8', atTop(html, `<script>${setup}</script>`))

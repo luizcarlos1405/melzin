@@ -18,7 +18,7 @@ export const Filled: Story = {
   },
 }
 
-/** A story that sets a callback keeps it: no logger stands in. */
+/** A story that sets a callback keeps it: it runs, and the frame logs it as it does an unset one. */
 export const OwnCallback: Story = {
   args: {
     onsubmit: ({ email }) => {

@@ -310,6 +310,7 @@ describe('what said() reads is what a frame says (frame-state.ts)', () => {
       failedWhile: 'playing',
       errors: ['TypeError: nope', 'Error: later'],
       events: [],
+      render: 1,
       now: 0,
       seed: 'melzin',
       setClock: () => {},

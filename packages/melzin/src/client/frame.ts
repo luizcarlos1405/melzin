@@ -2,7 +2,13 @@
 // server's frame module calls `renderFrame` with the story file and the preview file to load. The
 // frame mounts the story's component with the merged args inside its decorators, runs `play`, and
 // reports where it is on `window.__melzin` and `<html data-melzin-status>`. `window.__melzin` also
-// says where an element is written (source.ts), for the canvas to name the element picked.
+// says where an element is written (source.ts), for the canvas to name the element picked, logs the
+// callbacks the view calls and the errors (frame-log.ts logs the rest), and has the args, which a
+// panel edits while the view is shown, through the <iframe>'s `data-args` or `setEdits`.
+//
+// The args are deep state from the project's own Svelte, as a parent's `$state` is, and each prop is
+// passed as if bound (bound.ts): an edit changes them in place, so the view keeps its own state, and a
+// view that changes a prop, or part of one, shows it.
 //
 // A save renders the story again, in place, through Vite's hot reload: the frame module takes the
 // update of every module the story uses, and runs anew with them (Melzin's Svelte doesn't swap
@@ -11,21 +17,25 @@
 // Vite config, reloads the frame instead: the story can't render again with it in place.
 
 import type { Component, mount as svelteMount, tick as svelteTick, unmount as svelteUnmount } from 'svelte'
-import { STATUS_ATTRIBUTE, type FrameState, type FrameStatus } from '../frame-state.ts'
-import type { ContextEntries, PlayContext, StoryContext } from '../types.ts'
-import { eventName, withCallbackLoggers } from './callbacks.ts'
+import { ARGS_ATTRIBUTE, STATUS_ATTRIBUTE, type FrameArg, type FrameState, type FrameStatus, type NewFrameEvent } from '../frame-state.ts'
+import type { Args, ContextEntries, PlayContext, StoryContext } from '../types.ts'
+import { asBound } from './bound.ts'
+import { CALLBACK_PROP, eventName, withCallbackLoggers } from './callbacks.ts'
 import { composeStory, type ComposedStory } from './compose.ts'
 import { decorateStory, type Layer } from './decorate.ts'
 import { StoryError, describeError, describeLoadError } from './errors.ts'
 import { sourceOf } from './source.ts'
+import { describeArg, isPlainObject, revive, showArgs } from './values.ts'
 
 type Module = Record<string, unknown>
 
 export interface FrameOptions {
   /** The project's own Svelte: the frame mounts with it, so there's one Svelte runtime. */
   svelte: { mount: typeof svelteMount; unmount: typeof svelteUnmount; tick: typeof svelteTick }
-  /** Melzin's root component (Frame.svelte), compiled by the project's Svelte. */
-  Frame: Component<{ layer: Layer; onerror: (error: unknown) => void }>
+  /** Melzin's root component (Frame.svelte), compiled by the project's Svelte: `show` puts new layers in place. */
+  Frame: Component<{ layer: Layer; onerror: (error: unknown) => void }, FrameExports>
+  /** Deep state from the project's Svelte (Frame.svelte's `stateOf`), for the args; without it they're plain. */
+  stateOf?: (args: Args) => Args
   /** The story file, from the project's root. */
   file: string
   stories: () => Promise<Module>
@@ -37,6 +47,11 @@ export interface FrameOptions {
   url?: string
   /** The folder of Melzin's own components, as Svelte names its files: no element is written there for the project. */
   runtime?: string
+}
+
+/** What Frame.svelte exports. */
+export interface FrameExports {
+  show(layer: Layer): void
 }
 
 /** What the frame uses of Vite's `import.meta.hot`. */
@@ -64,13 +79,34 @@ let next: FrameOptions | null = null
 /** The renders under way, one after the other. */
 let rendering: Promise<void> | null = null
 /** The story mounted, to unmount before rendering it again. */
-let mounted: ReturnType<typeof svelteMount> | null = null
+let mounted: FrameExports | null = null
 /** The instant the clock showed when the page started, for a story that stops saying its own. */
 let startClock: number | undefined
+/** The story's export name, from the frame's address as it loaded: a view's `history.pushState` can change the address. */
+let storyName: string | undefined
+/** The edits to the story's args, by name, as JSON: the <iframe>'s `data-args`, or `setEdits`'. */
+let edits: Record<string, unknown> = {}
+/** The args of the story rendered, once they're made. */
+let live: LiveArgs | null = null
+/** Whether the frame watches its <iframe>'s `data-args`. */
+let watching = false
+
+/** The args a story's view has, and what changes them. */
+interface LiveArgs {
+  /** What the story sets. */
+  story: Args
+  /** What the view gets: deep state, without the callback loggers. */
+  args: Args
+  /** Runs the decorators again with the args as they are, and shows what they make, once the story is mounted. */
+  redecorate(): void
+}
 
 export async function renderFrame(options: FrameOptions): Promise<void> {
   window.addEventListener('pagehide', () => current?.abort(), { once: true })
   window.__melzin.sourceOf = (element) => sourceOf(element, options.runtime)
+  window.__melzin.args = currentArgs
+  window.__melzin.setEdits = setEdits
+  watchEdits()
   // A module the story uses took its own update in this frame: it reloads. The frame module renders
   // the story again by running anew, and a stylesheet changes the page as it is.
   if (options.hot !== undefined) {
@@ -104,7 +140,7 @@ function render(options: FrameOptions): Promise<void> {
 
 async function renderStory(options: FrameOptions): Promise<void> {
   const frame = window.__melzin
-  const exportName = new URLSearchParams(location.search).get('story') ?? ''
+  const exportName = (storyName ??= new URLSearchParams(location.search).get('story') ?? '')
   const pageClock = (startClock ??= frame.now)
   const abort = new AbortController()
   current = abort
@@ -115,14 +151,17 @@ async function renderStory(options: FrameOptions): Promise<void> {
     mounted = null
     void Promise.resolve(options.svelte.unmount(before)).catch(() => {}) // it may have failed half-built
   }
+  live = null
   document.getElementById(ROOT_ID)?.replaceChildren()
   for (const shown of document.querySelectorAll('melzin-error')) shown.remove()
   frame.status = 'loading'
   frame.error = undefined
   frame.failedWhile = undefined
   frame.errors = []
-  frame.events = []
   document.documentElement.setAttribute(STATUS_ATTRIBUTE, 'loading')
+  // The log goes on through a save, which it marks
+  frame.render += 1
+  if (frame.render > 1) record({ type: 'render' })
 
   const setStatus = (status: FrameStatus) => {
     if (signal.aborted || frame.status === 'error') return
@@ -133,6 +172,7 @@ async function renderStory(options: FrameOptions): Promise<void> {
     if (signal.aborted) return
     const message = describeError(error)
     frame.errors.push(message)
+    record({ type: 'error', message })
     if (frame.status === 'error' || frame.status === 'ready') {
       console.error(`[melzin] ${message}`)
       return
@@ -171,16 +211,31 @@ async function renderStory(options: FrameOptions): Promise<void> {
 
     const root = document.getElementById(ROOT_ID)
     if (root === null) throw new Error(`The frame has no #${ROOT_ID} to render into.`)
-    const context = storyContext(story, root, signal, (prop, args) => {
-      const event = { name: eventName(prop), prop, args }
-      if (!signal.aborted) frame.events.push(event)
-      console.info(`[melzin] ${event.name}`, ...args)
+    edits = editsOfFrame() ?? edits
+    const args = (options.stateOf ?? ((plain: Args) => plain))({ ...story.args, ...revived(edits, story.args) })
+    const context = storyContext(story, root, signal, args, (prop, callArgs) => {
+      const name = eventName(prop)
+      if (!signal.aborted) record({ type: 'call', name, prop, args: callArgs, shown: showArgs(callArgs) })
+      console.info(`[melzin] ${name}`, ...callArgs)
     })
+    let shown: FrameExports | null = null
+    live = {
+      story: story.args,
+      args,
+      redecorate: () => {
+        if (shown === null || signal.aborted) return
+        try {
+          shown.show(decorateStory(context, story.decorators))
+        } catch (error) {
+          fail(error)
+        }
+      },
+    }
     const layer = decorateStory(context, story.decorators)
     const svelteContext = story.context === undefined ? undefined : contextMap(typeof story.context === 'function' ? story.context(context) : story.context)
 
     setStatus('rendering')
-    mounted = options.svelte.mount(options.Frame, {
+    shown = mounted = options.svelte.mount(options.Frame, {
       target: root,
       props: { layer, onerror: fail },
       ...(svelteContext === undefined ? {} : { context: svelteContext }),
@@ -193,7 +248,7 @@ async function renderStory(options: FrameOptions): Promise<void> {
 
     if (story.play !== undefined) {
       setStatus('playing')
-      await story.play(await playContext(context))
+      await story.play(await playContext(context, live, options.svelte.tick))
       if (stopped()) return
     }
     setStatus('ready')
@@ -219,12 +274,12 @@ function loaded(module: string): boolean {
   return performance.getEntriesByType('resource').some((entry) => moduleOf(entry.name) === module)
 }
 
-function storyContext(story: ComposedStory, canvasElement: HTMLElement, abortSignal: AbortSignal, log: (prop: string, args: unknown[]) => void): StoryContext {
+function storyContext(story: ComposedStory, canvasElement: HTMLElement, abortSignal: AbortSignal, args: Args, log: (prop: string, args: unknown[]) => void): StoryContext {
   return {
     id: story.id,
     name: story.name,
     title: story.title,
-    args: withCallbackLoggers(story.args, log),
+    args: withCallbackLoggers(asBound(args), log),
     parameters: story.parameters,
     component: story.component,
     canvasElement,
@@ -236,7 +291,7 @@ function storyContext(story: ComposedStory, canvasElement: HTMLElement, abortSig
   }
 }
 
-async function playContext(context: StoryContext): Promise<PlayContext> {
+async function playContext(context: StoryContext, args: LiveArgs, tick: () => Promise<void>): Promise<PlayContext> {
   const { within, userEvent } = await import('./testing.ts')
   const play = {
     ...context,
@@ -246,9 +301,103 @@ async function playContext(context: StoryContext): Promise<PlayContext> {
       console.info(`[melzin] step: ${label}`)
       await run(play)
     },
+    updateArgs: (changes: Args) => {
+      if (!isPlainObject(changes)) throw new StoryError('updateArgs takes an object of args, by name: updateArgs({ question: "Lunch?" }).')
+      for (const [name, value] of Object.entries(changes)) args.args[name] = value
+      args.redecorate()
+      return tick()
+    },
+    resetArgs: (names?: string[]) => {
+      const all = new Set([...Object.keys(args.args), ...Object.keys(args.story), ...Object.keys(edits)])
+      for (const name of names ?? all) setArg(args, name)
+      args.redecorate()
+      return tick()
+    },
   } as PlayContext
   play.context = play
   return play
+}
+
+/** Each edit as the view gets it: with Dates where the story had them, and no callbacks, which JSON can't hold. */
+function revived(edits: Record<string, unknown>, story: Args): Args {
+  const args: Args = {}
+  for (const [name, edit] of Object.entries(edits)) if (!CALLBACK_PROP.test(name)) args[name] = revive(edit, story[name])
+  return args
+}
+
+/** Puts an arg back as the frame started it: its edit, else what the story sets, else nothing. */
+function setArg(args: LiveArgs, name: string): void {
+  if (Object.hasOwn(edits, name) && !CALLBACK_PROP.test(name)) args.args[name] = revive(edits[name], args.story[name])
+  else if (Object.hasOwn(args.story, name)) args.args[name] = args.story[name]
+  else delete args.args[name]
+}
+
+/**
+ * Sets the edits to the story's args: those that changed take their new value, and those no longer
+ * edited go back to the story's. The others stay as they are, with what the view did to them.
+ */
+function setEdits(next: Record<string, unknown>): void {
+  if (!isPlainObject(next)) throw new TypeError('setEdits takes an object of args, by name: setEdits({ question: "Lunch?" }).')
+  const before = edits
+  edits = { ...next }
+  if (live === null) return
+  let changed = false
+  for (const name of new Set([...Object.keys(before), ...Object.keys(edits)])) {
+    if (Object.hasOwn(before, name) && Object.hasOwn(edits, name) && sameJson(before[name], edits[name])) continue
+    setArg(live, name)
+    changed = true
+  }
+  if (changed) live.redecorate()
+}
+
+function sameJson(one: unknown, other: unknown): boolean {
+  try {
+    return JSON.stringify(one) === JSON.stringify(other)
+  } catch {
+    return false
+  }
+}
+
+/** The story's args as they are now, for a panel: an edit, what the story sets, or what the view did to them. */
+function currentArgs(): FrameArg[] {
+  const args = live
+  if (args === null) return []
+  return Object.keys(args.args).map((name) => describeArg(name, args.args[name], Object.hasOwn(edits, name) && !CALLBACK_PROP.test(name)))
+}
+
+/** The edits the frame's <iframe> sets with `data-args`, or undefined when it has none. */
+function editsOfFrame(): Record<string, unknown> | undefined {
+  const text = frameElement()?.getAttribute(ARGS_ATTRIBUTE)
+  if (text === null || text === undefined) return undefined
+  try {
+    const parsed: unknown = JSON.parse(text)
+    if (isPlainObject(parsed)) return parsed
+  } catch {
+    // Said below
+  }
+  console.warn(`[melzin] The frame's ${ARGS_ATTRIBUTE} isn't an object of args as JSON, so the story's args show as it sets them: ${text}`)
+  return undefined
+}
+
+/** Edits the args as the frame's <iframe> changes its `data-args`, once. */
+function watchEdits(): void {
+  const element = frameElement()
+  if (watching || element === null) return
+  watching = true
+  new MutationObserver(() => setEdits(editsOfFrame() ?? {})).observe(element, { attributes: true, attributeFilter: [ARGS_ATTRIBUTE] })
+}
+
+/** The <iframe> the frame is in, when the page around it is on this site. */
+function frameElement(): Element | null {
+  try {
+    return window.frameElement
+  } catch {
+    return null
+  }
+}
+
+function record(event: NewFrameEvent): void {
+  window.__melzin.record?.(event)
 }
 
 function contextMap(entries: ContextEntries): Map<unknown, unknown> {
