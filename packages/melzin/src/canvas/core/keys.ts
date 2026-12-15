@@ -14,7 +14,7 @@ export type Command =
   | 'zoom-in'
   | 'zoom-out'
   | Direction
-  /** Opens the design selected on its own, in a new tab. */
+  /** Opens the design selected on its own, beside its panel (opened.ts). */
   | 'open'
   /** Copies the design selected, else the one under the pointer, as an image. */
   | 'copy'

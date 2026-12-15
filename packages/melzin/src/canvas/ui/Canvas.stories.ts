@@ -4,6 +4,7 @@
 // core/list.ts, core/panel.ts), so the stories show what the canvas would.
 
 import type { Meta, StoryObj } from 'melzin'
+import { hashOf } from '../core/links.ts'
 import { LOADING_LIST, listShownAtStart } from '../core/list.ts'
 import { NO_PANEL } from '../core/panel.ts'
 import { CHORES, designOf, listAfter, panelAfter } from './boards.ts'
@@ -19,7 +20,7 @@ const meta = {
     list: listAfter(CHORES, [{ type: 'select', id: SELECTED.id, fit: false, now: 0 }]),
     listShown: true,
     zoom: 100,
-    open: SELECTED.url,
+    open: `/__melzin/design${hashOf(SELECTED.id)}`,
     pictures: null,
     help: false,
     toast: { text: '', shown: false },

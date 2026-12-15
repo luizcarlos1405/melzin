@@ -14,3 +14,5 @@ export const PICTURES_PATH = '/__melzin/pictures'
 export const IMAGES_PATH = '/__melzin/images/'
 /** The page the browser out of sight opens to make pictures: `?maker=0&engine=chromium`. */
 export const MAKER_PATH = '/__melzin/maker'
+/** The page a design opens on by itself, beside its panel: `#<id>` names it, as on the canvas. */
+export const DESIGN_PATH = '/__melzin/design'

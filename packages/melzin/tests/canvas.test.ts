@@ -5,10 +5,11 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import type { Browser, FrameLocator, Locator, Page } from 'playwright-core'
 import { MAX_ZOOM } from '../src/canvas/core/camera.ts'
+import { hashOf } from '../src/canvas/core/links.ts'
 import { PICTURE_ZOOM } from '../src/canvas/core/pictures.ts'
 import { ACTIONS_SIZE, SETTLE_MS } from '../src/canvas/core/state.ts'
 import type { Board } from '../src/canvas/core/types.ts'
-import { BOARD_PATH, PICTURES_PATH } from '../src/canvas/paths.ts'
+import { BOARD_PATH, DESIGN_PATH, PICTURES_PATH } from '../src/canvas/paths.ts'
 import type { MelzinServer } from '../src/server.ts'
 import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, eventually, launchBrowser, serve } from './helpers.ts'
 
@@ -734,12 +735,12 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas', () => {
       await selected('Missing Props · mobile · dark')
       await large.keyboard.press('ArrowLeft')
       await selected('Missing Props · mobile · light')
-      // Enter opens it on its own, as the Open link over a design does
+      // Enter opens it on its own, beside its panel, in this tab, as the Open link over a design does; Back comes back to it
       const design = board.designs.find((each) => each.name === 'Missing Props · mobile · light')!
-      const [opened] = await Promise.all([large.context().waitForEvent('page'), large.keyboard.press('Enter')])
-      await opened.waitForLoadState('domcontentloaded')
-      expect(opened.url()).toBe(new URL(design.url, server.url).href)
-      await opened.close()
+      await Promise.all([large.waitForURL((url) => url.pathname === DESIGN_PATH), large.keyboard.press('Enter')])
+      expect(large.url()).toBe(new URL(DESIGN_PATH + hashOf(design.id), server.url).href)
+      await large.goBack()
+      await selected('Missing Props · mobile · light')
       // ? lists the shortcuts; Escape closes them, then deselects
       await large.keyboard.press('?')
       expect(await large.locator('#help').isVisible()).toBe(true)
@@ -817,9 +818,9 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas', () => {
       expect(downloaded.suggestedFilename()).toBe(file)
     })
 
-    test('the Open link over a design opens the one under the pointer on its own, in a new tab', async () => {
+    test('the Open link over a design opens the one under the pointer on its own, beside its panel', async () => {
       const board = await openStories(large)
-      const url = (name: string) => board.designs.find((each) => each.name === name)!.url
+      const url = (name: string) => DESIGN_PATH + hashOf(board.designs.find((each) => each.name === name)!.id)
       const hover = async (name: string) => {
         const frame = (await (await frameOf(large, server, name)).boundingBox())!
         await large.mouse.move(frame.x + frame.width / 2, frame.y + frame.height / 2)
@@ -828,13 +829,15 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas', () => {
       // Whatever is selected: here nothing
       await hover('From Preview · desktop · light')
       await hover('From Preview · desktop · dark')
-      const [opened] = await Promise.all([large.context().waitForEvent('page'), large.locator('#open').click()])
-      await opened.waitForLoadState('domcontentloaded')
-      expect(opened.url()).toBe(new URL(url('From Preview · desktop · dark'), server.url).href)
-      await opened.close()
       // Four buttons, as wide as the core leaves room for
       expect((await large.locator('#actions').boundingBox())!.width).toBe(ACTIONS_SIZE.width)
       expect(await large.locator('#actions > :is(button, a)').evaluateAll((each) => each.map((one) => one.id))).toEqual(['use-design', 'copy-image', 'save-image', 'open'])
+      // In this tab: a link, which Ctrl or the middle button opens in another
+      expect(await large.locator('#open').getAttribute('target')).toBeNull()
+      await Promise.all([large.waitForURL((address) => address.pathname === DESIGN_PATH), large.locator('#open').click()])
+      expect(large.url()).toBe(new URL(url('From Preview · desktop · dark'), server.url).href)
+      await large.goBack()
+      await large.waitForURL((address) => address.pathname === '/')
     })
 
     test('Ctrl + C copies a reference to the element picked, else the design selected, for an AI agent', async () => {

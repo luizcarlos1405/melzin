@@ -9,8 +9,10 @@ import { commandOf } from '../src/canvas/core/keys.ts'
 import {
   argsSaid,
   editsJson,
+  editsKept,
   eventSaid,
   eventsSaid,
+  keptEdits,
   LOG_SIZE,
   logged,
   NO_LOG,
@@ -291,6 +293,17 @@ describe("a story's args and their edits", () => {
     expect(Object.keys(edits.get(REF)!)).toEqual(['__proto__'])
     expect(JSON.parse(editsJson(edits).get(REF)!)).toEqual(JSON.parse('{"__proto__":{"a":1}}'))
     expect(withoutEdits(edits, REF, ['__proto__']).has(REF)).toBe(false)
+  })
+
+  test('the tab keeps the edits as JSON, and takes back only what are edits; the canvas opens with them', () => {
+    const edits = withEdit(withEdit(new Map(), REF, 'question', 'Tea?'), 'design/home.html', '__proto__', { a: 1 })
+    const kept = keptEdits(JSON.parse(JSON.stringify(editsKept(edits))))
+    expect(kept).toEqual(edits)
+    expect(Object.keys(kept.get('design/home.html')!)).toEqual(['__proto__'])
+    // Anything else: none, or the stories' that are objects of args
+    for (const value of [null, 'edits', 3, [], [[REF, { question: 'Tea?' }]]]) expect(keptEdits(value).size).toBe(0)
+    expect(keptEdits({ [REF]: { question: 'Tea?' }, other: 'Tea?', empty: {}, list: ['Tea?'] })).toEqual(new Map([[REF, { question: 'Tea?' }]]))
+    expect(initialState(SCREEN, { edits: kept }).edits).toBe(kept)
   })
 
   test("the canvas keeps what each design's frame says its args are, and the same again changes nothing", () => {

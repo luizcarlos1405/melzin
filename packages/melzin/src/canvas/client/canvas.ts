@@ -26,8 +26,9 @@
 //
 // A design is copied or saved as an image (image.ts) from the buttons over it, or with C and S: the
 // core loads its page first, and says once it's ready to draw (state.exporting). Their Open link, and
-// Enter, open it on its own. Ctrl + C copies a reference to the element picked, or the design
-// selected, as text for an AI agent (core/pick.ts).
+// Enter, open it on its own, beside its panel, in this tab (opened.ts): coming back, the canvas stays
+// on the view it had. Ctrl + C copies a reference to the element picked, or the design selected, as
+// text for an AI agent (core/pick.ts).
 //
 // A click inside the design selected picks the element under the pointer (core/pick.ts): the core
 // says where (state.picking), and the canvas reads the page there, as it finds the element again by
@@ -37,14 +38,15 @@
 //
 // The panel at its right (ui/DesignPanel.svelte, P) shows the design selected: its story's args, which
 // an edit changes in every frame of the story, and what happened in its frame, which the canvas hears
-// from each page as it loads (frames.ts, core/panel.ts). U uses the design: its page takes clicks and
-// keys, until Escape or a click outside it (use.ts).
+// from each page as it loads (frames.ts, core/panel.ts). The edits are the tab's: kept in its session,
+// for the page a design opens on to have them, and dropped as the tab reloads. U uses the design: its
+// page takes clicks and keys, until Escape or a click outside it (use.ts).
 
 import { MAX_ZOOM, MIN_ZOOM, ZOOM_STEP } from '../core/camera.ts'
 import { keptFilters } from '../core/filters.ts'
-import { linkFilters, linkOf } from '../core/links.ts'
+import { hashOf, linkFilters, linkOf } from '../core/links.ts'
 import { listOf, listShownAtStart } from '../core/list.ts'
-import { editsJson, panelShownAtStart } from '../core/panel.ts'
+import { editsJson, editsKept, keptEdits, panelShownAtStart } from '../core/panel.ts'
 import { escapeOf, referenceOf, sourceSaid, stateReport, type PageElement, type Picking, type Source } from '../core/pick.ts'
 import { designKey, pictureAsk, pictureParams, sameAsk, type KeptPicture, type PictureAsk } from '../core/pictures.ts'
 import {
@@ -64,6 +66,7 @@ import {
 } from '../core/state.ts'
 import { picturesNote, typedZoom } from '../core/toolbar.ts'
 import type { Board, Design, View } from '../core/types.ts'
+import { DESIGN_PATH } from '../paths.ts'
 import { mountCanvas, writeNow } from './chrome.svelte.ts'
 import { copyText } from './clipboard.ts'
 import { generatedPattern, selectorOf, textOf } from './elements.ts'
@@ -71,10 +74,11 @@ import { argsOfFrame, listenToFrame } from './frames.ts'
 import { copiesImages, copyPng, download, imageName, pngOf, saveFolder, savesInFolders, writePng, type Png } from './image.ts'
 import { wire } from './input.ts'
 import { keepKeyboard, listenKeys } from './keys.ts'
-import { base64, filesOf, isBuilding } from './open.ts'
+import { base64, filesOf, isBuilding, pageUses } from './open.ts'
 import { drawDesign, forgetFiles } from './picture.ts'
 import { fetchBoard, keepPicture, listen, listPictures, reportState, wantPictures } from './server.ts'
 import { Stage } from './stage.ts'
+import { forgetStore, hashName, readStore, reloaded, writeStore } from './store.ts'
 import { followUse } from './use.ts'
 
 /** The view is saved once it has stopped changing this long. */
@@ -118,6 +122,9 @@ async function start(): Promise<void> {
   const foldedKey = `melzin:${board.title}:folded`
   const listKey = `melzin:${board.title}:list`
   const panelKey = `melzin:${board.title}:panel`
+  const editsKey = `melzin:${board.title}:edits`
+  const backKey = `melzin:${board.title}:back`
+  const session = () => sessionStorage
   const names = (value: unknown) => (Array.isArray(value) ? value.filter((name): name is string => typeof name === 'string') : [])
 
   // The list shows as it did last time, else unless the screen is narrow; the panel as it did, else on a wide one
@@ -128,17 +135,20 @@ async function start(): Promise<void> {
   // A link's filters, else the tab's
   const query = new URLSearchParams(location.search)
   const linked = linkFilters(board, { sizes: query.get('sizes'), themes: query.get('themes') })
-  if (linked !== null) writeStore(filtersKey, linked, () => sessionStorage)
+  if (linked !== null) writeStore(filtersKey, linked, session)
+  // The tab's edits, unless it reloaded the canvas, which drops them
+  if (reloaded()) forgetStore(editsKey, session)
 
   let state: CanvasState = initialState(
     { width: viewport.clientWidth, height: viewport.clientHeight },
     {
       reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
       ask: currentAsk(),
-      filters: linked ?? keptFilters(readStore(filtersKey, () => sessionStorage)),
+      filters: linked ?? keptFilters(readStore(filtersKey, session)),
       hidden: names(readStore(hiddenKey)),
       folded: names(readStore(foldedKey)),
       hoverless: matchMedia('(hover: none)').matches,
+      edits: keptEdits(readStore(editsKey, session)),
     },
   )
   const stage = new Stage(
@@ -403,9 +413,11 @@ async function start(): Promise<void> {
         dispatch({ type: 'step', direction: command, now })
         return true
       case 'open': {
-        const design = state.selected === null ? undefined : state.designs.get(state.selected)
-        if (design === undefined) return false
-        window.open(design.url, '_blank', 'noopener')
+        if (state.selected === null || !state.designs.has(state.selected)) return false
+        // The view as it is, for the canvas to come back to: it's kept once the canvas is still, otherwise
+        clearTimeout(saveTimer)
+        writeStore(storeKey, state.view)
+        location.assign(openedAt(state.selected))
         return true
       }
       case 'copy':
@@ -522,6 +534,7 @@ async function start(): Promise<void> {
       // Each frame of the story takes them as it renders again: the panel reads them then
       if (after.edits !== before.edits) argsSoon()
     }
+    if (after.edits !== before.edits) writeStore(editsKey, editsKept(after.edits), session)
     // After this render: the args of the design selected now, as its frame says them
     if (after.selected !== before.selected && after.selected !== null) queueMicrotask(() => readArgs(state.selected))
     if (panelChanged(before, after)) chrome.panel = panelOf(after, timeText)
@@ -559,11 +572,11 @@ async function start(): Promise<void> {
     if (after.hidden !== before.hidden) writeStore(hiddenKey, [...after.hidden])
     if (after.folded !== before.folded) writeStore(foldedKey, [...after.folded])
     if (after.progress !== before.progress) chrome.pictures = picturesNote(after.progress)
-    if (after.filters !== before.filters) writeStore(filtersKey, after.filters, () => sessionStorage)
+    if (after.filters !== before.filters) writeStore(filtersKey, after.filters, session)
     if (after.hover !== before.hover || after.selected !== before.selected || after.board !== before.board || after.using !== before.using) {
       // The design under the buttons over the canvas, which their Open link opens, and whether it's in use
       const id = actionsFor(after)
-      chrome.open = (id === null ? undefined : after.designs.get(id))?.url ?? null
+      chrome.open = id === null || !after.designs.has(id) ? null : openedAt(id)
       chrome.inUse = id !== null && id === after.using
     }
     if (after.selected !== before.selected || after.filters !== before.filters || after.board !== before.board) {
@@ -702,7 +715,7 @@ async function start(): Promise<void> {
     for (const id of state.pages.keys()) {
       const iframe = stage.page(id)
       if (iframe === null || state.designs.get(id)?.updatesItself) continue
-      if (paths === null || uses(iframe, paths)) ids.push(id)
+      if (paths === null || pageUses(iframe, paths)) ids.push(id)
     }
     if (ids.length > 0) {
       dispatch({ type: 'reload', ids, now: performance.now() })
@@ -811,12 +824,19 @@ async function start(): Promise<void> {
 
   // Before the first paint, so the stage starts from what the core says rather than from nothing.
   // The canvas opens on its view before the designs come, so no page loads for a view it won't show.
-  // A link to a design opens on it, else on the view of last time.
+  // A link to a design opens on it, else on the view of last time; back from a design's own page, on
+  // the view of last time, if the design shows in it. The board and the link go in together, so no
+  // page loads for a view the link moves from.
   paint(state)
   const link = hashName()
-  dispatch({ type: 'open', view: link === '' ? savedView(readStore(storeKey)) : null, now: performance.now() })
-  dispatch({ type: 'board', board, now: performance.now() })
-  if (link !== '') dispatch({ type: 'link', name: link, open: true, now: performance.now() })
+  const back = readStore(backKey, session) === true
+  forgetStore(backKey, session)
+  dispatch({ type: 'open', view: link === '' || back ? savedView(readStore(storeKey)) : null, now: performance.now() })
+  const opening = state
+  state = update(state, { type: 'board', board, now: performance.now() })
+  if (link !== '') state = update(state, { type: 'link', name: link, open: true, kept: back, now: performance.now() })
+  render(opening, state)
+  schedule()
   addEventListener('hashchange', () => {
     const name = hashName()
     if (name !== '') dispatch({ type: 'link', name, open: false, now: performance.now() })
@@ -918,16 +938,6 @@ function scrollbarWidth(): number {
   return width
 }
 
-/** Whether a page loaded one of the files (their addresses), its own among them; true when it can't tell. */
-function uses(iframe: HTMLIFrameElement, paths: ReadonlySet<string>): boolean {
-  try {
-    const win = iframe.contentWindow
-    return win !== null && filesOf(win).some((url) => paths.has(decodeURIComponent(new URL(url).pathname)))
-  } catch {
-    return true // another site's page
-  }
-}
-
 /**
  * An element of a page as the canvas names it: a selector that finds it alone, without the classes
  * the build makes up (`generated`, the board's), a bit of its text, its box in the page's px, and
@@ -952,14 +962,9 @@ function writtenAt(el: Element): Source | null {
   }
 }
 
-/** What the address's hash names, decoded, without `#`. */
-function hashName(): string {
-  const name = location.hash.slice(1)
-  try {
-    return decodeURIComponent(name)
-  } catch {
-    return name
-  }
+/** The page a design opens on by itself, beside its panel. */
+function openedAt(id: string): string {
+  return DESIGN_PATH + hashOf(id)
 }
 
 /** A view saved last time, if it's one. */
@@ -968,25 +973,6 @@ function savedView(value: unknown): View | null {
   const { x, y, z } = value as Partial<View>
   if (![x, y, z].every((number) => typeof number === 'number' && Number.isFinite(number)) || z! <= 0) return null
   return { x: x!, y: y!, z: Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z!)) }
-}
-
-// The browser's storage can be off, or full: the canvas then just doesn't remember. The view is kept
-// for good, the filters for the tab.
-function readStore(key: string, storage: () => Storage = () => localStorage): unknown {
-  try {
-    const value = storage().getItem(key)
-    return value === null ? null : JSON.parse(value)
-  } catch {
-    return null
-  }
-}
-
-function writeStore(key: string, value: unknown, storage: () => Storage = () => localStorage): void {
-  try {
-    storage().setItem(key, JSON.stringify(value))
-  } catch {
-    // not remembered
-  }
 }
 
 void start()

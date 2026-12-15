@@ -1,6 +1,7 @@
 // The canvas's page, which the client (client/canvas.ts) fills: with the page's view (ui/Canvas.svelte),
-// and the board's designs on its stage. And the page the browser out of sight makes pictures in
-// (client/maker.ts).
+// and the board's designs on its stage. The page a design opens on by itself, which its client fills
+// the same way (client/opened.ts, ui/Opened.svelte). And the page the browser out of sight makes
+// pictures in (client/maker.ts).
 
 import { ASSETS_PATH } from '../paths.ts'
 
@@ -11,6 +12,16 @@ const MARK = `<defs><linearGradient id="honey" x1="0" y1="0" x2="0" y2="1"><stop
 const FAVICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><style>.b{stroke:#6B3410}@media (prefers-color-scheme:dark){.b{stroke:#FFF3D6}}</style>${MARK}</svg>`
 
 export function canvasHtml(): string {
+  return chromeHtml('canvas.js')
+}
+
+/** The page a design opens on by itself: its client says which, from the address's hash. */
+export function openedHtml(): string {
+  return chromeHtml('opened.js')
+}
+
+/** A page of Melzin's own, with the canvas's look, that a client fills. */
+function chromeHtml(script: string): string {
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -19,7 +30,7 @@ export function canvasHtml(): string {
 <title>Melzin</title>
 <link rel="icon" href="data:image/svg+xml,${encodeURIComponent(FAVICON)}">
 <link rel="stylesheet" href="${ASSETS_PATH}canvas.css">
-<script type="module" src="${ASSETS_PATH}canvas.js"></script>
+<script type="module" src="${ASSETS_PATH}${script}"></script>
 </head>
 <body></body>
 </html>

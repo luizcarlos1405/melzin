@@ -1374,6 +1374,37 @@ describe('links', () => {
     expect(later.autoFit).toBeNull()
     expect(later.glide?.to).toEqual(fits(later, 'poll--typical:desktop:dark'))
   })
+
+  test("back from a design's own page, the canvas stays on the view it had when the design shows in it, else fits it", () => {
+    const rect = run(initialState(SCREEN), { type: 'board', board: LINKED, now: 0 }).layout.designs.get('screens-home')!
+    /** The view of last time, with the design's corner at (x, y) on the screen, at half its size. */
+    const backTo = (x: number, y: number) => {
+      const view = { x: x - rect.x / 2, y: y - rect.y / 2, z: 0.5 }
+      return { view, state: run(initialState(SCREEN), { type: 'open', view, now: 0 }, { type: 'board', board: LINKED, now: 0 }) }
+    }
+    const fitted = (state: CanvasState) => fitView(state.layout.designs.get('screens-home')!, SCREEN, NAME_SPACE)
+
+    // In sight: selected where it is
+    const near = backTo(100, 80)
+    const back = update(near.state, { type: 'link', name: 'screens-home', open: true, kept: true, now: 0 })
+    expect(back.selected).toBe('screens-home')
+    expect(back.view).toEqual(near.view)
+    expect(back.autoFit).toBeNull()
+    expect(back.glide).toBeNull()
+    // Not back from it, as a link opened anew: fitted, as ever
+    expect(update(near.state, { type: 'link', name: 'screens-home', open: true, now: 0 }).view).toEqual(fitted(near.state))
+    // Well off the screen: fitted
+    const far = backTo(SCREEN.width * (1 + AWAY_MARGIN) + 10, 80)
+    const fit = update(far.state, { type: 'link', name: 'screens-home', open: true, kept: true, now: 0 })
+    expect(fit.selected).toBe('screens-home')
+    expect(fit.view).toEqual(fitted(fit))
+    expect(fit.autoFit).toBe('screens-home')
+    // Hidden by the filters it had: shown again, which moves the designs, then fitted
+    const hidden = run(initialState(SCREEN, { filters: { sizes: [], themes: ['dark'] } }), { type: 'open', view: near.view, now: 0 }, { type: 'board', board: LINKED, now: 0 })
+    const shown = update(hidden, { type: 'link', name: 'poll--typical:desktop:dark', open: true, kept: true, now: 0 })
+    expect(shown.filters).toEqual(NO_FILTERS)
+    expect(shown.selected).toBe('poll--typical:desktop:dark')
+  })
 })
 
 describe('keys', () => {

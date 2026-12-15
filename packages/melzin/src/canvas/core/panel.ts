@@ -5,9 +5,10 @@
 // A frame says what happens in it on `window.__melzin`: its events so far, and a `melzin:event` on its
 // window for each new one; and its story's args, with `__melzin.args()`. The shell reads them, and the
 // core keeps them: a log for each design, which goes on as its page loads again, and the args each
-// frame said last. The edits are the canvas's, by story (a design's ref, as Melzin's commands name
-// it): the shell writes them on every frame of the story, which takes them as it renders and as they
-// change (its <iframe>'s `data-args`), and they last until the canvas loads again.
+// frame said last. The edits are by story (a design's ref, as Melzin's commands name it): the shell
+// writes them on every frame of the story, which takes them as it renders and as they change (its
+// <iframe>'s `data-args`). They're the tab's: kept in its session, so the canvas and the page a
+// design opens on by itself (opened.ts) both have them, and dropped as the tab reloads.
 //
 // A page can say anything: what it says is read as data (eventSaid, argsSaid), and what isn't left out.
 
@@ -126,6 +127,21 @@ export function withoutEdits(edits: Edits, ref: string, names: readonly string[]
 export function editsJson(edits: Edits): ReadonlyMap<string, string> {
   return new Map([...edits].map(([ref, story]) => [ref, JSON.stringify(story)]))
 }
+
+/** The edits as the tab keeps them, for JSON: each story's args by its ref. */
+export function editsKept(edits: Edits): Record<string, Readonly<Record<string, unknown>>> {
+  return Object.fromEntries(edits)
+}
+
+/** The edits the tab kept, as JSON gave them back: each story's that's an object of args; none otherwise. */
+export function keptEdits(value: unknown): Edits {
+  const edits = new Map<string, Readonly<Record<string, unknown>>>()
+  if (!isObject(value)) return edits
+  for (const [ref, story] of Object.entries(value)) if (isObject(story) && Object.keys(story).length > 0) edits.set(ref, { ...story })
+  return edits
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
 
 /** Whether two lists of a story's args say the same. */
 export function sameArgs(a: readonly StoryArg[] | null | undefined, b: readonly StoryArg[] | null | undefined): boolean {

@@ -3,6 +3,7 @@
 // Opened, or changed by hand, the address takes the canvas there. Its hash names a design by its id,
 // a story by its id (its first design the filters show), or an HTML design by its file, from the
 // project's folder or the end of its path, with or without `.html`, as htmlboard's links named them.
+// The page a design opens on by itself (opened.ts) names it the same way.
 
 import { isShown, optionsOf, type FilterKind, type Filters } from './filters.ts'
 import type { CanvasState } from './state.ts'
@@ -11,7 +12,7 @@ import type { Board, Design } from './types.ts'
 const KINDS: readonly FilterKind[] = ['sizes', 'themes']
 
 /** The design a link's hash names (decoded, without `#`), by id; null when it names none. */
-export function linkedDesign(state: CanvasState, name: string): string | null {
+export function linkedDesign(state: Pick<CanvasState, 'designs' | 'order' | 'filters'>, name: string): string | null {
   if (name === '') return null
   if (state.designs.has(name)) return name
   // A story: its first design the filters show, else its first
@@ -65,9 +66,13 @@ export function linkOf(state: CanvasState): string {
     parts.push(`${kind}=${shown.map(encodeURIComponent).join(',')}`)
   }
   const query = parts.length === 0 ? '' : `?${parts.join('&')}`
+  return query + (state.selected === null ? '' : hashOf(state.selected))
+}
+
+/** The hash that names a design, by its id: `#src-poll--as-designed:mobile`. */
+export function hashOf(id: string): string {
   // `:`, `/` and `@` can stay as they are in a hash, which keeps a story's design readable
-  const hash = state.selected === null ? '' : `#${encodeURIComponent(state.selected).replace(/%(3A|2F|40)/gi, (code) => decodeURIComponent(code))}`
-  return query + hash
+  return `#${encodeURIComponent(id).replace(/%(3A|2F|40)/gi, (code) => decodeURIComponent(code))}`
 }
 
 /** The file of an HTML design, from the project's folder, as its address has it; null for another design. */

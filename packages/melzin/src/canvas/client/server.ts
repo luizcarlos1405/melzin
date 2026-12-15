@@ -104,11 +104,12 @@ export interface ServerEvents {
 }
 
 /**
- * Hears the server's events, as `tab`: the server keeps what the tab shows while it's connected.
- * EventSource connects again by itself when the server comes back.
+ * Hears the server's events, as `tab`: the server keeps what the tab shows while it's connected. With
+ * no tab, as for a design opened by itself, it's no canvas to the server. EventSource connects again
+ * by itself when the server comes back.
  */
-export function listen(events: ServerEvents, tab: string): EventSource {
-  const source = new EventSource(`${EVENTS_PATH}?${new URLSearchParams({ tab })}`)
+export function listen(events: ServerEvents, tab?: string): EventSource {
+  const source = new EventSource(tab === undefined ? EVENTS_PATH : `${EVENTS_PATH}?${new URLSearchParams({ tab })}`)
   let lost = false
   const parsed = <T>(listener: (data: T) => void) => (event: MessageEvent<string>) => {
     let data: T

@@ -23,7 +23,7 @@
     listShown: boolean
     /** The zoom, in %. */
     zoom: number
-    /** The address of the design under the buttons over the canvas, which their Open link opens; null with none. */
+    /** The page the design under the buttons over the canvas opens on by itself, beside its panel, which their Open link goes to; null with none. */
     open: string | null
     /** How far the pictures made out of sight have got while they're made, like "Pictures 3 of 8". */
     pictures: string | null
@@ -125,7 +125,7 @@
       <button class="mini" id="use-design" type="button" title={inUse ? 'Stop using it (U, Esc)' : 'Use it: clicks and keys go to its page (U)'} aria-label="Use" aria-pressed={inUse} onclick={() => onUse()}><Icon name="use" /></button>
       <button class="mini" id="copy-image" type="button" title="Copy as an image (C)" aria-label="Copy as an image" onclick={() => onCopy()}><Icon name="copy" /></button>
       <button class="mini" id="save-image" type="button" title="Save as an image (S); Shift + click: choose the folder" aria-label="Save as an image" onclick={(event) => onSave({ choose: event.shiftKey })}><Icon name="save" /></button>
-      <a class="mini" id="open" href={open} target="_blank" rel="noopener" title="Open on its own, in a new tab (Enter)" aria-label="Open on its own"><Icon name="open" /></a>
+      <a class="mini" id="open" href={open} title="Open on its own, beside its panel (Enter)" aria-label="Open on its own"><Icon name="open" /></a>
     </div>
     <Toolbar {listShown} {zoom} {pictures} {help} {panelShown} {onToggleList} {onZoomOut} {onZoomTo} {onZoomIn} {onFitAll} {onReload} {onHelp} {onTogglePanel} />
     {#if help}

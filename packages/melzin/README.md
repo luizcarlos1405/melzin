@@ -58,8 +58,8 @@ row above or below, to the same story's design there. Enter opens the design sel
 
 The panel at the right shows the design selected: its story's args, to edit as JSON, and what happened in its frame:
 the callbacks its view called, and the links, forms and pages it would have gone to, which the frame logs rather than
-follows. An edit shows in every frame of the story, at each size and theme, until the canvas reloads, and what isn't
-JSON says why and changes nothing. `P` shows and hides the panel, which shows at first on a wide screen.
+follows. An edit shows in every frame of the story, at each size and theme, and what isn't JSON says why and changes
+nothing. Edits last until the tab reloads. `P` shows and hides the panel, which shows at first on a wide screen.
 
 `U`, or the panel's Use button, uses the design selected, and the Use button over a design uses that one: its page
 takes the clicks and the keys, so you can fill its fields and press its buttons, while the wheel still moves the
@@ -68,7 +68,14 @@ canvas, unless it scrolls something in the page. Escape, or a click outside the 
 The buttons over the design under the pointer use it, copy it as an image, or save it: a PNG of its whole page, at the
 screen's density. `C` and `S` do the same for the design selected. Chrome and Edge save in a folder chosen the first
 time (`Shift + S` chooses another), never over an image there; other browsers download it. The last button opens the
-design on its own, in a new tab, as Enter does for the design selected.
+design on its own, as Enter does for the design selected.
+
+A design opened on its own shows on a page of Melzin's, `/__melzin/design#` and its id, in the same tab: its page
+at its size, scaled down only as far as the window needs, beside the panel. Its page takes the clicks and the keys,
+with no use to start. A design that grows to fit its page on the canvas shows in a window of its size, where its page
+scrolls. The edits are the same there as on the canvas, for the tab. `R` loads the page again and `P` shows and hides
+the panel, while the design's page doesn't have the focus. A button opens the page by itself, with nothing of
+Melzin's around it, and the Canvas button, or Back, goes back to the canvas, on the view it had.
 
 Your browser draws the image from the page as its frame shows it: with what's open over it (popovers and modal
 dialogs), its animations where they are, and its boxes scrolled where they are, in columns too. Nothing in it shows

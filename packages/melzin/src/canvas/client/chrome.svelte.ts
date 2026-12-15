@@ -1,7 +1,7 @@
 // The canvas's page and its controls, which are Svelte views (../ui, decision 17), mounted in the
-// canvas's document. A .svelte.ts module: Melzin's build compiles it, and the views, with its own
-// Svelte (build.ts), never the project's. This module and the views are the only parts of the canvas
-// that know Svelte.
+// canvas's document; and the page a design opens on by itself (ui/Opened.svelte), in its own. A
+// .svelte.ts module: Melzin's build compiles it, and the views, with its own Svelte (build.ts), never
+// the project's. This module and the views are the only parts of the canvas that know Svelte.
 //
 // The shell sets what the page shows through the props this module gives back, as it writes the stage:
 // each is Svelte's raw state, so a new value shows in the page a microtask later, unless the shell asks
@@ -12,6 +12,7 @@ import type { FilterChange } from '../core/filters.ts'
 import { LOADING_LIST, type List } from '../core/list.ts'
 import { NO_PANEL, type PanelView } from '../core/panel.ts'
 import Canvas from '../ui/Canvas.svelte'
+import Opened from '../ui/Opened.svelte'
 
 /** What the canvas's page shows, and what a click or a key in it does: ui/Canvas.svelte's props. */
 export interface CanvasProps {
@@ -96,6 +97,47 @@ export function mountCanvas(body: HTMLElement): CanvasProps {
     onClearEvents: nothing,
   })
   mount(Canvas, { target: body, props })
+  return props
+}
+
+/** What the page a design opens on by itself shows, and what a click or a key in it does: ui/Opened.svelte's props. */
+export interface OpenedProps {
+  design: { name: string; width: number; height: number } | null
+  canvas: string
+  page: string | null
+  notice: string | null
+  panelShown: boolean
+  panel: PanelView
+  onReload: () => void
+  onTogglePanel: () => void
+  onClosePanel: () => void
+  onEditArg: (edit: { name: string; value: unknown }) => void
+  onResetArg: (arg: { name: string }) => void
+  onResetArgs: () => void
+  onClearEvents: () => void
+}
+
+/**
+ * Puts the page a design opens on by itself in the document's body, as it is until the board comes:
+ * no design yet, the panel put away, and buttons that do nothing until the shell says what they do.
+ */
+export function mountOpened(body: HTMLElement): OpenedProps {
+  const props = live<OpenedProps>({
+    design: null,
+    canvas: '/',
+    page: null,
+    notice: null,
+    panelShown: false,
+    panel: NO_PANEL,
+    onReload: nothing,
+    onTogglePanel: nothing,
+    onClosePanel: nothing,
+    onEditArg: nothing,
+    onResetArg: nothing,
+    onResetArgs: nothing,
+    onClearEvents: nothing,
+  })
+  mount(Opened, { target: body, props })
   return props
 }
 

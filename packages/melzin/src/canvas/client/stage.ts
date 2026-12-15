@@ -25,12 +25,11 @@ import type { Page } from '../core/pages.ts'
 import type { FrameLook, Overlay } from '../core/state.ts'
 import type { Board, Design, Rect } from '../core/types.ts'
 import { fitFrame, grownFrame, measureFrame } from './fit.ts'
+import { writeEdits } from './frames.ts'
 import { isBuilding } from './open.ts'
 
 /** A page's content changes this close together are measured once. */
 const MEASURE_MS = 50
-/** The attribute on a story's <iframe> that edits its args, as JSON (frame-state.ts says the same). */
-export const ARGS_ATTRIBUTE = 'data-args'
 
 export interface Measure {
   /** The width the page is laid out at: its window's, from inside it. */
@@ -335,9 +334,7 @@ export class Stage {
 
   /** Writes the edits to its story's args on a frame's <iframe>, or takes them off. */
   #writeEdits(frame: Frame, iframe: HTMLIFrameElement): void {
-    const edits = frame.design.ref === undefined ? undefined : this.#edits.get(frame.design.ref)
-    if (edits === undefined) iframe.removeAttribute(ARGS_ATTRIBUTE)
-    else if (iframe.getAttribute(ARGS_ATTRIBUTE) !== edits) iframe.setAttribute(ARGS_ATTRIBUTE, edits)
+    writeEdits(iframe, frame.design.ref === undefined ? undefined : this.#edits.get(frame.design.ref))
   }
 
   #hide(node: HTMLElement | undefined): void {

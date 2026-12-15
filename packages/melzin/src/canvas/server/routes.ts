@@ -1,6 +1,7 @@
 // The canvas's routes on Melzin's server:
 //
 //   /                          the canvas
+//   /__melzin/design#<id>      a design opened by itself, beside its panel
 //   /__melzin/board.json       what it shows: its sections and designs
 //   /__melzin/canvas/…         its scripts and stylesheet
 //   /__melzin/events           what the server tells it, as it happens: the pictures made, files
@@ -14,17 +15,17 @@ import { readFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import type { Board } from '../core/types.ts'
-import { ASSETS_PATH, BOARD_PATH, EVENTS_PATH, MAKER_PATH, PICTURES_PATH, STATE_PATH } from '../paths.ts'
+import { ASSETS_PATH, BOARD_PATH, DESIGN_PATH, EVENTS_PATH, MAKER_PATH, PICTURES_PATH, STATE_PATH } from '../paths.ts'
 import type { FoundBrowser } from './browser.ts'
 import { eventStream } from './events.ts'
 import { pictureMakers } from './makers.ts'
-import { canvasHtml, makerHtml } from './page.ts'
+import { canvasHtml, makerHtml, openedHtml } from './page.ts'
 import { reportOf, tabOf, tabs } from './tabs.ts'
 
 export interface CanvasOptions {
   /** What the canvas shows, as it is when it's asked. */
   board(): Board
-  /** The folder of the built client: canvas.js, maker.js and canvas.css. */
+  /** The folder of the built client: canvas.js, opened.js, maker.js and canvas.css. */
   clientDir: string
   /** The project's root: the files the pages use are found from it. */
   root: string
@@ -127,6 +128,10 @@ export function canvasRoutes(options: CanvasOptions): CanvasRoutes {
       if (request.method !== 'GET' && request.method !== 'HEAD') return false
       if (pathname === '/') {
         send(request, response, 200, 'text/html; charset=utf-8', canvasHtml())
+        return true
+      }
+      if (pathname === DESIGN_PATH) {
+        send(request, response, 200, 'text/html; charset=utf-8', openedHtml())
         return true
       }
       if (pathname === BOARD_PATH) {

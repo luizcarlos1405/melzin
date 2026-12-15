@@ -245,9 +245,11 @@ export type CanvasEvent =
   | { type: 'go'; id: string; now: number }
   /**
    * The address names a design (see links.ts): the canvas goes to it. `open`: it opens on it, fitted
-   * at once rather than gliding there, and keeps fitting it as pages are measured.
+   * at once rather than gliding there, and keeps fitting it as pages are measured. `kept`: the canvas
+   * opened on the view of last time, as when it's back from the design's own page, and stays there
+   * when the design shows in it.
    */
-  | { type: 'link'; name: string; open: boolean; now: number }
+  | { type: 'link'; name: string; open: boolean; kept?: boolean; now: number }
   /** An arrow key: selects the design it goes to (see keys.ts) and fits it. */
   | { type: 'step'; direction: Direction; now: number }
   /** An image of a design is to be made (see Exporting), or has been: null. */
@@ -323,11 +325,13 @@ export interface Options {
   folded?: Iterable<string>
   /** The screen has no hover, like a phone's. */
   hoverless?: boolean
+  /** The edits to the stories' args, kept for the tab (see panel.ts). Default: none. */
+  edits?: Edits
 }
 
 export function initialState(
   screen: Size,
-  { reducedMotion = false, ask = pictureAsk(false, 1, 15), filters = NO_FILTERS, hidden = [], folded = [], hoverless = false }: Options = {},
+  { reducedMotion = false, ask = pictureAsk(false, 1, 15), filters = NO_FILTERS, hidden = [], folded = [], hoverless = false, edits = new Map() }: Options = {},
 ): CanvasState {
   return {
     board: EMPTY,
@@ -377,7 +381,7 @@ export function initialState(
     using: null,
     logs: new Map(),
     args: new Map(),
-    edits: new Map(),
+    edits,
   }
 }
 
@@ -487,11 +491,14 @@ function step(state: CanvasState, event: CanvasEvent): CanvasState {
       }
     }
     case 'go':
-      return withPages(goTo(state, event.id, now), now)
+      return withPages(goTo(state, event.id, true, now), now)
     case 'link': {
       const id = linkedDesign(state, event.name)
       if (id === null) return state
-      const went = goTo(state, id, now)
+      const shown = goTo(state, id, false, now)
+      const rect = shown.layout.designs.get(id)
+      if (event.open && event.kept === true && rect !== undefined && !isAway(rect, shown.view, shown.screen)) return withPages(shown, now)
+      const went = select(shown, id, true, now)
       return withPages(event.open ? refit({ ...went, glide: null, autoFit: id }, now) : went, now)
     }
     case 'step': {
@@ -1218,8 +1225,8 @@ function withHidden(state: CanvasState, hidden: ReadonlySet<string>, reveal: boo
   return view === null ? next : glideTo(next, view, now)
 }
 
-/** Goes to a design: its section shown, its size and theme shown, selected and fitted. */
-function goTo(state: CanvasState, id: string, now: number): CanvasState {
+/** Goes to a design: its section shown, its size and theme shown, and selected; `fit`: and fitted. */
+function goTo(state: CanvasState, id: string, fit: boolean, now: number): CanvasState {
   const design = state.designs.get(id)
   if (design === undefined) return state
   let next: CanvasState = { ...state, autoFit: null }
@@ -1229,7 +1236,7 @@ function goTo(state: CanvasState, id: string, now: number): CanvasState {
     const place = placed(next.board, next.heights, filters, next.hidden)
     next = { ...next, filters, layout: place, hover: next.hover !== null && place.designs.has(next.hover) ? next.hover : null }
   }
-  return select(next, id, true, now)
+  return select(next, id, fit, now)
 }
 
 /**

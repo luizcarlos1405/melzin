@@ -1,9 +1,9 @@
 // Builds what tsc doesn't (see tsconfig.build.json): the frame runtime, bundled for the browser with
 // Testing Library, which loads only for stories with `play`, and the runtime's Svelte components,
-// which the project's own Svelte compiles when a frame loads; the canvas's client and the page that
-// makes pictures out of sight, each bundled with the core, and the canvas's stylesheet; and the
-// inspector, the script the commands add to a design's page to measure it, as one script (IIFE)
-// that the server injects as it is.
+// which the project's own Svelte compiles when a frame loads; the canvas's client, the page a design
+// opens on by itself and the page that makes pictures out of sight, each bundled with the core, and
+// the stylesheet they share; and the inspector, the script the commands add to a design's page to
+// measure it, as one script (IIFE) that the server injects as it is.
 //
 // The canvas's controls are Svelte views (src/canvas/ui, decision 17), compiled here into the
 // canvas's script with the Svelte Melzin is built with, never the project's.
@@ -61,7 +61,7 @@ await bundle({
 for (const name of ['Frame.svelte', 'Layer.svelte']) await cp(`src/client/${name}`, `dist/client/${name}`)
 
 await bundle({
-  entrypoints: ['src/canvas/client/canvas.ts', 'src/canvas/client/maker.ts'],
+  entrypoints: ['src/canvas/client/canvas.ts', 'src/canvas/client/opened.ts', 'src/canvas/client/maker.ts'],
   outdir: 'dist/canvas/client',
   target: 'browser',
   format: 'esm',

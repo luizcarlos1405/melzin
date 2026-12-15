@@ -17,7 +17,7 @@
     <div><dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Previous, next design</dd></div>
     <div><dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd>The design above, below</dd></div>
     <div><dt><kbd>U</kbd></dt><dd>Use the design: clicks and keys go to its page</dd></div>
-    <div><dt><kbd>Enter</kbd></dt><dd>Open the design on its own</dd></div>
+    <div><dt><kbd>Enter</kbd></dt><dd>Open the design on its own, beside its panel</dd></div>
     <div><dt><kbd>C</kbd> <kbd>S</kbd></dt><dd>Copy, save the design as an image</dd></div>
     <div><dt><kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>C</kbd></dt><dd>Copy a reference to the element or design, for an AI agent</dd></div>
     <div><dt><kbd>/</kbd></dt><dd>Search</dd></div>

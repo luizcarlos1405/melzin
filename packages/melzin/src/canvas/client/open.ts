@@ -7,7 +7,7 @@ import { BUILD_MS, LOAD_MS, QUIET_MS } from '../core/pictures.ts'
 import { fitFrame, measureFrame } from './fit.ts'
 
 /** Where Melzin's frames say how far they've got: loading, rendering, playing, then ready or error. */
-const STATUS = 'data-melzin-status'
+export const STATUS = 'data-melzin-status'
 const DONE = new Set(['ready', 'error'])
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
@@ -175,6 +175,16 @@ export function filesOf(win: Window, own = true): string[] {
     // Can't tell: its own file only
   }
   return [...urls]
+}
+
+/** Whether a page loaded one of the files (their addresses), its own among them; true when it can't tell. */
+export function pageUses(iframe: HTMLIFrameElement, paths: ReadonlySet<string>): boolean {
+  try {
+    const win = iframe.contentWindow
+    return win !== null && filesOf(win).some((url) => paths.has(decodeURIComponent(new URL(url).pathname)))
+  } catch {
+    return true // another site's page
+  }
 }
 
 /** The page's own status, as Melzin's frames say it: null for a page that doesn't say. */

@@ -38,9 +38,9 @@ npx melzin        # or pnpm exec melzin, bunx --bun melzin, or the project's scr
   `AsDesigned` story in `src/lib/MemberCard.stories.ts`.
 - The commands don't need it: each one uses the Melzin running for the project, or starts one out of sight.
 - The user can try a design there: `U` uses the design selected, so its page takes clicks and keys, and the panel
-  at the right logs the callbacks its view calls and the links and forms it would follow. The panel also edits the
-  story's args, in every frame of the story, until the canvas reloads: an edit the user wants kept goes in the
-  stories file.
+  at the right logs the callbacks its view calls and the links and forms it would follow. Enter opens the design on
+  a page of its own, `/__melzin/design#<id>`, at its size, beside the same panel. The panel also edits the story's
+  args, in every frame of the story, until the tab reloads: an edit the user wants kept goes in the stories file.
 
 The commands below are written `npx melzin`; run them as the project runs its packages.
 

@@ -8,6 +8,8 @@ import { argsSaid, eventSaid, eventsSaid, type FrameEvent, type StoryArg } from 
 
 /** The event a frame's window gets for each event it logs, with the event as its detail (frame-state.ts says the same). */
 export const EVENT_NAME = 'melzin:event'
+/** The attribute on a story's <iframe> that edits its args, as JSON (frame-state.ts says the same). */
+export const ARGS_ATTRIBUTE = 'data-args'
 
 /** What a page says on `window.__melzin`, when the canvas can read it. */
 function saidBy(iframe: HTMLIFrameElement | null): Record<string, unknown> | null {
@@ -33,6 +35,12 @@ export function listenToFrame(iframe: HTMLIFrameElement, heard: (events: FrameEv
     const one = eventSaid((event as CustomEvent).detail)
     if (one !== null) heard([one], false)
   })
+}
+
+/** Writes the edits to its story's args on a frame's <iframe>, as JSON, or takes them off (undefined). */
+export function writeEdits(iframe: HTMLIFrameElement, edits: string | undefined): void {
+  if (edits === undefined) iframe.removeAttribute(ARGS_ATTRIBUTE)
+  else if (iframe.getAttribute(ARGS_ATTRIBUTE) !== edits) iframe.setAttribute(ARGS_ATTRIBUTE, edits)
 }
 
 /** A story's args, as its frame says them now: null for a page, which has none, and for one the canvas can't read. */
