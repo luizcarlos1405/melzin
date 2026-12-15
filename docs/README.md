@@ -102,6 +102,7 @@ renderer, in [#20](https://github.com/luizcarlos1405/melzin/issues/20).
 | [15](decisions/015-melzin-checks-the-isolation-rules-itself.md) | Melzin checks the isolation rules itself | accepted |
 | [16](decisions/016-a-view-with-no-props-needs-no-stories-file.md) | A view with no props needs no stories file | accepted |
 | [17](decisions/017-melzin-designs-its-own-canvas.md) | Melzin designs its own canvas | accepted |
+| [18](decisions/018-a-story-builds-at-its-sizes-height.md) | A story builds itself in a window as tall as its size, then its frame fits what it shows | accepted |
 
 A decision gets a record when it's hard to reverse, or when someone would otherwise argue it again. Smaller choices
 live in the code and the issues. An accepted record isn't rewritten: a change gets a new record, and the old one

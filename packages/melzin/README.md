@@ -429,7 +429,8 @@ fills each size's height. The file's default export or the preview file can say 
 
 A story renders and runs its `play` in a window exactly as tall as its size, so what `play` opens goes where it would
 on a screen that size: a menu below its button, not above it. Its design is then as tall as what it shows, with
-what's open over it, so a story needs no wrapper or `fullscreen` to show these whole:
+what's open over it ([decision 18](../../docs/decisions/018-a-story-builds-at-its-sizes-height.md)), so a story needs
+no wrapper or `fullscreen` to show these whole:
 
 - popovers and modal dialogs, which open in the top layer;
 - boxes CSS places against an anchor (`position-anchor`, `position-area`, `position-try-fallbacks`);
