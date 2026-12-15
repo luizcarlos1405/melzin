@@ -63,7 +63,7 @@
       <button class="tool" id="reload" type="button" title="Load the page again; the edits stay (R)" aria-label="Load the page again" disabled={design === null} onclick={onReload}><Icon name="reload" /></button>
       <a class="tool" id="open-page" href={page} target="_blank" rel="noopener" title="Open its page by itself, in a new tab" aria-label="Open its page by itself" aria-disabled={page === null}><Icon name="open" /></a>
       <span class="sep" aria-hidden="true"></span>
-      <button class="tool" id="toggle-panel" type="button" title="Show or hide the panel (P)" aria-label="Show or hide the panel" aria-pressed={panelShown} onclick={onTogglePanel}><Icon name="panel" /></button>
+      <button class="tool" id="toggle-panel" type="button" title="Show or hide the panel (P)" aria-label="Show or hide the panel" aria-pressed={panelShown && design !== null} disabled={design === null} onclick={onTogglePanel}><Icon name="panel" /></button>
     </div>
     <div class="notice" id="notice" role="alert" hidden={notice === null}>{notice}</div>
   </main>
