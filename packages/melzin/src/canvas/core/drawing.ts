@@ -564,8 +564,9 @@ export function sourceRules(css: string): SourceRule[] {
  * pseudo-element's two colons as one, no `all and` in a media query, `odd` and `even` as `2n+1` and
  * `2n`, and a number's 0 before its point (`.5em`). A frame's mode as the canvas's probe writes it in
  * the page, `(width >= 0px)` or `(width < 0px)` for `(prefers-color-scheme: dark)` (probe.ts), is the
- * mode as the text says it. Rules that aren't the same can share a key (`.a .b` and `.a.b`), which only
- * gives more rules to compare.
+ * mode as the text says it, and so is a page's own focus as it writes the focus's pseudo-classes,
+ * `:is(:focus-within, [data-melzin-focus~="within"])` for `:focus-within` (focus.ts). Rules that
+ * aren't the same can share a key (`.a .b` and `.a.b`), which only gives more rules to compare.
  */
 export function ruleKey(within: readonly string[], selector: string): string {
   return [...within, selector].map(keyPart).join('|')
@@ -576,6 +577,7 @@ export function keyPart(part: string): string {
   let key = part.replace(/["'\s]/g, '').toLowerCase()
   if (key.includes('::')) key = key.replace(/::/g, ':')
   if (key.startsWith('@media')) key = key.replace(/^@mediaalland(?=\()/, '@media').replace(/\(prefers-color-scheme(?::[a-z-]+)?\)|\(width(?:>=|<)0px\)/g, '(mode)')
+  if (key.includes('data-melzin-focus')) key = key.replace(/:is\(:(focus(?:-visible|-within)?),\[data-melzin-focus~=(?:focus|visible|within)\]\)/g, ':$1')
   if (key.includes('(odd)') || key.includes('(even)')) key = key.replace(/\(odd\)/g, '(2n+1)').replace(/\(even\)/g, '(2n)')
   if (/\.\d/.test(key)) key = key.replace(/(?<![\w.\\])\.(?=\d)/g, '0.')
   return key

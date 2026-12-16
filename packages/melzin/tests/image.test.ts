@@ -38,6 +38,7 @@ import {
   type Background,
   type RootBoxes,
 } from '../src/canvas/core/drawing.ts'
+import { focusSelector } from '../src/canvas/focus.ts'
 import { withProbe } from '../src/canvas/probe.ts'
 import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, launchBrowser } from './helpers.ts'
 
@@ -326,6 +327,9 @@ describe("a rule a browser can't write back whole, which the copy takes from its
     // A frame's mode as the canvas's probe writes it in the page
     expect(ruleKey(['@media (prefers-color-scheme: dark)'], '.a')).toBe(ruleKey(['@media (width >= 0px)'], '.a'))
     expect(ruleKey(['@media screen and (prefers-color-scheme:light)'], '.a')).toBe(ruleKey(['@media screen and (width < 0px)'], '.a'))
+    // And a page's own focus, as it writes the focus's pseudo-classes in its stylesheets
+    expect(ruleKey([], '.menu:not(:focus-within) a:focus, a:focus-visible')).toBe(ruleKey([], focusSelector('.menu:not(:focus-within) a:focus, a:focus-visible')))
+    expect(ruleKey([], '.a:focus')).not.toBe(ruleKey([], '.a[data-melzin-focus~="focus"]'))
     expect(ruleKey([], '.w-1\\.5')).not.toBe(ruleKey([], '.w-10\\.5'))
     expect(ruleKey(['@media all and (min-width: 1px)'], '.a')).not.toBe(ruleKey(['@media all'], '.a'))
     expect(ruleKey([], '.a')).not.toBe(ruleKey(['@media print'], '.a'))
@@ -425,9 +429,10 @@ describe.skipIf(BROWSER_PATH === undefined)('an image of a page, beside a screen
    * another height, then shoots the frame and draws it: why it didn't draw, or how much of it differs
    * from the screenshot. A frame in a `scheme` prefers that mode, as the canvas's rows of themes do:
    * Firefox's page does, and Chromium's when the system is in it too (`system`, the scheme by default)
-   * or when the page has the canvas's probe (`probe`). `then` runs in the frame after the shot and
-   * before the drawing, to see that the drawing leaves out what it changes; `count`, a colour, how much
-   * of the drawing is of it.
+   * or when the page has the canvas's probe (`probe`), which gives the page a focus of its own in a frame
+   * that says so, as the canvas's do (`own`). `then` runs in the frame after the shot and before the
+   * drawing, to see that the drawing leaves out what it changes; `count`, a colour, how much of the
+   * drawing is of it.
    */
   async function compare(
     html: string,
@@ -438,18 +443,30 @@ describe.skipIf(BROWSER_PATH === undefined)('an image of a page, beside a screen
       scheme = null,
       system = scheme ?? 'light',
       probe = false,
+      own = false,
       then = null,
       count = null,
-    }: { width?: number; height?: number; from?: number; scheme?: 'light' | 'dark' | null; system?: 'light' | 'dark'; probe?: boolean; then?: string | null; count?: [number, number, number] | null } = {},
+    }: {
+      width?: number
+      height?: number
+      from?: number
+      scheme?: 'light' | 'dark' | null
+      system?: 'light' | 'dark'
+      probe?: boolean
+      own?: boolean
+      then?: string | null
+      count?: [number, number, number] | null
+    } = {},
   ): Promise<Compared> {
     const path = `/page-${++pages}.html`
     files.set(path, probe ? withProbe(html) : html)
     await page.emulateMedia({ colorScheme: system })
     await page.evaluate(
-      async ([path, width, height, from, scheme]) => {
+      async ([path, width, height, from, scheme, own]) => {
         const iframe = document.createElement('iframe')
         iframe.style.cssText = `position: absolute; left: 0; top: 0; width: ${width}px; height: ${from}px; border: 0`
         if (scheme !== null) iframe.style.colorScheme = scheme
+        if (own) iframe.dataset.focus = 'own'
         iframe.src = path
         await new Promise((resolve) => {
           iframe.onload = resolve
@@ -465,7 +482,7 @@ describe.skipIf(BROWSER_PATH === undefined)('an image of a page, beside a screen
           await frames()
         }
       },
-      [path, width, height, from, scheme] as const,
+      [path, width, height, from, scheme, own] as const,
     )
     const shot = (await page.screenshot({ clip: { x: 0, y: 0, width, height } })).toString('base64')
     return page.evaluate(
@@ -850,6 +867,23 @@ describe.skipIf(BROWSER_PATH === undefined)('an image of a page, beside a screen
       x-badge:not(:defined) { display: none }`,
     )
     expectLike(await compare(page))
+  })
+
+  test("what has a page's own focus on the canvas, as its frame shows it: the rules for :focus and :focus-within, the menu they open, and the browser's ring", async () => {
+    // The menu's border is a rule a browser can't write back whole, which the copy finds in the
+    // stylesheet's text, by the selector the page's own focus rewrote
+    const page = html(
+      `<div class="menu"><input id="search" value="Pizza"><div class="list"></div></div>
+      <script>document.getElementById('search').focus()</script>`,
+      `:root { --line: #12b76a } body { margin: 0; font: 16px sans-serif } .menu { padding: 10px }
+      input { width: 160px; font: inherit; border: 2px solid #98a2b3 } input:focus { border-color: #2f6fde }
+      .list { display: none; height: 80px; margin-top: 10px; background: #d92d20 }
+      .menu:focus-within .list { display: block; border: 6px solid var(--line); border-left-width: 30px }`,
+    )
+    const drawn = await compare(page, { probe: true, own: true, count: [217, 45, 32] })
+    expectLike(drawn)
+    // The menu its focus opens is in the image: 80 px of it, across the frame but for the menu's padding
+    expect(drawn.counted!).toBeGreaterThan(0.25)
   })
 
   test("a root font size in rem, which an image would count twice: the copy of the root has the size the frame computed, where a drawing of it says so", async () => {

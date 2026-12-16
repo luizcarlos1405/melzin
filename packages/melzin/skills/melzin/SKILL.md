@@ -326,9 +326,6 @@ syntax, and Svelte's own tools check the rest:
   When a story looks bare, it's the first thing to check. Its `context` gives every story's components Svelte
   contexts, like a locale.
 - **Errors show in the frame,** and `melzin check` reports them, with the first of the project's files in the stack.
-- **Each page on the canvas has a focus of its own,** which the browser doesn't know about, so `:focus`,
-  `:focus-visible` and `:focus-within` styles don't show there when zoomed in, nor what they open, but in the design
-  the user uses (`U`). `melzin shot` shows them.
 - **Story args are live,** as a host's `$state` bound to each prop: a view that changes a `$bindable()` prop, or part
   of one, shows it. A `play` that needs to show the view taking new props calls `await updateArgs({ … })`.
 - **In a form that `form.reset()` clears,** set a radio's or a checkbox's first value with `defaultChecked={…}`: with

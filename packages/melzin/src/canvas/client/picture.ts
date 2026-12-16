@@ -10,10 +10,11 @@
 // What it can't show: files from another site that doesn't allow reading them (CORS), pages inside
 // the page (iframes), shadow DOM, backdrop-filter, a page scrolled in its frame, and a box scrolled
 // right to left, from its end (a reversed flex box) or with only text in it. An SVG's own animations
-// (SMIL) show at their start, and nothing shows focused, as in a design's frame, which leaves the tab's
-// focus to the canvas (focus.ts). The page's background images, when one is fixed to the window,
-// spaced to fit, in image-set() or of no size of its own, cover only the box they're from
-// (placedBackground). An image of another site that doesn't allow reading it leaves its place empty,
+// (SMIL) show at their start. What has the browser's focus doesn't show it in an image, but what has
+// the focus of its own that a page on the canvas keeps does: the page marks it, and what it's in, with
+// an attribute its rules match (focus.ts), which the copy keeps. The page's background images, when
+// one is fixed to the window, spaced to fit, in image-set() or of no size of its own, cover only the
+// box they're from (placedBackground). An image of another site that doesn't allow reading it leaves its place empty,
 // and a video shows the frame it is at, or its poster, without its controls. A rule a script added or
 // changed, or with the selector of one a script added or deleted, and a rule nested in another or with
 // rules nested in it, lose a shorthand that uses var() when they set one of its longhands after it

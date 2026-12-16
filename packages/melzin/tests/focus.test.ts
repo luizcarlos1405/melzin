@@ -1,10 +1,12 @@
-// A page's own focus, in a frame that says so: for the page's scripts it's as the browser's, and the
-// tab's stays where it was, whatever the pages in its frames do.
+// A page's own focus, in a frame that says so: for the page's scripts it's as the browser's, its styles
+// for the focus show as in a tab of its own, and the tab's focus stays where it was, whatever the pages
+// in its frames do.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { Browser, Frame, Page } from 'playwright-core'
+import { focusSelector } from '../src/canvas/focus.ts'
 import { withProbe } from '../src/canvas/probe.ts'
 import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, eventually, launchBrowser } from './helpers.ts'
 
@@ -45,6 +47,47 @@ const PAGE = `<!doctype html>
 </html>
 `
 
+/**
+ * A page whose styles show the focus: a menu that :focus-within opens, as a dropdown does, and one that
+ * daisyUI's way closes, focus rings, rules in at-rules, nested, in a stylesheet it links, and in a shadow
+ * root, and a rule of the same specificity after :focus, which wins.
+ */
+const STYLED = `<!doctype html>
+<html>
+<head>
+<title>Styled</title>
+<style>
+  @import url("/imported.css");
+  .menu { display: none; }
+  .dropdown:focus-within .menu { display: block; }
+  .daisy .menu { display: block; }
+  .daisy:not(details, .dropdown-open, :focus-within) .menu { display: none; }
+  button:focus { outline: 3px solid rgb(255, 0, 0); }
+  button:focus-visible { outline-style: dashed; }
+  button:focus { color: rgb(255, 0, 0); }
+  button.plain { color: rgb(0, 0, 255); }
+  @layer base, parts;
+  @layer base { .card { border: 2px solid rgb(0, 0, 0); } }
+  @media (min-width: 0px) { @layer parts { .card:has(:focus-visible) { border-color: rgb(0, 128, 0); } } }
+  .card { & input:focus { background-color: rgb(255, 255, 0); } }
+</style>
+<link rel="stylesheet" href="/styled.css">
+</head>
+<body>
+<div class="dropdown" id="dropdown"><button id="trigger">Menu</button><ul class="menu" id="menu"><li><button id="item">Item</button></li></ul></div>
+<div class="dropdown daisy" id="daisy"><button id="daisy-trigger">Menu</button><ul class="menu" id="daisy-menu"><li>Item</li></ul></div>
+<div class="card" id="card"><input id="field"><button class="plain" id="plain">Plain</button></div>
+<div id="host"></div>
+<script>
+  host.attachShadow({ mode: 'open' }).innerHTML = '<style>:host(:focus-within) { outline: 1px solid rgb(0, 0, 255); } input:focus { color: rgb(0, 128, 0); }</style><input id="in-shadow">'
+</script>
+</body>
+</html>
+`
+const STYLED_CSS = '#linked:focus-within, .dropdown:focus-within { background-color: rgb(1, 2, 3); }\n'
+const IMPORTED_CSS = '.dropdown:focus-within #trigger { letter-spacing: 2px; }\n'
+const LATER_CSS = '.dropdown:focus-within #trigger { font-style: italic; }\n'
+
 interface Globals {
   heard: string[]
   named(node: unknown): string
@@ -60,13 +103,22 @@ describe.skipIf(BROWSER_PATH === undefined)("a page's own focus", () => {
   beforeAll(async () => {
     server = createServer((request, response) => {
       const url = new URL(request.url ?? '/', 'http://focus.invalid')
+      if (url.pathname === '/styled.css' || url.pathname === '/imported.css' || url.pathname === '/later.css') {
+        response.setHeader('Content-Type', 'text/css')
+        // What a stylesheet @imports comes once the page has looked at its stylesheets
+        if (url.pathname === '/styled.css') response.end(STYLED_CSS)
+        else setTimeout(() => response.end(url.pathname === '/imported.css' ? IMPORTED_CSS : LATER_CSS), 300)
+        return
+      }
       response.setHeader('Content-Type', 'text/html')
-      const frame = `<iframe src="/page"${url.pathname === '/own' ? ' data-focus="own"' : ''}></iframe>`
+      // Two frames of the page asked for, /page by default
+      const frame = `<iframe src="/${url.searchParams.get('page') ?? 'page'}"${url.pathname === '/own' ? ' data-focus="own"' : ''}></iframe>`
       const pages: Record<string, string> = {
         '/page': withProbe(PAGE),
         // The same page, with a field that asks for the focus as it loads
         '/asking': withProbe(PAGE.replace('<input id="second">', '<input id="second" autofocus>')),
         '/beside': '<!doctype html><input id="search">',
+        '/styled': withProbe(STYLED),
       }
       response.end(pages[url.pathname] ?? `<!doctype html><input id="search">${frame}${frame}`)
     }).listen(0)
@@ -79,11 +131,12 @@ describe.skipIf(BROWSER_PATH === undefined)("a page's own focus", () => {
     server?.close()
   }, HOOK_TIMEOUT)
 
-  /** Opens a tab with the page in two frames, with the keyboard in a field beside them. */
-  async function open(path: '/own' | '/shared'): Promise<void> {
-    await tab.goto(origin + path)
+  /** Opens a tab with a page in two frames, /page by default, with the keyboard in a field beside them. */
+  async function open(path: '/own' | '/shared', page = 'page'): Promise<void> {
+    await tab.goto(`${origin}${path}?page=${page}`)
     await tab.locator('#search').focus()
     pages = tab.frames().slice(1) as [Frame, Frame]
+    for (const each of pages) await each.waitForLoadState()
   }
   const keyboard = () => tab.evaluate(() => document.activeElement?.localName)
   const active = (page: Frame) => page.evaluate(() => (window as unknown as Globals).named(document.activeElement))
@@ -299,6 +352,141 @@ describe.skipIf(BROWSER_PATH === undefined)("a page's own focus", () => {
     }
   })
 
+  /** Moves the focus about the styled page: how it looks, and what its scripts' selectors find. */
+  const looks = (page: Frame) =>
+    page.evaluate(async () => {
+      const $ = (id: string) => document.getElementById(id)!
+      const style = (el: Element) => getComputedStyle(el)
+      const rendered = () => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve)))
+      const menus = () => [style($('menu')).display, style($('daisy-menu')).display]
+      const found = () => [
+        document.querySelector(':focus')?.id ?? null,
+        document.querySelectorAll(':focus-within').length,
+        $('item').closest(':focus-within')?.id ?? null,
+        $('dropdown').matches(':focus-within'),
+        $('trigger').matches(':focus-visible'),
+      ]
+      // Until its focus goes somewhere, its stylesheets are as written
+      const rewritten = () =>
+        [...document.styleSheets].some((sheet) => {
+          try {
+            return [...sheet.cssRules].some((rule) => rule.cssText.includes('melzin'))
+          } catch {
+            return false
+          }
+        })
+      const seen: Record<string, unknown> = { closed: menus(), rewritten: rewritten() }
+      $('trigger').focus()
+      seen.trigger = [...menus(), style($('trigger')).outlineColor, style($('trigger')).outlineStyle, style($('dropdown')).backgroundColor, style($('trigger')).letterSpacing, ...found()]
+      $('item').focus()
+      seen.item = [...menus(), ...found()]
+      $('daisy-trigger').focus()
+      seen.daisy = menus()
+      // A rule as specific as button:focus that comes after it wins
+      $('plain').focus()
+      seen.plain = [style($('plain')).color, style($('card')).borderColor]
+      $('field').focus()
+      seen.field = [style($('field')).backgroundColor, style($('field')).outlineStyle, style($('card')).borderColor, $('field').matches(':focus-visible')]
+      const shadow = $('host').shadowRoot!
+      const inShadow = shadow.querySelector('input')!
+      inShadow.focus()
+      seen.shadow = [style($('host')).outlineColor, style(inShadow).color, shadow.querySelector(':focus') === inShadow, $('host').matches(':focus-within')]
+      inShadow.blur()
+      // A stylesheet that comes once the page has the focus, and one whose text changes, as Vite's do
+      $('trigger').focus()
+      const later = document.head.appendChild(document.createElement('style'))
+      later.textContent = '.dropdown:focus-within #trigger { text-decoration-line: underline; }'
+      await rendered()
+      seen.later = style($('trigger')).textDecorationLine
+      later.textContent = '.dropdown:focus-within #trigger { text-decoration-line: line-through; }'
+      await rendered()
+      seen.changed = style($('trigger')).textDecorationLine
+      // And what a stylesheet that comes later @imports, once that has come
+      const importing = document.createElement('style')
+      const imported = new Promise((resolve) => importing.addEventListener('load', resolve, { once: true }))
+      importing.textContent = '@import url("/later.css");'
+      document.head.append(importing)
+      await imported
+      await rendered()
+      seen.imported = style($('trigger')).fontStyle
+      importing.remove()
+      $('trigger').blur()
+      seen.blurred = [...menus(), style($('trigger')).textDecorationLine, ...found()]
+      later.remove()
+      return seen
+    })
+
+  test('its styles for the focus show as in a tab of its own: a menu :focus-within opens, rings, and what a stylesheet that comes later says', async () => {
+    await tab.goto(`${origin}/styled`)
+    const browsers = await looks(tab.mainFrame())
+    expect(browsers).toEqual({
+      closed: ['none', 'none'],
+      rewritten: false,
+      trigger: ['block', 'none', 'rgb(255, 0, 0)', 'dashed', 'rgb(1, 2, 3)', '2px', 'trigger', 4, 'dropdown', true, true],
+      item: ['block', 'none', 'item', 6, 'item', true, false],
+      daisy: ['none', 'block'],
+      plain: ['rgb(0, 0, 255)', 'rgb(0, 128, 0)'],
+      field: ['rgb(255, 255, 0)', 'auto', 'rgb(0, 128, 0)', true],
+      shadow: ['rgb(0, 0, 255)', 'rgb(0, 128, 0)', true, true],
+      later: 'underline',
+      changed: 'line-through',
+      imported: 'italic',
+      blurred: ['none', 'none', 'none', null, 0, null, false, false],
+    })
+    await open('/own', 'styled')
+    expect(await looks(pages[0])).toEqual(browsers)
+    expect(await keyboard()).toBe('input')
+  })
+
+  test("pages side by side each show their own focus's styles; sharing the tab's, only the last one does", async () => {
+    const menus = () => Promise.all(pages.map((page) => page.evaluate(() => getComputedStyle(document.getElementById('menu')!).display)))
+    const focusBoth = async () => {
+      for (const page of pages) await page.evaluate(() => document.getElementById('trigger')!.focus())
+    }
+    await open('/own', 'styled')
+    await focusBoth()
+    expect(await menus()).toEqual(['block', 'block'])
+    await open('/shared', 'styled')
+    await focusBoth()
+    expect(await menus()).toEqual(['none', 'block'])
+  })
+
+  test("its focus shows as the keyboard's as Chromium's does: not after a real click, but on a field, and after a key, as when its design was in use", async () => {
+    const shows = (page: Frame, id: string) => page.evaluate((id) => [document.getElementById(id)!.matches(':focus'), document.getElementById(id)!.matches(':focus-visible')], id)
+    /** A real click on the trigger, a script that moves the focus on, to a button and to a field, and the click again with a key after it. */
+    const tour = async (page: Frame, pressing: () => Promise<void>) => {
+      await page.click('#trigger')
+      const clicked = await shows(page, 'trigger')
+      await page.evaluate(() => document.getElementById('item')!.focus())
+      const moved = await shows(page, 'item')
+      await page.evaluate(() => document.getElementById('field')!.focus())
+      const field = await shows(page, 'field')
+      await page.click('#trigger')
+      await pressing()
+      return [clicked, moved, field, await shows(page, 'trigger')]
+    }
+    await tab.goto(`${origin}/styled`)
+    const browsers = await tour(tab.mainFrame(), () => tab.keyboard.press('Shift'))
+    expect(browsers).toEqual([
+      [true, false],
+      [true, false],
+      [true, true],
+      [true, true],
+    ])
+    // A page with its own focus hears no keys, but a design in use does, and its page keeps the focus
+    // where it was once the use stops
+    await open('/own', 'styled')
+    const frame = (focus: string) => tab.evaluate((focus) => (document.querySelector('iframe')!.dataset.focus = focus), focus)
+    const own = await tour(pages[0], async () => {
+      await frame('tab')
+      await tab.keyboard.press('Shift')
+      await frame('own')
+      await tab.locator('#search').focus()
+    })
+    expect(own).toEqual(browsers)
+    expect(await keyboard()).toBe('input')
+  })
+
   test("in a page out of sight, it moves without a word, as a browser's does, for user-event to say", async () => {
     await open('/own')
     const [page] = pages
@@ -307,5 +495,25 @@ describe.skipIf(BROWSER_PATH === undefined)("a page's own focus", () => {
       document.getElementById('first')!.focus()
     })
     expect([await active(page), await heard(page)]).toEqual(['first', []])
+  })
+})
+
+describe('the selectors that match a page\'s own focus', () => {
+  test('say :focus, :focus-visible and :focus-within as themselves or the mark, wherever they are', () => {
+    const own = (pseudo: string, token: string) => `:is(:${pseudo}, [data-melzin-focus~="${token}"])`
+    expect(focusSelector('button:focus')).toBe(`button${own('focus', 'focus')}`)
+    expect(focusSelector('.a:focus-within .b, a:focus-visible::before')).toBe(`.a${own('focus-within', 'within')} .b, a${own('focus-visible', 'visible')}::before`)
+    expect(focusSelector('.dropdown:not(details, .dropdown-open, :focus-within) .menu')).toBe(`.dropdown:not(details, .dropdown-open, ${own('focus-within', 'within')}) .menu`)
+    expect(focusSelector('&:FOCUS-Within > .menu')).toBe(`&${own('focus-within', 'within')} > .menu`)
+    expect(focusSelector('.card:has(:focus-visible), :host(:focus-within)')).toBe(`.card:has(${own('focus-visible', 'visible')}), :host(${own('focus-within', 'within')})`)
+  })
+
+  test("leave what isn't one alone: escaped colons, strings, attributes, and other names", () => {
+    for (const selector of ['.focus\\:ring', '.a\\3a focus', '[title=":focus"]', "[data-x='a:focus-within']", ':focus-ring', ':-moz-focusring', ':focused', '.peer:hover', '']) {
+      expect(focusSelector(selector)).toBe(selector)
+    }
+    // Tailwind's focus: variant names its class with an escaped colon, before the real one
+    expect(focusSelector('.focus\\:ring-2:focus')).toBe('.focus\\:ring-2:is(:focus, [data-melzin-focus~="focus"])')
+    expect(focusSelector('.\\[\\&\\:focus\\]\\:x:focus-visible')).toBe('.\\[\\&\\:focus\\]\\:x:is(:focus-visible, [data-melzin-focus~="visible"])')
   })
 })

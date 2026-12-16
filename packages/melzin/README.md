@@ -78,9 +78,8 @@ the panel, while the design's page doesn't have the focus. A button opens the pa
 Melzin's around it, and the Canvas button, or Back, goes back to the canvas, on the view it had.
 
 Your browser draws the image from the page as its frame shows it: with what's open over it (popovers and modal
-dialogs), its animations where they are, and its boxes scrolled where they are, in columns too. Nothing in it shows
-focused, as in a design's frame, which leaves the tab's focus to the canvas: focus rings aren't drawn. Where an image
-differs from its frame:
+dialogs), its animations where they are, its boxes scrolled where they are, in columns too, and what has the page's
+focus, with what that opens. Where an image differs from its frame:
 
 - It can't show pages inside the page (iframes), shadow DOM, `backdrop-filter`, or files from another site that doesn't
   let pages read them: an image from such a site leaves its place empty. An SVG's own animations (SMIL) show at their
@@ -507,9 +506,11 @@ file's, then the preview file's.
 - **`play` runs after mount,** with the `canvas` (Testing Library's queries) and `userEvent` that Storybook passes,
   and `step`. On Melzin's canvas each page has a focus of its own, so stories that type side by side don't take it
   from each other, nor the keyboard from you. It goes where the browser moves it too: to a field with `autofocus`, into
-  a dialog that opens. The browser doesn't know of it, so styles for `:focus`, `:focus-visible` and `:focus-within`,
-  and what they show (a menu that opens while it has the focus), show in `melzin shot`, in Chromium's pictures
-  zoomed out and in the design in use, but not in the other pages zoomed in, nor in Firefox's pictures.
+  a dialog that opens. The page shows it as in a tab of its own: its rules for `:focus`, `:focus-visible` and
+  `:focus-within` apply, like one that opens a menu while it has the focus, and its scripts find it with
+  `matches(':focus')` or `querySelector(':focus-within')`. `:focus-visible` shows as Chromium shows it: always on a
+  field that takes text, elsewhere unless a click brought the focus, until a key is pressed. The exception is a
+  stylesheet from another site that doesn't let the page read it: its rules for the focus don't apply.
 - **The clock is frozen and randomness seeded,** so a story renders the same on every load. `Date.now()`, `new Date()`
   and `Temporal.Now` show 2026-01-15T12:00:00Z, or the instant the story says with `now: '2030-05-01T08:00:00Z'`, next
   to its `args` (or its file's default export, or the preview file, for all of their stories). Timers keep running.
