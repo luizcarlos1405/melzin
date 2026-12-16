@@ -161,8 +161,9 @@ newer Melzin installed.
 `melzin <command>` lets an AI agent, or CI, see and check the stories without a browser window. check, shot, inspect
 and catalog use the Melzin running for the project, or start one out of sight and stop it after; state reads the
 canvas open in a browser. Each prints short plain text, or JSON with `--json`, and exits as ESLint does: 0 when all is
-well, 1 for problems found, 2 when it couldn't run. `melzin <command> --help` says what it takes. The last command,
-`melzin skills`, installs [the agent skill](#the-agent-skill).
+well, 1 for problems found, 2 when it couldn't run. Its result is all that goes on stdout: what the project's code
+prints there in a Melzin started for the command, like a Vite plugin's banner, goes to stderr. `melzin <command>
+--help` says what it takes. The last command, `melzin skills`, installs [the agent skill](#the-agent-skill).
 
 ### melzin check
 

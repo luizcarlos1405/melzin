@@ -1,5 +1,7 @@
 // The `melzin` command as it's installed: the committed bin, executable in git, which runs the built
-// CLI on Node and on Bun, says so when it isn't built, and is what the workspace's install links.
+// CLI on Node and on Bun, says so when it isn't built, and is what the workspace's install links. Its
+// stdout carries the command's result alone, whatever the project's code prints in a Melzin the
+// command starts for itself.
 
 import { describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
@@ -8,9 +10,10 @@ import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Catalog } from '../src/catalog/types.ts'
+import type { CheckReport } from '../src/commands/check-report.ts'
 import { COMMANDS, HELP } from '../src/cli.ts'
 import { VERSION } from '../src/package.ts'
-import { makeProject } from './helpers.ts'
+import { BROWSER_PATH, makeProject } from './helpers.ts'
 
 const PACKAGE = join(import.meta.dir, '..')
 const BIN = join(PACKAGE, 'bin', 'melzin.js')
@@ -66,6 +69,44 @@ describe('the bin', () => {
       expect(piped('2>&1 >/dev/null', [name], PACKAGE)).toBe(`melzin: there's no command '${name}'. The commands are check, shot, inspect, state, catalog and skills (melzin --help).\n`)
     },
     60_000,
+  )
+
+  // daisyUI prints its banner on stdout as Tailwind loads it, which is when a frame asks for its stylesheet
+  test.skipIf(BROWSER_PATH === undefined).each(RUNTIMES)(
+    "keeps stdout for the report when the project's Vite plugin prints there, on %s",
+    async (_name, runtime) => {
+      const plugin = [
+        'const banner = {',
+        "  name: 'banner',",
+        "  configResolved() { console.log('banner: console.log') },",
+        '  transform(code, id) {',
+        "    if (!/app\\.css($|\\?)/.test(id)) return",
+        "    process.stdout.write('banner: process.stdout.write\\n')",
+        "    console.info('banner: console.info')",
+        '  },',
+        '}',
+        "export default { views: ['src/*.svelte'], vite: { plugins: [banner] } }",
+        '',
+      ].join('\n')
+      const root = await makeProject({
+        'melzin.config.js': plugin,
+        'melzin.preview.js': "import './src/app.css'\n",
+        'src/app.css': 'p { color: teal; }\n',
+        'src/Hello.svelte': '<p>Hello</p>\n',
+      })
+      try {
+        const child = spawnSync(runtime, [BIN, 'check', '--json'], { cwd: root, encoding: 'utf8', timeout: 120_000, env: { ...process.env, MELZIN_BROWSER: BROWSER_PATH } })
+        expect(child.stderr).toContain('banner: console.log\n')
+        expect(child.stderr).toContain('banner: process.stdout.write\n')
+        expect(child.stderr).toContain('banner: console.info\n')
+        expect(child.status).toBe(0)
+        const report = JSON.parse(child.stdout) as CheckReport
+        expect(report.stories.map((story) => story.story)).toEqual(['src/Hello.svelte:AsDesigned'])
+      } finally {
+        await rm(root, { recursive: true, force: true })
+      }
+    },
+    120_000,
   )
 
   test.each(RUNTIMES)('runs the built CLI, and each command, on %s', (_name, runtime) => {

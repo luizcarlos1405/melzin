@@ -3,8 +3,9 @@
 // 127.0.0.1 and ::1, for /__melzin/health.json, and uses the server whose root holds the cwd (the
 // deepest), with the config asked for, of its own version. When none runs, check, shot, inspect and
 // catalog start one in this process, on 127.0.0.1 and a free port, silent, and stop it after, so an
-// agent or CI never has to start anything. state never starts one, and asks every one running for
-// the project, as the canvas used last can be any one's.
+// agent or CI never has to start anything. While it runs, what the project's code prints on stdout
+// goes to stderr (stdout.ts). state never starts one, and asks every one running for the project, as
+// the canvas used last can be any one's.
 
 import { existsSync, realpathSync } from 'node:fs'
 import { dirname, join, posix, resolve, win32 } from 'node:path'
@@ -18,6 +19,7 @@ import type { Health } from '../routes/health.ts'
 import { HEALTH_PATH } from '../routes/paths.ts'
 import { knownOf, type IndexJson, type Known } from './addresses.ts'
 import { getJson } from './http.ts'
+import { stdoutToStderr } from './stdout.ts'
 import { CommandError, type CommandContext } from './types.ts'
 
 export { CommandError, type Health }
@@ -120,24 +122,31 @@ export async function withServer<T>(
   const { cwd, config } = want
   const root = projectRoot(cwd)
   const { startServer } = await import('../server.ts')
-  let server: Awaited<ReturnType<typeof startServer>>
+  // The project's code runs in this process now, from its config on, and what it prints on stdout
+  // would land before the command's result
+  const stdoutBack = stdoutToStderr()
   try {
-    server = await startServer({
-      root,
-      ...(config === undefined ? {} : { configFile: config }),
-      port: 0,
-      host: '127.0.0.1',
-      logLevel: 'silent',
-      browser: options.browser ? findBrowser({ env: context.env }) : null,
-    })
-  } catch (error) {
-    throw new CommandError(error instanceof MelzinError ? error.message : `Melzin couldn't start: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`, 2)
-  }
-  try {
-    context.signal.throwIfAborted()
-    return await use({ url: server.url, root: realPath(server.config.root), own: true })
+    let server: Awaited<ReturnType<typeof startServer>>
+    try {
+      server = await startServer({
+        root,
+        ...(config === undefined ? {} : { configFile: config }),
+        port: 0,
+        host: '127.0.0.1',
+        logLevel: 'silent',
+        browser: options.browser ? findBrowser({ env: context.env }) : null,
+      })
+    } catch (error) {
+      throw new CommandError(error instanceof MelzinError ? error.message : `Melzin couldn't start: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`, 2)
+    }
+    try {
+      context.signal.throwIfAborted()
+      return await use({ url: server.url, root: realPath(server.config.root), own: true })
+    } finally {
+      await server.close()
+    }
   } finally {
-    await server.close()
+    stdoutBack()
   }
 }
 

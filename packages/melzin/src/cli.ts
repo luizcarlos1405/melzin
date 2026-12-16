@@ -5,6 +5,7 @@
 // its own never loads Vite. The output is short and plain, for a person or an agent to read.
 
 import { parseArgs } from 'node:util'
+import { toStdout } from './commands/stdout.ts'
 import { list, wrap } from './commands/text.ts'
 import { EXIT, type Command, type CommandContext } from './commands/types.ts'
 import { MelzinError } from './errors.ts'
@@ -48,8 +49,11 @@ export interface Output {
   err: (text: string) => void
 }
 
-/** stdout and stderr, written as streams, so that `flush` can tell when they're out. */
-const CONSOLE: Output = { out: (text) => void process.stdout.write(`${text}\n`), err: (text) => void process.stderr.write(`${text}\n`) }
+/**
+ * stdout and stderr, written as streams, so that `flush` can tell when they're out. The result goes
+ * to stdout even while what a command's own Melzin prints there goes to stderr (commands/stdout.ts).
+ */
+const CONSOLE: Output = { out: (text) => toStdout(`${text}\n`), err: (text) => void process.stderr.write(`${text}\n`) }
 
 /**
  * Resolves once stdout and stderr have written all they were given, for the bin to exit then:
