@@ -442,7 +442,10 @@ export const AtNight: Story = { themes: ['dark'] }
 ```
 
 A design is as tall as its story renders, unless its `parameters.layout` is `'fullscreen'`, as for a page: then it
-fills each size's height. The file's default export or the preview file can say it for all their stories.
+fills each size's height. The file's default export or the preview file can say it for all their stories. A fullscreen
+story's view is laid out as if it were mounted in `<body>`, so `height: 100%` fills the frame when the project's styles
+say `html, body { height: 100% }`, as the app's do, and a body laid out as a column or a grid lays the view out. In any
+other story, the view is as tall as it renders: a card with `height: 100%` isn't as tall as the window.
 
 A story renders and runs its `play` in a window exactly as tall as its size, so what `play` opens goes where it would
 on a screen that size: a menu below its button, not above it. Its design is then as tall as what it shows, with

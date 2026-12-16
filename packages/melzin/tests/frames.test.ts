@@ -267,6 +267,42 @@ describe.skipIf(BROWSER_PATH === undefined)('frames', () => {
     })
   })
 
+  describe('a view that fills the window with height: 100%', () => {
+    let root: string
+    let server: MelzinServer
+    beforeAll(async () => {
+      root = await makeProject({
+        'melzin.preview.js': "import './src/app.css'\n",
+        'src/app.css': 'html, body { height: 100%; margin: 0; }\n',
+        'src/Shell.svelte': '<div class="shell"><header>Top</header><main>Middle</main></div>\n\n<style>\n  .shell { display: flex; flex-direction: column; height: 100%; }\n  main { flex: 1; }\n</style>\n',
+        'src/Shell.stories.js': "import Shell from './Shell.svelte'\nexport default { component: Shell, parameters: { layout: 'fullscreen' } }\nexport const Screen = {}\n",
+        'src/Card.svelte': '<div class="card">A card</div>\n\n<style>\n  .card { height: 100%; }\n</style>\n',
+        'src/Card.stories.js': "import Card from './Card.svelte'\nexport default { component: Card }\nexport const InItsCell = {}\n",
+      })
+      server = await startServer({ root, port: 0, logLevel: 'silent', cacheDir: join(root, 'node_modules', '.cache', 'melzin'), browser: null })
+    }, HOOK_TIMEOUT)
+    afterAll(async () => {
+      await server?.close()
+      if (root !== undefined) await rm(root, { recursive: true, force: true })
+    }, HOOK_TIMEOUT)
+
+    const heights = (selector: string) => page.evaluate((selector) => ({ window: innerHeight, view: document.querySelector(selector)!.getBoundingClientRect().height }), selector)
+
+    test('fills a fullscreen story\'s frame, as in <body>', async () => {
+      expect((await openFrame(page, server, 'src/Shell.stories.js', 'Screen')).status).toBe('ready')
+      const { window, view } = await heights('.shell')
+      expect(view).toBe(window)
+      expect((await heights('main')).view).toBeGreaterThan(window / 2)
+    })
+
+    test('is as tall as it renders in any other story, as a card in its cell is', async () => {
+      expect((await openFrame(page, server, 'src/Card.stories.js', 'InItsCell')).status).toBe('ready')
+      const { window, view } = await heights('.card')
+      expect(view).toBeGreaterThan(0)
+      expect(view).toBeLessThan(window / 4)
+    })
+  })
+
   describe('where an element is written', () => {
     // A view that uses a package's component and shows HTML it's given, and a story of the package's
     // component on its own

@@ -96,8 +96,9 @@ export const AsDesigned: Story = {}
   prop sets it.
 - Stories show at mobile (390 × 844), tablet (768 × 1024) and desktop (1280 × 800), and in each theme of the CSS the
   preview file loads. A story is as tall as it renders, with what its `play` opens. A whole screen fills each size's
-  height with `parameters: { layout: 'fullscreen' }` in the default export. A part that's never wide, like a form, can
-  show at fewer sizes: `sizes: ['mobile']`.
+  height with `parameters: { layout: 'fullscreen' }` in the default export, and its view is laid out as if mounted in
+  `<body>`: `height: 100%` fills the frame under the project's `html, body { height: 100% }`. A part that's never
+  wide, like a form, can show at fewer sizes: `sizes: ['mobile']`.
 - A view that needs no data, like a static header, can stop here and ship.
 - A page that needs no framework, like a landing page, can be a plain HTML file instead: a whole page, from
   `<!doctype html>`, with its own stylesheets and scripts. Once `views` names it (`'pages/**/*.html'`), the canvas

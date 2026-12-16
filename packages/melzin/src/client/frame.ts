@@ -211,6 +211,12 @@ async function renderStory(options: FrameOptions): Promise<void> {
 
     const root = document.getElementById(ROOT_ID)
     if (root === null) throw new Error(`The frame has no #${ROOT_ID} to render into.`)
+    // A fullscreen story is a screen: its boxes are laid out as the body's own, as a host that mounts
+    // the view in <body> lays them out. So a view that fills the window with `height: 100%`, under the
+    // project's `html, body { height: 100% }`, fills its frame, as does one a body lays out as a column
+    // or a grid. Any other story is as tall as it renders, in a box of the frame's: there, a card that
+    // fills its cell with `height: 100%` isn't as tall as the window.
+    root.style.display = story.parameters.layout === 'fullscreen' ? 'contents' : ''
     edits = editsOfFrame() ?? edits
     const args = (options.stateOf ?? ((plain: Args) => plain))({ ...story.args, ...revived(edits, story.args) })
     const context = storyContext(story, root, signal, args, (prop, callArgs) => {
@@ -242,7 +248,7 @@ async function renderStory(options: FrameOptions): Promise<void> {
     })
     await options.svelte.tick()
     // Laying the page out starts loading the fonts it uses, so `fonts.ready` waits for them.
-    root.getBoundingClientRect()
+    document.body.getBoundingClientRect()
     await document.fonts?.ready
     if (stopped()) return
 
