@@ -59,10 +59,12 @@ export interface FileReport {
   problems: Problem[]
 }
 
-/** What --changed found: since which ref, how many files changed, and one that touches every design, if one did. */
+/** What --changed or --staged found: since which ref, how many files changed, and one that touches every design, if one did. */
 export interface ChangedReport {
   since: string
-  /** The files changed since then, deleted and untracked ones included. */
+  /** With --staged: the files changed are those staged, since HEAD. */
+  staged?: true
+  /** The files changed since then, deleted and untracked ones included; with --staged, those staged. */
   files: number
   /** A file that every design loads, or that says how they build, and why: then everything named was checked. */
   all?: { file: string; why: string }
@@ -71,11 +73,11 @@ export interface ChangedReport {
 export interface CheckReport {
   version: string
   root: string
-  /** null when there was no need for one: nothing changed since --changed's ref. */
+  /** null when there was no need for one: nothing changed since --changed's ref, or nothing is staged. */
   server: { url: string; own: boolean } | null
   /** The browser the pages loaded in; null when there were none to load. */
   browser: string | null
-  /** With --changed: what changed, which narrowed what was checked to what that touches. */
+  /** With --changed or --staged: what changed, which narrowed what was checked to what that touches. */
   changed?: ChangedReport
   /** Why the isolation rules couldn't be checked in the stories' views, like "Melzin itself failed: …"; without it, they were. */
   rulesError?: string
@@ -382,16 +384,17 @@ function headline(report: CheckReport): string {
   return `Checked ${scopeOf(report.changed)}${list(checked)}${browser}${server}: ${found}${noted}.`
 }
 
-/** What --changed narrowed the check to, before what was checked: "what the 3 files changed since HEAD touch: ". */
+/** What --changed or --staged narrowed the check to, before what was checked: "what the 3 files changed since HEAD touch: ". */
 function scopeOf(changed: ChangedReport | undefined): string {
   if (changed === undefined) return ''
-  if (changed.all !== undefined) return `everything, as ${changed.all.file} changed since ${changed.since} and ${changed.all.why}: `
+  if (changed.all !== undefined) return `everything, as ${changed.all.file} ${changed.staged ? 'is staged' : `changed since ${changed.since}`} and ${changed.all.why}: `
   return `what ${filesChanged(changed)}: `
 }
 
-/** "the one file changed since HEAD touches", "the 3 files changed since HEAD touch" */
-export function filesChanged(changed: Pick<ChangedReport, 'since' | 'files'>): string {
-  return changed.files === 1 ? `the one file changed since ${changed.since} touches` : `the ${changed.files} files changed since ${changed.since} touch`
+/** "the one file changed since HEAD touches", "the 3 files changed since HEAD touch", "the 3 files staged touch" */
+export function filesChanged(changed: Pick<ChangedReport, 'since' | 'files' | 'staged'>): string {
+  const which = changed.staged ? 'staged' : `changed since ${changed.since}`
+  return changed.files === 1 ? `the one file ${which} touches` : `the ${changed.files} files ${which} touch`
 }
 
 /** '  error  console.error: …', the text's other lines under it. */

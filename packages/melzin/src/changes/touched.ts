@@ -4,7 +4,8 @@
 // could load by its address, like an image or a stylesheet, touches every design, and so does a file that
 // every design loads or builds with. So does a file deleted, which the server can't place: a design may
 // have loaded it by a name that leads nowhere now, or to another file. Only what no page can load touches
-// nothing: a module no story loads, docs and tests. Pure.
+// nothing: a module no story loads, docs and tests. And for `melzin check --staged`, which designs surely
+// load the files on disk that aren't as staged (loadersOf). Pure.
 
 import picomatch from 'picomatch'
 
@@ -150,6 +151,45 @@ export function touched(changed: readonly string[], loads: Loads, { gone = new S
     storyFiles: [...loads.stories.keys()].filter((file) => storyFiles.has(file)),
     designs: loads.pages.filter((page) => designs.has(page.id)).map((page) => page.id),
   }
+}
+
+/** Who surely loads a file: every design, or the story files and HTML designs that do. */
+export interface Loaders {
+  file: string
+  /** Why every design loads it: it's one of the files every design loads or builds with, or one of them loads it. */
+  every?: string
+  /** The story files that load it, page views included, in the server's order. */
+  storyFiles: string[]
+  /** The HTML designs that load it, by id, in the server's order. */
+  designs: string[]
+}
+
+/**
+ * Who surely loads each of the files, for `melzin check --staged`, which checks what's staged from the
+ * files on disk: a file the server found a design loads, where an import of one leads, or one its
+ * pattern finds; and those every design loads or builds with (the preview file, the configs) and what
+ * they load. Unlike what touched() counts, not a file a design may load: an asset in its folder or
+ * one the server can't place, a file deleted that nothing names, a folder. The files no design surely
+ * loads are left out.
+ */
+export function loadersOf(files: readonly string[], loads: Loads): Loaders[] {
+  const reaches = reachesFile(loads.root)
+  const found: Loaders[] = []
+  for (const file of files) {
+    const root = loads.shared.find((each) => file === each.file || reaches(each.reach, file))
+    const storyFiles = new Set<string>()
+    const designs = new Set<string>()
+    for (const [storyFile, reach] of loads.stories) if (reaches(reach, file)) storyFiles.add(storyFile)
+    for (const page of loads.pages) if (reaches(page.reach, file)) (page.kind === 'design' ? designs : storyFiles).add(page.id)
+    if (root === undefined && storyFiles.size === 0 && designs.size === 0) continue
+    found.push({
+      file,
+      ...(root === undefined ? {} : { every: file === root.file ? root.why : root.loads }),
+      storyFiles: [...loads.stories.keys()].filter((each) => storyFiles.has(each)),
+      designs: loads.pages.filter((page) => designs.has(page.id)).map((page) => page.id),
+    })
+  }
+  return found
 }
 
 /** Why a file touches every design: every design loads it or builds with it. Undefined when it doesn't. */

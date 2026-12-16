@@ -99,8 +99,8 @@ callbacks its view calls, on the canvas or on a page of the design's own
 `shot`, `inspect`, `state` and `catalog` take a picture of a story, measure its elements, say what's selected on the
 canvas and sum up the project. ESLint can check the same rules. And `melzin skills install` gives a project's agents a
 skill that teaches them the stages, the stories, the rules and the commands. A pre-commit hook can run
-`melzin check --changed HEAD`, which checks only the designs that the changes since the last commit touch, as the
-files are on disk. Alternatives in `explore/` and the pictures of approved designs aren't built yet.
+`melzin check --staged`, which checks only the designs that the staged changes touch. Alternatives in `explore/` and
+the pictures of approved designs aren't built yet.
 
 1. **Explore.** Write designs as static `.svelte` files, with alternatives in `explore/`. The canvas shows them side
    by side, with no story file once the config's `views` names them

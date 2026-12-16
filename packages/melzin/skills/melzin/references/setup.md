@@ -93,25 +93,28 @@ its own Melzin and stops it after. Run the type check beside it, since `melzin c
 
 ## A pre-commit hook
 
-When the user wants commits checked, a git pre-commit hook runs `melzin check --changed HEAD`. It checks only the
-stories and HTML designs that the changes since the last commit touch, so it takes seconds, and it passes when they
-touch none. It reads the files on disk, not what's staged: tell the user that a change left out of a commit is checked
-too, and one staged and then undone on disk isn't. A change to what every design loads or builds with checks
-everything: the preview file, the config, package.json, a build config or a `.env` file, an image or stylesheet that
-no design imports, a deleted file, or a git submodule. It can't see what a script fetches or imports by a name only
-known as it runs, what a Vite plugin reads by itself, the classes Tailwind finds by scanning files, or files git
-ignores, so CI still runs the whole `melzin check`.
+When the user wants commits checked, a git pre-commit hook runs `melzin check --staged`. It checks only the stories
+and HTML designs that the staged changes touch, so it takes seconds, and it passes when they touch none. A change to
+what every design loads or builds with checks everything: the preview file, the config, package.json, a build config or
+a `.env` file, an image or stylesheet that no design imports, a deleted file, or a git submodule. It can't see what a
+script fetches or imports by a name only known as it runs, what a Vite plugin reads by itself, the classes Tailwind
+finds by scanning files, or files git ignores, so CI still runs the whole `melzin check`.
+
+It renders the files on disk, so it stops when what it would check loads a file whose changes aren't all staged, or one
+the commit doesn't have, and names them. Tell the user what it says then: stage them, or set them aside while they
+commit with `git stash push --keep-index --include-untracked`, and `git stash pop` after. Don't stash for them.
 
 ```sh
 #!/bin/sh
-exec npx melzin check --changed HEAD
+exec npx melzin check --staged
 ```
 
 Write it to the file that `git rev-parse --git-path hooks/pre-commit` names, which is `.git/hooks/pre-commit` in most
 repositories, and make it executable with `chmod +x`. Use the project's package manager in place of npx. When the
 project is a folder of a bigger repository, start the hook with `cd` to it, like `cd web && exec npx melzin check
---changed HEAD`. When the project already runs its hooks with a tool, like husky or lefthook, add the command there. A
-hook in `.git/hooks` isn't committed, so tell the user it's on this machine only.
+--staged`. When the project already runs its hooks with a tool, like husky or lefthook, add the command there. A hook in
+`.git/hooks` isn't committed, so tell the user it's on this machine only. A hook that runs `melzin check --changed
+HEAD`, as the docs of Melzin 0.5.0 said to, checks the files on disk rather than what's staged: offer to change it.
 
 ## Type checks
 

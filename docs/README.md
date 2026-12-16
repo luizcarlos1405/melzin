@@ -31,8 +31,8 @@ built yet.
    call, a page or a Meteor container, which feeds it data and handles its callbacks.
 
 `melzin check` keeps this true in CI. It renders every story, checks the isolation rules, and reports drift from
-the approved pictures. In a pre-commit hook, `melzin check --changed HEAD` checks only the stories and designs that
-the changes since the last commit touch, as the files are on disk rather than as staged.
+the approved pictures. In a pre-commit hook, `melzin check --staged` checks only the stories and designs that the
+staged changes touch, and stops when they load a file on disk that isn't as staged.
 
 A page that needs no framework, such as a landing page, can be a plain HTML file instead
 ([14](decisions/014-views-can-be-plain-html-pages.md)). It has no props, so it stays at exploration, and its stories

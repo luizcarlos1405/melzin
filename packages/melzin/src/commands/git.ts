@@ -6,6 +6,11 @@
 // `<ref>^{commit}`, which git never reads as one of its options, and only the commit goes on to git diff.
 // git finds the repository from the folder it runs in, whatever the environment says
 // (REPOSITORY_VARIABLES).
+//
+// And for `melzin check --staged`, what a commit made now changes: the files staged, which differ
+// between HEAD and the index, and the files on disk that aren't as staged. In a pre-commit hook, the
+// index is the one git names (GIT_INDEX_FILE), which `git commit -a` and `git commit <file>` make of
+// their own.
 
 import { spawn } from 'node:child_process'
 import { join } from 'node:path'
@@ -14,8 +19,9 @@ import { CommandError } from './types.ts'
 /**
  * What tells git which repository to work in, and how, which it leaves out itself when it runs a command
  * in another repository (git rev-parse --local-env-vars). A hook gets some: in a linked worktree,
- * GIT_DIR, with which git takes the folder it runs in for the top of the repository, and in a commit
- * of some files, GIT_INDEX_FILE. A project in a folder of the repository finds it from there instead.
+ * GIT_DIR, with which git takes the folder it runs in for the top of the repository, and in a commit,
+ * GIT_INDEX_FILE. A project in a folder of the repository finds it from there instead, and --staged
+ * reads the commit's index from GIT_INDEX_FILE, in the repository it found (stagedChanges).
  */
 const REPOSITORY_VARIABLES = [
   'GIT_ALTERNATE_OBJECT_DIRECTORIES',
@@ -42,6 +48,22 @@ export interface Changed {
   files: string[]
 }
 
+/** What a commit made now changes, and what on disk it doesn't have. */
+export interface Staged {
+  /** The repository's top folder: absolute. */
+  top: string
+  /** The files the commit changes, by their whole paths, deleted ones too, each once. */
+  files: string[]
+  /** The files on disk that aren't as the commit has them, by their whole paths, each once. */
+  unstaged: Unstaged[]
+}
+
+export interface Unstaged {
+  file: string
+  /** `changed`: on disk since it was staged, or never staged; `deleted`: from the disk, not from the commit; `new`: a file the commit doesn't have. */
+  how: 'changed' | 'deleted' | 'new'
+}
+
 /** The files changed since `ref`, in the repository that holds `cwd`. A CommandError (exit 2) when there's no git, no repository, or no such ref. */
 export async function changedSince(ref: string, cwd: string, env: Readonly<Record<string, string | undefined>>, signal: AbortSignal): Promise<Changed> {
   const run = (args: string[], at = cwd) => git(args, at, env, signal)
@@ -65,24 +87,69 @@ export async function changedSince(ref: string, cwd: string, env: Readonly<Recor
   return { top: root, files }
 }
 
+/**
+ * What a commit made now, in the repository that holds `cwd`, changes: the files that differ between
+ * HEAD (before the first commit, no files at all) and the index. And the files on disk that differ
+ * from the index, or that it doesn't have, but not those git ignores. A CommandError (exit 2) when
+ * there's no git or no repository.
+ */
+export async function stagedChanges(cwd: string, env: Readonly<Record<string, string | undefined>>, signal: AbortSignal): Promise<Staged> {
+  const top = await git(['rev-parse', '--show-toplevel'], cwd, env, signal, {}, '--staged')
+  if (top.code !== 0) throw new CommandError(`--staged needs a git repository, and ${cwd} isn't in one`, 2)
+  const root = top.out.trim()
+  // A hook's index, which git names from the top folder, where it runs the hook, and where git runs here
+  const index = env.GIT_INDEX_FILE
+  const own: Record<string, string> = index === undefined || index === '' ? {} : { GIT_INDEX_FILE: index }
+  const run = (args: string[]) => git(args, root, env, signal, own, '--staged')
+  const head = await run(['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'])
+  // Before the first commit, every file staged is new
+  const base = head.code === 0 && head.out.trim() !== '' ? head.out.trim() : (await run(['hash-object', '-t', 'tree', '--stdin'])).out.trim()
+  const [staged, differ, untracked] = await Promise.all([
+    run(['diff', '--cached', '--name-only', '--no-renames', '--no-ext-diff', '--ignore-submodules=none', '-z', base, '--']),
+    run(['diff', '--name-status', '--no-renames', '--no-ext-diff', '--ignore-submodules=none', '-z', '--']),
+    run(['ls-files', '--others', '--exclude-standard', '-z']),
+  ])
+  for (const { code, err } of [staged, differ, untracked]) if (code !== 0) throw new CommandError(`git couldn't say what's staged: ${err.trim()}`, 2)
+  const unstaged = new Map<string, Unstaged['how']>()
+  const statuses = names(differ.out)
+  // A file added with --intent-to-add is new: a commit leaves it out
+  for (let i = 0; i + 1 < statuses.length; i += 2) unstaged.set(statuses[i + 1]!, statuses[i] === 'D' ? 'deleted' : statuses[i] === 'A' ? 'new' : 'changed')
+  for (const file of names(untracked.out)) unstaged.set(file, 'new')
+  return {
+    top: root,
+    files: [...new Set(names(staged.out))].map((file) => join(root, file)),
+    unstaged: [...unstaged].map(([file, how]) => ({ file: join(root, file), how })),
+  }
+}
+
 /** The paths of git's -z output, from the repository's top. */
 function names(out: string): string[] {
   return out.split('\0').filter((name) => name !== '')
 }
 
-/** Runs git: what it printed and its exit code. A CommandError when there's no git to run. */
-function git(args: string[], cwd: string, env: Readonly<Record<string, string | undefined>>, signal: AbortSignal): Promise<{ code: number; out: string; err: string }> {
-  return new Promise((resolve, reject) => {
+/**
+ * Runs git: what it printed and its exit code. A CommandError when there's no git to run, which says
+ * the option that needs it. `set`: what git is told of its repository after all, as a hook's index.
+ */
+function git(
+  args: string[],
+  cwd: string,
+  env: Readonly<Record<string, string | undefined>>,
+  signal: AbortSignal,
+  set: Readonly<Record<string, string>> = {},
+  option = '--changed',
+): Promise<{ code: number; out: string; err: string }> {
+  return new Promise((done, reject) => {
     const own = Object.fromEntries(Object.entries(env).filter(([name]) => !REPOSITORY_VARIABLES.includes(name)))
-    const child = spawn('git', args, { cwd, env: { ...own, GIT_OPTIONAL_LOCKS: '0' } as NodeJS.ProcessEnv, signal, stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn('git', args, { cwd, env: { ...own, ...set, GIT_OPTIONAL_LOCKS: '0' } as NodeJS.ProcessEnv, signal, stdio: ['ignore', 'pipe', 'pipe'] })
     const out: Buffer[] = []
     const err: Buffer[] = []
     child.stdout.on('data', (chunk: Buffer) => out.push(chunk))
     child.stderr.on('data', (chunk: Buffer) => err.push(chunk))
     child.on('error', (error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOENT') reject(new CommandError("--changed needs git, and there's none on the PATH", 2))
+      if (error.code === 'ENOENT') reject(new CommandError(`${option} needs git, and there's none on the PATH`, 2))
       else reject(error)
     })
-    child.on('close', (code) => resolve({ code: code ?? 1, out: Buffer.concat(out).toString('utf8'), err: Buffer.concat(err).toString('utf8') }))
+    child.on('close', (code) => done({ code: code ?? 1, out: Buffer.concat(out).toString('utf8'), err: Buffer.concat(err).toString('utf8') }))
   })
 }

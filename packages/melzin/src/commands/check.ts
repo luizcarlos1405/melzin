@@ -3,7 +3,9 @@
 // running for the project (or one it starts out of sight) what it shows, has it check the designs named
 // (routes/check.ts: each loads in a tab of the server's headless browser) and the rules in their views,
 // and reports what it found (check-report.ts). With --changed, git says which files changed (git.ts),
-// and the server which designs those touch (routes/changed.ts): only those are checked.
+// and the server which designs those touch (routes/changed.ts): only those are checked. With --staged,
+// the files staged, and the server also says which designs load the files on disk that aren't as
+// staged: when one it would check does, the check stops, since it reads the disk.
 
 import { existsSync, realpathSync } from 'node:fs'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
@@ -11,6 +13,7 @@ import { BOARD_PATH } from '../canvas/paths.ts'
 import type { Board, Design } from '../canvas/core/types.ts'
 import { INDEX_JSON_PATH } from '../html.ts'
 import { VERSION } from '../package.ts'
+import type { Loaders } from '../changes/touched.ts'
 import type { ChangedJson } from '../routes/changed.ts'
 import type { CheckLine } from '../routes/check.ts'
 import { CHANGED_PATH, CHECK_PATH, RULES_PATH, VIEWS_PATH } from '../routes/paths.ts'
@@ -19,7 +22,7 @@ import type { RulesJson } from '../rules/types.ts'
 import { addressOf, knownOf, resolveTargets, storyOf, touchedOf, type IndexJson, type Known, type KnownView, type Wanted } from './addresses.ts'
 import { listOption, parseCommand, portOption, SHARED, UsageError } from './args.ts'
 import { buildReport, exitCodeOf, filesChanged, formatCheck, type ChangedReport, type FrameOutcome } from './check-report.ts'
-import { changedSince } from './git.ts'
+import { changedSince, stagedChanges, type Changed, type Staged, type Unstaged } from './git.ts'
 import { getJson, HttpError, postJson, postLines } from './http.ts'
 import { CommandError, projectRoot, withServer, type UsedServer } from './project.ts'
 import { list } from './text.ts'
@@ -59,9 +62,14 @@ place: an asset no design imports or links, like an image, which a page can load
 a file deleted, and a git submodule. It can't see what a script fetches, or imports by a name
 only known as it runs, what a Vite plugin reads by itself, the classes Tailwind finds by scanning
 files, or files git ignores. When the changes touch nothing, it passes. --changed HEAD checks the
-work not committed yet, as a pre-commit hook does, from the files on disk rather than what's
-staged; once it's committed, name the ref the work started from: --changed main. Names, --size
-and --theme narrow it further.
+work not committed yet; once it's committed, name the ref the work started from: --changed main.
+Names, --size and --theme narrow it further.
+
+With --staged, it checks what the files staged touch, as --changed does, for a pre-commit hook: what
+a commit made now changes, git commit -a's and git commit <file>'s too. It renders the files on
+disk, so when the stories or HTML designs it would check load a file whose changes aren't all
+staged, or one the commit doesn't have, it stops before checking, names them, and says how to set
+them aside. It only reads git: it never changes the files.
 
 It runs on the Melzin running for the project, or starts one out of sight for the check and stops
 it after. MELZIN_BROWSER names the browser: Chrome, Chromium or Edge.
@@ -70,6 +78,7 @@ Exits with 1 when it finds problems, 2 when it can't check the stories or the is
 
 Options:
       --changed <ref>  only what changed since this git ref touches: --changed HEAD, --changed main
+      --staged         only what the files staged touch, for a pre-commit hook
       --size <names>   only at these sizes: --size mobile,desktop
       --theme <names>  only in these themes: --theme dark
       --quiet          leave the notes out
@@ -81,6 +90,7 @@ Options:
 const OPTIONS = {
   ...SHARED,
   changed: { type: 'string' },
+  staged: { type: 'boolean' },
   size: { type: 'string' },
   theme: { type: 'string' },
   quiet: { type: 'boolean' },
@@ -104,6 +114,8 @@ export const command: Command = {
       const sizes = namesOption(values.size, '--size', 'mobile,desktop')
       const themes = namesOption(values.theme, '--theme', 'dark')
       const since = refOption(values.changed)
+      const staged = values.staged === true
+      if (staged && since !== undefined) throw new UsageError('--staged checks what a commit made now changes, since HEAD: it takes no --changed')
       const wanted: Wanted = { ...(sizes === undefined ? {} : { sizes }), ...(themes === undefined ? {} : { themes }) }
       const json = values.json === true
       const quiet = values.quiet === true
@@ -111,15 +123,18 @@ export const command: Command = {
       const cwd = realPath(context.cwd)
 
       // What changed, before any Melzin: when nothing did, there's nothing to start
-      const changed = since === undefined ? undefined : await changedSince(since, cwd, context.env, context.signal)
-      if (since !== undefined && changed !== undefined && changed.files.length === 0) {
-        const report = emptyReport(projectRoot(cwd), null, { since, files: 0 })
-        context.out(json ? JSON.stringify(report, null, 2) : `Nothing to check: nothing changed since ${since}.`)
+      const toCommit: Staged | undefined = staged ? await stagedChanges(cwd, context.env, context.signal) : undefined
+      const changed: Changed | undefined = toCommit ?? (since === undefined ? undefined : await changedSince(since, cwd, context.env, context.signal))
+      const scope = staged ? ({ since: 'HEAD', staged: true } as const) : since === undefined ? undefined : { since }
+      const unstaged = toCommit?.unstaged
+      if (scope !== undefined && changed !== undefined && changed.files.length === 0) {
+        const report = emptyReport(projectRoot(cwd), null, { ...scope, files: 0 })
+        context.out(json ? JSON.stringify(report, null, 2) : staged ? 'Nothing to check: nothing is staged.' : `Nothing to check: nothing changed since ${since}.`)
         return EXIT.ok
       }
 
       return withServer(context, options, async (server) => {
-        const shown = await readShown(server, context.signal, { views: positionals.length > 0, changed: changed?.files })
+        const shown = await readShown(server, context.signal, { views: positionals.length > 0, changed: changed?.files, unstaged: unstaged?.map((each) => each.file) })
         const onDisk = positionals.filter((arg) => [cwd, server.root].some((from) => existsSync(resolve(from, arg))))
         const resolution = resolveTargets(positionals, { ...shown.known, onDisk }, cwd, wanted)
         if ('error' in resolution) {
@@ -128,7 +143,7 @@ export const command: Command = {
           throw new CommandError(`${unread}${resolution.error}`, resolution.exit)
         }
         const touched = shown.touched
-        const changes: ChangedReport | undefined = since === undefined || changed === undefined ? undefined : { since, files: changed.files.length, ...(touched?.all ? { all: touched.all } : {}) }
+        const changes: ChangedReport | undefined = scope === undefined || changed === undefined ? undefined : { ...scope, files: changed.files.length, ...(touched?.all ? { all: touched.all } : {}) }
         const named = touched === undefined || touched.all !== null ? resolution : touchedOf(resolution, touched, fromRoot(server.root, changed?.files ?? []), shown.known)
         // The problems of the story files named, and of the preview, which every story loads
         const files = new Set(named.files)
@@ -139,6 +154,11 @@ export const command: Command = {
           const report = emptyReport(server.root, { url: server.url, own: server.own }, changes)
           context.out(json ? JSON.stringify(report, null, 2) : nothingTouched(positionals, changes))
           return EXIT.ok
+        }
+        // The check reads the disk: a file on it that the commit doesn't have as it is would make it check another commit
+        if (unstaged !== undefined && touched?.loaded !== undefined) {
+          const loading = loadingUnstaged(touched.loaded, unstaged, server.root, named, shown.known)
+          if (loading.length > 0) throw new CommandError(notAsStaged(loading), 2)
         }
 
         // The rules of the views of the stories checked, while the server checks their frames
@@ -176,17 +196,24 @@ interface Shown {
   preview: string | null
   /** Why the views couldn't be had, when they were asked for: then a view's file names nothing. */
   viewsError?: string
-  /** With --changed: what the files changed touch. */
+  /** With --changed or --staged: what the files changed touch, and with --staged, which designs load the files not staged. */
   touched?: ChangedJson
 }
 
-/** What the server shows; the views too when `views` (for names), and what the files `changed` touch. */
-async function readShown(server: UsedServer, signal: AbortSignal, asked: { views: boolean; changed?: readonly string[] | undefined }): Promise<Shown> {
+/**
+ * What the server shows; the views too when `views` (for names), what the files `changed` touch, and
+ * which designs load the files `unstaged`.
+ */
+async function readShown(
+  server: UsedServer,
+  signal: AbortSignal,
+  asked: { views: boolean; changed?: readonly string[] | undefined; unstaged?: readonly string[] | undefined },
+): Promise<Shown> {
   const [index, board, views, touched] = await Promise.all([
     getJson<IndexJson & { problems?: { file: string; message: string }[] }>(new URL(INDEX_JSON_PATH, server.url), signal),
     getJson<Board>(new URL(BOARD_PATH, server.url), signal),
     asked.views ? readViews(server, signal) : undefined,
-    asked.changed === undefined ? undefined : readTouched(server, asked.changed, signal),
+    asked.changed === undefined ? undefined : readTouched(server, asked.changed, asked.unstaged, signal),
   ])
   for (const answer of [index, board]) {
     if (answer.status !== 200) throw new CommandError(`${server.url} answered ${answer.status} when asked for what it shows`, 2)
@@ -225,10 +252,16 @@ function readEveryRule(server: UsedServer, signal: AbortSignal): Promise<RulesJs
   return askServer(() => getJson<RulesJson | { error: string }>(new URL(RULES_PATH, server.url), signal), server)
 }
 
-/** What the files changed touch, as the server says. It has to say: else there's no telling what to check. */
-async function readTouched(server: UsedServer, files: readonly string[], signal: AbortSignal): Promise<ChangedJson> {
-  const answer = await askServer(() => postJson<ChangedJson | { error: string }>(new URL(CHANGED_PATH, server.url), { files }, signal), server)
+/**
+ * What the files changed touch, as the server says, and which designs load the files `unstaged`. It has
+ * to say: else there's no telling what to check, or whether the files on disk are the commit's.
+ */
+async function readTouched(server: UsedServer, files: readonly string[], unstaged: readonly string[] | undefined, signal: AbortSignal): Promise<ChangedJson> {
+  const body = unstaged === undefined ? { files } : { files, unstaged }
+  const answer = await askServer(() => postJson<ChangedJson | { error: string }>(new URL(CHANGED_PATH, server.url), body, signal), server)
   if ('error' in answer) throw new CommandError(answer.older === true ? answer.error : `couldn't tell what the changes touch: ${answer.error}`, 2)
+  // One older than this command doesn't say who loads them
+  if (unstaged !== undefined && unstaged.length > 0 && answer.loaded === undefined) throw new CommandError(`the Melzin at ${server.url} is older than this command: restart it`, 2)
   return answer
 }
 
@@ -310,6 +343,56 @@ function fromRoot(root: string, files: readonly string[]): Set<string> {
 function emptyReport(root: string, server: { url: string; own: boolean } | null, changed: ChangedReport) {
   const known: Known = { root, stories: [], designs: [], storyFiles: [] }
   return buildReport({ version: VERSION, root, server, browser: null, changed, known, checked: [], results: new Map(), fileProblems: [], rules: { views: [], imported: [] } })
+}
+
+/** A file on disk that the commit doesn't have as it is, which a design to check loads. */
+interface Loading {
+  /** From the root, as the server names it. */
+  file: string
+  how: Unstaged['how']
+  /** Who loads it: why every design does, or one of those to check. */
+  by: string
+}
+
+/**
+ * The files on disk that aren't as the commit has them, which the designs to check load: every design
+ * when it's one they all load or build with, or one of those named.
+ */
+function loadingUnstaged(
+  loaded: readonly Loaders[],
+  unstaged: readonly Unstaged[],
+  root: string,
+  named: { designs: readonly Design[]; files: readonly string[] },
+  known: Known,
+): Loading[] {
+  const how = new Map(unstaged.map((each) => [showFile(root, each.file), each.how]))
+  const storyFiles = new Set([...named.files, ...named.designs.flatMap((design) => storyOf(design, known)?.file ?? [])])
+  const designs = new Set(named.designs.filter((design) => storyOf(design, known) === undefined).map((design) => design.id))
+  const found: Loading[] = []
+  for (const each of loaded) {
+    const story = each.storyFiles.find((file) => storyFiles.has(file))
+    const design = each.designs.find((id) => designs.has(id))
+    const by = each.every ?? (story === each.file ? 'its stories would be checked' : story !== undefined ? `${story} loads it` : design !== undefined ? `the HTML design ${design} loads it` : undefined)
+    if (by !== undefined) found.push({ file: each.file, how: how.get(each.file) ?? 'changed', by })
+  }
+  return found
+}
+
+/** Why --staged stops: the files it names, and how to set them aside. */
+function notAsStaged(loading: readonly Loading[]): string {
+  const HOW: Record<Unstaged['how'], string> = { changed: "has changes that aren't staged", deleted: "is deleted, but that isn't staged", new: "isn't in the commit" }
+  const one = loading.length === 1
+  return [
+    `can't check what's staged from the files on disk: what it would check loads ${one ? 'one' : 'some'} that the commit doesn't have as ${one ? 'it is' : 'they are'}.`,
+    ...loading.map((each) => `  ${each.file} ${HOW[each.how]}, and ${each.by}`),
+    `Stage ${one ? 'it' : 'them'}, or set ${one ? 'it' : 'them'} aside while you commit: git stash push --keep-index --include-untracked, then git stash pop.`,
+  ].join('\n')
+}
+
+/** A whole path as the server names it: from the root, with forward slashes, or whole outside it. */
+function showFile(root: string, file: string): string {
+  const path = relative(root, file)
+  return path === '' || path === '..' || path.startsWith(`..${sep}`) || isAbsolute(path) ? file.split(sep).join('/') : path.split(sep).join('/')
 }
 
 /** Why --changed checks nothing, though files changed: they touch nothing named. */

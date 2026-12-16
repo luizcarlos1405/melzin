@@ -252,19 +252,25 @@ finds by scanning files, where a file no story loads can add or take away a clas
 markup names by its address, like `<img src="/logo.png">`, once Melzin finds it loaded elsewhere, or files git
 ignores, such as `.env.local`. A full `melzin check`, as in CI, sees those.
 
-A git pre-commit hook can run it on the work about to be committed:
+`--staged` checks what the files staged touch, in the same way, for a git pre-commit hook that checks the work about
+to be committed:
 
 ```sh
 #!/bin/sh
 # .git/hooks/pre-commit, made executable with chmod +x
-exec npx melzin check --changed HEAD
+exec npx melzin check --staged
 ```
 
-It checks the files as they are on disk, not what's staged: a change left out of the commit is checked too, and one
-staged and then undone on disk isn't. In a project that's a folder of a bigger repository, the hook goes to it first:
-`cd web && exec npx melzin check --changed HEAD`. A project with a hook manager, such as husky or lefthook, adds the
-command there instead. With Melzin running, the check takes a few seconds; without, it starts one, which takes a few
-more.
+It checks what the commit has: what's staged for `git commit`, every change to a file git tracks for `git commit -a`,
+and the files named for `git commit <file>`. Since it renders the files on disk, it stops before checking when the
+stories and HTML designs it would check load a file whose changes aren't all staged, or one the commit doesn't have,
+like a new file not added yet. It names each, with what loads it, and says how to set them aside while you commit:
+`git stash push --keep-index --include-untracked`, then `git stash pop`. A change on disk that nothing it checks loads
+is no problem. It only reads git, and never changes your files.
+
+In a project that's a folder of a bigger repository, the hook goes to it first: `cd web && exec npx melzin check
+--staged`. A project with a hook manager, such as husky or lefthook, adds the command there instead. With Melzin
+running, the check takes a few seconds; without, it starts one, which takes a few more.
 
 A check loads as many frames at once as the machine has cores, up to 8, since each holds a page in memory. The canvas's
 pictures take fewer, at most 4, since the canvas shares the machine with the browser it's open in.
