@@ -194,8 +194,13 @@ describe.skipIf(BROWSER_PATH === undefined)('on the canvas', () => {
       await page.goto(`${server.url}#${design.id}`)
       const iframe = page.locator(`iframe[title="${design.name}"]`)
       await page.frameLocator(`iframe[title="${design.name}"]`).locator('html[data-melzin-status="ready"]').waitFor({ state: 'attached' })
-      await page.waitForFunction(([id, height]) => Number.parseFloat(document.querySelector<HTMLElement>(`.frame[data-id="${id}"]`)!.style.height) === height, [design.id, height] as const)
-      expect([key, await iframe.evaluate((frame) => (frame as HTMLIFrameElement).contentWindow!.innerHeight)]).toEqual([key, height])
+      // The frame and its window both: a frame its picture made that tall is so before its page is
+      // fitted, while the page is still in the window it builds itself in
+      await eventually(async () => {
+        const tall = await frameHeight(page, design.id)
+        const window = await iframe.evaluate((frame) => (frame as HTMLIFrameElement).contentWindow!.innerHeight)
+        expect([key, tall, window]).toEqual([key, height, height])
+      }, 30_000)
       const opened = await iframe.evaluate((frame, selector) => {
         const rect = (frame as HTMLIFrameElement).contentDocument!.querySelector(selector)!.getBoundingClientRect()
         return { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
@@ -527,10 +532,10 @@ describe.skipIf(BROWSER_PATH === undefined)('on the canvas', () => {
 
   /**
    * Serves a project, with a browser to make its pictures, and gives each of its designs' heights: live
-   * on the canvas once fitted, then again `hold` ms later (the same, or the test fails), in its picture
-   * and in inspect; and, as `before`, how tall it was before stories built themselves at their size's
-   * height: its page built in a window as tall as its frame starts, and measured once, once what moves
-   * into place has landed.
+   * on the canvas once fitted and its page has answered, the same twice in a row, then again `hold` ms
+   * later (the same, or the test fails), in its picture and in inspect; and, as `before`, how tall it
+   * was before stories built themselves at their size's height: its page built in a window as tall as
+   * its frame starts, and measured once, once what moves into place has landed.
    */
   async function heightsOf(files: Record<string, string>, hold: Record<string, number> = {}): Promise<Record<string, Record<'before' | 'live' | 'picture' | 'inspect', number>>> {
     const root = await makeProject(files)
@@ -567,18 +572,37 @@ describe.skipIf(BROWSER_PATH === undefined)('on the canvas', () => {
           await fetch(new URL(INSPECT_PATH, server.url), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ design: design.id, selector: 'body', depth: 0 }) })
         ).json()) as { height: number }
         heights[design.id]!.inspect = inspected.height
-        // Live, on a link to it: fitted once its window is as tall as its frame, and staying so
+        // Live, on a link to it: fitted once its window is as tall as its frame, the same twice in a
+        // row, and staying so
         await page.goto(`${server.url}#${design.id}`)
+        const html = page.frameLocator(`.frame[data-id="${design.id}"] iframe`).locator('html')
         await page.frameLocator(`.frame[data-id="${design.id}"] iframe`).locator('html[data-melzin-status="ready"]').waitFor({ state: 'attached' })
         const measured = () =>
           page.evaluate((id) => {
             const frame = document.querySelector<HTMLElement>(`.frame[data-id="${id}"]`)!
             return [Number.parseFloat(frame.style.height), frame.querySelector('iframe')?.contentWindow?.innerHeight ?? 0] as const
           }, design.id)
+        // Until its page has answered its window: two frames drawn, then a moment with nothing left to
+        // do. A page that changes itself once its window does, as a list that loads more once its end
+        // shows, can take longer than that to under load, and is fitted again once it has.
+        const answered = () =>
+          html.evaluate(
+            () =>
+              new Promise<void>((resolve) => {
+                setTimeout(resolve, 2000)
+                requestAnimationFrame(() => requestAnimationFrame(() => requestIdleCallback(() => resolve(), { timeout: 1000 })))
+              }),
+          )
+        let last: number | null = null
         const live = await eventually(async () => {
+          await answered()
           await page.waitForTimeout(300)
           const [tall, window] = await measured()
           if (tall !== window) throw new Error(`${design.id}: its frame is ${tall} px tall, its window ${window}`)
+          if (tall !== last) {
+            last = tall
+            throw new Error(`${design.id}: its frame is ${tall} px tall, until it's so twice in a row`)
+          }
           return tall
         })
         await page.waitForTimeout(hold[design.id] ?? 300)
@@ -753,10 +777,12 @@ describe.skipIf(BROWSER_PATH === undefined)('on the canvas', () => {
 
   test("a page that changes itself once fitted is fitted again: a list that loads more once its end shows, a tip the page closes once its window is tall enough, and rows a component adds in its shadow root then, live, in its picture and in inspect", async () => {
     // 900 px of rows, past the window of 844 the page builds itself in, then 300 more once the end of
-    // the list shows in its window, once. Measured once in a short window, it was cut at 900. And 100
-    // px of votes under a tip 500 px tall, which the page closes once its window is 500 px tall or more:
-    // in the short window its content is measured in, the tip is there. And 300 px of votes in a shadow
-    // root, which a watch for changes doesn't see into, with 300 more once the window is 300 px tall.
+    // the list shows in its window, once. Its watch goes by the last of what it's told: under load, the
+    // browser can tell it at once that the end was hidden in the window of 844 and shows in the one
+    // it's fitted to. Measured once in a short window, it was cut at 900. And 100 px of votes under a
+    // tip 500 px tall, which the page closes once its window is 500 px tall or more: in the short
+    // window its content is measured in, the tip is there. And 300 px of votes in a shadow root, which
+    // a watch for changes doesn't see into, with 300 more once the window is 300 px tall.
     const svelte = `<script>
   if (!customElements.get('more-later')) {
     customElements.define('more-later', class extends HTMLElement {
@@ -781,7 +807,7 @@ describe.skipIf(BROWSER_PATH === undefined)('on the canvas', () => {
   let end = $state()
   $effect(() => {
     if (end === undefined) return
-    const watch = new IntersectionObserver(([entry]) => { if (entry.isIntersecting) more = true }, { root: document })
+    const watch = new IntersectionObserver((entries) => { if (entries.at(-1).isIntersecting) more = true }, { root: document })
     watch.observe(end)
     return () => watch.disconnect()
   })
