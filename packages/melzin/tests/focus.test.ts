@@ -509,7 +509,7 @@ describe('the selectors that match a page\'s own focus', () => {
   })
 
   test("leave what isn't one alone: escaped colons, strings, attributes, and other names", () => {
-    for (const selector of ['.focus\\:ring', '.a\\3a focus', '[title=":focus"]', "[data-x='a:focus-within']", ':focus-ring', ':-moz-focusring', ':focused', '.peer:hover', '']) {
+    for (const selector of ['.focus\\:ring', '.a\\3a focus', '[title=":focus"]', "[data-x='a:focus-within']", ':focus-ring', ':-moz-focusring', ':focused', ':focus中', '.peer:hover', '']) {
       expect(focusSelector(selector)).toBe(selector)
     }
     // Tailwind's focus: variant names its class with an escaped colon, before the real one

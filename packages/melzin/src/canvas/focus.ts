@@ -60,7 +60,7 @@ export function focusSelector(selector: string): string {
     } else if (c === ']') {
       brackets = Math.max(0, brackets - 1)
     } else if (c === ':' && brackets === 0 && selector[i + 1] !== ':' && selector[i - 1] !== ':') {
-      const name = /^focus(?:-visible|-within)?(?![\w\\\u0080-￿-])/i.exec(selector.slice(i + 1))?.[0]
+      const name = /^focus(?:-visible|-within)?(?![\w\\\u0080-\uFFFF-])/i.exec(selector.slice(i + 1))?.[0]
       if (name !== undefined) {
         const pseudo = name.toLowerCase()
         out += `:is(:${pseudo}, [data-melzin-focus~="${tokens[pseudo]}"])`

@@ -45,7 +45,8 @@ function start(runtime: string, args: string[], cwd: string) {
   let stderr = ''
   child.stdout.on('data', (chunk) => (stdout += chunk))
   child.stderr.on('data', (chunk) => (stderr += chunk))
-  const exited = new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code)))
+  // Once what it printed is all read, too
+  const exited = new Promise<number | null>((resolve) => child.on('close', (code) => resolve(code)))
   const listening = new Promise<string>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error(`no URL after 30s\n${stdout}\n${stderr}`)), 30_000)
     child.stdout.on('data', () => {
@@ -79,7 +80,7 @@ describe.each([
   ['Node', nodeAtLeast22 ? node : null],
   ['Bun', process.execPath],
 ])('the built command under %s', (_, runtime) => {
-  test.skipIf(runtime === null)('serves the Meteor fixture with no config, and stops on Ctrl+C', async () => {
+  test.skipIf(runtime === null)('serves the Meteor fixture with no config, warns of nothing, and stops on Ctrl+C', async () => {
     const server = start(runtime!, ['--port', '0'], join(FIXTURES, 'meteor'))
     try {
       await checkServer(server)
@@ -87,6 +88,10 @@ describe.each([
       server.child.kill('SIGINT')
     }
     expect(await server.exited).toBe(0)
+    // Vite warns on stderr of what its HTML parser finds wrong in a frame's page, each time it serves
+    // one. The scripts Melzin writes into the page are its functions' text: as written on Node, while
+    // Bun escapes what isn't ASCII in it.
+    expect(server.output().stderr).toBe('')
   }, 60_000)
 })
 
