@@ -49,6 +49,10 @@ describe('the page a design opens on by itself', () => {
     // A design of a fixed height has it; one that grows starts as tall as a frame starts
     expect(openedView(openedState(BOARD, 'home', new Map()), CLOCK).design).toEqual({ name: 'home', width: 1280, height: 820 })
     expect(openedView(openedState(BOARD, 'menu', new Map()), CLOCK).design).toEqual({ name: 'menu', width: 1280, height: 800 })
+    // How tall they were on the canvas last time is nothing to it: it's a window, not a frame fitted to its page
+    const last: Board = { ...BOARD, heights: { [LIGHT]: 140, menu: 2400 } }
+    expect(openedView(openedState(last, LIGHT, new Map()), CLOCK).design?.height).toBe(844)
+    expect(openedView(openedState(last, 'menu', new Map()), CLOCK).design?.height).toBe(800)
     // Named as the canvas's links name them: a story, by its first design
     expect(openedState(BOARD, 'poll--typical', new Map()).design?.id).toBe(LIGHT)
   })

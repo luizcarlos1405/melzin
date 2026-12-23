@@ -680,13 +680,17 @@ async function start(): Promise<void> {
 
   // ---------------------------------------------------------------- saves
 
+  /** A board to compare: without how tall its designs were last time, which changes with each picture made. */
+  const boardJson = (one: Board) => JSON.stringify({ ...one, heights: undefined })
   /** The board shown, as the server gave it, to tell a new one from the same. */
-  let shownBoard = JSON.stringify(board)
+  let shownBoard = boardJson(board)
   /** The fetches of the board so far, so one that comes back after a newer one is dropped. */
   let fetches = 0
 
-  /** Shows the board as it is now, if it changed: designs added, gone, renamed or resized. */
-  /** Fetches the board, and shows it if it changed; false when the server is gone. */
+  /**
+   * Fetches the board, and shows it if it changed: designs added, gone, renamed or resized. False when
+   * the server is gone.
+   */
   async function refreshBoard(): Promise<boolean> {
     const fetch = ++fetches
     let next: Board
@@ -695,7 +699,7 @@ async function start(): Promise<void> {
     } catch {
       return false // the server is gone: fetched again once it's back
     }
-    const json = JSON.stringify(next)
+    const json = boardJson(next)
     if (fetch !== fetches || json === shownBoard) return true
     shownBoard = json
     dispatch({ type: 'board', board: next, now: performance.now() })

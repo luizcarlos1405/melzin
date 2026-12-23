@@ -463,6 +463,52 @@ describe('state', () => {
     expect(changed.selected).toBeNull()
   })
 
+  describe('how tall the designs were last time, as the board says', () => {
+    /** The overview builds itself in a window of its own, as a story does. */
+    const STORY = design('overview', 'kit', 780, { startHeight: 100, buildHeight: 844 })
+    const NOW: Board = { ...BOARD, designs: [...BOARD.designs.slice(0, -1), STORY] }
+    const LAST: Board = { ...NOW, heights: { overview: 1900, home: 300, gone: 50 } }
+    const overviewOf = (state: CanvasState) => state.layout.designs.get('overview')!.height
+    const measured = (state: CanvasState, height: number) => update(state, { type: 'measured', id: 'overview', width: 780, height, fonts: true, now: 300 })
+    const shows = (state: CanvasState, board: Board) => update(state, { type: 'board', board, now: 400 })
+
+    test('one that grows with its page is laid out as tall at once; one with a height of its own has it', () => {
+      const state = opened(LAST)
+      expect(overviewOf(state)).toBe(1900)
+      expect(state.layout.designs.get('home')!.height).toBe(820)
+      expect([...state.heights]).toEqual([['overview', 1900]]) // nor does it note one of a design that's gone
+      expect(state.view).toEqual(fitView(boundsOf(state.layout.designs.values())!, SCREEN, TITLE_SPACE))
+      // Its page is still fitted from where it starts, so it can come out shorter than it was
+      expect(startHeightOf(state.designs.get('overview')!)).toBe(100)
+    })
+
+    test("it's a guess: its page corrects it, shorter as well as taller, and so does its picture", () => {
+      const state = opened(LAST)
+      expect(overviewOf(measured(state, 640))).toBe(640)
+      expect(overviewOf(measured(state, 2400))).toBe(2400)
+      const picture = { url: '/o.webp', height: 1200, fresh: true }
+      expect(overviewOf(update(state, { type: 'picture', ask: state.ask, key: designKey(state.designs.get('overview')!), picture, now: 300 }))).toBe(1200)
+    })
+
+    test('a new board says it of the designs not measured yet; the others stay as tall as they measured', () => {
+      expect(overviewOf(shows(opened(NOW), LAST))).toBe(1900)
+      expect(overviewOf(shows(measured(opened(NOW), 640), LAST))).toBe(640)
+      // As tall as it started counts as measured too, though it moves nothing on the canvas
+      const start = opened(NOW)
+      const same = measured(start, 100)
+      expect(same.layout).toBe(start.layout)
+      expect(overviewOf(shows(same, LAST))).toBe(100)
+      // At another width, what it measured doesn't hold any more, and what the board says does
+      const wider: Board = { ...LAST, designs: [{ ...STORY, width: 900 }] }
+      expect(overviewOf(shows(measured(opened(NOW), 640), wider))).toBe(1900)
+    })
+
+    test('a page that came out as tall as it starts follows its size when that changes', () => {
+      const taller: Board = { ...BOARD, designs: [design('overview', 'kit', 780, { startHeight: 1200 })] }
+      expect(overviewOf(shows(measured(opened(), START_HEIGHT), taller))).toBe(1200)
+    })
+  })
+
   test('the overlay places the layer of designs with one transform', () => {
     const state = run(opened(), { type: 'open', view: { x: 12.5, y: -40, z: 0.25 }, now: 0 })
     expect(overlay(state).transform).toBe('translate(12.5px, -40px) scale(0.25)')

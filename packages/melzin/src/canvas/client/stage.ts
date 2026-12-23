@@ -19,7 +19,7 @@
 // takes as it renders and as they change, and lets the page of the design in use take the pointer and
 // the tab's focus (`is-live`, data-focus="tab"): the shell does the rest (use.ts).
 
-import { buildHeightOf, startHeightOf } from '../core/fit.ts'
+import { buildHeightOf, builds, startHeightOf } from '../core/fit.ts'
 import type { Layout } from '../core/layout.ts'
 import type { Page } from '../core/pages.ts'
 import type { FrameLook, Overlay } from '../core/state.ts'
@@ -527,11 +527,6 @@ export class Stage {
       fonts: doc.fonts === undefined || doc.fonts.status === 'loaded',
     })
   }
-}
-
-/** Whether a design's page builds itself in a window taller than its frame starts, to be fitted once it's done (core/fit.ts). */
-function builds(design: Design): boolean {
-  return design.height === undefined && buildHeightOf(design) !== startHeightOf(design)
 }
 
 /**

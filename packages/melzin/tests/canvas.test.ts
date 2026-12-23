@@ -3,6 +3,8 @@
 // them show instead, made out of sight or by the canvas, and kept for the next visit.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
+import { rm } from 'node:fs/promises'
+import { join } from 'node:path'
 import type { Browser, FrameLocator, Locator, Page } from 'playwright-core'
 import { MAX_ZOOM } from '../src/canvas/core/camera.ts'
 import { hashOf } from '../src/canvas/core/links.ts'
@@ -10,8 +12,8 @@ import { PICTURE_ZOOM } from '../src/canvas/core/pictures.ts'
 import { ACTIONS_SIZE, SETTLE_MS } from '../src/canvas/core/state.ts'
 import type { Board, Design } from '../src/canvas/core/types.ts'
 import { BOARD_PATH, DESIGN_PATH, PICTURES_PATH } from '../src/canvas/paths.ts'
-import type { MelzinServer } from '../src/server.ts'
-import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, eventually, fittedFrames, launchBrowser, serve } from './helpers.ts'
+import { startServer, type MelzinServer } from '../src/server.ts'
+import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, eventually, fittedFrames, keepHeight, launchBrowser, makeProject, serve } from './helpers.ts'
 
 setDefaultTimeout(TEST_TIMEOUT)
 
@@ -431,6 +433,35 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas', () => {
     }
   })
 
+  test('live, a plain page that shows itself once it has loaded is as tall as its picture says from then on, however often it loads', async () => {
+    const root = await makeProject({
+      'melzin.config.js': "export default { html: 'design' }\n",
+      // As with a class that hides the page until its fonts or its script are ready
+      'design/01-pages/01-cloak.html':
+        '<!doctype html>\n<html lang="en" class="cloak">\n<head><title>Cloak</title><style>body { margin: 0 } .cloak main { display: none }</style></head>\n<body><main style="height: 2000px">Shown late</main><script>setTimeout(() => document.documentElement.classList.remove("cloak"), 250)</script></body>\n</html>\n',
+    })
+    const server = await startServer({ root, port: 0, logLevel: 'silent', cacheDir: join(root, 'node_modules', '.cache', 'melzin'), browser: null })
+    const page = await browser.newPage({ viewport: LARGE })
+    try {
+      const [design] = ((await (await fetch(new URL(BOARD_PATH, server.url))).json()) as Board).designs
+      await keepHeight(server, design!, 2000, { scheme: 'light', scale: 0.25, scrollbars: 'overlay' })
+      await page.goto(`${server.url}#${design!.id}`)
+      await page.locator('.frame.is-picture').waitFor()
+      await page.keyboard.press('0') // at 100 %, it shows its page
+      const shown = page.frameLocator('.frame iframe').locator('html:not(.cloak)')
+      for (const again of [false, true]) {
+        if (again) await page.locator('.frame iframe').evaluate((iframe) => (iframe as HTMLIFrameElement).contentWindow!.location.reload())
+        await shown.waitFor({ state: 'attached' })
+        await page.waitForTimeout(500)
+        expect((await frames(page)).map((frame) => frame.height)).toEqual([2000])
+      }
+    } finally {
+      await page.close()
+      await server.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   describe('stories', () => {
     let server: MelzinServer
     /** How many stories the fixture app has. */
@@ -497,6 +528,59 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas', () => {
         ['From Preview · mobile · dark', 0],
         ['From Parameters · mobile · light', 390 + 120],
       ])
+    })
+
+    describe('as tall as they were last time', () => {
+      let server: MelzinServer
+      /** Each design's name and how tall it is to open: a story a bit taller than the one before, and the rest as they always are. */
+      let expected: [name: string, height: number][]
+      beforeAll(async () => {
+        server = await serve('app')
+        const board = (await (await fetch(new URL(BOARD_PATH, server.url))).json()) as Board
+        expected = board.designs.map((design, index) => [design.name, design.height ?? 150 + index])
+        for (const [index, design] of board.designs.entries()) if (design.height === undefined) await keepHeight(server, design, 150 + index)
+      }, HOOK_TIMEOUT)
+      afterAll(() => server?.close(), HOOK_TIMEOUT)
+
+      test('they open so, before any picture or page comes, in a mode never opened too', async () => {
+        for (const colorScheme of ['light', 'dark'] as const) {
+          const opened = await browser.newPage({ viewport: SMALL, colorScheme })
+          try {
+            // The list of its pictures held back: it has only the board
+            await opened.route((url) => url.pathname === PICTURES_PATH, () => {})
+            await opened.goto(server.url)
+            await opened.waitForFunction((count) => document.querySelectorAll('.frame').length === count, expected.length)
+            expect((await frames(opened)).map((frame) => [frame.name, frame.height])).toEqual(expected)
+            expect(await opened.locator('.frame.is-picture, .frame iframe').count()).toBe(0)
+          } finally {
+            await opened.close()
+          }
+        }
+      })
+
+      test("the board is still the one a canvas shows when they're another height since", async () => {
+        const opened = await browser.newPage({ viewport: SMALL })
+        try {
+          // The canvas makes no pictures while it hears of none, so it asks for them only when it's told to
+          let asked = 0
+          await opened.route((url) => url.pathname === PICTURES_PATH, async (route) => {
+            asked++
+            await route.fulfill({ json: { maker: { name: 'Chromium', engine: 'chromium' }, pictures: {}, progress: { done: 0, total: 0 } } })
+          })
+          await opened.route((url) => url.pathname === `${PICTURES_PATH}/wanted`, (route) => route.fulfill({ json: { maker: true, queued: 0 } }))
+          await opened.goto(server.url)
+          await opened.waitForFunction((count) => document.querySelectorAll('.frame').length === count, expected.length)
+          await eventually(async () => expect(asked).toBe(1))
+          const board = (await (await fetch(new URL(BOARD_PATH, server.url))).json()) as Board
+          await keepHeight(server, board.designs.find((design) => design.height === undefined)!, 900)
+          await opened.locator('#reload').click()
+          await opened.getByText('Designs reloaded').waitFor()
+          await opened.waitForTimeout(300)
+          expect(asked).toBe(2) // for the pictures its designs have now; a new board would ask for its own too
+        } finally {
+          await opened.close()
+        }
+      })
     })
 
     test("each frame in its theme from the start: on <html>, and the frame's color-scheme for light and dark", async () => {

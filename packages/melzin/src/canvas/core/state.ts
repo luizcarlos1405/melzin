@@ -22,6 +22,7 @@ import {
   type Wheel,
 } from './camera.ts'
 import { filtersOn, isShown, NO_FILTERS, showing, toggled, type FilterKind, type Filters } from './filters.ts'
+import { builds } from './fit.ts'
 import { gridOf, labels, NAME_SPACE, TITLE_SPACE, type Name, type Title } from './labels.ts'
 import { heightOf, layout, readingOrder, type Layout } from './layout.ts'
 import { steppedTo, type Direction } from './keys.ts'
@@ -102,7 +103,10 @@ export interface CanvasState {
   board: Board
   /** The board's designs, by id. */
   designs: ReadonlyMap<string, Design>
-  /** What the pages of the designs without a height measured, by id. */
+  /**
+   * How tall the pages of the designs without a height are, by id: as they measured, or their picture
+   * says, or until then as tall as they were last time (Board.heights).
+   */
   heights: ReadonlyMap<string, number>
   /** The sizes and themes the filters hide: their designs aren't on the canvas. */
   filters: Filters
@@ -1118,8 +1122,11 @@ function measured(state: CanvasState, id: string, width: number, height: number,
   // out too tall, and before its fonts come its text takes more lines: frames can't shrink back.
   if (design === undefined || design.height !== undefined || !fonts || width !== design.width) return state
   const measuredHeight = Math.ceil(height)
-  if (measuredHeight <= 0 || measuredHeight === heightOf(design, state.heights)) return state
+  if (measuredHeight <= 0 || measuredHeight === state.heights.get(id)) return state
   const heights = new Map(state.heights).set(id, measuredHeight)
+  // As tall as it started, it stays where it is. It's noted for a design that a new board says the height
+  // of last time of, which can't replace what it measured
+  if (measuredHeight === heightOf(design, state.heights)) return builds(design) ? { ...state, heights } : state
   return refit({ ...state, heights, layout: placed(state.board, heights, state.filters, state.hidden) }, now)
 }
 
@@ -1133,6 +1140,12 @@ function withBoard(state: CanvasState, board: Board, now: number): CanvasState {
       return design !== undefined && design.height === undefined && design.width === state.designs.get(id)?.width
     }),
   )
+  // One not measured yet is as tall as it was last time. That isn't how tall it starts (startHeight),
+  // which is the least that its page is fitted to: it could then never come out shorter.
+  for (const [id, height] of Object.entries(board.heights ?? {})) {
+    const design = designs.get(id)
+    if (design !== undefined && design.height === undefined && !heights.has(id)) heights.set(id, height)
+  }
   const place = placed(board, heights, filters, state.hidden)
   const keep = (id: string | null) => (id !== null && place.designs.has(id) ? id : null)
   const sections = new Map(board.sections.map((section) => [section.id, section]))

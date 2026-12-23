@@ -52,6 +52,13 @@ export interface PictureStore {
   /** The pictures kept for these keys. */
   find(keys: Iterable<string>): Map<string, Kept>
   /**
+   * How tall the pages of these designs were last time, by design key: as the newest picture kept of
+   * each says, in any system mode, scale and scrollbars, out of date or not. It's a first guess, and a
+   * design with no picture kept has none. It writes nothing, as a command asks for the board too, beside
+   * the server that keeps the pictures, or in a folder it can't write.
+   */
+  heights(designKeys: Iterable<string>): Map<string, number>
+  /**
    * Keeps a picture: `image` (its bytes, of `type`), the height its page had, the files its page
    * used (from the root) and when its page started loading (`since`, ms since the epoch): a file
    * changed after that makes it out of date at once.
@@ -71,24 +78,29 @@ export interface PictureStore {
  */
 export function openPictures(folder: string, root: string): PictureStore {
   const indexFile = join(folder, INDEX_FILE)
-  const entries = new Map<string, Entry>()
+  let entries = new Map<string, Entry>()
   let loaded = false
+  /** The list as it was when the heights were first asked for, until the pictures are too. */
+  let peeked: ReadonlyMap<string, Entry> | undefined
   let saveTimer: ReturnType<typeof setTimeout> | null = null
   let made = 0
 
-  function load(): void {
-    if (loaded) return
-    loaded = true
+  function readList(): Map<string, Entry> {
     try {
       const saved = JSON.parse(readFileSync(indexFile, 'utf8'))
       if (saved?.format === FORMAT && saved.pictures && typeof saved.pictures === 'object') {
-        for (const [key, entry] of Object.entries(saved.pictures as Record<string, Entry>)) {
-          if (entry && IMAGE_NAME.test(entry.image)) entries.set(key, entry)
-        }
+        return new Map(Object.entries(saved.pictures as Record<string, Entry>).filter(([, entry]) => entry && IMAGE_NAME.test(entry.image)))
       }
     } catch {
       // None yet, or unreadable: they're made again
     }
+    return new Map()
+  }
+
+  function load(): void {
+    if (loaded) return
+    loaded = true
+    entries = readList()
     // Images no picture has any more (a crash between writing one and the list)
     let names: string[] = []
     try {
@@ -153,6 +165,19 @@ export function openPictures(folder: string, root: string): PictureStore {
         found.set(key, { image: entry.image, height: entry.height, fresh: isFresh(entry, memo) })
       }
       return found
+    },
+
+    heights(designKeys) {
+      const list = loaded ? entries : (peeked ??= readList())
+      const wanted = new Set(designKeys)
+      const newest = new Map<string, Entry>()
+      for (const [key, entry] of list) {
+        const design = designKeyOf(key)
+        if (!wanted.has(design) || !(entry.height > 0)) continue
+        const other = newest.get(design)
+        if (other === undefined || entry.at >= other.at) newest.set(design, entry)
+      }
+      return new Map([...newest].map(([design, entry]) => [design, entry.height]))
     },
 
     put(key, { height, files, since }, image, type = 'image/webp') {

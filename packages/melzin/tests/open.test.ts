@@ -29,7 +29,7 @@ import type { CheckReport } from '../src/commands/check-report.ts'
 import { INSPECT_PATH } from '../src/routes/paths.ts'
 import type { MelzinServer } from '../src/server.ts'
 import { startServer } from '../src/server.ts'
-import { BROWSER_PATH, FIXTURES, HOOK_TIMEOUT, TEST_TIMEOUT, chromium, eventually, launchBrowser, makeProject, runCli, serve } from './helpers.ts'
+import { BROWSER_PATH, FIXTURES, HOOK_TIMEOUT, TEST_TIMEOUT, chromium, eventually, keepHeight, launchBrowser, makeProject, runCli, serve } from './helpers.ts'
 
 setDefaultTimeout(TEST_TIMEOUT)
 
@@ -303,6 +303,26 @@ describe.skipIf(BROWSER_PATH === undefined)('on the canvas', () => {
       const zoom = tall! / 844
       expect(Math.round(shown! / zoom)).toBe(100)
       // Let go, it opens its menu, and its frame fits it
+      await letGo(page, design.name)
+      await page.waitForFunction(([id, height]) => Number.parseFloat(document.querySelector<HTMLElement>(`.frame[data-id="${id}"]`)!.style.height) === height, [design.id, 140] as const)
+    } finally {
+      await page.close()
+      await server.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  }, 60_000)
+
+  test('live: a story opens as tall as it was last time, builds itself in its window all the same, then its frame fits it, shorter too', async () => {
+    const { root, server } = await heldProject()
+    const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } })
+    try {
+      const board = (await (await fetch(new URL(BOARD_PATH, server.url))).json()) as Board
+      const design = board.designs[0]!
+      await keepHeight(server, design, 500)
+      await page.goto(`${server.url}#${design.id}`)
+      await page.frameLocator(`iframe[title="${design.name}"]`).locator('html[data-melzin-status="playing"]').waitFor({ state: 'attached' })
+      expect(await page.locator(`iframe[title="${design.name}"]`).evaluate((frame) => (frame as HTMLIFrameElement).style.height)).toBe('844px')
+      expect(await frameHeight(page, design.id)).toBe(500)
       await letGo(page, design.name)
       await page.waitForFunction(([id, height]) => Number.parseFloat(document.querySelector<HTMLElement>(`.frame[data-id="${id}"]`)!.style.height) === height, [design.id, 140] as const)
     } finally {

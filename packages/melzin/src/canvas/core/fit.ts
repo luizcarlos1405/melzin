@@ -46,6 +46,11 @@ export function buildHeightOf(design: Pick<Design, 'height' | 'startHeight' | 'b
   return design.height ?? Math.max(startHeightOf(design), design.buildHeight ?? 0)
 }
 
+/** Whether a design's page builds itself in a window taller than its frame starts, to be fitted once it's done. */
+export function builds(design: Pick<Design, 'height' | 'startHeight' | 'buildHeight'>): boolean {
+  return design.height === undefined && buildHeightOf(design) !== startHeightOf(design)
+}
+
 /** Whether boxes are where they were, within a px: the same boxes, in the same order. */
 export function sameBoxes(before: readonly Rect[], after: readonly Rect[]): boolean {
   const near = (a: number, b: number) => Math.abs(a - b) < 1

@@ -17,6 +17,7 @@ import { createReadStream, statSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { availableParallelism, cpus } from 'node:os'
 import { extname, isAbsolute, join, relative } from 'node:path'
+import { builds } from '../core/fit.ts'
 import { designKey, pictureClip, pictureKey, pictureParams, type PictureAsk, type Scrollbars } from '../core/pictures.ts'
 import type { Design } from '../core/types.ts'
 import { IMAGES_PATH, MAKER_PATH, PICTURES_PATH } from '../paths.ts'
@@ -63,6 +64,8 @@ export interface MakersOptions {
 export interface PictureMakers {
   /** Serves the pictures' requests; returns false for every other one. */
   handle(request: IncomingMessage, response: ServerResponse): boolean
+  /** How tall the designs that Board.heights is of were last time, by id, as their pictures kept say: those with none aren't in it. */
+  heights(designs: readonly Design[]): Record<string, number>
   /** Files changed: pictures that couldn't be made are tried again, and the next read the files afresh. */
   filesChanged(): void
   /** Writes what's kept and quits the browser: the server stops. */
@@ -470,6 +473,17 @@ export function pictureMakers(options: MakersOptions): PictureMakers {
         return true
       }
       return false
+    },
+
+    heights(designs) {
+      const building = designs.filter(builds)
+      const kept = pictureStore().heights(building.map(designKey))
+      const byId: [string, number][] = []
+      for (const design of building) {
+        const height = kept.get(designKey(design))
+        if (height !== undefined) byId.push([design.id, height])
+      }
+      return Object.fromEntries(byId)
     },
 
     filesChanged() {

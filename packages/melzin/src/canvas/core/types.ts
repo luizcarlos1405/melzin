@@ -83,6 +83,14 @@ export interface Board {
   /** The themes its designs are in, in order: the theme filter lists them. */
   themes?: string[]
   /**
+   * How tall the designs with a buildHeight were last time, by id: the server has it from their
+   * pictures, whichever mode and screen they're of. The canvas opens those designs that tall at once.
+   * It's only a first guess, which their pages and newer pictures correct. The other designs without a
+   * height aren't in it: their pages load in a window as tall as their frames, and one that got shorter
+   * since would stay as tall as it was.
+   */
+  heights?: Readonly<Record<string, number>>
+  /**
    * Class names its pages' build makes up, as a RegExp's source, like Svelte's scoping class: they
    * change from build to build, so the selectors the canvas names leave them out.
    */

@@ -4,15 +4,15 @@
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { styleUrls, type StyleVars } from '../src/canvas/client/picture.ts'
-import { designKey, pictureAsk, pictureKey } from '../src/canvas/core/pictures.ts'
+import { designKey, pictureAsk, pictureKey, type PictureAsk } from '../src/canvas/core/pictures.ts'
 import type { Board, Design } from '../src/canvas/core/types.ts'
-import { EVENTS_PATH, MAKER_PATH, PICTURES_PATH } from '../src/canvas/paths.ts'
+import { BOARD_PATH, EVENTS_PATH, MAKER_PATH, PICTURES_PATH } from '../src/canvas/paths.ts'
 import { findBrowser, launchBrowser, removeLeftProfiles, type FoundBrowser } from '../src/canvas/server/browser.ts'
 import { PICTURE_MAKERS } from '../src/canvas/server/makers.ts'
 import { openPictures, pictureQueue, type Job } from '../src/canvas/server/pictures.ts'
@@ -27,6 +27,11 @@ const PNG = Buffer.from(PNG_BASE64, 'base64')
 
 const HOME: Design = { id: 'home', url: '/home.html', name: 'Home', section: 'screens', width: 390, height: 844 }
 const ABOUT: Design = { id: 'about', url: '/about.html', name: 'About', section: 'screens', width: 390, height: 844 }
+/** Two that are as tall as their pages, which build themselves in a window of their own, as stories do. */
+const MENU: Design = { id: 'menu', url: '/menu.html', name: 'Menu', section: 'screens', width: 390, startHeight: 100, buildHeight: 844 }
+const LIST: Design = { ...MENU, id: 'list', url: '/list.html', name: 'List' }
+/** One that's as tall as its page, which loads in a window as tall as its frame, as a plain HTML page does. */
+const ARTICLE: Design = { id: 'article', url: '/article.html', name: 'Article', section: 'screens', width: 390 }
 const BOARD: Board = { title: 'Pictures', sections: [{ id: 'screens', name: 'Screens' }], designs: [HOME, ABOUT] }
 const KEYS = BOARD.designs.map(designKey)
 const LIGHT = pictureAsk(false, 1, 15)
@@ -149,12 +154,12 @@ if (${JSON.stringify(engine)} === 'firefox') {
 /**
  * The canvas's routes on a server of their own, for a project in `root`, as Melzin's server has them.
  * The browser stays open `idleMs` with nothing to make: a minute, as in Melzin, unless the test is
- * about it quitting, so a slow machine doesn't close it between two steps.
+ * about it quitting, so a slow machine doesn't close it between two steps. `changed`: files were saved.
  */
-async function serveCanvas(root: string, browser: FoundBrowser | null, idleMs?: number) {
+async function serveCanvas(root: string, browser: FoundBrowser | null, idleMs?: number, board: () => Board = () => BOARD) {
   let origin = ''
   const routes = canvasRoutes({
-    board: () => BOARD,
+    board,
     clientDir: join(root, 'client'),
     root,
     picturesDir: join(root, 'node_modules', '.cache', 'melzin', 'pictures'),
@@ -169,6 +174,7 @@ async function serveCanvas(root: string, browser: FoundBrowser | null, idleMs?: 
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
   return {
     url: origin.slice(0, -1),
+    changed: (files: readonly string[]) => routes.changed(files),
     async close() {
       await routes.close()
       server.closeAllConnections()
@@ -181,7 +187,7 @@ type Heard = Record<string, unknown>
 
 /** The server's events as a canvas hears them, each as it came; `connected` once it hears them. */
 function listen(url: string) {
-  const heard = { picture: [] as Heard[], pictures: [] as Heard[] }
+  const heard = { picture: [] as Heard[], pictures: [] as Heard[], board: [] as Heard[], files: [] as Heard[] }
   const stop = new AbortController()
   let connected = () => {}
   const ready = new Promise<void>((resolve) => (connected = resolve))
@@ -197,7 +203,7 @@ function listen(url: string) {
         const event = /^event: (.*)$/m.exec(block)?.[1]
         const data = /^data: (.*)$/m.exec(block)?.[1]
         if (event === 'connected') connected()
-        if (event === 'picture' || event === 'pictures') heard[event].push(JSON.parse(data!) as Heard)
+        if (event === 'picture' || event === 'pictures' || event === 'board' || event === 'files') heard[event].push(JSON.parse(data!) as Heard)
       }
     }
   })().catch(() => {})
@@ -285,6 +291,62 @@ describe('pictures kept', () => {
     store.prune(home, Date.now() + 8 * 24 * 60 * 60 * 1000)
     expect([...store.find([key, other]).keys()]).toEqual([key])
     expect(existsSync(store.imageFile(image)!)).toBe(false)
+  })
+
+  test('how tall a design was last time: as its newest picture says, in whatever mode, scale and scrollbars', async () => {
+    const own = join(dir, 'heights')
+    const store = openPictures(own, dir)
+    const dark = pictureAsk(true, 2, 0)
+    const put = async (design: Design, ask: PictureAsk, height: number, files: string[] = []) => {
+      store.put(pictureKey(design, ask), { height, files, since: Date.now() + 1000 }, PNG, 'image/png')
+      await wait(5) // so the next one is newer
+    }
+    const heights = (...designs: Design[]) => Object.fromEntries(store.heights(designs.map(designKey)))
+    // None kept: none known, and nothing written
+    expect(heights(MENU, LIST)).toEqual({})
+    expect(existsSync(own)).toBe(false)
+    await put(MENU, LIGHT, 900)
+    await put(MENU, dark, 620)
+    await put(LIST, LIGHT, 300)
+    expect(heights(MENU)).toEqual({ [designKey(MENU)]: 620 }) // no word of the list, which wasn't asked for
+    // Made again in the first mode, that one is the newest, though the other came into the list after it
+    writeFileSync(join(dir, 'menu.html'), page('Menu'))
+    await put(MENU, LIGHT, 740, ['menu.html'])
+    expect(heights(MENU, LIST, ABOUT)).toEqual({ [designKey(MENU)]: 740, [designKey(LIST)]: 300 })
+    // Out of date, it's still the best guess; a picture that says no height isn't one
+    writeFileSync(join(dir, 'menu.html'), page('Menu, again'))
+    expect(store.find([pictureKey(MENU, LIGHT)]).get(pictureKey(MENU, LIGHT))?.fresh).toBe(false)
+    await put(LIST, dark, 0)
+    expect(heights(MENU, LIST)).toEqual({ [designKey(MENU)]: 740, [designKey(LIST)]: 300 })
+    // A server started again has them; at another width, the design is another
+    store.flush()
+    const again = openPictures(own, dir)
+    expect([...again.heights([designKey(MENU), designKey({ ...LIST, width: 768 })])]).toEqual([[designKey(MENU), 740]])
+    // A list cut short says nothing, and stops nothing
+    writeFileSync(join(own, 'index.json'), '{ "format": 3, "pictures": {')
+    expect(openPictures(own, dir).heights([designKey(MENU)]).size).toBe(0)
+  })
+
+  test('asking how tall designs were leaves the folder as it is, where another server keeps its pictures, or no one can write', () => {
+    const own = join(dir, 'heights-only')
+    const images = () => readdirSync(own).filter((name) => name.endsWith('.png'))
+    const canvas = openPictures(own, dir)
+    canvas.put(pictureKey(MENU, LIGHT), { height: 512, files: [], since: Date.now() + 1000 }, PNG, 'image/png')
+    // The canvas's server hasn't written its list yet, as a command asks for the board
+    const command = openPictures(own, dir)
+    expect(command.heights([designKey(MENU)]).size).toBe(0)
+    chmodSync(own, 0o555)
+    try {
+      expect(openPictures(own, dir).heights([designKey(MENU)]).size).toBe(0)
+    } finally {
+      chmodSync(own, 0o755)
+    }
+    expect(images()).toHaveLength(1)
+    // Asked for the pictures too, it reads the list as it is by then
+    canvas.flush()
+    expect(command.find([pictureKey(MENU, LIGHT)]).size).toBe(1)
+    expect([...command.heights([designKey(MENU)]).values()]).toEqual([512])
+    expect(images()).toHaveLength(1)
   })
 
   test('images left by a server that stopped before it wrote its list are removed', () => {
@@ -667,6 +729,50 @@ describe('pictures made out of sight', () => {
       expect(Object.keys(index.pictures[pictureKey(HOME, LIGHT)]!.deps).sort()).toEqual(['home.html', 'node_modules/.vite/deps/svelte.js', 'styles.css'])
       expect((await send({ ...made, type: 'text/html', image: 'PGgxPg==' })).status).toBe(400)
       expect((await send({ ...made, design: '/nope.html|1|1' })).status).toBe(404)
+    } finally {
+      events.stop()
+      await server.close()
+    }
+  })
+})
+
+describe('the board, with how tall its designs were last time', () => {
+  let dir: string
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'melzin-board-'))
+  })
+  afterAll(() => rmSync(dir, { recursive: true, force: true }))
+
+  test('says it of the designs that build themselves in a window of their own, from a picture in any mode; that is no change of the board', async () => {
+    let board: Board = { ...BOARD, designs: [HOME, MENU, LIST, ARTICLE] }
+    const server = await serveCanvas(dir, null, undefined, () => board)
+    const events = listen(server.url)
+    await events.ready
+    const read = () => getJson<Board>(server.url + BOARD_PATH)
+    /** Keeps a picture of a design as a canvas in the dark mode sends it, on a screen of twice the density. */
+    const keep = async (design: Design, height: number) => {
+      const made = { design: designKey(design), ...pictureAsk(true, 2, 15), height, files: [], since: Date.now(), type: 'image/webp', image: PNG_BASE64 }
+      expect((await fetch(server.url + PICTURES_PATH, { method: 'POST', body: JSON.stringify(made) })).status).toBe(204)
+    }
+    try {
+      // The first canvas to ask has the board, as it is
+      expect(await read()).toEqual({ ...board, heights: {} })
+      await keep(HOME, 844)
+      await keep(MENU, 480)
+      await keep(ARTICLE, 2400)
+      // Home has a height of its own, the list no picture, and the article's page couldn't come out shorter
+      expect(await read()).toEqual({ ...board, heights: { menu: 480 } })
+      await keep(MENU, 512)
+      expect(await read()).toEqual({ ...board, heights: { menu: 512 } })
+      expect((await list(server.url)).pictures).toEqual({}) // none in the light mode
+      // The canvases hear of a file saved, and nothing of the board: only its heights are new
+      server.changed(['/menu.html'])
+      expect(await until(() => events.files.length === 1)).toBe(true)
+      expect(events.board).toEqual([])
+      board = { ...board, designs: [HOME, { ...MENU, name: 'The menu' }, LIST, ARTICLE] }
+      server.changed([])
+      expect(await until(() => events.board.length === 1)).toBe(true)
+      expect(await read()).toEqual({ ...board, heights: { menu: 512 } })
     } finally {
       events.stop()
       await server.close()

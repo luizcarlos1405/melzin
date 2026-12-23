@@ -2,7 +2,8 @@
 //
 //   /                          the canvas
 //   /__melzin/design#<id>      a design opened by itself, beside its panel
-//   /__melzin/board.json       what it shows: its sections and designs
+//   /__melzin/board.json       what it shows: its sections and designs, and how tall those that build
+//                              themselves in a window of their own were last time
 //   /__melzin/canvas/…         its scripts and stylesheet
 //   /__melzin/events           what the server tells it, as it happens: the pictures made, files
 //                              saved and the board changed
@@ -69,7 +70,8 @@ export function canvasRoutes(options: CanvasOptions): CanvasRoutes {
   const shown = tabs()
   /**
    * The board the canvases were last told of, from when the first asked for it: one that fetched it
-   * since may hear of a change it has already, but none misses one.
+   * since may hear of a change it has already, but none misses one. It's the board without the heights
+   * of last time: they change with each picture made, and that isn't a change of the board.
    */
   let told: string | null = null
   const saved = new Set<string>()
@@ -135,9 +137,10 @@ export function canvasRoutes(options: CanvasOptions): CanvasRoutes {
         return true
       }
       if (pathname === BOARD_PATH) {
-        const json = JSON.stringify(board())
-        told ??= json
-        send(request, response, 200, 'application/json; charset=utf-8', json)
+        const now = board()
+        told ??= JSON.stringify(now)
+        const withHeights: Board = { ...now, heights: makers.heights(now.designs) }
+        send(request, response, 200, 'application/json; charset=utf-8', JSON.stringify(withHeights))
         return true
       }
       if (pathname === EVENTS_PATH) {

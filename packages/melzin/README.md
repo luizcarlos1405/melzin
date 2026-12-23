@@ -113,9 +113,10 @@ of the screen first, in a headless browser: Chrome, Chromium or Edge if it finds
 and Edge lay each page out with your browser's scrollbars, so its text wraps in the picture as on the page; Firefox
 uses its own. Nothing is downloaded, and the browser quits a minute after the last picture. The pictures are kept in
 `node_modules/.cache/melzin/pictures`, so they show at once on the next visit, and a picture is made again only once
-a file its page used has changed. `MELZIN_BROWSER` names another browser (a path or a command), or
-`MELZIN_BROWSER=none` turns this off: the canvas then makes the pictures itself. Firefox, and the canvas itself, draw each
-picture as the canvas draws an image, with the same limits.
+a file its page used has changed. The stories open as tall as they were last time too, before their pictures and pages
+load, even in a system mode or on a screen with no pictures yet. `MELZIN_BROWSER` names another browser (a path or a
+command), or `MELZIN_BROWSER=none` turns this off: the canvas then makes the pictures itself. Firefox, and the canvas
+itself, draw each picture as the canvas draws an image, with the same limits.
 
 A save shows on the canvas without reloading it. A story renders again in place, `play` and all, in the frames whose
 story uses a module that changed: a component, the story file or the preview file. A stylesheet changes in place,
