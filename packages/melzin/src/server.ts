@@ -68,6 +68,7 @@ import { isPage } from './sources/htmlboard.ts'
 import { storyDesigns } from './sources/stories.ts'
 import { AS_DESIGNED, fromRoot, indexPreview, StoryIndex, type PreviewEntry, type StoryFile } from './stories.ts'
 import { findThemes } from './themes.ts'
+import { installTimeZone } from './time-zone.ts'
 import { isPageFile, ownViews, ViewIndex, type ViewRead } from './view-index.ts'
 import { storyComponent } from './views.ts'
 
@@ -653,10 +654,12 @@ async function route(state: State, vite: ViteDevServer, request: IncomingMessage
     title,
     theme: theme === undefined ? undefined : { attribute: state.themes.attribute, value: theme },
     // The probe first, so the canvas hears of every file the story loads and the page is in its mode;
-    // then the frozen clock and seeded randomness, and the log of what happens in the frame
+    // then the frozen clock and seeded randomness, the time zone the story can set, and the log of what
+    // happens in the frame
     setup: [
       probeScript(scheme),
       `(${installDeterminism.toString()})(globalThis, ${scriptJson(`${file}:${story}`)}, ${DEFAULT_NOW});`,
+      `(${installTimeZone.toString()})(globalThis);`,
       `(${installEventLog.toString()})(globalThis);`,
     ].join('\n'),
     module: `${FRAME_MODULE}?file=${encodeURIComponent(file)}`,

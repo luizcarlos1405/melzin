@@ -64,6 +64,7 @@ export const Decorated: Story = {
   args: { options: [] },
   decorators: [(story) => story(), () => Wrapper, () => ({ Component: Wrapper, props: {} }), (story, { args }) => story({ args: { ...args, question: 'Changed' } })],
   now: '2030-01-01T00:00:00Z',
+  timeZone: 'America/Sao_Paulo',
   parameters: { layout: 'centered' },
 }
 
@@ -71,6 +72,12 @@ export const BadClock: Story = {
   args: { options: [] },
   // @ts-expect-error the frozen clock takes a Date, a string or milliseconds
   now: true,
+}
+
+export const BadTimeZone: Story = {
+  args: { options: [] },
+  // @ts-expect-error a time zone is a name, not hours from UTC
+  timeZone: -3,
 }
 
 // The default export is checked against the props too.
@@ -81,7 +88,7 @@ export const badMeta = {
 } satisfies Meta<typeof Poll>
 
 // When the default export sets every required prop, a story needs no args.
-const complete = { component: Poll, args: { question: 'Lunch?', options: [] } } satisfies Meta<typeof Poll>
+const complete = { component: Poll, args: { question: 'Lunch?', options: [] }, timeZone: 'UTC' } satisfies Meta<typeof Poll>
 export const NoneNeeded: StoryObj<typeof complete> = {}
 
 // StoryObj of a component: every required prop but the callbacks.
@@ -94,6 +101,7 @@ export const preview = {
   decorators: [() => Wrapper],
   parameters: { greeting: 'Hello' },
   context: ({ parameters }) => new Map([['greeting', parameters.greeting ?? 'Hello']]),
+  timeZone: 'America/Sao_Paulo',
 } satisfies Preview
 
 export const contextObject = { context: { greeting: 'Hi', [Symbol.for('theme')]: 'dark' } } satisfies Preview

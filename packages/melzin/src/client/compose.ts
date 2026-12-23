@@ -24,8 +24,13 @@ export interface ComposedStory {
   play?: PlayFunction
   /** The preview file's `context`, if it has one. */
   context?: Preview['context']
-  /** The frozen clock's instant from `now`, in milliseconds; undefined keeps the default. */
-  now?: number
+  /**
+   * The frozen clock's instant from `now`: in milliseconds, or as text, which the frame reads in the
+   * story's time zone. Undefined keeps the default.
+   */
+  now?: number | string
+  /** The time zone from `timeZone`; undefined is the machine's. */
+  timeZone?: string
 }
 
 export interface ComposeInput {
@@ -120,6 +125,8 @@ export function composeStory({ file, exportName, stories, preview }: ComposeInpu
   if (context !== undefined) composed.context = context
   const now = clockOf(levels)
   if (now !== undefined) composed.now = now
+  const timeZone = timeZoneOf(levels)
+  if (timeZone !== undefined) composed.timeZone = timeZone
   return composed
 }
 
@@ -173,7 +180,7 @@ export function mergeParameters(...sources: unknown[]): Parameters {
  * The frozen clock's instant: the story's `now`, else its file's, else the preview file's. Melzin's
  * settings are at the top of a story, so `parameters.melzin.now` says where it went.
  */
-function clockOf(levels: readonly [string, Annotations][]): number | undefined {
+function clockOf(levels: readonly [string, Annotations][]): number | string | undefined {
   for (const [where, annotations] of levels) {
     const melzin = isPlainObject(annotations.parameters) ? annotations.parameters.melzin : undefined
     if (isPlainObject(melzin) && melzin.now !== undefined) {
@@ -188,9 +195,31 @@ function clockOf(levels: readonly [string, Annotations][]): number | undefined {
     if (!Number.isFinite(time)) {
       throw new StoryError(`now in ${where} isn't a date: it's ${describeValue(now)}. Use a Date, an ISO string like '2026-03-01T09:00:00Z', or milliseconds.`)
     }
-    return time
+    return typeof now === 'string' ? now : time
   }
   return undefined
+}
+
+/** The time zone the frame's local time is in: the story's `timeZone`, else its file's, else the preview file's. */
+function timeZoneOf(levels: readonly [string, Annotations][]): string | undefined {
+  for (const [where, annotations] of [...levels].reverse()) {
+    const timeZone = annotations.timeZone
+    if (timeZone === undefined) continue
+    if (typeof timeZone !== 'string' || !isTimeZone(timeZone)) {
+      throw new StoryError(`timeZone in ${where} isn't a time zone this browser knows: it's ${describeValue(timeZone)}. Use an IANA name like 'America/Sao_Paulo', or 'UTC'.`)
+    }
+    return timeZone
+  }
+  return undefined
+}
+
+function isTimeZone(name: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: name })
+    return true
+  } catch {
+    return false
+  }
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

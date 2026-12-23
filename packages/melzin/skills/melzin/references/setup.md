@@ -33,7 +33,9 @@ export default {
 ```
 
 - Its default export is optional, and sets what every story gets: `args`, `parameters` (like
-  `layout: 'fullscreen'` for an app of whole screens), `decorators`, `now`, and Melzin's own `context`.
+  `layout: 'fullscreen'` for an app of whole screens), `decorators`, `now`, `timeZone`, and Melzin's own `context`.
+- When the app's views show local times, set `timeZone` to an IANA name, like `timeZone: 'America/Sao_Paulo'`, or to
+  `'UTC'`. Without it, they're in the machine's, and look different on another one.
 - `context` gives every story's components Svelte contexts: a `Map`, an object, or a function of the story that
   returns one.
 - A decorator wraps every story in a component, like a page's layout: `decorators: [() => Page]`.

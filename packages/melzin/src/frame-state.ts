@@ -1,7 +1,7 @@
 // What a frame says about itself on `window.__melzin` and `<html data-melzin-status>`, for whatever
 // drives it: the canvas, `melzin check`, a test. The inline script at the top of every frame starts it
-// (see determinism.ts), the next one starts its event log (frame-log.ts), and the frame's runtime
-// fills it in.
+// (see determinism.ts), the next ones add its time zone (time-zone.ts) and its event log (frame-log.ts),
+// and the frame's runtime fills it in.
 
 /** Where a frame is: loading modules, rendering, running `play`, done, or stopped by an error. */
 export type FrameStatus = 'loading' | 'rendering' | 'playing' | 'ready' | 'error'
@@ -110,9 +110,13 @@ export interface FrameState {
   render: number
   /** The instant the frozen clock shows, in milliseconds. */
   now: number
+  /** The time zone the story sets, as it's written, like `America/Sao_Paulo`. Without it, the machine's. */
+  timeZone?: string | undefined
   /** The text Math.random and crypto's random values are seeded from. */
   seed: string
   setClock(now: number): void
+  /** Puts the frame in a time zone (time-zone.ts), or back in the machine's. A story's frame has it, a page's doesn't. */
+  setTimeZone?(timeZone: string | undefined): void
   reseed(seed: string): void
   /** Logs an event, and sends it to the window as a `melzin:event` (frame-log.ts). */
   record?(event: NewFrameEvent): FrameEvent

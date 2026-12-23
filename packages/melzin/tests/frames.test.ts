@@ -2,11 +2,11 @@
 // with its preview file, on Melzin's own Vite server. A frame also says where an element is written.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { rm } from 'node:fs/promises'
+import { chmod, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Browser, Page } from 'playwright-core'
 import { startServer, type MelzinServer } from '../src/server.ts'
-import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, launchBrowser, makeProject, openFrame, readFrame, serve, styleOf } from './helpers.ts'
+import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, eventually, launchBrowser, makeProject, openFrame, readFrame, runCli, serve, styleOf } from './helpers.ts'
 
 // A cold CI runner takes seconds to start a browser, and Vite to prebundle Svelte for a fixture.
 setDefaultTimeout(TEST_TIMEOUT)
@@ -392,6 +392,98 @@ export const Changed = {
       const { window, view } = await heights('.card')
       expect(view).toBeGreaterThan(0)
       expect(view).toBeLessThan(window / 4)
+    })
+  })
+
+  describe('a story with a time zone', () => {
+    // A view that shows a local time in each way, with formatters it makes as its module loads
+    const VIEW = [
+      '<script module>',
+      "  const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' })",
+      "  const { format: clock } = new Intl.DateTimeFormat('en-GB', { timeStyle: 'short' })",
+      '</script>',
+      '',
+      '<script>',
+      '  let { at } = $props()',
+      '  const date = $derived(new Date(at))',
+      '</script>',
+      '',
+      "<p class=\"when\">{day.format(date)} {clock(date)}, {date.getHours()}h, now {new Date().toLocaleTimeString('en-GB')}</p>",
+      '',
+    ].join('\n')
+    const stories = (settings: string) =>
+      [
+        "import When from './When.svelte'",
+        'globalThis.noon = new Date(2018, 10, 4, 12).toISOString() // made as the file runs, before it says its time zone',
+        `export default { component: When, args: { at: '2018-11-04T03:30:00Z' }${settings} }`,
+        'export const Typical = {}',
+        "export const InKolkata = { timeZone: 'Asia/Kolkata' }",
+        "export const Unknown = { timeZone: 'Sao_Paulo' }",
+        '',
+      ].join('\n')
+    // In São Paulo the clock went from midnight to 1:00 on that day; `now` says no offset, so it's a time there too
+    const IN_SAO_PAULO = ", timeZone: 'America/Sao_Paulo', now: '2018-11-03T23:30:00'"
+    const THERE = '4 Nov 01:30, 1h, now 23:30:00'
+
+    let root: string
+    let server: MelzinServer
+    /** Machines on both sides of the world, by their time zone. */
+    let machines: Browser[]
+    let frames: Page[]
+    const machine = (timeZone: string) => launchBrowser({ env: { ...process.env, TZ: timeZone } as Record<string, string> })
+    const open = (file: string, story: string) => Promise.all(frames.map(async (frame) => (await openFrame(frame, server, file, story)).text))
+
+    beforeAll(async () => {
+      root = await makeProject({
+        'melzin.config.js': 'export default {}\n',
+        'src/When.svelte': VIEW,
+        'src/When.stories.js': stories(IN_SAO_PAULO),
+        'src/Machine.stories.js': stories(''),
+      })
+      // The browser that Melzin drives for its commands, on a third machine
+      const elsewhere = join(root, 'elsewhere.sh')
+      await writeFile(elsewhere, `#!/bin/sh\nTZ=Pacific/Auckland exec '${BROWSER_PATH}' "$@"\n`)
+      await chmod(elsewhere, 0o755)
+      const cacheDir = join(root, 'node_modules', '.cache', 'melzin')
+      server = await startServer({ root, port: 0, logLevel: 'silent', cacheDir, browser: { path: elsewhere, name: 'Chromium', engine: 'chromium' } })
+      machines = await Promise.all([machine('Asia/Tokyo'), machine('America/Los_Angeles')])
+      frames = await Promise.all(machines.map((each) => each.newPage()))
+    }, HOOK_TIMEOUT)
+    afterAll(async () => {
+      await Promise.all((machines ?? []).map((each) => each.close()))
+      await server?.close()
+      if (root !== undefined) await rm(root, { recursive: true, force: true })
+    }, HOOK_TIMEOUT)
+
+    test('shows its local times on every machine, with its formatters made before it was known, and a command shows the same', async () => {
+      expect(await open('src/When.stories.js', 'Typical')).toEqual([THERE, THERE])
+      expect(await frames[0]!.evaluate(() => [window.__melzin.timeZone, window.__melzin.now])).toEqual(['America/Sao_Paulo', Date.UTC(2018, 10, 4, 2, 30)])
+      expect(await open('src/When.stories.js', 'InKolkata')).toEqual(Array(2).fill('4 Nov 09:00, 9h, now 23:30:00'))
+      const inspected = await runCli(['inspect', 'src/When.stories.js:Typical', '.when', '--json', '--port', new URL(server.url).port], { cwd: root })
+      expect(inspected).toMatchObject({ code: 0, out: expect.stringContaining(`"${THERE}"`) })
+    })
+
+    test("shows the machine's without one, and says what to write for one the browser doesn't know", async () => {
+      expect(await open('src/Machine.stories.js', 'Typical')).toEqual(['4 Nov 12:30, 12h, now 21:00:00', '3 Nov 20:30, 20h, now 04:00:00'])
+      const { status, error } = await openFrame(frames[0]!, server, 'src/When.stories.js', 'Unknown')
+      expect([status, error]).toEqual(['error', "timeZone in the story Unknown isn't a time zone this browser knows: it's \"Sao_Paulo\". Use an IANA name like 'America/Sao_Paulo', or 'UTC'."])
+    })
+
+    test("a save that changes it renders the story in the new one, in place, and one that takes it away in the machine's", async () => {
+      expect(await open('src/When.stories.js', 'Typical')).toEqual([THERE, THERE])
+      await Promise.all(frames.map((frame) => frame.evaluate(() => Object.assign(window, { marker: true }))))
+      const looks = () => Promise.all(frames.map(async (frame) => `${(await readFrame(frame)).text}${(await frame.evaluate(() => 'marker' in window)) ? '' : ' (loaded again)'}`))
+      const noons = () => Promise.all(frames.map((frame) => frame.evaluate(() => (window as unknown as { noon: string }).noon)))
+      const first = await noons()
+      await writeFile(join(root, 'src', 'When.stories.js'), stories(", timeZone: 'UTC', now: '2018-11-03T23:30:00'"))
+      await eventually(async () => expect(await looks()).toEqual(Array(2).fill('4 Nov 03:30, 3h, now 23:30:00')))
+      // The file ran again in the machine's time zone, as it first did, not in the one it had set
+      expect(await noons()).toEqual(first)
+      expect(first).toEqual(['2018-11-04T03:00:00.000Z', '2018-11-04T20:00:00.000Z'])
+      await Bun.sleep(100) // Vite's watcher drops a second change to a file within 50 ms
+      await writeFile(join(root, 'src', 'When.stories.js'), stories(''))
+      await eventually(async () => expect(await looks()).toEqual(['4 Nov 12:30, 12h, now 21:00:00', '3 Nov 20:30, 20h, now 04:00:00']))
+      expect(await frames[0]!.evaluate(() => window.__melzin.timeZone)).toBeUndefined()
     })
   })
 

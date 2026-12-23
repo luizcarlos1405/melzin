@@ -403,8 +403,8 @@ export const AfterVoting: Story = {
 
 - From the default export, Melzin reads `component`, `args`, `parameters`, `decorators` and `title`. From each
   story, it reads `args`, `parameters`, `decorators`, `play` and `name`. Both can also say the `sizes` and `themes`
-  the stories show at, and their `now`, which are Melzin's own. `includeStories` and `excludeStories` say which named
-  exports are stories.
+  the stories show at, and their `now` and `timeZone`, which are Melzin's own. `includeStories` and `excludeStories`
+  say which named exports are stories.
 - `Meta` and `StoryObj` are shaped like Storybook's, so the type checker checks a story's args against its
   component's props. A story has to give every required prop the default export doesn't, except callbacks.
 - Melzin doesn't run `render`, `loaders` or `beforeEach` yet: a story that uses them says so in its frame.
@@ -423,10 +423,10 @@ own `AsDesigned`, with the frozen clock and the seeded randomness. Its frame is 
 its own address with Melzin's setup at the top: `/pages/landing.html?melzin-story=AsDesigned`, and
 `&melzin-theme=dark` for a theme, which the page's CSS gets as `data-theme` on `<html>`. Its links to its own files
 work as they do when it's served alone, and its stylesheets are served as written, the ones they `@import` too, so a
-save to any of them loads the page again. The preview file is a component's: a page loads its own styles, and starts
-as tall as its size. A piece of a page, which doesn't start with `<!doctype html>`, is a problem, as it can't render
-alone. Pages get stories files of their own later
-([#20](https://github.com/luizcarlos1405/melzin/issues/20)).
+save to any of them loads the page again. The preview file is a component's: a page loads its own styles, starts as
+tall as its size, and has no `now` or `timeZone` of its own, so its local times are the machine's. A piece of a page,
+which doesn't start with `<!doctype html>`, is a problem, as it can't render alone. Pages get stories files of their
+own later ([#20](https://github.com/luizcarlos1405/melzin/issues/20)).
 
 ## Sizes and themes
 
@@ -542,8 +542,14 @@ file's, then the preview file's.
   and `Temporal.Now` show 2026-01-15T12:00:00Z, or the instant the story says with `now: '2030-05-01T08:00:00Z'`, next
   to its `args` (or its file's default export, or the preview file, for all of their stories). Timers keep running.
   `Math.random()`, `crypto.getRandomValues()` and `crypto.randomUUID()` give the same values for the same story each
-  time. The locale and the time zone are the machine's, so a date only shows the same on every machine when the view
-  formats it with both.
+  time. The locale is the machine's, so a view formats dates and numbers in one it's given.
+- **Local times are the machine's, or those of the time zone the story sets** with `timeZone: 'America/Sao_Paulo'`, or
+  `'UTC'`, in the same places as `now`. They then show the same on every machine, on the canvas and in the commands:
+  `Date`, `Temporal` and each `Intl.DateTimeFormat` with no time zone of its own follow it, and a `now` that says no
+  offset, like `'2030-05-01T08:00'`, is a time there. When the project's views show local times, set it in the preview
+  file. Modules run before the story's time zone is known, so a sample date that a story file makes from a local time,
+  like `new Date(2030, 4, 1, 8)`, is the machine's: write it with its offset, as
+  `new Date('2030-05-01T08:00:00-03:00')`.
 - **Errors are reported, not hidden.** A story that throws, a failing `play`, or a story file Melzin can't read
   shows what went wrong in the frame.
 
@@ -570,12 +576,14 @@ import './src/app.css'
 export default {
   decorators: [() => Page],
   context: ({ parameters }) => new Map([['locale', parameters.locale ?? 'en']]),
+  timeZone: 'America/Sao_Paulo',
 } satisfies Preview
 ```
 
 `context` sets Svelte contexts for every story's components: a `Map`, an object, or a function of the story that
 returns one. It's Melzin's own, so Storybook ignores it; a decorator component that calls `setContext` works in
-both. When a frame looks bare, a preview file that doesn't load what the app loads is the first thing to check.
+both. `timeZone` has every story show its local times in that time zone, on every machine ([Frames](#frames)). When a
+frame looks bare, a preview file that doesn't load what the app loads is the first thing to check.
 
 ## Config
 

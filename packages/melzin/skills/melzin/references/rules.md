@@ -106,8 +106,10 @@ render. It takes the value as a prop. An element's id, for `for=` and `aria-desc
 
 A view formats dates and numbers in a locale it's given, never the machine's, which differs on another machine:
 `toLocaleDateString(locale)`, `new Intl.NumberFormat(locale)`, not `toLocaleString()` or `Intl.DateTimeFormat()`.
-Take the locale as a prop or from context. Give dates a `timeZone` too. Better still, the host formats them, and the
-view shows the strings.
+Take the locale as a prop or from context. Better still, the host formats them, and the view shows the strings.
+
+A date's time zone is the machine's too, unless it's formatted with a `timeZone`. When the view shows the reader's own
+local time, leave it out, and set `timeZone` in the preview file: the stories then show the same on every machine.
 
 ## melzin/no-outer-styles
 

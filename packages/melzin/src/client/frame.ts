@@ -161,6 +161,8 @@ async function renderStory(options: FrameOptions): Promise<void> {
   frame.failedWhile = undefined
   frame.errors = []
   document.documentElement.setAttribute(STATUS_ATTRIBUTE, 'loading')
+  // A save's modules run in the machine's time zone, as the page's first did, whatever the story before set
+  frame.setTimeZone?.(undefined)
   // The log goes on through a save, which it marks
   frame.render += 1
   if (frame.render > 1) record({ type: 'render' })
@@ -207,8 +209,9 @@ async function renderStory(options: FrameOptions): Promise<void> {
     document.title = `${story.name} · ${story.title}`
     frame.story = { id: story.id, file: story.file, story: story.exportName, name: story.name, title: story.title }
 
-    // The render starts from the story's own clock and a fresh seed, whatever the modules used.
-    frame.setClock(story.now ?? pageClock)
+    // The render starts from the story's own time zone and clock and a fresh seed, whatever the modules used.
+    frame.setTimeZone?.(story.timeZone)
+    frame.setClock(story.now === undefined ? pageClock : new Date(story.now).getTime())
     frame.reseed(frame.seed)
 
     const root = document.getElementById(ROOT_ID)

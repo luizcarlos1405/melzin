@@ -7,10 +7,11 @@ const NOW = Date.UTC(2026, 0, 15, 12)
 
 /** A stand-in for a frame's window, with the built-ins of a realm of its own and a crypto to replace. */
 function fakeWindow() {
-  const { Math, Date } = runInNewContext('globalThis') as { Math: Math; Date: DateConstructor }
+  const { Math, Date, Temporal } = runInNewContext('globalThis') as { Math: Math; Date: DateConstructor; Temporal: any }
   return {
     Math,
     Date,
+    Temporal,
     crypto: {
       // Like a browser's: at most 65536 bytes at once.
       getRandomValues: <T extends ArrayBufferView>(array: T): T => {
@@ -46,6 +47,21 @@ describe.each([
     // It looks like the real one
     expect([FrozenDate.name, FrozenDate.length, FrozenDate.now.name, FrozenDate.now.length]).toEqual(['Date', 7, 'now', 0])
     expect(Object.keys(FrozenDate)).toEqual([])
+  })
+
+  test('freezes Temporal.Now at now too, and asks it for the time zone each time', () => {
+    const window = fakeWindow()
+    install(window, 'seed', NOW)
+    const { Now } = window.Temporal
+    expect(Now.instant().epochMilliseconds).toBe(NOW)
+    expect(Now.zonedDateTimeISO().timeZoneId).toBe(Now.timeZoneId())
+    Now.timeZoneId = () => 'Asia/Tokyo'
+    expect([Now.zonedDateTimeISO().timeZoneId, Now.plainDateTimeISO().toString(), Now.plainDateISO().toString(), Now.plainTimeISO().toString()]).toEqual(['Asia/Tokyo', '2026-01-15T21:00:00', '2026-01-15', '21:00:00'])
+    expect(Now.plainTimeISO('America/Sao_Paulo').toString()).toBe('09:00:00')
+    // Not every browser has Temporal
+    const without = { ...fakeWindow(), Temporal: undefined }
+    install(without, 'seed', NOW)
+    expect(new without.Date().getTime()).toBe(NOW)
   })
 
   test('seeds Math.random and crypto from the seed text', () => {

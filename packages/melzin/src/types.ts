@@ -103,6 +103,8 @@ export interface ComponentAnnotations<TArgs = Args, TComponent extends AnyCompon
   args?: Partial<TArgs>
   /** The instant the frozen clock shows in the file's stories, unless a story says otherwise. */
   now?: Now
+  /** The time zone of the file's stories, like 'America/Sao_Paulo', unless a story says otherwise. */
+  timeZone?: string
   /**
    * The sizes its stories show at on the canvas, by name, like `['mobile', 'desktop']`; every size by
    * default. Written in place: the canvas reads it without running the file.
@@ -129,6 +131,11 @@ interface BaseStoryAnnotations<TArgs> {
   name?: string
   /** The instant the frozen clock shows. */
   now?: Now
+  /**
+   * The time zone of the story's local times, on every machine: an IANA name like 'America/Sao_Paulo',
+   * or 'UTC'. Default: the machine's.
+   */
+  timeZone?: string
   /** The sizes it shows at on the canvas, instead of its file's, like `['mobile']`. Written in place. */
   sizes?: string[]
   /** The themes it shows in on the canvas, instead of its file's, like `['dark']`. Written in place. */
@@ -199,6 +206,8 @@ export interface Preview {
   args?: Args
   /** The instant the frozen clock shows in every story, unless a story or its file says otherwise. */
   now?: Now
+  /** The time zone of every story, like 'America/Sao_Paulo', unless a story or its file says otherwise. */
+  timeZone?: string
   /** `layout: 'fullscreen'`: every story fills each size's height, unless its file or itself says another layout. */
   parameters?: Parameters
   /** Decorators around every story, outside the story file's own. */

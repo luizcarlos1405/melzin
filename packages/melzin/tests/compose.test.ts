@@ -44,9 +44,18 @@ describe('composeStory', () => {
   test("the frozen clock shows the story's now, else its file's, else the preview file's", () => {
     const meta = { component: Poll, now: '2031-01-01T00:00:00Z' }
     expect(compose({ default: meta, Typical: { now: new Date(Date.UTC(2032, 0, 1)) } }, 'Typical', { now: 0 }).now).toBe(Date.UTC(2032, 0, 1))
-    expect(compose({ default: meta, Typical: {} }, 'Typical', { now: 0 }).now).toBe(Date.UTC(2031, 0, 1))
+    // Text stays as it's written: with no offset, it's a time in the story's time zone
+    expect(compose({ default: meta, Typical: {} }, 'Typical', { now: 0 }).now).toBe('2031-01-01T00:00:00Z')
     expect(compose({ default: { component: Poll }, Typical: {} }, 'Typical', { default: { now: 86_400_000 } }).now).toBe(86_400_000)
     expect(compose({ default: { component: Poll }, Typical: {} }, 'Typical').now).toBeUndefined()
+  })
+
+  test("the time zone is the story's, else its file's, else the preview file's, else the machine's", () => {
+    const meta = { component: Poll, timeZone: 'Asia/Tokyo' }
+    expect(compose({ default: meta, Typical: { timeZone: 'America/Sao_Paulo' } }, 'Typical', { timeZone: 'UTC' }).timeZone).toBe('America/Sao_Paulo')
+    expect(compose({ default: meta, Typical: { timeZone: undefined } }, 'Typical', { timeZone: 'UTC' }).timeZone).toBe('Asia/Tokyo')
+    expect(compose({ default: { component: Poll }, Typical: {} }, 'Typical', { default: { timeZone: 'UTC' } }).timeZone).toBe('UTC')
+    expect(compose({ default: { component: Poll }, Typical: {} })).not.toHaveProperty('timeZone')
   })
 
   test('stacks decorators from the story outward to the preview file', () => {
@@ -103,6 +112,12 @@ describe('composeStory', () => {
     expect(composeError({ default: { component: Poll }, Typical: { now: 'soon' } })).toBe(
       "now in the story Typical isn't a date: it's \"soon\". Use a Date, an ISO string like '2026-03-01T09:00:00Z', or milliseconds.",
     )
+    expect(composeError({ default: { component: Poll }, Typical: { timeZone: 'Sao_Paulo' } })).toBe(
+      "timeZone in the story Typical isn't a time zone this browser knows: it's \"Sao_Paulo\". Use an IANA name like 'America/Sao_Paulo', or 'UTC'.",
+    )
+    expect(composeError({ default: { component: Poll, timeZone: -3 }, Typical: {} })).toStartWith(`timeZone in the default export of ${file} isn't a time zone this browser knows: it's number -3.`)
+    expect(composeError({ default: { component: Poll }, Typical: { timeZone: ['UTC'] } })).toStartWith("timeZone in the story Typical isn't a time zone this browser knows: it's an array.")
+    expect(composeError({ default: { component: Poll }, Typical: {} }, 'Typical', { timeZone: '' })).toStartWith("timeZone in the preview file isn't a time zone this browser knows: it's \"\".")
     // Melzin's settings are at the top of a story, not in parameters.melzin
     expect(composeError({ default: { component: Poll }, Typical: { parameters: { melzin: { now: '2030-05-01T08:00:00Z' } } } })).toBe(
       "The story Typical sets parameters.melzin.now, which is now at the top, next to args: now: '2030-05-01T08:00:00Z'.",

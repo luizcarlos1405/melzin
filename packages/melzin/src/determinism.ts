@@ -1,7 +1,7 @@
 // The first script in every frame, before any of the project's modules: a frozen clock and seeded
-// randomness, so a story renders the same on every load. The locale and the time zone stay the machine's.
-// The server inlines this function's source into the frame's HTML, so it must not use anything from
-// outside its own body.
+// randomness, so a story renders the same on every load. The locale stays the machine's, and so does the
+// time zone, unless the story sets one (time-zone.ts). The server inlines this function's source into the
+// frame's HTML, so it must not use anything from outside its own body.
 
 import type { FrameState } from './frame-state.ts'
 
@@ -76,9 +76,9 @@ export function installDeterminism(global: any, seed: string, now: number): void
   const temporal = global.Temporal
   if (temporal && temporal.Now && temporal.Instant) {
     const Now = temporal.Now
-    const zone = Now.timeZoneId.bind(Now)
     const instant = () => temporal.Instant.fromEpochMilliseconds(frozen)
-    const zoned = (timeZone?: unknown) => instant().toZonedDateTimeISO(timeZone ?? zone())
+    // The machine's time zone, or the one the story sets (time-zone.ts): asked for each time
+    const zoned = (timeZone?: unknown) => instant().toZonedDateTimeISO(timeZone ?? Now.timeZoneId())
     Now.instant = instant
     Now.zonedDateTimeISO = zoned
     Now.plainDateTimeISO = (timeZone?: unknown) => zoned(timeZone).toPlainDateTime()

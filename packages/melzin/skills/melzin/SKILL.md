@@ -194,8 +194,9 @@ export const LongName: Story = {
   it. A closed overlay left inside the window does too, with blank space below the content: unmount or hide it while
   it's closed. A script that reads the window's height as the story renders gets the size's, and a list that loads
   more once its end shows is fitted again, taller.
-- `sizes`, `themes` and `now` go at the top of a story or of the default export, next to `args`, written out as
-  lists and strings: `sizes: ['mobile', 'desktop']`, `themes: ['dark']`, `now: '2030-05-01T08:00:00Z'`.
+- `sizes`, `themes`, `now` and `timeZone` go at the top of a story or of the default export, next to `args`, written
+  out as lists and strings: `sizes: ['mobile', 'desktop']`, `themes: ['dark']`, `now: '2030-05-01T08:00:00Z'`,
+  `timeZone: 'America/Sao_Paulo'`.
 
 ### 3. Contracts: callbacks, and a host
 
@@ -326,8 +327,12 @@ syntax, and Svelte's own tools check the rest:
 ## What the frames do
 
 - **The clock is frozen** at 2026-01-15T12:00:00Z in every story (`now` sets another instant), and randomness is
-  seeded, so a story looks the same on every load. The locale and the time zone are the machine's, so a view
-  formats dates with the locale and time zone it's given.
+  seeded, so a story looks the same on every load. The locale is the machine's, so a view formats dates and numbers in
+  the one it's given.
+- **Local times are the machine's** until the story, its file or the preview file sets a `timeZone`. When the project's
+  views show local times, set it in the preview file, `timeZone: 'America/Sao_Paulo'`, so they show the same on every
+  machine. Dates in the args are written with their offset or a `Z`, `new Date('2030-05-01T08:00:00-03:00')`: a story
+  file runs before its time zone is known, so `new Date(2030, 4, 1, 8)` there is still the machine's.
 - **The preview file,** `melzin.preview.ts` at the root, loads the app's global styles and fonts into every frame.
   When a story looks bare, it's the first thing to check. Its `context` gives every story's components Svelte
   contexts, like a locale.
