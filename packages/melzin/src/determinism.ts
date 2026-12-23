@@ -66,13 +66,11 @@ export function installDeterminism(global: any, seed: string, now: number): void
     if (new.target === undefined) return new RealDate(frozen).toString()
     return Reflect.construct(RealDate, args.length === 0 ? [frozen] : args, new.target)
   }
-  MelzinDate.prototype = RealDate.prototype
+  // It has all the browser's has, as the browser has it: a loop over it finds nothing, for one
+  const own = Object.getOwnPropertyDescriptors(RealDate)
+  const { now: frozenNow } = { now: (): number => frozen }
+  Object.defineProperties(MelzinDate, { ...own, now: { ...own.now, value: frozenNow } })
   Object.defineProperty(RealDate.prototype, 'constructor', { value: MelzinDate, writable: true, configurable: true })
-  Object.defineProperty(MelzinDate, 'name', { value: 'Date' })
-  Object.defineProperty(MelzinDate, 'length', { value: 7 })
-  MelzinDate.now = (): number => frozen
-  MelzinDate.parse = RealDate.parse
-  MelzinDate.UTC = RealDate.UTC
   global.Date = MelzinDate
 
   const temporal = global.Temporal

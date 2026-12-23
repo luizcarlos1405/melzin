@@ -1,15 +1,16 @@
 import { describe, expect, test } from 'bun:test'
+import { runInNewContext } from 'node:vm'
 import { installDeterminism } from '../src/determinism.ts'
 import type { FrameState } from '../src/frame-state.ts'
 
 const NOW = Date.UTC(2026, 0, 15, 12)
 
-/** A stand-in for a frame's window, with its own Math, Date and crypto to replace. */
+/** A stand-in for a frame's window, with the built-ins of a realm of its own and a crypto to replace. */
 function fakeWindow() {
-  class FakeDate extends Date {}
+  const { Math, Date } = runInNewContext('globalThis') as { Math: Math; Date: DateConstructor }
   return {
-    Math: Object.create(Math) as Math,
-    Date: FakeDate as unknown as DateConstructor,
+    Math,
+    Date,
     crypto: {
       // Like a browser's: at most 65536 bytes at once.
       getRandomValues: <T extends ArrayBufferView>(array: T): T => {
@@ -42,7 +43,9 @@ describe.each([
     expect(new FrozenDate().constructor).toBe(FrozenDate)
     expect(FrozenDate.UTC(2020, 0, 1)).toBe(Date.UTC(2020, 0, 1))
     expect(FrozenDate.parse('2020-01-01T00:00:00Z')).toBe(Date.UTC(2020, 0, 1))
-    expect([FrozenDate.name, FrozenDate.length]).toEqual(['Date', 7])
+    // It looks like the real one
+    expect([FrozenDate.name, FrozenDate.length, FrozenDate.now.name, FrozenDate.now.length]).toEqual(['Date', 7, 'now', 0])
+    expect(Object.keys(FrozenDate)).toEqual([])
   })
 
   test('seeds Math.random and crypto from the seed text', () => {
