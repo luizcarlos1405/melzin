@@ -285,6 +285,8 @@ describe.skipIf(BROWSER_PATH === undefined)('the page checks', () => {
           ['one way only', '.cut { width: 6rem; height: 2px; overflow-x: clip; white-space: nowrap }', `<p class="cut faint">${long}</p>`, cut],
           ['across the middle', 'p { height: 10px; overflow: hidden }', '<p>Fine</p><p class="faint">Faint</p>', FAINT],
           ["inside the box's borders", '.thick { width: 20px; height: 4px; border: 60px solid #ffffff; overflow: hidden; white-space: nowrap }', `<div class="thick" id="a"><p class="faint">${long}</p></div><script>a.scrollTo(100, 10)</script>`, cut],
+          // Its middle is under another box where the border is, and not in the part that shows
+          ["beside the box's border", '.thick { width: 60px; border-right: 90px solid #1f2937; overflow: hidden; white-space: nowrap } i { position: absolute; left: 70px; top: 0; width: 90px; height: 24px; background: #1f2937 }', `<div class="thick"><p class="faint">${long}</p></div><i></i>`, cut],
           ["the window's edge", 'p { padding-left: 340px; white-space: nowrap }', `<p>${long}</p><p class="faint">${long}</p>`, cut],
           ['a first line scrolled away', '.list { width: 100px; height: 24px; margin-top: 100px; overflow: hidden }', '<div class="list faint" id="a">First line, then the second line</div><script>a.scrollTop = 24</script>', 'First line, then the second line: 1.9, #4b5563 on #1f2937'],
           ['a box placed out of the one that cuts it', '.short { width: 6rem; height: 24px; overflow: hidden } .out { position: absolute; top: 100px; left: 150px }', '<div class="short"><span class="out">Fine</span><span class="out faint" style="top: 140px">Faint</span></div>', FAINT],
@@ -380,6 +382,7 @@ describe.skipIf(BROWSER_PATH === undefined)('the page checks', () => {
           ['an underline', `${css} .at::after { inset: auto 0 0; height: 2px; background: #e4e4e7 }`, both, FAINT],
           ['a line through it', `${css} .at::after { inset: 50% 0 auto; height: 2px; background: #ffffff }`, both, FAINT],
           ['a line behind it', `${css} .at::after { inset: 11px 0 auto; z-index: -1; height: 2px; background: #e4e4e7 }`, both, FAINT],
+          ['a line behind it, on paper drawn the same way', `${css} .at::after { inset: 11px 0 auto; z-index: -1; height: 2px; background: #e4e4e7 } main { isolation: isolate } main::after { content: ''; position: absolute; inset: 0; z-index: -1; background: #1f2937 }`, both, FAINT],
           ['a line down behind it', `${css} .at::after { inset: 0 auto 0 16px; z-index: -1; width: 4px; background: #e4e4e7 }`, both, FAINT],
           ['a band at the top of the page, by its root', ".page { display: none } html::before { content: ''; position: absolute; inset: 0 0 auto; height: 40px; background: #1f2937 }", '<p style="margin-top: 100px; color: #111111">Fine</p>'],
           ['a badge at its end', `${css} .at::after { inset: 0 0 auto auto; z-index: -1; width: 24px; height: 24px; background: #ffffff }`, both, FAINT],
@@ -397,11 +400,14 @@ describe.skipIf(BROWSER_PATH === undefined)('the page checks', () => {
       test("a ::before at a z-index below 0 goes over its element's own color when that is a stacking context, and under it when it isn't", async () => {
         const css = ".card { position: relative; background: #ffffff } .card::before { content: ''; position: absolute; inset: 0; z-index: -1; background: #1f2937 }"
         const card = (style: string) => `<div class="card" style="${style}"><p>Light</p></div>`
-        const transforms = ['transform: translate(0)', 'translate: 0', 'rotate: 1deg', 'scale: 1.01', 'perspective: 10px', 'transform-style: preserve-3d', 'will-change: transform']
+        const transforms = ['transform: translate(0)', 'translate: 0', 'rotate: 1deg', 'scale: 1.01', 'perspective: 10px', 'transform-style: preserve-3d', 'will-change: top, transform']
         const paints = ['opacity: 0.99', 'isolation: isolate', 'mix-blend-mode: multiply', 'filter: blur(0)', 'backdrop-filter: blur(1px)', 'clip-path: inset(0)', 'mask-image: linear-gradient(#000, #000)', 'contain: paint']
         await expectNotes(
           ['stacking contexts', css, ['z-index: 0', 'position: sticky; top: 0', 'position: fixed; top: 500px', ...transforms, ...paints].map(card).join('')],
-          ...['z-index: auto', 'overflow: hidden', 'contain: style', 'will-change: contents'].map((style): Case => [style, css, card(style), 'Light: 1.2, #e4e4e7 on #ffffff']),
+          ...['z-index: auto', 'overflow: hidden', 'contain: style', 'will-change: contents', 'will-change: top'].map((style): Case => [style, css, card(style), 'Light: 1.2, #e4e4e7 on #ffffff']),
+          // The root is one, and a z-index makes none of a box that isn't placed
+          ['the root', "html { background: #ffffff } html::before { content: ''; position: fixed; inset: 0; z-index: -1; background: #1f2937 } .page { display: none }", '<p>Light</p>'],
+          ["a z-index that doesn't count", `main { isolation: isolate } ${css} .card { position: static; background: #1f2937 } .card::before { background: #ffffff }`, card('z-index: 1')],
         )
       })
 
@@ -430,6 +436,7 @@ describe.skipIf(BROWSER_PATH === undefined)('the page checks', () => {
           ['two rows on their group', `${css} table { border-spacing: 0 } tbody { background: rgb(255 255 255 / 0.5) } .on { transform: translateY(26px) } .on + tr { color: transparent }`, '<table><tr class="on"><td>Fine</td><td class="faint">Faint</td></tr><tr><td>Under</td><td>Under</td></tr></table>', 'Faint: 2.4, #4b5563 on #8f949b'],
           ['a layer at a z-index below 0, that the row keeps over its color', `${css} tr { background: #1f2937; isolation: isolate } ${fill} i { background: #ffffff }`, filled, PALE],
           ['one that the row hides', `${css} table { isolation: isolate } tr { background: #ffffff } ${fill} i { background: #1f2937 }`, filled, PALE],
+          ['one over the whole table, that the row hides', `${css} table { position: relative; isolation: isolate } tr { background: #ffffff } i { position: absolute; inset: 0; z-index: -1; background: #1f2937 }`, filled, PALE],
           ['a row with a ::before over its color', `${css} tr { position: relative; isolation: isolate; background: #1f2937 } tr::before { ${before}; z-index: -1; background: #ffffff }`, table, PALE],
           ['a row with a ::before over the color of its group', `${css} tbody { background: #1f2937 } tr { position: relative; isolation: isolate } tr::before { ${before}; z-index: -1; background: #ffffff }`, table, PALE],
           ['a row with a ::before under its cells only', `${css} tbody { background: #1f2937 } tr, td { position: relative } tr::before { ${before}; background: #ffffff }`, table, PALE],

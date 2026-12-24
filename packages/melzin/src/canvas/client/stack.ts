@@ -4,10 +4,10 @@
 //
 // The page leaves out of its answer what takes no pointer, and lists a pseudo-element as its element.
 // So while it's asked, it wears a stylesheet that says what takes the pointer: every element, then
-// each kind of pseudo-element by itself, then both. The sheet changes nothing in the DOM and starts no
-// transition, so nothing in the page hears of it, and it's off before any script of the page's runs. A
-// page that leaves out and mixes up nothing is asked as it is. What a modal dialog makes inert stays
-// out of the answer: no one can use it.
+// each kind of pseudo-element by itself, then the elements with that kind. The sheet changes nothing in
+// the DOM, starts no transition but in the few elements it can't reach (ANY), and is off before any
+// script of the page's runs. A page that leaves out and mixes up nothing is asked as it is. What a modal
+// dialog makes inert stays out of the answer: no one can use it.
 
 import { imagesBehind, isClear, isPicture, type Painted } from '../core/contrast.ts'
 import { aroundText, layersAt, PSEUDOS, type Around, type Layer, type PseudoElement, type PseudoName } from '../core/stack.ts'
@@ -139,7 +139,7 @@ function withRows(layers: readonly Layer<Element>[], own: readonly Element[], te
   for (const each of [text, ...own]) {
     for (let box = isRow(each, style) ? each : boxAround(each, style); box !== null && isRow(box, style); box = boxAround(box, style)) {
       const row = box
-      if ((isBare(style(row)) && row !== text) || all.some(({ el, pseudo }) => pseudo === undefined && el === row)) continue
+      if (all.some(({ el, pseudo }) => pseudo === undefined && el === row)) continue
       const keeps = isContext(row, style)
       const last = all.findLastIndex((layer) => row.contains(layer.el) && (keeps || (levelIn(row, layer, pseudos, style) ?? 0) >= 0))
       all.splice(last < 0 ? all.findIndex(({ el, pseudo }) => pseudo === undefined && el.contains(row)) : last + 1, 0, { el: row })
@@ -173,7 +173,7 @@ function painter(doc: Document, { style, rect }: Measures, pseudos: Pseudos): (t
     const fill = found?.fill ?? fillAt(el, spot)
     // A picture around the text, like an <object> that didn't load, shows the text in place of itself
     const around = el.contains(text)
-    const image = found === undefined && !around && PICTURES.has(el.localName)
+    const image = !around && PICTURES.has(el.localName)
     // The boxes it's in that the text isn't draw it their way too
     const through = found === undefined ? [] : [found.own]
     for (let box: Element | null = el; box !== null && !box.contains(text); box = box.parentElement) through.push(style(box))
@@ -207,7 +207,7 @@ function pseudosOf(win: Window, doc: Document): Pseudos {
   for (const el of doc.querySelectorAll('html, body, body *')) {
     for (const [name, found] of pseudos) {
       const own = win.getComputedStyle(el, name)
-      if (own.content === 'none' || own.content === 'normal') continue
+      if (own.content === 'none') continue
       // One in the line, like a quote mark, has no size to read: nobody can tell how much of a text it's under
       const [width, height] = [parseFloat(own.width), parseFloat(own.height)]
       const small = width < SMALL || height < SMALL
@@ -250,33 +250,37 @@ function isPlaced(el: Element, style: StyleOf): boolean {
   return style(el).position !== 'static' || (box !== null && /flex|grid/.test(style(box).display))
 }
 
-/** What makes an element a stacking context when it isn't as it starts. */
+/** What makes an element a stacking context when it isn't as it starts, or when will-change names it. */
 const STACKS = {
   opacity: '1',
   isolation: 'auto',
-  mixBlendMode: 'normal',
+  'mix-blend-mode': 'normal',
   transform: 'none',
   translate: 'none',
   rotate: 'none',
   scale: 'none',
   perspective: 'none',
-  transformStyle: 'flat',
+  'transform-style': 'flat',
   filter: 'none',
-  backdropFilter: 'none',
-  clipPath: 'none',
-  maskImage: 'none',
-} as const
+  'backdrop-filter': 'none',
+  'clip-path': 'none',
+  'mask-image': 'none',
+}
 
 /** Whether an element is a stacking context: what's in it is painted with it, however low or high its z-index. */
 function isContext(el: Element, style: StyleOf): boolean {
   const own = style(el)
   if (el === el.ownerDocument.documentElement || own.position === 'fixed' || own.position === 'sticky') return true
   if (own.zIndex !== 'auto' && isPlaced(el, style)) return true
-  if (Object.entries(STACKS).some(([name, start]) => (own[name as keyof typeof STACKS] ?? start) !== start)) return true
-  return /\b(?:layout|paint|strict|content)\b/.test(own.contain) || !/^(?:auto|contents|scroll-position)$/.test(own.willChange)
+  if (Object.entries(STACKS).some(([name, start]) => (own.getPropertyValue(name) || start) !== start)) return true
+  return /\b(?:layout|paint|strict|content)\b/.test(own.contain) || own.willChange.split(', ').some((name) => name in STACKS)
 }
 
-/** Any element, with an id's weight: a class of the page's that says `pointer-events: none !important` loses to it. */
+/**
+ * Any element, with an id's weight: a class of the page's that says `pointer-events: none !important`
+ * loses to it. What says so in a style attribute, in a cascade layer or with more weight doesn't, and
+ * what's in a shadow root is out of reach.
+ */
 const ANY = ':is(*, #_)'
 /** With a modal dialog's backdrop, which takes the pointer when its dialog does, and could start a transition. */
 const EVERYTHING = ['', ...PSEUDOS, '::backdrop'].map((part) => ANY + part).join(', ')
