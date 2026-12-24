@@ -12,6 +12,7 @@ import {
   layersOf,
   luminance,
   needs,
+  onlyEmoji,
   over,
   rgbOf,
   shownRatio,
@@ -129,4 +130,32 @@ describe('colors as computed styles give them', () => {
     // Each layer with its own size and repeat
     expect(image('url("icon.svg"), linear-gradient(#000000, #ffffff)', '16px, auto', 'no-repeat, repeat')).toEqual({ picture: false, stops: ['#000000', '#ffffff'] })
   })
+})
+
+test('text that is only emoji drawn as pictures, in colors of their own', () => {
+  const pictures = {
+    'shown so by themselves': '\u{1F3E1} \u{2705}\u{2B50}',
+    'asked to be': '\u{2764}\u{FE0F}',
+    'with a skin tone': '\u{1F44D}\u{1F3FD} \u{261D}\u{1F3FD}',
+    joined: '\u{1F469}\u{200D}\u{1F4BB} \u{1F3F3}\u{FE0F}\u{200D}\u{1F308}',
+    'a flag': '\u{1F1E7}\u{1F1F7}',
+    "England's": '\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}',
+    'a keycap': '1\u{FE0F}\u{20E3}#\u{FE0F}\u{20E3}',
+  }
+  const text = {
+    'a word too': '\u{1F3E1} Home',
+    'a check mark': '\u{2713}',
+    'a heart, as text': '\u{2764}',
+    'a heart, asked to be text': '\u{2764}\u{FE0E}',
+    'a sign': '\u{A9}',
+    'an arrow': '\u{2192}',
+    digits: '12#*',
+    'a digit asked to be a picture': '1\u{FE0F}',
+  }
+  for (const [what, each] of Object.entries(pictures)) expect([what, onlyEmoji(each)]).toEqual([what, true])
+  for (const [what, each] of Object.entries(text)) expect([what, onlyEmoji(each)]).toEqual([what, false])
+  // A long text is read once through, not again from each letter
+  const start = performance.now()
+  expect(onlyEmoji(`${'\u{1F3E1}\u{FE0F}'.repeat(50_000)}.`)).toBe(false)
+  expect(performance.now() - start).toBeLessThan(1000)
 })

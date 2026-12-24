@@ -208,7 +208,8 @@ src/Noisy.stories.ts:Default
   nothing: text a box has no room for spills all the same. A list that goes on past its edge needs `overflow: auto`:
   with `hidden`, the rows it hides count as cut off.
 - **Notes,** which don't fail the check: content below a fullscreen story's frame, and text too close in color to its
-  background (WCAG AA). `--quiet` leaves them out.
+  background (WCAG AA). `--quiet` leaves them out. Emoji get no contrast note, since they're drawn in colors of their
+  own.
 
 A bracket says which frames had the problem, when not all of them: `[dark]`, `[mobile]`, `[mobile · dark]`.
 

@@ -160,3 +160,18 @@ export function worstContrast(ink: Rgba, fade: number, behind: readonly Rgba[]):
   }
   return worst
 }
+
+/**
+ * Emoji drawn as pictures, and the space between them. Each is one shown so by itself (a flag's
+ * letters and a skin tone are too), or one that U+FE0F or a skin tone after it asks to be; what a
+ * joiner adds to it; a keycap; or the tags that make a black flag England's.
+ */
+const EMOJI = /^(?:\s|\p{Emoji_Presentation}\u{FE0F}?|(?!\p{Emoji_Presentation})\p{Extended_Pictographic}[\u{FE0F}\p{Emoji_Modifier}]|\u{200D}\p{Extended_Pictographic}\u{FE0F}?|[0-9#*]\u{FE0F}\u{20E3}|[\u{E0020}-\u{E007F}])+$/u
+
+/**
+ * Whether a text is only emoji drawn as pictures, in colors of their own whatever the text's. A check
+ * mark, an arrow, ©, or a heart without U+FE0F are drawn in the text's color.
+ */
+export function onlyEmoji(text: string): boolean {
+  return EMOJI.test(text)
+}

@@ -18,7 +18,7 @@
 // contrast is in core/contrast.ts. Ported from htmlboard's client/check.js.
 
 import type { InPageProblem } from '../core/checks.ts'
-import { colorsBehind, imagesBehind, needs, rgbOf, shownRatio, worstContrast, type Rgba } from '../core/contrast.ts'
+import { colorsBehind, imagesBehind, needs, onlyEmoji, rgbOf, shownRatio, worstContrast, type Rgba } from '../core/contrast.ts'
 import type { CheckOptions } from '../core/inspector.ts'
 import { generatedPattern, selectorOf } from './elements.ts'
 import { inTopLayer, topLayer } from './fit.ts'
@@ -528,7 +528,7 @@ export interface LowContrast {
  *
  * Left alone: text hidden, transparent, visually hidden (in a box of 2 px or less that hides its
  * overflow), disabled or aria-hidden, covered by something that paints (a dialog's backdrop), or
- * outside the frame.
+ * outside the frame; and emoji, drawn in colors of their own.
  */
 export function lowContrast(win: Window, doc: Document, measures: Measures = measurer(win, doc)): { low: LowContrast[]; unmeasured: { el: Element; text: string }[] } {
   const { style, rect, hidden, keeps } = measures
@@ -554,7 +554,7 @@ export function lowContrast(win: Window, doc: Document, measures: Measures = mea
   const range = doc.createRange()
   for (let node = walker.nextNode() as Text | null; node !== null; node = walker.nextNode() as Text | null) {
     const el = node.parentElement
-    if (!node.data.trim() || el === null || seen.has(el) || NOT_TEXT.has(el.localName) || hidden(node)) continue
+    if (!node.data.trim() || el === null || seen.has(el) || NOT_TEXT.has(el.localName) || onlyEmoji(node.data) || hidden(node)) continue
     seen.add(el)
     if (el.closest('svg, [aria-hidden="true"], :disabled, [aria-disabled="true"], [inert]') !== null) continue
     const ink = color(style(el).webkitTextFillColor || style(el).color)

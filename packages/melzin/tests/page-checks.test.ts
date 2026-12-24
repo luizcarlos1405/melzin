@@ -216,6 +216,46 @@ describe.skipIf(BROWSER_PATH === undefined)('the page checks', () => {
       ])
     })
 
+    describe('contrast, on a page whose dark color is a layer fixed behind it, around none of its text', () => {
+      /** A page: what it's about, its styles, its body, and the contrast notes it gets. */
+      type Case = [about: string, css: string, body: string, ...notes: string[]]
+
+      const onPage = (css: string, body: string) => `<!doctype html><meta charset="utf-8"><style>
+          body { margin: 0; font: 16px/24px sans-serif; color: #e4e4e7 }
+          p { margin: 0 }
+          .page { position: fixed; inset: 0; background: #1f2937 }
+          main { position: relative }
+          ${css}
+        </style>
+        <div class="page"></div><main>${body}</main>`
+
+      /** Checks each page's contrast notes, one page after another in one tab: each is done once it has loaded. */
+      async function expectNotes(...cases: Case[]): Promise<void> {
+        const files = Object.fromEntries(cases.map(([, css, body], i) => [`/${i}.html`, onPage(css, body)]))
+        const found = await inPage({ '/': '', ...files }, async (page) => {
+          const notes: [string, string[]][] = []
+          for (const [i, [about]] of cases.entries()) {
+            await page.goto(`${ORIGIN}/${i}.html`)
+            await page.addScriptTag({ path: INSPECTOR })
+            const problems = await call(page, 'check', { fixedHeight: true, most: 20 })
+            notes.push([about, problems.flatMap((each) => (each.kind === 'contrast' ? [`${each.text}: ${each.unmeasured ? 'over a picture' : `${each.ratio}, ${each.color} on ${each.background}`}`] : []))])
+          }
+          return notes
+        })
+        expect(Object.fromEntries(found)).toEqual(Object.fromEntries(cases.map(([about, , , ...notes]) => [about, notes])))
+      }
+
+      test("an emoji has colors of its own, and the text around it doesn't", async () => {
+        const css = '.white { background: #ffffff }'
+        await expectNotes(
+          ['alone', css, '<span class="white">🏡</span> <span class="white">❤️ 👩‍💻</span>'],
+          ['with a word', css, '<span class="white">🏡 Home</span>', '🏡 Home: 1.2, #e4e4e7 on #ffffff'],
+          ['before a word, in the same element', css, '<p class="white">🏡<br>Home</p>', 'Home: 1.2, #e4e4e7 on #ffffff'],
+          ["a check mark, drawn in the text's color", css, '<span class="white">✓</span>', '✓: 1.2, #e4e4e7 on #ffffff'],
+        )
+      })
+    })
+
     test("past a box positioned absolutely or fixed, only the boxes that hide what goes past them cut it, from its containing block out", async () => {
       const page = `<body style="margin: 0; font: 16px/24px sans-serif">
         <main style="height: 100px; overflow: hidden">
