@@ -13,7 +13,7 @@ import { ACTIONS_SIZE, SETTLE_MS } from '../src/canvas/core/state.ts'
 import type { Board, Design } from '../src/canvas/core/types.ts'
 import { BOARD_PATH, DESIGN_PATH, PICTURES_PATH } from '../src/canvas/paths.ts'
 import { startServer, type MelzinServer } from '../src/server.ts'
-import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, eventually, fittedFrames, keepHeight, launchBrowser, makeProject, serve } from './helpers.ts'
+import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, eventually, keepHeight, launchBrowser, makeProject, serve } from './helpers.ts'
 
 setDefaultTimeout(TEST_TIMEOUT)
 
@@ -496,14 +496,21 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas', () => {
     }
 
     /**
-     * Opens the canvas on a link to a design, which selects it, and waits until its frame is fitted. The
-     * link keeps it in place while the frames above it are fitted too; gone to from the list, it would
-     * move with them, from under the test's pointer.
+     * Opens the canvas on a link to a design, which selects it, and waits until its frame is fitted: its page
+     * is ready, and then the frame stays as tall. The link keeps it in place while the frames above it are
+     * fitted too; gone to from the list, it would move with them, from under the test's pointer.
      */
     async function openOn(page: Page, design: Design): Promise<void> {
       await page.goto('about:blank')
       await page.goto(`${server.url}#${design.id}`)
-      await fittedFrames(page, `.frame[data-id="${design.id}"]`, 1)
+      await page.waitForFunction((id) => {
+        const frame = document.querySelector<HTMLElement>(`.frame[data-id="${id}"]`)
+        const isReady = frame?.querySelector('iframe')?.contentDocument?.documentElement?.dataset.melzinStatus === 'ready'
+        const height = isReady ? frame!.style.height : ''
+        const seen = ((window as { seen?: { height: string; at: number } }).seen ??= { height: '', at: 0 })
+        if (height !== seen.height) Object.assign(seen, { height, at: performance.now() })
+        return height !== '' && performance.now() - seen.at > 300
+      }, design.id)
     }
 
     test('every story at three sizes in both themes, in rows grouped by size, a section per story file', async () => {
