@@ -143,7 +143,7 @@ export interface PageFacts {
   ms: number
   /** It loaded and settled in time. */
   finished: boolean
-  /** It loaded again by itself while loading: Vite's reload after optimizing dependencies, or a save. */
+  /** It loaded again while loading: Vite's reload after optimizing dependencies, a save, or a connection cut. */
   reloads: number
   /** Runtime.exceptionThrown */
   exceptions: Note[]

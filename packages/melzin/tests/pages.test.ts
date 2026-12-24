@@ -6,6 +6,8 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { availableParallelism, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { inflateSync } from 'node:zlib'
@@ -273,6 +275,55 @@ describe.skipIf(BROWSER_PATH === undefined)('in headless Chromium', () => {
     expect(facts.reloads).toBe(1)
     expect(facts.finished).toBe(true)
     expect(facts.console.map((note) => note.message)).toEqual(['after the reload'])
+  })
+
+  test('a page whose connection is cut as it loads is loaded again, a few times, and one that has loaded is left as it is', async () => {
+    const loads = new Map<string, number>()
+    const since = performance.now()
+    const cutting = createServer((request, response) => {
+      const path = request.url!
+      const again = loads.get(path) ?? 0
+      const page = {
+        // Done once its script has run, which is cut the first two times
+        '/script.html': '<html data-melzin-status="loading"><body><p>Loading</p><script src="/done.js"></script></body></html>',
+        // Its image is always cut
+        '/image.html': '<body><img src="/cut.png" alt=""></body>',
+        // Asks for its image as it's about to settle, once it has, and as it loads again by itself
+        '/late.html': '<body><script>setTimeout(() => { new Image().src = "/cut.png" }, 150)</script></body>',
+        '/later.html': '<body><script>setTimeout(() => { new Image().src = "/cut.png" }, 1000)</script></body>',
+        '/reload.html': again > 0 ? '<body><p>Loaded</p></body>' : '<body><script>new Image().src = "/cut.png"; setTimeout(() => location.reload(), 150)</script></body>',
+        // Cut itself, at first
+        '/page.html': performance.now() - since < 600 ? undefined : '<body><p>Loaded</p></body>',
+      }[path]
+      if (page !== undefined) {
+        loads.set(path, again + 1)
+        response.writeHead(200, { 'Content-Type': 'text/html' }).end(`<!doctype html>${page}`)
+      } else if (path === '/done.js' && loads.get('/script.html') === 3) {
+        response.writeHead(200, { 'Content-Type': 'text/javascript' }).end("document.documentElement.setAttribute('data-melzin-status', 'ready')")
+      } else if (path === '/favicon.ico') response.writeHead(204).end()
+      else request.socket.destroy()
+    })
+    await new Promise<void>((resolve) => cutting.listen(0, '127.0.0.1', resolve))
+    const at = (path: string) => design(`http://127.0.0.1:${(cutting.address() as AddressInfo).port}${path}`)
+    const facts = (path: string, options = {}, wait = 0) =>
+      pages.use(at(path), options, async (page) => {
+        await Bun.sleep(wait)
+        return { finished: page.facts.finished, reloads: page.facts.reloads, failed: page.facts.requests.map(({ url, failure }) => [new URL(url).pathname, failure]), loads: loads.get(path) }
+      })
+    try {
+      expect(await facts('/page.html')).toMatchObject({ finished: true, failed: [], loads: 1 })
+      expect(await facts('/script.html')).toEqual({ finished: true, reloads: 2, failed: [], loads: 3 })
+      expect(await facts('/image.html')).toEqual({ finished: true, reloads: 3, failed: [['/cut.png', 'net::ERR_EMPTY_RESPONSE']], loads: 4 })
+      expect(await facts('/late.html')).toMatchObject({ finished: true, reloads: 3, loads: 4 })
+      expect(await facts('/reload.html', {}, 200)).toEqual({ finished: true, reloads: 1, failed: [], loads: 2 })
+      expect(await facts('/later.html', {}, 1600)).toEqual({ finished: true, reloads: 0, failed: [['/cut.png', 'net::ERR_EMPTY_RESPONSE']], loads: 1 })
+      // Its time ran out before it could load again: it's checked as it is, and stays so
+      loads.clear()
+      expect(await facts('/script.html', { timeoutMs: 200 }, 400)).toEqual({ finished: false, reloads: 0, failed: [['/done.js', 'net::ERR_EMPTY_RESPONSE']], loads: 1 })
+    } finally {
+      cutting.closeAllConnections()
+      cutting.close()
+    }
   })
 
   test('opens a few tabs at once, and the waiting stops when asked', async () => {

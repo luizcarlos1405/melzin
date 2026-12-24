@@ -53,6 +53,15 @@ const MAX_HEIGHT = 16_384
 const STATUS = 'data-melzin-status'
 /** How the DevTools protocol says that the page an evaluation ran in went away. */
 const LEFT = /navigated or closed|context was destroyed|Cannot find (default )?(execution )?context/i
+/**
+ * How Chromium says that a connection was cut while it was used. It cuts them all, those to this machine too, as
+ * the machine's network changes: a container starts, or a VPN connects. That says nothing of the page.
+ */
+const CUT = /^net::ERR_(?:NETWORK_CHANGED|NETWORK_IO_SUSPENDED|CONNECTION_RESET|CONNECTION_CLOSED|EMPTY_RESPONSE)$/
+/** How long after a connection was cut its page loads again, and then twice as long each time: what cut it may cut a few in a row. */
+const AGAIN_MS = 250
+/** How many times a page loads again, for that or by itself. One that goes on is checked as it is. */
+const MOST_AGAIN = 3
 
 /** Chromium's names, as the report says them: Chrome 142. */
 const SHORT_NAMES: Readonly<Record<string, string>> = { 'Google Chrome': 'Chrome', 'Microsoft Edge': 'Edge', Chromium: 'Chromium' }
@@ -429,6 +438,10 @@ async function openTab(cdp: Cdp, targetId: string, design: Design, options: TabO
     const asked = new Map<string, { url: string; type: string; loader: string | undefined }>()
     const failed = new Map<string, FailedRequest>()
     const loaders = new Map<FailedRequest, string | undefined>()
+    /** It hasn't loaded yet: a page that has isn't loaded again. */
+    let loading = true
+    /** Loads the page again in a moment, for something it asked for whose connection was cut. */
+    let again: ReturnType<typeof setTimeout> | undefined
     /** The page didn't answer in time once: it's left by closing its window. */
     let stuck = false
     /** The page shown is a blank one, which it leaves for (leave), and what to do once that's loaded. */
@@ -461,6 +474,8 @@ async function openTab(cdp: Cdp, targetId: string, design: Design, options: TabO
           if (frame === undefined || frame.parentId !== undefined) return
           blank = frame.url === 'about:blank'
           if (blank) return
+          clearTimeout(again)
+          again = undefined
           navigations++
           if (navigations > 1) {
             // It loaded again by itself: what the page before said went with it
@@ -502,20 +517,24 @@ async function openTab(cdp: Cdp, targetId: string, design: Design, options: TabO
         }
         case 'Network.loadingFailed': {
           const request = asked.get(String(params.requestId))
+          const failure = String(params.errorText ?? 'failed')
           record(
             String(params.requestId),
             {
               url: request?.url ?? '',
               type: String(params.type ?? request?.type ?? 'Other'),
-              failure: String(params.errorText ?? 'failed'),
+              failure,
               ...(params.canceled === true ? { canceled: true } : {}),
             },
             request?.loader,
           )
+          if (loading && navigations <= MOST_AGAIN && CUT.test(failure)) again ??= setTimeout(() => void open().catch(() => {}), AGAIN_MS * 2 ** (navigations - 1))
           return
         }
       }
     })
+
+    const open = () => send<{ errorText?: string }>('Page.navigate', { url: options.url })
 
     /** The promise's value, unless the time runs out first (TimeUp, saying `late`) or the check stops. */
     const step = <T>(promise: Promise<T>, until?: number, late = ''): Promise<T> => {
@@ -628,10 +647,16 @@ async function openTab(cdp: Cdp, targetId: string, design: Design, options: TabO
     const started = performance.now()
     const deadline = started + options.timeoutMs
     try {
-      const navigated = await step(send<{ errorText?: string }>('Page.navigate', { url: options.url }), deadline)
-      if (navigated.errorText) throw new Error(`${options.url} couldn't be opened: ${navigated.errorText}`)
-      // A page that loads again by itself (Vite's reload once it has optimized the dependencies) settles again, once
-      for (let again = true; ; again = false) {
+      for (let times = 0; ; times++) {
+        const { errorText = '' } = await step(open(), deadline)
+        if (errorText === '') break
+        // Unless its own connection was cut
+        if (!CUT.test(errorText) || times === MOST_AGAIN) throw new Error(`${options.url} couldn't be opened: ${errorText}`)
+        await step(new Promise<void>((resolve) => setTimeout(resolve, AGAIN_MS * 2 ** times)), deadline)
+      }
+      // A page that loads again, by itself (Vite's reload once it has optimized the dependencies) or as a
+      // connection of its was cut, settles again
+      for (let times = 0; ; times++) {
         // Loading again, it builds itself in the window it built in before
         if (height !== built) {
           height = built
@@ -643,14 +668,14 @@ async function openTab(cdp: Cdp, targetId: string, design: Design, options: TabO
           await evaluate(options.inspector, deadline)
           await settle(deadline)
           if (grows) await fit(deadline)
+          await until(() => again === undefined, deadline)
         } catch (error) {
           if (error instanceof TimeUp || !(navigations !== page || LEFT.test(error instanceof Error ? error.message : ''))) throw error
-          // It's loading again: what was asked of it went with the page before. A page that keeps
-          // loading is checked as it is.
-          if (!again) throw new TimeUp()
+          // It's loading again: what was asked of it went with the page before
+          if (times === MOST_AGAIN) throw new TimeUp()
           await until(() => navigations > page, deadline)
         }
-        if (navigations === page || !again) break
+        if (navigations === page || times === MOST_AGAIN) break
       }
       facts.finished = true
     } catch (error) {
@@ -664,6 +689,8 @@ async function openTab(cdp: Cdp, targetId: string, design: Design, options: TabO
         }
       }
     } finally {
+      loading = false
+      clearTimeout(again)
       facts.ms = Math.round(performance.now() - started)
     }
     options.loaded()
