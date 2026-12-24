@@ -18,6 +18,9 @@
 
 import type { Component, mount as svelteMount, tick as svelteTick, unmount as svelteUnmount } from 'svelte'
 import { ARGS_ATTRIBUTE, STATUS_ATTRIBUTE, type FrameArg, type FrameState, type FrameStatus, type NewFrameEvent } from '../frame-state.ts'
+import type { Change } from '../hostile/change.ts'
+import type { StoryOutline } from '../hostile/outline.ts'
+import { isPlainObject } from '../plain.ts'
 import type { Args, ContextEntries, PlayContext, StoryContext } from '../types.ts'
 import { asBound } from './bound.ts'
 import { CALLBACK_PROP, eventName, withCallbackLoggers, type CallbackLog } from './callbacks.ts'
@@ -25,7 +28,7 @@ import { composeStory, type ComposedStory } from './compose.ts'
 import { decorateStory, type Layer } from './decorate.ts'
 import { StoryError, describeError, describeLoadError } from './errors.ts'
 import { sourceOf } from './source.ts'
-import { describeArg, isPlainObject, revive, showArgs } from './values.ts'
+import { describeArg, revive, showArgs } from './values.ts'
 
 type Module = Record<string, unknown>
 
@@ -96,6 +99,10 @@ let edits: Record<string, unknown> = {}
 let live: LiveArgs | null = null
 /** Whether the frame watches its <iframe>'s `data-args`. */
 let watching = false
+/** The story as it last rendered, and the modules it's composed from. */
+let shownStory: { story: ComposedStory; stories: Module; preview: Module } | null = null
+/** What changes the args the story sets, while the check looks for what its view can't hold (hostile.ts). */
+let hostile: ((args: Args) => Args) | null = null
 
 /** The args a story's view has, and what changes them. */
 interface LiveArgs {
@@ -112,6 +119,8 @@ export async function renderFrame(options: FrameOptions): Promise<void> {
   window.__melzin.sourceOf = (element) => sourceOf(element, options.runtime)
   window.__melzin.args = currentArgs
   window.__melzin.setEdits = setEdits
+  window.__melzin.outline = (main) => outline(main, options.file)
+  window.__melzin.renderWith = (changes) => renderWith(changes, options)
   watchEdits()
   // A module the story uses took its own update in this frame: it reloads. The frame module renders
   // the story again by running anew, and a stylesheet changes the page as it is.
@@ -236,7 +245,9 @@ async function renderStory(options: FrameOptions): Promise<void> {
     // fills its cell with `height: 100%` isn't as tall as the window.
     root.style.display = story.parameters.layout === 'fullscreen' ? 'contents' : ''
     edits = editsOfFrame() ?? edits
-    const args = (options.stateOf ?? ((plain: Args) => plain))({ ...story.args, ...revived(edits, story.args) })
+    shownStory = { story, stories, preview }
+    const own = hostile?.(story.args) ?? story.args
+    const args = (options.stateOf ?? ((plain: Args) => plain))({ ...own, ...revived(edits, own) })
     const context = storyContext(story, root, signal, args, options.leftOut, (prop, callArgs) => {
       const name = eventName(prop)
       if (!signal.aborted) record({ type: 'call', name, prop, args: callArgs, shown: showArgs(callArgs) })
@@ -244,7 +255,7 @@ async function renderStory(options: FrameOptions): Promise<void> {
     })
     let shown: FrameExports | null = null
     live = {
-      story: story.args,
+      story: own,
       args,
       redecorate: () => {
         if (shown === null || signal.aborted) return
@@ -279,6 +290,27 @@ async function renderStory(options: FrameOptions): Promise<void> {
   } catch (error) {
     fail(error)
   }
+}
+
+/** What the story has, as data: null for one that isn't its file's main one, with no limits to hold it to. */
+async function outline(main: string, file: string): Promise<StoryOutline | null> {
+  if (shownStory === null) return null
+  const { story, stories, preview } = shownStory
+  // Most of them, which needn't load more to say so
+  if (story.exportName !== main && story.limits.file === undefined && story.limits.own === undefined) return null
+  const { outlineOf } = await import('./hostile.ts')
+  return outlineOf(story, { file, stories, preview }, main, document)
+}
+
+/** Renders the story again, in place, with changes to the args it sets: with none, as it is. Whether that says something of its view. */
+async function renderWith(changes: readonly Change[], options: FrameOptions): Promise<boolean> {
+  const { renderChanged } = await import('./hostile.ts')
+  if (shownStory === null) return false
+  return renderChanged(shownStory.story.args, changes, async (change) => {
+    hostile = change
+    await render(options)
+    return window.__melzin.error
+  })
 }
 
 /** A module as Vite names it, whatever the browser asked for: its path and query, but for the time Vite adds to the address after an update. */

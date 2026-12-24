@@ -3,6 +3,9 @@
 // (see determinism.ts), the next ones add its time zone (time-zone.ts) and its event log (frame-log.ts),
 // and the frame's runtime fills it in.
 
+import type { Change } from './hostile/change.ts'
+import type { StoryOutline } from './hostile/outline.ts'
+
 /** Where a frame is: loading modules, rendering, running `play`, done, or stopped by an error. */
 export type FrameStatus = 'loading' | 'rendering' | 'playing' | 'ready' | 'error'
 
@@ -127,6 +130,16 @@ export interface FrameState {
    * the story sets. One edited before and not named now goes back to the story's. The frame's `data-args` does the same.
    */
   setEdits?(edits: Record<string, unknown>): void
+  /**
+   * What the story has, as data, for the check that looks for what its view can't hold: null when it has nothing to try it
+   * with. `main`: the name of its file's story that shows the view as designed. As `args`, a story's frame has it.
+   */
+  outline?(main: string): Promise<StoryOutline | null>
+  /**
+   * Renders the story again with changes to its args, in place, until it renders again. False when they make data that
+   * no app has, like two items with one key, so what it shows says nothing of the view. As `args`, a story's frame has it.
+   */
+  renderWith?(changes: readonly Change[]): Promise<boolean>
   /**
    * Where an element of the page is written, when the renderer can tell: the canvas names the element
    * picked with it. A story's frame has it, a plain HTML page's doesn't yet.

@@ -4,6 +4,7 @@
 // write instead.
 
 import { autoTitle, isExportStory, storyNameFromExport, toId, type StoryFilters } from '../csf.ts'
+import { limitsProblem, type Limits } from '../hostile/limits.ts'
 import type { AnyComponent, Args, Decorator, Parameters, PlayFunction, Preview } from '../types.ts'
 import type { LabeledDecorator } from './decorate.ts'
 import { StoryError } from './errors.ts'
@@ -31,6 +32,8 @@ export interface ComposedStory {
   now?: number | string
   /** The time zone from `timeZone`; undefined is the machine's. */
   timeZone?: string
+  /** What the app sends the view at most, by its file's `limits` and by its own. */
+  limits: { file: Limits | undefined; own: Limits | undefined }
 }
 
 export interface ComposeInput {
@@ -120,6 +123,7 @@ export function composeStory({ file, exportName, stories, preview }: ComposeInpu
     args,
     parameters,
     decorators,
+    limits: { file: limitsOf(meta, `the default export of ${file}`), own: limitsOf(story, `the story ${exportName}`) },
   }
   if (play !== undefined) composed.play = play as PlayFunction
   if (context !== undefined) composed.context = context
@@ -144,6 +148,12 @@ function argsOf(annotations: Annotations, where: string): Args {
   if (args === undefined) return {}
   if (!isPlainObject(args)) throw new StoryError(`args in ${where} isn't an object of props.`)
   return args
+}
+
+function limitsOf({ limits }: Annotations, where: string): Limits | undefined {
+  const problem = limitsProblem(limits)
+  if (problem !== undefined) throw new StoryError(`limits in ${where} ${problem}.`)
+  return limits as Limits | undefined
 }
 
 function decoratorsOf(annotations: Annotations, where: string): LabeledDecorator[] {

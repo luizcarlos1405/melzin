@@ -5,6 +5,7 @@
 import type { BoundFunctions, queries } from '@testing-library/dom'
 import type { UserEvent } from '@testing-library/user-event'
 import type { Component, ComponentProps } from 'svelte'
+import type { Limit } from './hostile/limits.ts'
 
 /** Any Svelte 5 component. */
 export type AnyComponent = Component<any, any, any>
@@ -18,6 +19,21 @@ export type Args = Record<string, any>
  * 2026-01-15T12:00:00Z.
  */
 export type Now = Date | string | number
+
+export type { Limit }
+
+/**
+ * What the app sends the view at most: how many characters in a text, or items in a list, by its path in the
+ * args. `melzin check` holds the view to them, where it would look for how much the view holds by itself:
+ *
+ *     limits: { title: 80, options: [2, 10], 'options[].label': 40, icon: 'fixed' }
+ *
+ * A number is the most, a pair the least and the most, and `'fixed'` says that it, and what's in it, is
+ * always as the story has it. `limits: 'fixed'` says so of every arg. The numbers are what the app lets
+ * through, like the most its form takes, rather than what the view was found to hold.
+ */
+export type Limits<TArgs = Args> = 'fixed' | { [Path in ArgPath<keyof TArgs & string>]?: Limit }
+type ArgPath<TName extends string> = TName | `${TName}[${string}` | `${TName}.${string}`
 
 /** A story's parameters, merged deeply from the preview file, the default export and the story. */
 export interface Parameters {
@@ -105,6 +121,8 @@ export interface ComponentAnnotations<TArgs = Args, TComponent extends AnyCompon
   now?: Now
   /** The time zone of the file's stories, like 'America/Sao_Paulo', unless a story says otherwise. */
   timeZone?: string
+  /** What the app sends the view at most, like `{ title: 80, options: [2, 10] }`, for `melzin check`. */
+  limits?: Limits<TArgs>
   /**
    * The sizes its stories show at on the canvas, by name, like `['mobile', 'desktop']`; every size by
    * default. Written in place: the canvas reads it without running the file.
@@ -136,6 +154,8 @@ interface BaseStoryAnnotations<TArgs> {
    * or 'UTC'. Default: the machine's. Written in place, its files run in it too.
    */
   timeZone?: string
+  /** What the app sends the view at most, as this story shows it. */
+  limits?: Limits<TArgs>
   /** The sizes it shows at on the canvas, instead of its file's, like `['mobile']`. Written in place. */
   sizes?: string[]
   /** The themes it shows in on the canvas, instead of its file's, like `['dark']`. Written in place. */

@@ -58,6 +58,13 @@ describe('composeStory', () => {
     expect(compose({ default: { component: Poll }, Typical: {} })).not.toHaveProperty('timeZone')
   })
 
+  test("has the limits that its file says, and its own", () => {
+    const meta = { component: Poll, limits: { question: 80, 'options[].label': 30 } }
+    expect(compose({ default: meta, Typical: { limits: { question: [10, 40], options: 'fixed' } } }).limits).toEqual({ file: meta.limits, own: { question: [10, 40], options: 'fixed' } })
+    expect(compose({ default: meta, Typical: { limits: 'fixed' } }).limits).toEqual({ file: meta.limits, own: 'fixed' })
+    expect(compose({ default: { component: Poll }, Typical: {} }).limits).toEqual({ file: undefined, own: undefined })
+  })
+
   test('stacks decorators from the story outward to the preview file', () => {
     const named = (name: string) => Object.assign(() => Wrapper, { label: name })
     const story = compose(
@@ -118,6 +125,10 @@ describe('composeStory', () => {
     expect(composeError({ default: { component: Poll, timeZone: -3 }, Typical: {} })).toStartWith(`timeZone in the default export of ${file} isn't a time zone this browser knows: it's number -3.`)
     expect(composeError({ default: { component: Poll }, Typical: { timeZone: ['UTC'] } })).toStartWith("timeZone in the story Typical isn't a time zone this browser knows: it's an array.")
     expect(composeError({ default: { component: Poll }, Typical: {} }, 'Typical', { timeZone: '' })).toStartWith("timeZone in the preview file isn't a time zone this browser knows: it's \"\".")
+    expect(composeError({ default: { component: Poll }, Typical: { limits: { question: 0 } } })).toBe(
+      "limits in the story Typical says question: 0, which isn't a limit. A limit is the most characters or items the app sends, the least and the most, or 'fixed', like limits: { title: 80, options: [2, 10], icon: 'fixed' }.",
+    )
+    expect(composeError({ default: { component: Poll, limits: 25 }, Typical: {} })).toStartWith(`limits in the default export of ${file} isn't an object of limits by arg, like limits: {`)
     // Melzin's settings are at the top of a story, not in parameters.melzin
     expect(composeError({ default: { component: Poll }, Typical: { parameters: { melzin: { now: '2030-05-01T08:00:00Z' } } } })).toBe(
       "The story Typical sets parameters.melzin.now, which is now at the top, next to args: now: '2030-05-01T08:00:00Z'.",

@@ -10,15 +10,21 @@
 // because a module didn't compile gets Vite's reason instead (causes.ts): the file, the line and the
 // error. A line {"type":"error"} before the end says the check stopped: the browser couldn't be
 // opened again. When the asker goes (Ctrl+C in the command), the frames left aren't loaded.
+//
+// In a frame of each stories file at each size, it then looks for what its view can't hold (limits.ts),
+// and says it as notes, and it holds each story to the limits said for it. {"quiet": true}, as nobody reads
+// the notes, only does that.
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { factsProblems, type Problem } from '../canvas/core/checks.ts'
+import { factsProblems, type Problem, type Where } from '../canvas/core/checks.ts'
 import type { Served } from '../canvas/core/inspector.ts'
 import type { Design } from '../canvas/core/types.ts'
-import { NoBrowser, type Pages } from '../canvas/server/pages.ts'
+import { NoBrowser, type OpenPage, type Pages } from '../canvas/server/pages.ts'
+import type { StoryFile } from '../stories.ts'
 import { causesOf, withCauses } from './causes.ts'
 import { lines, readJson, sendJson } from './http.ts'
 import type { RoutesContext, Shared } from './index.ts'
+import { limitsIn, searchedDesigns, takenBy } from './limits.ts'
 import { servedOf, whereOf } from './served.ts'
 
 /** The longest a page can be given to load. */
@@ -34,7 +40,7 @@ export type CheckLine =
   | { type: 'error'; error: string }
   | { type: 'end'; ms: number }
 
-const ASK = 'say which designs to check, as JSON: {"designs": ["<design id>", …]}'
+const ASK = 'say which designs to check, as JSON: {"designs": ["<design id>", …]}, and "quiet": true to leave out most notes'
 
 export async function route(request: IncomingMessage, response: ServerResponse, context: RoutesContext, shared: Shared): Promise<void> {
   let body: Record<string, unknown>
@@ -44,7 +50,7 @@ export async function route(request: IncomingMessage, response: ServerResponse, 
     sendJson(response, 400, { error: ASK })
     return
   }
-  const { designs: asked, timeoutMs } = body
+  const { designs: asked, timeoutMs, quiet } = body
   if (!Array.isArray(asked) || asked.some((id) => typeof id !== 'string')) {
     sendJson(response, 400, { error: ASK })
     return
@@ -64,6 +70,20 @@ export async function route(request: IncomingMessage, response: ServerResponse, 
   }
   const designs = ids.map((id) => byId.get(id)!)
   const served = servedOf(board)
+  const where = whereOf(context)
+  const searched = searchedDesigns(designs, context.index.files())
+  const taken = new Map<StoryFile, ReturnType<typeof takenBy>>()
+  /** What a stories file's view takes, read once; its stories' values say enough when it can't be. */
+  const takes = (file: StoryFile) => {
+    if (!taken.has(file)) taken.set(file, takenBy(file, context, shared).catch(() => undefined))
+    return taken.get(file)!
+  }
+  const limits = (design: Design) => {
+    const story = searched.get(design.id)
+    if (story === undefined) return undefined
+    const { file, main, isMain } = story
+    return (page: OpenPage) => limitsIn(page, { main, takes: () => takes(file), served, where, declaredOnly: quiet === true || !isMain })
+  }
 
   const pages = shared.pages()
   let browser: string
@@ -86,7 +106,7 @@ export async function route(request: IncomingMessage, response: ServerResponse, 
   await Promise.all(
     designs.map(async (design) => {
       try {
-        const line = await checkDesign(design, pages, context, served, { signal: stop.signal, ...(timeoutMs === undefined ? {} : { timeoutMs: timeoutMs as number }) })
+        const line = await checkDesign(design, pages, context, { served, where, limits: limits(design) }, { signal: stop.signal, ...(timeoutMs === undefined ? {} : { timeoutMs: timeoutMs as number }) })
         if (!stop.signal.aborted) send(line)
       } catch (error) {
         if (stop.signal.aborted) return
@@ -105,12 +125,21 @@ export async function route(request: IncomingMessage, response: ServerResponse, 
   out.end()
 }
 
-/** One design, loaded and checked: what's wrong with it. `served`: what the inspector is told of its page. */
+/** What it takes to check a design. */
+interface Checking {
+  /** What the inspector is told of its page. */
+  served: Served
+  where: Where
+  /** Looks for what its view can't hold, in the designs where that's looked for. */
+  limits: ((page: OpenPage) => Promise<Problem[]>) | undefined
+}
+
+/** One design, loaded and checked: what's wrong with it. */
 async function checkDesign(
   design: Design,
   pages: Pages,
   context: RoutesContext,
-  served: Served,
+  { served, where, limits }: Checking,
   options: { signal: AbortSignal; timeoutMs?: number },
 ): Promise<Extract<CheckLine, { type: 'design' }>> {
   const result = await pages.use(design, { scheme: design.scheme ?? 'light', ...options }, async (page) => {
@@ -118,12 +147,14 @@ async function checkDesign(
     const said = await page.call('said')
     // A frame that stopped with an error shows only its error
     const inPage = said?.status === 'error' ? [] : await page.call('check', { fixedHeight: design.height !== undefined, ...served })
-    return { facts: page.facts, said, inPage, ms: page.facts.ms + performance.now() - start }
+    const problems: Problem[] = [...factsProblems(page.facts, said, where), ...inPage]
+    // What's wrong with the story as it is comes first: what else its view can't hold is looked for once it works
+    if (limits !== undefined && !problems.some(({ level }) => level === 'error')) problems.push(...(await limits(page)))
+    return { facts: page.facts, said, problems, ms: page.facts.ms + performance.now() - start }
   })
-  const where = whereOf(context)
-  let problems: Problem[] = [...factsProblems(result.facts, result.said, where), ...result.inPage]
-  if (result.said?.failedWhile === 'loading') problems = withCauses(problems, await causesOf(context.vite(), where, result.facts))
-  return { type: 'design', id: design.id, status: result.said?.status ?? null, ms: Math.round(result.ms), problems }
+  const { facts, said, ms } = result
+  const problems = said?.failedWhile === 'loading' ? withCauses(result.problems, await causesOf(context.vite(), where, facts)) : result.problems
+  return { type: 'design', id: design.id, status: said?.status ?? null, ms: Math.round(ms), problems }
 }
 
 /** What the server lacks, for the command to say after its name: "melzin check: needs Chrome, …". */

@@ -10,6 +10,8 @@ export type {
   ComponentAnnotations,
   ContextEntries,
   Decorator,
+  Limit,
+  Limits,
   Meta,
   Now,
   Parameters,

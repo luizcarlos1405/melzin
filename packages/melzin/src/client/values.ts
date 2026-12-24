@@ -6,6 +6,7 @@
 // apart by their tag (`[object Date]`), not by `instanceof`.
 
 import type { FrameArg } from '../frame-state.ts'
+import { isPlainObject, tagOf } from '../plain.ts'
 
 /** The arguments a callback got, in one line, cut short past `room` characters: `{ optionId: "pizza" }, 3`. */
 export function showArgs(args: readonly unknown[], room = 160): string {
@@ -43,7 +44,7 @@ function show(value: unknown, depth: number, seen: Set<object>): string {
   if (value === null) return 'null'
   const object = value as object
   if (seen.has(object)) return '[Circular]'
-  const kind = kindOf(object)
+  const kind = tagOf(object)
   if (kind === 'Date') {
     const time = (object as Date).getTime()
     return Number.isNaN(time) ? 'Invalid Date' : `Date(${(object as Date).toISOString()})`
@@ -108,7 +109,7 @@ function notJson(value: unknown, path: string, seen: Set<object>): string | unde
   if (value === null) return undefined
   const object = value as object
   if (seen.has(object)) return at('itself')
-  const kind = kindOf(object)
+  const kind = tagOf(object)
   if (kind === 'Date') return Number.isNaN((object as Date).getTime()) ? at('an invalid Date') : undefined
   if (!Array.isArray(object) && !isPlainObject(object)) {
     const name = isNode(object) ? 'an element' : (constructorName(object) ?? kind)
@@ -140,7 +141,7 @@ function notJson(value: unknown, path: string, seen: Set<object>): string | unde
  */
 export function revive(edit: unknown, like: unknown): unknown {
   if (like === null || typeof like !== 'object') return edit
-  const kind = kindOf(like)
+  const kind = tagOf(like)
   if (kind === 'Date') {
     if (typeof edit !== 'string') return edit
     const date = new Date(edit)
@@ -154,18 +155,6 @@ export function revive(edit: unknown, like: unknown): unknown {
   const revived: Record<string, unknown> = {}
   for (const [key, item] of Object.entries(edit)) revived[key] = revive(item, (like as Record<string, unknown>)[key])
   return revived
-}
-
-/** Whether a value is an object of keys and values, from any window: what JSON writes as `{…}`. */
-export function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (value === null || typeof value !== 'object' || kindOf(value) !== 'Object') return false
-  const prototype = Object.getPrototypeOf(value)
-  return prototype === null || Object.getPrototypeOf(prototype) === null
-}
-
-/** The tag a value's kind has, from any window: `Date`, `Map`, `MouseEvent`, `Object`. */
-function kindOf(value: object): string {
-  return Object.prototype.toString.call(value).slice(8, -1)
 }
 
 function constructorName(value: object): string | undefined {

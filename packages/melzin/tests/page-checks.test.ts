@@ -151,7 +151,7 @@ describe.skipIf(BROWSER_PATH === undefined)('the page checks', () => {
     }
 
     /** Runs the page checks in a page of these files. */
-    const checkPage = (files: Record<string, string>, options: { most?: number } = {}) => inPage(files, (page) => call(page, 'check', { fixedHeight: true, ...options }))
+    const checkPage = (files: Record<string, string>, options: { most?: number; layoutOnly?: boolean } = {}) => inPage(files, (page) => call(page, 'check', { fixedHeight: true, ...options }))
 
     test('a page that shows nothing, which skips the layout and contrast checks', async () => {
       expect(await checkPage({ '/': '<body><div></div><p style="visibility: hidden">Hidden</p></body>' })).toEqual([{ level: 'error', kind: 'blank' }])
@@ -194,6 +194,26 @@ describe.skipIf(BROWSER_PATH === undefined)('the page checks', () => {
         { level: 'error', kind: 'icon', id: 'nowhere' },
         { level: 'error', kind: 'icon', path: '/icons.svg', id: 'moon', count: 2 },
       ])
+    })
+
+    test("only what's broken in its layout, when that's all that's asked for", async () => {
+      const page = `<body style="margin: 0; background: #ffffff; font: 16px/24px monospace">
+        <my-widget>Hi</my-widget>
+        <svg width="24" height="24"><use href="#nowhere"/></svg>
+        <p style="color: #cccccc">Pale</p>
+        <p class="line" style="width: 4ch; white-space: nowrap">Longer than that</p>
+        <div class="wide" style="width: 500px">Wide</div>
+      </body>`
+      const layout = [
+        { level: 'layout', kind: 'beyond', frame: 390, elements: [{ selector: '.wide', right: 500 }] },
+        { level: 'layout', kind: 'spill', selector: 'p.line', text: 'Longer than that' },
+      ]
+      const all = await checkPage({ '/': page })
+      expect(all.filter(({ level }) => level === 'layout')).toEqual(layout as typeof all)
+      expect(all.map(({ kind }) => kind)).toEqual(['element', 'icon', 'beyond', 'spill', 'contrast'])
+      expect(await checkPage({ '/': page }, { layoutOnly: true })).toEqual(layout as typeof all)
+      // A page that shows nothing says so either way
+      expect(await checkPage({ '/': '<body><my-widget></my-widget></body>' }, { layoutOnly: true })).toEqual([{ level: 'error', kind: 'blank' }])
     })
 
     test('contrast: the large-text rule, a gradient, text over a picture, and text left alone', async () => {

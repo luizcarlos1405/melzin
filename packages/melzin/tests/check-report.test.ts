@@ -6,7 +6,8 @@ import { describe, expect, test } from 'bun:test'
 import type { Problem } from '../src/canvas/core/checks.ts'
 import type { Design } from '../src/canvas/core/types.ts'
 import type { IndexStory, Known } from '../src/commands/addresses.ts'
-import { buildReport, describeProblem, exitCodeOf, formatCheck, mergeFrames, whereText, type FrameOutcome, type ReportInput, type Where } from '../src/commands/check-report.ts'
+import { buildReport, describeProblem, exitCodeOf, formatCheck, mergeFrames, whereText, type Found, type FrameOutcome, type ReportInput, type Where } from '../src/commands/check-report.ts'
+import { limitText, type LimitProblem } from '../src/commands/limits-text.ts'
 import type { RuleProblem, RulesJson } from '../src/rules/types.ts'
 
 const SIZES = ['mobile', 'desktop']
@@ -316,5 +317,124 @@ describe('the report', () => {
       expect(failed).not.toHaveProperty('rulesError')
       expect(exitCodeOf(failed)).toBe(0)
     })
+  })
+})
+
+describe("a view's limits", () => {
+  const spill = (selector: string, text = 'Lunch'): Problem => ({ level: 'layout', kind: 'spill', selector, text })
+  const limit = (args: string[], more: Partial<LimitProblem>): Problem => ({ level: 'note', kind: 'limit', args, change: 'text', problem: spill('.head'), ...more })
+  /** The lines of a story with these problems in its frames, by design id. */
+  const linesOf = (problems: Record<string, Problem[]>) => {
+    const text = formatCheck(buildReport(input({ results: results(problems), fileProblems: [] })))
+    return text.split('\n').filter((line) => /^ {2}\w/.test(line))
+  }
+
+  test('say what changed, and how far it can go', () => {
+    const say = (args: string[], more: Partial<LimitProblem>) => limitText(limit(args, more) as LimitProblem)
+    expect(say(['title'], { holds: 25 })).toBe('title over 25 characters')
+    expect(say(['title'], { holds: 1 })).toBe('title over 1 character')
+    expect(say(['title'], { change: 'word', holds: 17 })).toBe('title with a word over 17 letters')
+    expect(say(['options'], { change: 'items', holds: 5 })).toBe('options over 5 items')
+    expect(say(['labels', 'values'], { change: 'items', holds: 1 })).toBe('labels and values over 1 item')
+    expect([0, 1, 2].map((items) => say(['options'], { change: 'items', items }))).toEqual(['no items in options', 'one item in options', 'only 2 items in options'])
+    expect(say(['note'], { change: 'without' })).toBe('without note')
+    expect([say(['kind'], { change: 'value', value: 'refund' }), say(['open'], { change: 'value', value: false }), say(['paidAt'], { change: 'value', value: null })]).toEqual(['kind "refund"', 'open false', 'paidAt null'])
+    // Several that only break it together were tried as far as real data goes
+    expect([say(['a', 'b'], {}), say(['a', 'b'], { change: 'word' }), say(['a', 'b'], { change: 'items' })]).toEqual(['long texts in a and b', 'long words in a and b', 'many items in a and b'])
+    expect(say(['title'], { holds: 18, declared: [25] })).toBe('title over 18 characters (limits says up to 25)')
+    expect(say(['options'], { change: 'items', items: 2, declared: [2] })).toBe('only 2 items in options (limits says as few as 2)')
+    expect(say(['title', 'note', 'name'], { declared: [60, 160, 60] })).toBe('long texts in title, note and name (limits says up to 60 and 160)')
+  })
+
+  test("say what couldn't be tried of what the file says, and why, apart from what the view can't hold", () => {
+    const lost: Problem = { level: 'error', kind: 'story', while: 'playing', message: 'Unable to find role="button"' }
+    const untried = (args: string[], more: Partial<LimitProblem>) => limit(args, { problem: lost, untried: true, ...more })
+    const say = (args: string[], more: Partial<LimitProblem>) => limitText(untried(args, more) as LimitProblem)
+    expect([say(['title'], { declared: [40] }), say(['tags'], { change: 'items', declared: [8] })]).toEqual(['title up to 40 characters', 'tags up to 8 items'])
+    expect([1, 2].map((items) => say(['tags'], { change: 'items', items, declared: [items] }))).toEqual(['tags as few as 1 item', 'tags as few as 2 items'])
+    const problems = [untried(['title'], { declared: [40] }), untried(['tags'], { change: 'items', declared: [8] }), limit(['note'], { change: 'without', problem: lost })]
+    expect(linesOf({ [`${NOISY.id}:mobile:light`]: problems })).toEqual([
+      '  note   [mobile] couldn\'t try what limits says, title up to 40 characters and tags up to 8 items: play failed: Unable to find role="button"',
+      '  note   [mobile] without note: play failed: Unable to find role="button"',
+    ])
+    // One that could be tried in another frame is another matter
+    const frames = { [`${NOISY.id}:mobile:light`]: [limit(['title'], { holds: 9 })], [`${NOISY.id}:desktop:light`]: [untried(['title'], { declared: [40] })] }
+    expect(linesOf(frames)).toEqual(['  note   [mobile] title over 9 characters: text spills out of .head: "Lunch"', '  note   [desktop] couldn\'t try what limits says, title up to 40 characters: play failed: Unable to find role="button"'])
+    // Why it wasn't looked into at all, and what a page that stopped answering was tried with
+    const twice: Problem = { level: 'note', kind: 'limit', message: "couldn't try what limits says, as the story doesn't render twice in its page", problem: lost }
+    const stuck = limit(['marks'], { change: 'items', items: 0, problem: { level: 'error', kind: 'check', message: "the page didn't answer in 15 s" } })
+    expect(linesOf({ [`${NOISY.id}:mobile:light`]: [twice, stuck] })).toEqual([
+      '  note   [mobile] couldn\'t try what limits says, as the story doesn\'t render twice in its page: play failed: Unable to find role="button"',
+      "  note   [mobile] no items in marks: the page didn't answer in 15 s",
+    ])
+  })
+
+  test('are said once for a story, as in the frame that holds the least, with the others', () => {
+    const at = (holds: number) => [limit(['title'], { holds, problem: spill('.head', 'x'.repeat(holds)) })]
+    const frames = (sizes: Record<string, number>) => Object.entries(sizes).map(([size, holds]) => ({ design: size, size, theme: 'light', status: 'ready', ms: 1, problems: at(holds) }))
+    expect(mergeFrames(frames({ desktop: 60, mobile: 25 }))).toEqual([
+      { level: 'note', kind: 'limit', args: ['title'], change: 'text', holds: 25, problem: spill('.head', 'x'.repeat(25)), at: [{ size: 'desktop', theme: 'light', holds: 60 }, { size: 'mobile', theme: 'light', holds: 25 }] },
+    ] as Found[])
+    expect(linesOf({ [`${NOISY.id}:desktop:light`]: at(60), [`${NOISY.id}:mobile:light`]: at(3) })).toEqual(['  note   [mobile] title over 3 characters (60 at desktop): text spills out of .head: "xxx"'])
+    // They're looked for in one theme, and hold in both
+    expect(linesOf({ [`${NOISY.id}:desktop:light`]: at(3), [`${NOISY.id}:mobile:light`]: at(3) })).toEqual(['  note   title over 3 characters: text spills out of .head: "xxx"'])
+  })
+
+  test('are other ones when something else changes, and one line when they break the same way', () => {
+    const beyond = (right: number): Problem => ({ level: 'layout', kind: 'beyond', frame: 390, elements: [{ selector: '.panel', right }] })
+    const problems = [
+      limit(['title'], { holds: 25 }),
+      limit(['title'], { change: 'word', holds: 17, problem: beyond(402) }),
+      limit(['rows.a'], { change: 'items', holds: 5, problem: beyond(397) }),
+      limit(['kind'], { change: 'value', value: 'refund' }),
+      limit(['kind'], { change: 'value', value: 'fee', problem: THREW }),
+    ]
+    expect(linesOf({ [`${NOISY.id}:mobile:light`]: problems })).toEqual([
+      '  note   [mobile] title over 25 characters and kind "refund": text spills out of .head: "Lunch"',
+      '  note   [mobile] title with a word over 17 letters and rows.a over 5 items: cut at the right edge (the frame is 390 px wide): .panel reaches 402',
+      "  note   [mobile] kind \"fee\": threw while rendering: TypeError: Cannot read properties of undefined (reading 'length') (in src/List.svelte)",
+    ])
+    // No items and one are two limits, whose texts break the same box, and other boxes, other ways and other sizes have lines of their own
+    const said = linesOf({
+      [`${NOISY.id}:mobile:light`]: [
+        limit(['rows'], { change: 'items', items: 0, problem: spill('.head', 'None') }),
+        limit(['rows'], { change: 'items', items: 1, problem: spill('.head', 'One') }),
+        limit(['title'], { holds: 9, problem: { level: 'layout', kind: 'cut', selector: '.head', overflow: 'hidden', text: 'Lunch' } }),
+        limit(['note'], { holds: 8, problem: spill('.note') }),
+        limit(['name'], { level: 'layout', holds: 7, declared: [12], problem: spill('.note') }),
+      ],
+      [`${NOISY.id}:desktop:light`]: [limit(['price'], { holds: 6, problem: spill('.note') })],
+    })
+    expect(said).toEqual([
+      '  layout [mobile] name over 7 characters (limits says up to 12): text spills out of .note: "Lunch"',
+      '  note   [mobile] no items in rows and one item in rows: text spills out of .head: "None"',
+      '  note   [mobile] title over 9 characters: text cut off by .head (overflow: hidden): "Lunch"',
+      '  note   [mobile] note over 8 characters: text spills out of .note: "Lunch"',
+      '  note   [desktop] price over 6 characters: text spills out of .note: "Lunch"',
+    ])
+  })
+
+  test('are five in a line at most', () => {
+    const problems = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((name) => limit([name], { change: 'without', problem: THREW }))
+    expect(linesOf({ [`${NOISY.id}:mobile:light`]: problems })[0]).toStartWith('  note   [mobile] without a, without b, without c, without d and 3 more: threw while rendering: ')
+  })
+
+  test('go in the order of their levels, and fail the check only past what the file says the app sends', () => {
+    const mobile = `${NOISY.id}:mobile:light`
+    expect(linesOf({ [mobile]: [FAINT_TEXT, limit(['name'], { holds: 9 }), limit(['title'], { level: 'layout', holds: 18, declared: [25], problem: spill('.title') })] }).map((line) => line.slice(0, 40))).toEqual([
+      '  layout [mobile] title over 18 characte',
+      '  note   [mobile · light] contrast 2.8:1',
+      '  note   [mobile] name over 9 characters',
+    ])
+    const code = (problem: Problem) => exitCodeOf(buildReport(input({ results: results({ [mobile]: [problem] }), fileProblems: [] })))
+    expect([code(limit(['name'], { holds: 9 })), code(limit(['title'], { level: 'layout', holds: 18, declared: [25] }))]).toEqual([0, 1])
+  })
+
+  test('end the report with what to do about them, when there are some', () => {
+    const text = (problems: Problem[]) => formatCheck(buildReport(input({ results: results({ [`${NOISY.id}:mobile:light`]: problems }), fileProblems: [] })))
+    expect(text([limit(['title'], { holds: 25 })])).toContain('\n\nWhat a view can hold comes from rendering its story again')
+    expect(text([FAINT_TEXT])).not.toContain('What a view can hold')
+    const stopped: Problem = { level: 'note', kind: 'limit', message: "stopped looking for what it can't hold after 20 s" }
+    expect(text([stopped])).toEndWith("\nsrc/Noisy.stories.ts:Default\n  note   [mobile] stopped looking for what it can't hold after 20 s")
   })
 })

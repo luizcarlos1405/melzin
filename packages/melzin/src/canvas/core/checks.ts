@@ -34,6 +34,7 @@ export const KINDS = [
   'spill',
   'below',
   'contrast',
+  'limit',
 ] as const
 export type Kind = (typeof KINDS)[number]
 
@@ -85,6 +86,30 @@ export type Problem =
       count?: number
       more?: number
     }
+  /**
+   * What a view can't hold of the data an app can send it, found by rendering its story with other args. A
+   * note, unless the stories file says that the app sends as much: then `problem`, what's wrong in the page, says.
+   */
+  | {
+      level: Level
+      kind: 'limit'
+      /** The args that change, by their paths, like 'options[].label': several when only all of them at once break it. */
+      args: string[]
+      /** What changes: a longer text, a longer word, more items or fewer, nothing there, or another value. */
+      change: 'text' | 'word' | 'items' | 'without' | 'value'
+      /** The most it holds: characters in a text, letters in a word, items in a list. */
+      holds?: number
+      /** How many items break it, when it's having fewer that does. */
+      items?: number
+      value?: string | number | boolean | null
+      /** The most, or the least, that the stories file says the app sends, of each of the args. */
+      declared?: number[]
+      /** It couldn't be tried, as the story stopped with it: `problem` says why, and nothing of the view. */
+      untried?: true
+      problem: Problem
+    }
+  /** Why they weren't all looked for, or what's wrong with those the stories file says. */
+  | { level: 'note' | 'error'; kind: 'limit'; message: string; problem?: Problem }
 
 /** What the page checks find, in the page: the kinds from blank, element, icon and font to contrast. */
 export type InPageProblem = Extract<Problem, { kind: 'blank' | 'element' | 'icon' | 'font' | 'beyond' | 'cut' | 'spill' | 'below' | 'contrast' }>

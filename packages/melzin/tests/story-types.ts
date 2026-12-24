@@ -80,15 +80,39 @@ export const BadTimeZone: Story = {
   timeZone: -3,
 }
 
+// What the app sends at most, by the args' names, and the paths in them.
+export const Limited: Story = { args: { options: [] }, limits: { question: 80, options: [2, 8], 'options[].label': 30, online: 'fixed' } }
+export const AllFixed: Story = { args: { options: [] }, limits: 'fixed' }
+export const UnknownLimit: Story = {
+  args: { options: [] },
+  // @ts-expect-error Poll has no prop `questoin`
+  limits: { questoin: 80 },
+}
+export const UnknownPath: Story = {
+  args: { options: [] },
+  // @ts-expect-error Poll has no prop `rows`
+  limits: { 'rows[].label': 80 },
+}
+export const BadLimit: Story = {
+  args: { options: [] },
+  // @ts-expect-error a limit is the most, the least and the most, or 'fixed'
+  limits: { question: 'short' },
+}
+
 // The default export is checked against the props too.
 export const badMeta = {
   component: Poll,
   // @ts-expect-error `question` is a string
   args: { question: 1 },
 } satisfies Meta<typeof Poll>
+export const badLimits = {
+  component: Poll,
+  // @ts-expect-error Poll has no prop `title`
+  limits: { title: 25 },
+} satisfies Meta<typeof Poll>
 
 // When the default export sets every required prop, a story needs no args.
-const complete = { component: Poll, args: { question: 'Lunch?', options: [] }, timeZone: 'UTC' } satisfies Meta<typeof Poll>
+const complete = { component: Poll, args: { question: 'Lunch?', options: [] }, timeZone: 'UTC', limits: { question: 80 } } satisfies Meta<typeof Poll>
 export const NoneNeeded: StoryObj<typeof complete> = {}
 
 // StoryObj of a component: every required prop but the callbacks.

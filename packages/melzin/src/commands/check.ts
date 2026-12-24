@@ -38,7 +38,15 @@ out of its box. Notes, which don't fail the check, say when content goes on belo
 story's frame and when text is too close in color to its background (WCAG AA). It doesn't
 type-check: svelte-check does that.
 
-It also checks the isolation rules, which let the same file work on the canvas and in the app:
+It also looks for what each view can't hold. In one story of each file, AsDesigned or else the
+first, at each size, it renders the story again with longer texts, no items, one and many, and
+values left out or changed as the props' types allow, and notes what breaks: "title over 25
+characters: text spills out of …". The stories file can say what the app sends, next to args, like
+limits: { title: 80, options: [2, 10], icon: 'fixed' }, and the check fails when the view can't
+hold that. Take the numbers from what the app lets through, in its forms and its data, and not from
+the notes.
+
+And it checks the isolation rules, which let the same file work on the canvas and in the app:
 typed props, callbacks that take one object, links that come in as props, lists with keys, Svelte
 5's syntax, and nothing from outside the view, like the network, the app's own modules, the clock
 or localStorage. It checks them in the views of the stories it renders, and in what those import.
@@ -81,7 +89,7 @@ Options:
       --staged         only what the files staged touch, for a pre-commit hook
       --size <names>   only at these sizes: --size mobile,desktop
       --theme <names>  only in these themes: --theme dark
-      --quiet          leave the notes out
+      --quiet          leave the notes out, which takes less time
       --port <n>       the running Melzin's port (default: found on 4321 to 4340)
       --config <file>  the config, for a Melzin started for the check
       --json           the report as JSON
@@ -165,7 +173,7 @@ export const command: Command = {
         const checkedStories = [...new Set(named.designs.flatMap((design) => storyOf(design, shown.known) ?? []).map(addressOf))]
         const [rules, checked] = await Promise.all([
           checkedStories.length === 0 ? ({ views: [], imported: [] } satisfies RulesJson) : readRules(server, checkedStories, context.signal),
-          named.designs.length === 0 ? { browser: null, results: new Map<string, FrameOutcome>() } : check(server, named.designs, context, context.tty && !json),
+          named.designs.length === 0 ? { browser: null, results: new Map<string, FrameOutcome>() } : check(server, named.designs, context, { quiet, progress: context.tty && !json }),
         ])
         const report = buildReport(
           {
@@ -286,17 +294,17 @@ async function askServer<T extends object>(ask: () => Promise<{ status: number; 
   }
 }
 
-/** Has the server check the designs, and gathers what it found in each, as it comes. */
+/** Has the server check the designs, and gathers what it found in each, as it comes. `quiet`: without looking for what only notes would say. */
 async function check(
   server: UsedServer,
   designs: readonly Design[],
   context: CommandContext,
-  progress: boolean,
+  { quiet, progress }: { quiet: boolean; progress: boolean },
 ): Promise<{ browser: string | null; results: Map<string, FrameOutcome> }> {
   const results = new Map<string, FrameOutcome>()
   const show = progressLine(context, designs.length, progress)
   let browser: string | null = null
-  for await (const line of postLines<CheckLine>(new URL(CHECK_PATH, server.url), { designs: designs.map((design) => design.id) }, context.signal)) {
+  for await (const line of postLines<CheckLine>(new URL(CHECK_PATH, server.url), { designs: designs.map((design) => design.id), quiet }, context.signal)) {
     if (line.type === 'start') {
       browser = line.browser
       show(0)

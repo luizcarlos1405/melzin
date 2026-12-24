@@ -3,7 +3,8 @@
 
 import { describe, expect, test } from 'bun:test'
 import { runInNewContext } from 'node:vm'
-import { describeArg, isPlainObject, revive, showArgs, showValue } from '../src/client/values.ts'
+import { describeArg, revive, showArgs, showValue } from '../src/client/values.ts'
+import { isPlainObject } from '../src/plain.ts'
 
 describe('showArgs and showValue', () => {
   test('write a value as JavaScript would, in one line', () => {

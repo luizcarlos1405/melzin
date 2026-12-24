@@ -41,12 +41,12 @@ const COLORS = /\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([^()]*\)/g
 const FRAME_ELEMENTS = ['melzin-error']
 
 /** What a page's checks find. */
-export async function checkPage(win: Window, doc: Document, { fixedHeight, most = MOST, generatedClasses, overlays = [] }: CheckOptions): Promise<InPageProblem[]> {
+export async function checkPage(win: Window, doc: Document, { fixedHeight, most = MOST, layoutOnly = false, generatedClasses, overlays = [] }: CheckOptions): Promise<InPageProblem[]> {
   await toRest(win, doc)
   // An element by a selector without the classes the build makes up
   const generated = generatedPattern(generatedClasses)
   const named = (el: Element) => selectorOf(el, generated)
-  const problems: InPageProblem[] = [...undefinedElements(doc, overlays), ...missingFonts(doc), ...(await missingIcons(win, doc))]
+  const problems: InPageProblem[] = layoutOnly ? [] : [...undefinedElements(doc, overlays), ...missingFonts(doc), ...(await missingIcons(win, doc))]
   const measures = measurer(win, doc)
   if (isBlank(doc, measures)) return [{ level: 'error', kind: 'blank' }, ...problems]
 
@@ -63,6 +63,7 @@ export async function checkPage(win: Window, doc: Document, { fixedHeight, most 
     problems.push({ level: 'layout', kind: 'spill', selector: named(el), text, ...counted(count) })
   }
   if (spilled.size > most) problems.push({ level: 'layout', kind: 'spill', more: spilled.size - most })
+  if (layoutOnly) return problems
 
   // Text too close in color to what's behind it: a note for each pair of colors, the worst first; and
   // a note for the text over a picture, which can't be measured

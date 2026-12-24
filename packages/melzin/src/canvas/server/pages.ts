@@ -93,6 +93,8 @@ export interface OpenPage {
   call<K extends keyof Inspector>(name: K, ...args: Parameters<Inspector[K]>): Promise<Awaited<ReturnType<Inspector[K]>>>
   /** A PNG of part of the page, in CSS px, at a scale. */
   screenshot(clip: Rect, scale: number): Promise<Uint8Array>
+  /** Makes the frame this tall, and waits for the page to answer. */
+  resize(height: number): Promise<void>
 }
 
 export interface Pages {
@@ -135,6 +137,7 @@ const ASKED: Readonly<Record<keyof Inspector, string>> = {
   holdPlaces: "to hold what's anchored in it",
   sized: "for its window's height",
   said: 'for its status',
+  ask: 'for what its frame answers',
   check: "what's wrong in it",
   inspect: 'for its elements',
   shootBox: 'for the box to shoot',
@@ -682,6 +685,11 @@ async function openTab(cdp: Cdp, targetId: string, design: Design, options: TabO
           noAnswer('for its picture', options.callMs),
         )
         return Buffer.from(data, 'base64')
+      },
+      async resize(tall) {
+        height = tall
+        await resize(tall)
+        await page.call('sized', tall)
       },
     }
 

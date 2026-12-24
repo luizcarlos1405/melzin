@@ -31,6 +31,10 @@ const PAGES: Record<string, string> = {
       document.documentElement.setAttribute('data-melzin-status', 'error')
     }, 300)
   </script></body></html>`,
+  // A frame that answers more than the canvas knows of: double()
+  '/answers.html': `<html data-melzin-status="ready"><body style="margin: 0"><div style="height: 100vh"></div><script>
+    window.__melzin = { status: 'ready', errors: [], factor: 2, async double(number) { return number * this.factor }, nothing() {} }
+  </script></body></html>`,
   '/stuck.html': '<html data-melzin-status="loading"><body><p>Still loading</p></body></html>',
   '/stuck-tall.html': '<html data-melzin-status="playing"><body style="margin: 0"><div style="height: 500px">Still playing</div></body></html>',
   // Says how tall its window was as it built itself, and opens a menu past its content: 160 to 210, and its margin
@@ -214,6 +218,20 @@ describe.skipIf(BROWSER_PATH === undefined)('in headless Chromium', () => {
     expect(frame.facts.finished).toBe(true)
     expect(frame.facts.ms).toBeGreaterThanOrEqual(300)
     expect(await pages.use(design('/tall.html'), {}, (page) => page.call('said'))).toBeNull()
+  })
+
+  test('asks a Melzin frame for something by its name, which other pages have nothing to answer with', async () => {
+    const asked = (url: string) => pages.use(design(url), {}, async (page) => [await page.call('ask', 'double', 21), await page.call('ask', 'nothing'), await page.call('ask', 'factor')])
+    expect(await asked('/answers.html')).toEqual([42, null, null])
+    expect(await asked('/tall.html')).toEqual([null, null, null])
+  })
+
+  test('makes the window of a page another height, which its page answers', async () => {
+    expect(await pages.use(design('/answers.html'), {}, async (page) => {
+      const before = [page.height, await page.call('contentHeight')]
+      await page.resize(700)
+      return [...before, page.height, await page.call('contentHeight')]
+    })).toEqual([100, 100, 700, 700])
   })
 
   test("a page still loading when its time runs out is checked as it is", async () => {

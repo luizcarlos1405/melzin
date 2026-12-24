@@ -108,7 +108,7 @@ describe.skipIf(BROWSER_PATH === undefined)('in a page', () => {
     const inspector = (name: keyof Inspector, ...args: unknown[]) =>
       page.evaluate(([global, name, args]) => (window as unknown as Record<string, Record<string, (...args: unknown[]) => unknown>>)[global as string]![name as string]!(...(args as unknown[])), [INSPECTOR_GLOBAL, name, args] as const)
 
-    expect(await page.evaluate((global) => Object.keys((window as unknown as Record<string, object>)[global]!).sort(), INSPECTOR_GLOBAL)).toEqual(['changed', 'check', 'contentHeight', 'contentIn', 'holdPlaces', 'inspect', 'openIn', 'overBottom', 'said', 'settle', 'shootBox', 'sized'])
+    expect(await page.evaluate((global) => Object.keys((window as unknown as Record<string, object>)[global]!).sort(), INSPECTOR_GLOBAL)).toEqual(['ask', 'changed', 'check', 'contentHeight', 'contentIn', 'holdPlaces', 'inspect', 'openIn', 'overBottom', 'said', 'settle', 'shootBox', 'sized'])
     await inspector('settle')
     expect(await inspector('contentHeight')).toBe(1234)
     // Nothing's open in this page, and its window is as tall as the tab's

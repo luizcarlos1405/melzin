@@ -8,6 +8,7 @@ import { problemOrder, type Level, type Problem } from '../canvas/core/checks.ts
 import type { Design } from '../canvas/core/types.ts'
 import type { RulesJson } from '../rules/types.ts'
 import { addressOf, htmlFileOf, storyOf, type Known } from './addresses.ts'
+import { isLimit, limitText, WHAT_LIMITS_ARE, type LimitProblem } from './limits-text.ts'
 import { explainedByRule, fileHeading, ruleFiles, type Importer } from './rules-report.ts'
 import { count, list, wrap } from './text.ts'
 
@@ -27,8 +28,8 @@ export interface Where {
   theme: string | null
 }
 
-/** A problem of a story, with the frames it was found in. */
-export type Found = Problem & { at: Where[] }
+/** A problem of a story, with the frames it was found in: a limit's with the most it holds in each. */
+export type Found = Problem & { at: (Where & { holds?: number })[] }
 
 export interface StoryReport {
   /** 'src/Poll.stories.ts:AsDesigned' */
@@ -116,6 +117,8 @@ export interface ReportInput {
 const INDENT = ' '.repeat(9)
 /** The most places in a file that a line lists. */
 const MOST_PLACES = 8
+/** The most limits with one cause that a line lists. */
+const MOST_LIMITS = 5
 /** A space the headline isn't wrapped at, so the browser's name stays whole: "Chrome 142". */
 const WHOLE = ' '
 
@@ -180,14 +183,24 @@ export function buildReport(input: ReportInput, options: { quiet?: boolean } = {
 
 /**
  * A story's problems, from its frames': the same problem (everything equal but where, and how many
- * times) once, with every frame it was found in, and the most times one frame had it. In the report's
- * order: by level, then kind.
+ * times) once, with every frame it was found in, and the most times one frame had it. A limit is the same
+ * one when the same change goes past it, and is said as it is in the frame that holds the least. In the
+ * report's order: by level, then kind.
  */
 export function mergeFrames(frames: readonly (FrameResult & { problems: readonly Problem[] })[]): Found[] {
   const merged = new Map<string, Found>()
   for (const frame of frames) {
     const at: Where = { size: frame.size, theme: frame.theme }
     for (const problem of frame.problems) {
+      if (isLimit(problem)) {
+        const { args, change, items, value, untried, holds } = problem
+        const key = stableKey({ args, change, items, value, untried })
+        const found = merged.get(key)
+        const places = [...(found?.at ?? []), { ...at, ...(holds === undefined ? {} : { holds }) }]
+        const isLeast = found === undefined || (isLimit(found) && (holds ?? 0) < (found.holds ?? 0))
+        merged.set(key, { ...(isLeast ? problem : found), at: places })
+        continue
+      }
       const { count: times, ...rest } = problem as Problem & { count?: number }
       const key = stableKey(rest)
       const found = merged.get(key) as (Found & { count?: number }) | undefined
@@ -284,11 +297,19 @@ export function describeProblem(problem: Problem): string {
       if (problem.more) return `and ${count(problem.more, 'more pair')} of colors with low contrast`
       if (problem.unmeasured) return `contrast not measured over an image: ${problem.selector} "${problem.text}"${others(problem.count)}`
       return `contrast ${problem.ratio}:1, needs ${problem.needs} (${problem.color} on ${problem.background}): ${problem.selector} "${problem.text}"${others(problem.count)}`
+    case 'limit':
+      if (isLimit(problem)) return limitWith(limitText(problem), problem)
+      return problem.problem === undefined ? problem.message : `${problem.message}: ${describeProblem(problem.problem)}`
     default: {
       const { level: _level, kind, ...fields } = problem as { level: string; kind: string; message?: unknown }
       return typeof fields.message === 'string' ? fields.message : `${kind}: ${JSON.stringify(fields)}`
     }
   }
+}
+
+/** A limit's words, `what` changes and what happens then. What kept it from being tried says so itself. */
+function limitWith(what: string, { untried, problem }: LimitProblem): string {
+  return `${untried ? "couldn't try what limits says, " : ''}${what}: ${problem.kind === 'check' ? problem.message : describeProblem(problem)}`
 }
 
 /**
@@ -305,6 +326,7 @@ export function formatCheck(report: CheckReport): string {
     wrap(headline(report)).replaceAll(WHOLE, ' '),
     ...(report.rulesError === undefined ? [] : [wrap(`The isolation rules weren't checked, because ${report.rulesError}`)]),
     ...[...failed, ...noted].map(({ heading, lines }) => [heading, ...lines].join('\n')),
+    ...(sections.some(({ problems }) => problems.some(isLimit)) ? [wrap(WHAT_LIMITS_ARE)] : []),
   ].join('\n\n')
 }
 
@@ -327,11 +349,39 @@ function fileSection(file: FileReport): Section {
 /** A story's problems, each with the frames it was found in, unless it's in them all: '[dark] console.error: …' */
 function storySection(story: StoryReport, files: readonly FileReport[]): Section {
   const frames = story.frames.map(({ size, theme }) => ({ size, theme }))
-  const lines = story.problems.map((problem) => {
-    const where = whereText(frames, problem.at)
-    return problemLine(problem.level, `${where === '' ? '' : `[${where}] `}${storyText(problem, files)}`)
+  const lines = story.problems.flatMap((problem) => {
+    if (isLimit(problem)) return []
+    // It's looked for in one theme: the frames in the others needn't have it
+    const looked = problem.kind === 'limit' ? frames.filter(({ theme }) => theme === problem.at[0]?.theme) : frames
+    const where = whereText(looked, problem.at)
+    return [{ level: problem.level, kind: problem.kind, text: `${where === '' ? '' : `[${where}] `}${storyText(problem, files)}` }]
   })
-  return { heading: story.story, problems: story.problems, lines }
+  const all = sorted([...lines, ...limitLines(story.problems.filter(isLimit), frames)])
+  return { heading: story.story, problems: story.problems, lines: all.map(({ level, text }) => problemLine(level, text)) }
+}
+
+/**
+ * A story's limits, a line for all that break it the same way: '[mobile] title over 25 characters (60 at tablet), name
+ * over 40 characters: text spills out of …'. They're looked for in one theme, so only its frames count for where.
+ */
+function limitLines(limits: readonly (Found & LimitProblem)[], all: readonly Where[]): { level: Level; kind: 'limit'; text: string }[] {
+  const said = limits.map((limit) => {
+    const frames = all.filter(({ theme }) => theme === limit.at[0]?.theme)
+    const byMost = Map.groupBy(limit.at, ({ holds }) => holds)
+    const others = [...byMost].flatMap(([holds, at]) => (holds === limit.holds ? [] : [`${holds} at ${whereText(frames, at)}`]))
+    return { limit, where: whereText(frames, byMost.get(limit.holds)!), text: `${limitText(limit)}${others.length === 0 ? '' : ` (${list(others)})`}` }
+  })
+  const alike = Map.groupBy(said, ({ limit, where }) => JSON.stringify([limit.level, where, limit.untried === true, causeOf(limit.problem)]))
+  return [...alike.values()].map((same) => {
+    const { limit, where } = same[0]!
+    return { level: limit.level, kind: limit.kind, text: `${where === '' ? '' : `[${where}] `}${limitWith(listed(same.map(({ text }) => text), MOST_LIMITS), limit)}` }
+  })
+}
+
+/** What breaks, however far: the box, or why it threw. */
+function causeOf(problem: Problem): string {
+  if (problem.kind === 'beyond') return `beyond ${problem.elements.map(({ selector }) => selector).join()}`
+  return problem.kind === 'cut' || problem.kind === 'spill' ? `${problem.kind} ${problem.selector}` : describeProblem(problem)
 }
 
 /** A story's problem in words. When a rule says why a module didn't load, in a file listed above, this only points there. */

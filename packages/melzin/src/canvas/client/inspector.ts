@@ -34,6 +34,7 @@ const inspector: Inspector = {
   holdPlaces: (hold) => holdPlaces(document, hold),
   sized: (height) => sized(window, height),
   said: () => said(window),
+  ask: async (name, ...args) => (await ask(window, name, args)) ?? null,
   check(options) {
     removeOverlays(document, options.overlays)
     return checkPage(window, document, options)
@@ -49,6 +50,13 @@ const inspector: Inspector = {
 }
 
 ;(window as unknown as Record<string, Inspector>)[INSPECTOR_GLOBAL] = inspector
+
+/** What a function that a Melzin frame has on window.__melzin (frame-state.ts) answers. */
+function ask(win: Window, name: string, args: readonly unknown[]): unknown {
+  const frame = (win as unknown as { __melzin?: Record<string, unknown> }).__melzin
+  const answers = frame?.[name]
+  return typeof answers === 'function' ? answers.apply(frame, args) : null
+}
 
 /** What a Melzin frame says on window.__melzin (frame-state.ts), as plain data; null for any other page. */
 function said(win: Window): PageSaid | null {

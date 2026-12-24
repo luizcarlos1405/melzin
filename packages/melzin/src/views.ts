@@ -100,10 +100,17 @@ async function componentFiles(vite: ViteDevServer, component: NonNullable<StoryF
   return { files }
 }
 
-/** A specifier resolved as the frames resolve it, from `importer`: the file, absolute, or undefined. */
-export async function resolvedFile(vite: ViteDevServer, specifier: string, importer: string): Promise<string | undefined> {
+/** Resolves as Vite does when it looks through a project's imports, before it bundles the packages they name. */
+const AS_SCANNED = { scan: true } as object
+
+/**
+ * A specifier resolved as the frames resolve it, from `importer`: the file, absolute, or undefined. An import
+ * of types alone, with `ofTypes`, isn't one that the pages load: resolved as theirs are, it would have Vite
+ * bundle its package for them, and load them all again.
+ */
+export async function resolvedFile(vite: ViteDevServer, specifier: string, importer: string, { ofTypes = false } = {}): Promise<string | undefined> {
   try {
-    const resolved = await vite.environments.client.pluginContainer.resolveId(specifier, importer)
+    const resolved = await vite.environments.client.pluginContainer.resolveId(specifier, importer, ofTypes ? AS_SCANNED : {})
     if (resolved === null || resolved.external || resolved.id.startsWith('\0')) return undefined
     const id = resolved.id.replace(/[?#].*$/, '')
     return isAbsolute(id) ? id : undefined

@@ -1,12 +1,14 @@
 // A frame in use, in a real browser: its log of what happens in it (the callbacks its view calls, the
-// links, forms and pages it would go to, its errors and its renders), and its args, which a panel edits
-// while the view is shown, through the <iframe>'s `data-args` or `setEdits`.
+// links, forms and pages it would go to, its errors and its renders), its args, which a panel edits
+// while the view is shown, through the <iframe>'s `data-args` or `setEdits`, and the changes to them that
+// the check renders the story with.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Browser, Page } from 'playwright-core'
 import type { FrameArg, FrameEvent } from '../src/frame-state.ts'
+import type { Change } from '../src/hostile/change.ts'
 import { startServer, type MelzinServer } from '../src/server.ts'
 import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, eventually, launchBrowser, makeProject, openFrame, readFrame } from './helpers.ts'
 
@@ -59,6 +61,22 @@ const LIST = `<script>
 <time>{when instanceof Date ? when.toISOString() : \`not a Date: \${when}\`}</time>
 `
 
+const MENU = `<script>
+  let { title, when, groups = [] } = $props()
+</script>
+
+<h1>{title}</h1>
+<time>{when instanceof Date ? when.toISOString() : 'no date'}</time>
+{#each groups as group (group.name)}
+  <h2>{group.name}</h2>
+  <ul>{#each group.dishes as dish (dish.title)}<li>{dish.title}, {dish.price}</li>{/each}</ul>
+{/each}
+<div hidden>A hidden text</div>
+<p style="visibility: hidden">An unseen one <b style="visibility: visible">Seen</b></p>
+<textarea>In a field</textarea>
+<select><option>An option</option></select>
+`
+
 /** A decorator that reads the args, around every story: an edit runs it again, and what it wraps stays. */
 const TONE = `<script>\n  let { tone, children } = $props()\n</script>\n\n<div class="tone" data-tone={tone}>{@render children()}</div>\n`
 
@@ -90,6 +108,16 @@ const PROJECT = {
     "    await updateArgs({ title: 'Played' })",
     '  },',
     '}',
+    '',
+  ].join('\n'),
+  'src/Menu.svelte': MENU,
+  'src/Menu.stories.js': [
+    "import Menu from './Menu.svelte'",
+    "export const DISHES = [{ title: 'Pizza', price: 3 }]",
+    "export default { component: Menu, excludeStories: ['DISHES'], limits: { title: 25 }, args: { title: 'Lunch', when: new Date('2026-02-01T00:00:00Z'), groups: [{ name: 'Mains', dishes: DISHES }, { name: 'Sides', dishes: [] }] } }",
+    "export const AsDesigned = { limits: { groups: [1, 9] } }",
+    "export const Dinner = { args: { title: 'Dinner', groups: [] } }",
+    'export const Wrong = { args: [] }',
     '',
   ].join('\n'),
   'design/landing.html': [
@@ -382,6 +410,72 @@ describe.skipIf(BROWSER_PATH === undefined)('a frame in use', () => {
       await eventually(async () => expect(await nested.getByRole('heading').textContent()).toBe('Changed'))
       await setAttribute('{ title: nope')
       await eventually(async () => expect(await nested.getByRole('heading').textContent()).toBe('Groceries'))
+    })
+  })
+
+  describe('with changes to its args, for the check', () => {
+    const outline = (main = 'AsDesigned') => page.evaluate((main) => window.__melzin.outline?.(main), main)
+    const renderWith = (...changes: Change[]) => page.evaluate((changes) => window.__melzin.renderWith?.(changes), changes)
+    const texts = (selector: string) => page.locator(selector).allTextContents()
+
+    test("says what the story has and shows, what the file's others have, and the limits", async () => {
+      await openFrame(page, server, 'src/Menu.stories.js', 'AsDesigned')
+      const groups = [{ name: 'Mains', dishes: [{ title: 'Pizza', price: 3 }] }, { name: 'Sides', dishes: [] }]
+      expect(await outline()).toEqual({
+        args: { title: 'Lunch', when: {}, groups },
+        // Neither what isn't a story, nor one that can't be shown
+        others: [{ title: 'Dinner', when: {}, groups: [] }],
+        // Neither what's hidden, nor what a field holds: it scrolls that, or the system draws it
+        shown: 'Lunch\n2026-02-01T00:00:00.000Z\nMains\nPizza, 3\nSides\nSeen',
+        limits: { title: 25, groups: [1, 9] },
+        nowhere: [],
+      })
+      // As one that isn't the main one, it's held to its own limits alone
+      expect(await outline('Dinner')).toEqual({ args: { title: 'Lunch', when: {}, groups }, others: [], shown: '', limits: { groups: [1, 9] }, nowhere: [] })
+    })
+
+    test('has nothing to say of another story with nothing of its own to hold it to', async () => {
+      await openFrame(page, server, 'src/Menu.stories.js', 'Dinner')
+      expect(await outline()).toBeNull()
+      expect((await outline('Dinner'))?.limits).toEqual({ title: 25 })
+    })
+
+    test('renders again in place with them, each time from what the story sets, and says so', async () => {
+      await openFrame(page, server, 'src/Menu.stories.js', 'AsDesigned')
+      expect(await renderWith({ at: ['title'], text: 12 }, { at: ['groups', 0, 'dishes', 0, 'price'], is: 40 })).toBe(true)
+      expect(await texts('h1, li, time')).toEqual(['Lunch LunchL', '2026-02-01T00:00:00.000Z', 'Pizza, 40'])
+      expect((await readFrame(page)).status).toBe('ready')
+      // An edit goes over them, and back to them
+      await page.evaluate(() => window.__melzin.setEdits?.({ title: 'Edited' }))
+      expect(await texts('h1')).toEqual(['Edited'])
+      await page.evaluate(() => window.__melzin.setEdits?.({}))
+      expect(await texts('h1')).toEqual(['Lunch LunchL'])
+
+      expect(await renderWith({ at: ['when'], without: true })).toBe(true)
+      expect(await texts('h1, li, time')).toEqual(['Lunch', 'no date', 'Pizza, 3'])
+      expect(await renderWith()).toBe(true)
+      expect(await texts('h1, li, time')).toEqual(['Lunch', '2026-02-01T00:00:00.000Z', 'Pizza, 3'])
+    })
+
+    test('gives the copies in a list keys of their own, whatever the view tells them apart by', async () => {
+      await openFrame(page, server, 'src/Menu.stories.js', 'AsDesigned')
+      expect(await renderWith({ at: ['groups', 0, 'dishes'], items: 3 }, { at: ['groups'], items: 5 })).toBe(true)
+      expect(await texts('h2')).toEqual(['Mains', 'Sides', 'Main2', 'Side2', 'Main3'])
+      expect(await texts('ul:first-of-type li')).toEqual(['Pizza, 3', 'Pizz2, 3', 'Pizz3, 3'])
+      // Two that a change makes the same aren't data that an app has: it says nothing of the view, once their copies can't help it
+      expect(await renderWith({ at: ['groups', 1, 'name'], is: 'Mains' })).toBe(false)
+      const renders = () => page.evaluate(() => window.__melzin.render)
+      const before = await renders()
+      expect(await renderWith({ at: ['groups', 1, 'name'], is: 'Mains' }, { at: ['groups'], items: 5 })).toBe(false)
+      expect(await renders()).toBe(before + 2)
+      expect(await renderWith()).toBe(true)
+      expect(await texts('h2')).toEqual(['Mains', 'Sides'])
+    })
+
+    test("has nothing to say of a story that can't be shown", async () => {
+      expect((await openFrame(page, server, 'src/Menu.stories.js', 'Wrong')).status).toBe('error')
+      expect(await outline()).toBeNull()
+      expect(await renderWith()).toBe(false)
     })
   })
 })

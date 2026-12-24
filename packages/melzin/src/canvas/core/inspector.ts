@@ -37,6 +37,11 @@ export interface Inspector {
   sized(height: number): Promise<boolean>
   /** What a Melzin frame says about itself on window.__melzin; null for any other page. */
   said(): PageSaid | null
+  /**
+   * What a Melzin frame answers when its window.__melzin is asked for something by its name, which the canvas
+   * knows nothing of; null for a page with no such thing to ask.
+   */
+  ask(name: string, ...args: unknown[]): Promise<unknown>
   /** htmlboard's page checks, once the page is at rest: its animations finished or stopped. */
   check(options: CheckOptions): Promise<InPageProblem[]>
   /** Rows of elements, once the page is at rest. */
@@ -71,6 +76,8 @@ export interface CheckOptions extends Served {
   fixedHeight: boolean
   /** Elements listed for each problem; the rest are counted. Default 5. */
   most?: number
+  /** Only what's broken in its layout: content or text cut off, and text out of its box. */
+  layoutOnly?: boolean
 }
 
 export interface InspectOptions extends Served {

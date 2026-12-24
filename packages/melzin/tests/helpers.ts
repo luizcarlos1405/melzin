@@ -177,7 +177,7 @@ export async function runCli(
 
 /**
  * What one of the commands' routes answers to a POST of `body`, on a server of its own, with a board of
- * these designs (and the rest of `board`) and a pool of pages that does `use`: its JSON, or its lines
+ * these designs (and the rest of `board`), no stories files, and a pool of pages that does `use`: its JSON, or its lines
  * of JSON. An error it throws answers 500, as on Melzin's server. No browser and no Vite: what a route
  * makes of what the pages do.
  */
@@ -188,7 +188,7 @@ export async function askRoute(
   use: Pages['use'],
   board: Partial<Board> = {},
 ): Promise<{ status: number; body: unknown }> {
-  const context = { board: () => ({ title: '', sections: [], ...board, designs }), origin: () => 'http://127.0.0.1:4321/', root: '/app' } as unknown as RoutesContext
+  const context = { board: () => ({ title: '', sections: [], ...board, designs }), origin: () => 'http://127.0.0.1:4321/', root: '/app', index: { files: () => [] } } as unknown as RoutesContext
   const pages: Pages = { tabs: 1, browser: async () => 'Chromium 1', use, close: async () => {} }
   const server = createServer((request, response) => {
     route(request, response, context, { pages: () => pages, reads: () => sourceReads(context.root) }).catch((error: unknown) => {
