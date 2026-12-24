@@ -138,6 +138,23 @@ export async function makeProject(files: Record<string, string>): Promise<string
 }
 
 /**
+ * Waits until the canvas shows `count` frames that match `selector`, each fitted to its story. A story's
+ * frame starts taller than most stories and shrinks once its page is ready, which moves the view: a click
+ * where one was before that would miss it. The stories have to be short, since a tall one looks the same
+ * fitted or not.
+ */
+export async function fittedFrames(page: Page, selector: string, count: number): Promise<void> {
+  await page.waitForFunction(
+    ([selector, count]) => {
+      const frames = [...document.querySelectorAll<HTMLElement>(selector)]
+      const ready = (frame: HTMLElement) => frame.querySelector('iframe')?.contentDocument?.documentElement?.dataset.melzinStatus === 'ready'
+      return frames.length === count && frames.every((frame) => ready(frame) && Number.parseFloat(frame.style.height) < 400)
+    },
+    [selector, count] as const,
+  )
+}
+
+/**
  * Runs `melzin <argv>`, a command, in this process, as if from `cwd` (a fixture's folder): its exit
  * code, and what it printed on stdout and stderr. MELZIN_BROWSER is the tests' browser unless `env`
  * says otherwise, so a server the command starts out of sight drives it.

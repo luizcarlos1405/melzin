@@ -8,10 +8,10 @@ import { MAX_ZOOM } from '../src/canvas/core/camera.ts'
 import { hashOf } from '../src/canvas/core/links.ts'
 import { PICTURE_ZOOM } from '../src/canvas/core/pictures.ts'
 import { ACTIONS_SIZE, SETTLE_MS } from '../src/canvas/core/state.ts'
-import type { Board } from '../src/canvas/core/types.ts'
+import type { Board, Design } from '../src/canvas/core/types.ts'
 import { BOARD_PATH, DESIGN_PATH, PICTURES_PATH } from '../src/canvas/paths.ts'
 import type { MelzinServer } from '../src/server.ts'
-import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, eventually, launchBrowser, serve } from './helpers.ts'
+import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, eventually, fittedFrames, launchBrowser, serve } from './helpers.ts'
 
 setDefaultTimeout(TEST_TIMEOUT)
 
@@ -464,6 +464,17 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas', () => {
       return frame
     }
 
+    /**
+     * Opens the canvas on a link to a design, which selects it, and waits until its frame is fitted. The
+     * link keeps it in place while the frames above it are fitted too; gone to from the list, it would
+     * move with them, from under the test's pointer.
+     */
+    async function openOn(page: Page, design: Design): Promise<void> {
+      await page.goto('about:blank')
+      await page.goto(`${server.url}#${design.id}`)
+      await fittedFrames(page, `.frame[data-id="${design.id}"]`, 1)
+    }
+
     test('every story at three sizes in both themes, in rows grouped by size, a section per story file', async () => {
       const board = await openStories(large)
       // One story shows only in light
@@ -771,8 +782,7 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas', () => {
       const design = board.designs.find((each) => each.name === name)!
       const toast = (text: string) => large.locator('#toast.is-on', { hasText: text }).waitFor()
       await large.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: server.url })
-      await large.locator('#list .item', { hasText: name }).click()
-      await large.waitForTimeout(600)
+      await openOn(large, design)
       // The buttons show over the design under the pointer, at its top right corner
       const frame = (await large.locator(`iframe[title="${name}"]`).boundingBox())!
       await large.mouse.move(frame.x + frame.width / 2, frame.y + frame.height / 2)
@@ -919,8 +929,7 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas', () => {
       const board = await openStories(large)
       const name = 'From Preview · desktop · dark'
       const design = board.designs.find((each) => each.name === name)!
-      await large.locator('#list .item', { hasText: name }).click()
-      await large.waitForTimeout(600)
+      await openOn(large, design)
       const frame = (await large.locator(`iframe[title="${name}"]`).boundingBox())!
       await large.mouse.move(frame.x + frame.width / 2, frame.y + frame.height / 2)
       // The folder is the page's private one, as in the test before. Shift + click chooses the folder again, which
