@@ -9,7 +9,7 @@
 // page that leaves out and mixes up nothing is asked as it is. What a modal dialog makes inert stays
 // out of the answer: no one can use it.
 
-import { imagesBehind, isClear, type Painted } from '../core/contrast.ts'
+import { imagesBehind, isClear, isPicture, type Painted } from '../core/contrast.ts'
 import { aroundText, layersAt, PSEUDOS, type Around, type Layer, type PseudoElement, type PseudoName } from '../core/stack.ts'
 import type { Measures } from './checks.ts'
 import { colorOf } from './colors.ts'
@@ -195,7 +195,7 @@ function pseudosOf(win: Window, doc: Document): Pseudos {
       const [width, height] = [parseFloat(own.width), parseFloat(own.height)]
       const small = width < SMALL || height < SMALL
       const fill = fillOf(doc, own, { width: width || 0, height: height || 0 })
-      if (/^(?:-webkit-)?(?:url|image-set)\(/.test(own.content)) fill.paints = fill.picture = true
+      if (isPicture(own.content)) fill.paints = fill.picture = true
       found.set(el, { own, fill, counts: !small && own.opacity !== '0' && (fill.color[3] > 0 || fill.stops.length > 0 || fill.picture) })
     }
   }

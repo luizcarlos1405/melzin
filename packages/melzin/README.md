@@ -210,9 +210,10 @@ src/Noisy.stories.ts:Default
 - **Notes,** which don't fail the check: content below a fullscreen story's frame, and text too close in color to its
   background (WCAG AA). `--quiet` leaves them out. A text is measured where its first line shows, against what the page
   paints there, with `::before`, `::after` and the layers that take no pointer. Over an image it can't be, and the note
-  says so. Where nobody can tell what's behind a text, as on a gradient drawn by `::before`, the text gets the benefit
-  of the doubt. Text gets no note, however faint, when it's disabled, `aria-hidden`, covered, cut away, `inert` or
-  behind an open modal dialog, nor in a shadow root. Neither do emoji, which are drawn in colors of their own.
+  says so. Where nobody can tell what's behind a text, it gets the benefit of the doubt: on a gradient, it's too faint
+  only when it is on each of the gradient's colors. Text gets no note, however faint, when it's disabled,
+  `aria-hidden`, covered, cut away, scrolled out of its box, `inert` or behind an open modal dialog, nor in a form
+  field or a shadow root. Neither do emoji, which are drawn in colors of their own.
 
 A bracket says which frames had the problem, when not all of them: `[dark]`, `[mobile]`, `[mobile · dark]`.
 

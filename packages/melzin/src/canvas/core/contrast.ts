@@ -71,6 +71,17 @@ export function isClear(color: string): boolean {
   return rgb === undefined ? /\/\s*0(?:\.0*)?%?\s*\)$/.test(value) : rgb[3] === 0
 }
 
+/** Whether a colour hides what's under it: it has no alpha, or an alpha of 1, in any syntax. */
+function isOpaque(color: string): boolean {
+  const rgb = rgbOf(color)
+  return rgb === undefined ? !color.includes('/') : rgb[3] === 1
+}
+
+/** Whether a computed image is an image file, or one for each density: a picture, whose colors can't be read. */
+export function isPicture(image: string): boolean {
+  return /^(?:-webkit-)?(?:url|image-set)\(/i.test(image)
+}
+
 /** A computed list (background-image, -size or -repeat) split at its top-level commas. */
 export function layersOf(list: string): string[] {
   const layers: string[] = []
@@ -100,7 +111,8 @@ export interface Backgrounds {
  * the colors of its gradients' stops, as written. Only a layer that covers the box counts, repeating
  * or as big as it: a small one is a decoration beside the text (a select's arrow, an icon, an
  * underline). A pattern drawn in a data: URL (a button's noise) is taken as a texture that leaves the
- * color under it as it is.
+ * color under it as it is. What's under a gradient that nothing shows through doesn't count, like the
+ * colors of a border drawn as a gradient under the box's paper.
  */
 export function imagesBehind(own: Backgrounds, box: { width: number; height: number }): { picture: boolean; stops: string[] } {
   const found = { picture: false, stops: [] as string[] }
@@ -108,43 +120,22 @@ export function imagesBehind(own: Backgrounds, box: { width: number; height: num
   const sizes = layersOf(own.backgroundSize || 'auto')
   const repeats = layersOf(own.backgroundRepeat || 'repeat')
   const covers = (size: string, full: number) => !/^[\d.]+(px|%)$/.test(size) || (size.endsWith('%') ? parseFloat(size) >= 100 : parseFloat(size) >= full - 1)
-  layersOf(own.backgroundImage).forEach((layer, i) => {
-    if (layer === 'none' || /^url\(\s*["']?data:/i.test(layer)) return
+  for (const [i, layer] of layersOf(own.backgroundImage).entries()) {
+    if (layer === 'none' || /^url\(\s*["']?data:/i.test(layer)) continue
     const [width = 'auto', height = width] = sizes[i % sizes.length]!.split(/\s+/)
     const repeat = repeats[i % repeats.length]!.split(/\s+/)
     const [across, down] =
       repeat.length === 2 ? repeat.map((each) => each !== 'no-repeat') : [!['no-repeat', 'repeat-y'].includes(repeat[0]!), !['no-repeat', 'repeat-x'].includes(repeat[0]!)]
-    if (!(across || covers(width, box.width)) || !(down || covers(height, box.height))) return
-    if (/^url\(/i.test(layer)) found.picture = true
-    else found.stops.push(...(layer.match(/(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([^()]*\)|#[0-9a-f]{3,8}\b/gi) ?? []))
-  })
-  return found
-}
-
-/** A box behind a text: its background color, and its gradients' stops, in sRGB. */
-export interface Behind {
-  color: Rgba
-  stops: readonly Rgba[]
-}
-
-/** At most this many colors can be behind a text: gradients over gradients multiply them. */
-const MOST_BEHIND = 16
-
-/**
- * The colors that can be behind a text: the page's backdrop, with each box's color over it and each
- * stop of its gradients over that, the boxes from the bottom up. A gradient may put any of its stops
- * behind the text, so each is one more color it can be.
- */
-export function colorsBehind(backdrop: Rgba, boxes: readonly Behind[]): Rgba[] {
-  let behind: Rgba[] = [backdrop]
-  for (const box of boxes) {
-    if (box.color[3] > 0) behind = behind.map((under) => over(box.color, under))
-    if (box.stops.length > 0) {
-      const each = box.stops.flatMap((stop) => behind.map((under) => over(stop, under)))
-      behind = [...new Map(each.map((color) => [hex(color), color])).values()].slice(0, MOST_BEHIND)
+    if (!(across || covers(width, box.width)) || !(down || covers(height, box.height))) continue
+    if (isPicture(layer)) {
+      found.picture = true
+      continue
     }
+    const stops = layer.match(/(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([^()]*\)|#[0-9a-f]{3,8}\b/gi) ?? []
+    found.stops.push(...stops)
+    if (stops.length > 0 && stops.every(isOpaque)) break
   }
-  return behind
+  return found
 }
 
 /** A text's contrast with what's behind it: the ratio, and the two colors as #rrggbb. */
@@ -154,22 +145,17 @@ export interface Contrast {
   background: string
 }
 
-/**
- * The worst contrast a text's ink has with what can be behind it, faded by the boxes around it that
- * fade (opacity).
- */
-export function worstContrast(ink: Rgba, fade: number, behind: readonly Rgba[]): Contrast {
-  let worst = { ratio: Infinity, color: hex(ink), background: hex(behind[0] ?? [255, 255, 255, 1]) }
-  for (const under of behind) {
-    const shown = over([ink[0], ink[1], ink[2], ink[3] * fade], under)
-    const ratio = contrastRatio(shown, under)
-    if (ratio < worst.ratio) worst = { ratio, color: hex(shown), background: hex(under) }
-  }
-  return worst
+/** The contrast a text's ink has with the color behind it, faded by the boxes around it that fade (opacity). */
+export function contrastOn(ink: Rgba, fade: number, behind: Rgba): Contrast {
+  const shown = over([ink[0], ink[1], ink[2], ink[3] * fade], behind)
+  return { ratio: contrastRatio(shown, behind), color: hex(shown), background: hex(behind) }
 }
 
 /** A box painted at a text, over it or behind it: what it paints, and how. */
-export interface Painted extends Behind {
+export interface Painted {
+  color: Rgba
+  /** Its gradients' stops, painted over its color. */
+  stops: readonly Rgba[]
   /** Whether it has a background, or is a picture. */
   paints: boolean
   /** Whether it's a picture, or has one behind what's in it (imagesBehind). */
@@ -199,31 +185,37 @@ export interface Inked {
   height: number
 }
 
-/** A way a box may look at a text: its colors, or a picture, whose colors nobody can tell. */
-export interface Look extends Behind {
+/** A way a box may look at a text: a color, or a picture, whose colors nobody can tell. */
+export interface Look {
+  color: Rgba
   picture: boolean
 }
 
-const NOTHING: Look = { color: [0, 0, 0, 0], stops: [], picture: false }
+const NOTHING: Look = { color: [0, 0, 0, 0], picture: false }
 
 /**
- * The ways a box may look at a text. A box around the text, and a layer beside it that takes the
- * pointer, look as their colors say. A decoration may look otherwise: a pseudo-element, a layer that
- * takes no pointer, or a box between the text and its element's own, like a button's fill. The text may
- * be on any part of its gradient, so each stop is a way, faded by its opacity. One that's blurred,
- * masked or blended, smaller than the line, or listed where nobody can tell may not be there at all,
- * and neither may its picture. A layer that takes the pointer and is faded or blurred, like a glow,
- * looks as its colors say or as a decoration.
+ * The ways a box may look at a text. The text may be on any part of a gradient, so each stop is a way.
+ *
+ * - A box around the text, or a layer beside it that takes the pointer, looks as its colors say.
+ * - A decoration is faded by its opacity: a pseudo-element, a layer that takes no pointer, or a box
+ *   between the text and its element's own, like a button's fill. One that's blurred, masked or
+ *   blended, smaller than the line, or listed where nobody can tell may not be there at all, and
+ *   neither may its picture.
+ * - A layer that takes the pointer and is faded or blurred looks as a decoration. When it's blurred,
+ *   like a glow, or put on a picture for a text to be read on (`onPicture`), it may look as its colors
+ *   say too.
  */
-export function looksOf(box: Painted, line: { width: number; height: number }): Look[] {
-  const { color, stops, picture, opacity, plain } = box
-  const asSaid = { color, stops, picture }
+export function looksOf(box: Painted, line: { width: number; height: number }, onPicture = false): Look[] {
+  const { picture, opacity, plain } = box
+  const colors = box.stops.length === 0 ? [box.color] : box.stops.map((stop) => over(stop, box.color))
+  const asSaid = colors.map((color): Look => ({ color, picture }))
+  const faded = colors.map(([r, g, b, a]): Look => ({ color: [r, g, b, a * opacity], picture: false }))
+  const mayBeGone = !plain || box.unsure || box.width < line.width - 1 || box.height < line.height - 1
+  const decorated = [...faded, ...(mayBeGone ? [NOTHING] : [])]
   const decoration = box.pseudo || box.place === 'inside' || (box.place === 'beside' && !box.pointer)
-  if (!decoration && (picture || (plain && opacity === 1))) return [asSaid]
-  const colors = stops.length === 0 ? [color] : stops.map((stop) => over(stop, color))
-  const looks = colors.map(([r, g, b, a]): Look => ({ ...NOTHING, color: [r, g, b, a * opacity] }))
-  if (!plain || box.unsure || box.width < line.width - 1 || box.height < line.height - 1) looks.push(NOTHING)
-  if (picture || !decoration) looks.push(asSaid)
+  let looks = asSaid
+  if (decoration) looks = [...decorated, ...(picture ? asSaid : [])]
+  else if (!picture && (!plain || opacity < 1)) looks = [...decorated, ...(!plain || onPicture ? asSaid : [])]
   return [...new Map(looks.map((look) => [JSON.stringify(look), look])).values()]
 }
 
@@ -242,8 +234,13 @@ const MOST_WAYS = 64
 function waysBehind(boxes: readonly Painted[], line: { width: number; height: number }): Look[][] | undefined {
   const ways: Look[][] = []
   let open: Look[][] = [[]]
-  for (const box of boxes) {
-    const longer = open.flatMap((way) => looksOf(box, line).map((look) => [...way, look]))
+  for (const [i, box] of boxes.entries()) {
+    const looks = looksOf(
+      box,
+      line,
+      boxes.slice(i + 1).some(({ picture }) => picture),
+    )
+    const longer = open.flatMap((way) => looks.map((look) => [...way, look]))
     const ended = (way: Look[]) => way.at(-1)!.picture || isSolid(way.at(-1)!)
     ways.push(...longer.filter(ended))
     open = longer.filter((way) => !ended(way))
@@ -271,7 +268,8 @@ export function contrastAt(text: Inked, stack: { over: readonly Painted[]; behin
   const ways = waysBehind(stack.behind, text)
   if (ways === undefined) return null
   const known = ways.filter((way) => !way.at(-1)?.picture)
-  const contrasts = known.flatMap((way) => backdrops.map((backdrop) => worstContrast(text.ink, text.fade, colorsBehind(backdrop, [...way].reverse()))))
+  const shown = known.flatMap((way) => backdrops.map((backdrop) => way.reduceRight((under, { color }) => over(color, under), backdrop)))
+  const contrasts = shown.map((behind) => contrastOn(text.ink, text.fade, behind))
   if (contrasts.some(({ ratio }) => ratio >= text.needs)) return null
   if (known.length < ways.length) return 'picture'
   return contrasts.reduce((best, each) => (each.ratio > best.ratio ? each : best))

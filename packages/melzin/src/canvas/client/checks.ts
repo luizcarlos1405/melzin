@@ -547,20 +547,19 @@ const EXTREMES: Rgba[] = [
  * picture, which can't be measured (`unmeasured`): an image, or an image file as a background.
  * What's behind a text is what the page paints under the middle of the part of its first line that
  * shows (stack.ts): the boxes there, blended down to the first opaque color, else to the page's own
- * backdrop (the Canvas color of its color scheme). A gradient may put any of its stops behind the
- * text, and the worst counts; a box between the text and its background that fades (opacity) fades
- * the text.
+ * backdrop (the Canvas color of its color scheme). Pseudo-elements count, and so do the layers that
+ * take no pointer. A box between the text and its background that fades (opacity) fades the text.
  *
- * Decorations count too: pseudo-elements, and layers that take no pointer. Where nobody can tell what
- * one puts behind the text, it counts in the text's favor: the best of a gradient's stops, and maybe
- * nothing when it's blurred or smaller than the line. Over a picture in one, a text is `unmeasured`
- * only when it's too faint without the picture.
+ * Where nobody can tell what's behind the text, it gets the benefit of the doubt (looksOf in
+ * core/contrast.ts): on a gradient it's too faint only when it is on each of the stops, and a
+ * decoration that's blurred or smaller than the line may not be there. Over a picture in one, a text
+ * is `unmeasured` only when it's too faint without the picture.
  *
  * Left alone: text hidden, transparent, disabled or aria-hidden; with nothing left of it to see, cut
  * away by the boxes around it (visually hidden in a box of 2 px or less, scrolled out of one) or
  * outside the frame; hidden by a solid color, or under something that paints and takes the pointer (a
  * dialog's backdrop); out of reach, inert or behind a modal dialog; and emoji, drawn in colors of
- * their own. Text in a shadow root isn't looked at.
+ * their own. Text in a shadow root or a form field isn't looked at.
  */
 export function lowContrast(win: Window, doc: Document, measures: Measures = measurer(win, doc)): { low: LowContrast[]; unmeasured: { el: Element; text: string }[] } {
   const { style } = measures

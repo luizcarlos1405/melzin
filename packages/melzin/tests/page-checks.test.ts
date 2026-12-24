@@ -202,7 +202,12 @@ describe.skipIf(BROWSER_PATH === undefined)('the page checks', () => {
         <p class="small" style="color: #949494">Small and faint</p>
         <p class="large" style="color: #949494; font-size: 24px">Large and faint</p>
         <p class="bold" style="color: #949494; font-size: 19px; font-weight: 700">Bold and faint</p>
-        <div style="background: linear-gradient(#ffffff, #000000)"><p class="graded" style="color: #777777">On a gradient</p></div>
+        <div style="background: linear-gradient(#ffffff, #dddddd)"><p class="graded" style="color: #777777">On a gradient</p></div>
+        <div style="background: linear-gradient(#ffffff, #000000)"><p style="color: #777777">Maybe on its dark end</p></div>
+        <div style="border: 2px solid transparent; background: linear-gradient(#ffffff, #ffffff) padding-box, linear-gradient(#000000, #0000ff) border-box">
+          <p style="color: #111111">In a gradient border</p>
+          <p class="bordered" style="color: #999999">In a gradient border, faint</p>
+        </div>
         <div style="background: url(/photo.png)"><p class="photo" style="color: #ffffff">Over a photo</p></div>
         <p aria-hidden="true" style="color: #eeeeee">Hidden from readers</p>
         <button disabled style="color: #eeeeee">Disabled</button>
@@ -210,6 +215,7 @@ describe.skipIf(BROWSER_PATH === undefined)('the page checks', () => {
         <p style="color: transparent">Transparent</p>
       </body>`
       expect(await checkPage({ '/': page })).toEqual([
+        { level: 'note', kind: 'contrast', ratio: 2.8, needs: 4.5, color: '#999999', background: '#ffffff', selector: 'p.bordered', text: 'In a gradient border, faint' },
         { level: 'note', kind: 'contrast', ratio: 3, needs: 4.5, color: '#949494', background: '#ffffff', selector: 'p.small', text: 'Small and faint' },
         { level: 'note', kind: 'contrast', ratio: 4.4, needs: 4.5, color: '#777777', background: '#ffffff', selector: 'p.graded', text: 'On a gradient' },
         { level: 'note', kind: 'contrast', unmeasured: true, selector: 'p.photo', text: 'Over a photo' },
@@ -303,7 +309,7 @@ describe.skipIf(BROWSER_PATH === undefined)('the page checks', () => {
           ['the text', css, '<p class="none">Fine</p><p class="none faint">Faint</p>', FAINT],
           ['around the text', css, '<div class="none"><p>Fine</p><p class="faint">Faint</p></div>', FAINT],
           ['by an !important class', '.none { pointer-events: none !important; background: #ffffff; color: #111111 }', '<div class="none"><p>Fine</p><p class="pale">Pale</p></div>', PALE],
-          ['a gradient around the text', `${css} .none { background: linear-gradient(#1f2937, #e4e4e7) }`, '<div class="none"><p>Light</p></div>', 'Light: 1, #e4e4e7 on #e4e4e7'],
+          ['a gradient around the text', `${css} .none { background: linear-gradient(#ffffff, #e4e4e7) }`, '<div class="none"><p>Light</p></div>', 'Light: 1.2, #e4e4e7 on #ffffff'],
           ['the body, and not what is in it', 'html { background: #1f2937 } body { background: #ffffff; color: #111111; pointer-events: none } body > * { pointer-events: auto } .page { display: none }', '<p>Fine</p><p class="pale">Pale</p>', PALE],
           ['the layer that draws the page', '.page { pointer-events: none }', '<p>Fine</p><p class="faint">Faint</p>', FAINT],
           ['a gradient over the text', `${css} .layer { background: linear-gradient(transparent, #000000) }`, '<p>Fine</p><p class="faint">Faint</p><div class="layer"></div>', FAINT],
@@ -352,6 +358,7 @@ describe.skipIf(BROWSER_PATH === undefined)('the page checks', () => {
           ['a glow, too faint with it and without it', `${card} .card::before { background: #374151; filter: blur(40px) }`, cards, FAINT],
           ['a picture', `${card} .card::before { background: url(/photo.png) center / cover }`, cards, 'Faint: over a picture'],
           ['a picture, as its content', `${card} .card::before { content: url(/photo.png) }`, cards, 'Faint: over a picture'],
+          ['a picture for each density, as its content', `${card} .card::before { content: image-set(url(/photo.png) 1x) }`, cards, 'Faint: over a picture'],
           // In the flow or in the line of its element's own text, it may be under the text or not
           ['a band under its own text', "p::before { content: ''; display: block; height: 24px; margin-bottom: -24px; background: #374151 }", '<p>Fine</p><p class="faint">Faint</p>', FAINT],
           ['a mark in its line, under its own text', "p::before { content: ''; margin-right: -80px; padding: 0 40px; background: #ffffff }", '<p style="color: #111111">Fine</p>'],
@@ -444,7 +451,7 @@ describe.skipIf(BROWSER_PATH === undefined)('the page checks', () => {
         const css = '.layer { position: absolute; inset: 0; width: 100%; height: 100% } .over { position: relative }'
         await expectNotes(
           ["a card's gradient on hover, not shown", `${css} main { background: #ffffff; color: #111827 } .layer { background: linear-gradient(90deg, #4f46e5, #9333ea); opacity: 0 }`, '<div class="layer"></div><p class="over">Fine</p><p class="over pale">Pale</p>', PALE],
-          ['a sheen', `${css} .layer { background: #ffffff; opacity: 0.1 }`, '<div class="layer"></div><p class="over">Fine</p>'],
+          ['a sheen', `${css} .layer { background: #ffffff; opacity: 0.05 }`, '<div class="layer"></div><p class="over">Fine</p><p class="over faint">Faint</p>', 'Faint: 1.6, #4b5563 on #2a3441'],
           ['a glow', `${css} .layer { background: #e4e4e7; filter: blur(40px) }`, '<div class="layer"></div><p class="over">Fine</p>'],
           // It's put on the picture for the text to be read on
           ['a shade on a picture', `${css} .layer { opacity: 0.5 } div.layer { background: #000000 } img { opacity: 1 }`, '<img class="layer" src="/photo.png" alt=""><div class="layer"></div><p class="over">Fine</p><p class="over" style="color: #333333">Dark</p>', 'Dark: over a picture'],
