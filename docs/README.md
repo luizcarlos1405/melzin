@@ -12,10 +12,10 @@ in [decisions/](decisions/). The work to get there is planned in the issues, sta
 
 This is the plan the rebuild follows. So far, Melzin's own Vite server renders every story in a frame of its own, the
 canvas shows them at each size and in each theme, and `melzin check` renders every story out of sight, checks the
-isolation rules in their views and says what's wrong, with `shot`, `inspect`, `state` and `catalog` for an agent to
-see its work ([packages/melzin](../packages/melzin/README.md)). ESLint can check the same rules. An agent learns all
-of it from [Melzin's skill](../packages/melzin/skills/melzin/SKILL.md), which `melzin skills install` puts in a
-project, and which takes the place of the directive version's authoring guide.
+isolation rules in their views, looks for what each view can't hold and says what's wrong, with `shot`, `inspect`,
+`state` and `catalog` for an agent to see its work ([packages/melzin](../packages/melzin/README.md)). ESLint can check
+the same rules. An agent learns all of it from [Melzin's skill](../packages/melzin/skills/melzin/SKILL.md), which
+`melzin skills install` puts in a project, and which takes the place of the directive version's authoring guide.
 [A poll](../examples/poll/README.md) and [a list of chores](../examples/chores/README.md) each go through the three
 stages into a small app, and CI checks their stories and their views. Alternatives in `explore/` and baselines aren't
 built yet.
@@ -57,6 +57,8 @@ page that `views` names already shows as it's written, at each size and in each 
   ([3](decisions/003-design-in-three-stages.md)).
 - **Alternative:** a design direction in `explore/`, whose files stand in for the components at the same path
   ([9](decisions/009-alternatives-live-in-explore.md)).
+- **Limit:** how much of its data a view holds, like the characters of a title or the items of a list. `melzin check`
+  finds it with hostile states, and a stories file's `limits` say how much the app sends.
 - **Baseline:** the pictures of an approved design, which its component has to keep matching
   ([10](decisions/010-baselines-and-a-ci-gate.md)).
 - **Renderer and analyzer:** the only parts of Melzin that know what a view is written in. The renderer shows a
@@ -79,7 +81,7 @@ page that `views` names already shows as it's written, at each size and in each 
 - **Props are shaped for the screen.** The host turns domain data into what the view shows, so the view doesn't dig
   through domain data.
 - **Stories are the AI's test suite.** Hostile states find a design's limits before users do: long text, no items,
-  many items and missing values.
+  many items and missing values. `melzin check` makes them from each view's story and its types.
 
 ## Decisions
 

@@ -168,9 +168,9 @@ prints there in a Melzin started for the command, like a Vite plugin's banner, g
 ### melzin check
 
 Renders every story out of sight and says what's wrong: script errors, missing files, broken layout, and views that
-break [the isolation rules](#the-isolation-rules). Each story loads at each size and in each theme, in a tab of
-headless Chrome, Chromium or Edge, and each HTML design loads too. It lists the files with problems, and then the
-stories, by their file and export:
+break [the isolation rules](#the-isolation-rules). It also says [what each view can't hold](#limits). Each story loads
+at each size and in each theme, in a tab of headless Chrome, Chromium or Edge, and each HTML design loads too. It lists
+the files with problems, and then the stories, by their file and export:
 
 ```
 $ melzin check
@@ -215,6 +215,9 @@ src/Noisy.stories.ts:Default
   `aria-hidden`, covered, cut away, scrolled out of its box, `inert` or behind an open modal dialog, nor in a form
   field or a shadow root. Neither do emoji, which are drawn in colors of their own. On a page of thousands of texts,
   the check may not get to them all.
+- **What a view can't hold,** as notes too, from rendering its story again with longer texts, other numbers of items and
+  missing values: `question over 60 characters: text spills out of h1.question: "What should we eat? Wha…"`. A stories
+  file can say how much the app sends, and the check then fails when the view doesn't hold that ([Limits](#limits)).
 
 A bracket says which frames had the problem, when not all of them: `[dark]`, `[mobile]`, `[mobile · dark]`.
 
@@ -410,8 +413,8 @@ export const AfterVoting: Story = {
 
 - From the default export, Melzin reads `component`, `args`, `parameters`, `decorators` and `title`. From each
   story, it reads `args`, `parameters`, `decorators`, `play` and `name`. Both can also say the `sizes` and `themes`
-  the stories show at, and their `now` and `timeZone`, which are Melzin's own. `includeStories` and `excludeStories`
-  say which named exports are stories.
+  the stories show at, their `now` and `timeZone`, and the [`limits`](#limits) of what the app sends, which are Melzin's
+  own. `includeStories` and `excludeStories` say which named exports are stories.
 - `Meta` and `StoryObj` are shaped like Storybook's, so the type checker checks a story's args against its
   component's props. A story has to give every required prop the default export doesn't, except callbacks.
 - Melzin doesn't run `render`, `loaders` or `beforeEach` yet: a story that uses them says so in its frame.
@@ -434,6 +437,57 @@ save to any of them loads the page again. The preview file is a component's: a p
 tall as its size, and has no `now` or `timeZone` of its own, so its local times are the machine's. A piece of a page,
 which doesn't start with `<!doctype html>`, is a problem, as it can't render alone. Pages get stories files of their
 own later ([#20](https://github.com/luizcarlos1405/melzin/issues/20)).
+
+### Limits
+
+A story shows its view with the data someone thought of, and an app sends others. `melzin check` looks for what each
+view can't hold: it renders a story of each stories file again, `AsDesigned` or else the first, at each size, with its
+args changed as real data may change them.
+
+- **Texts** get three times as long, out of their own words, and then one word of up to 24 letters. Only the texts that
+  the page shows do, and not ids, codes, dates, links or amounts, whose form says how long they are. An email gets 36
+  characters.
+- **Lists** get no items, one, and three times as many. A copy of an item gets an id of its own, as long as the item's.
+  With fewer items, what points to one that's gone points to one that's left, like `active: 'members'` to one of `tabs`.
+- **What can be missing,** by the view's types, is left out, or null.
+- **Values a type names** and no story of the file shows are tried one at a time: `'refund'` for a `kind`, or `true` for
+  an `open`.
+
+When the view breaks, its content cut off, its text out of its box or an error thrown, the check finds which arg does it
+and how far that one can go. It says only what's still broken once the page has come to rest:
+
+```
+src/Poll.stories.ts:AsDesigned
+  note   [mobile] question over 60 characters (140 at tablet): text spills out of h1: "What should we eat? Wha…"
+  note   no items in options: threw while rendering: TypeError: Cannot read properties of undefined (reading 'label')
+```
+
+These are notes, which don't fail the check, since the app may never send as much. Make the view hold it, or say that
+the app doesn't send it: in the view's types, when a value is always there, or in `limits`, next to `args`, for how
+long and how many. They take the args' names, and the paths of what's in them:
+
+```ts
+const meta = {
+  component: Poll,
+  limits: { question: 200, options: [2, 10], 'options[].label': 80, icon: 'fixed' },
+} satisfies Meta<typeof Poll>
+```
+
+A number is the most characters or items, and a pair the least and the most. `'fixed'` is for what's always as the story
+has it, with all that's in it, like the name of an icon, and `limits: 'fixed'` for every arg. The check goes as far as
+they say and no further, and fails when the view can't hold that much. So take the numbers from what the app does, like
+the most its form takes, and never from what the check found: a limit at what the view holds today checks nothing.
+
+A story can have `limits` of its own, which go over its file's when it's `AsDesigned`. Any other story is held to its
+own, and to the file's for what `AsDesigned` has nothing of, like an error's message. The check fails for a limit that
+no story can be tried with, as when its path is wrong. It notes one it couldn't try, because the view threw with the
+made-up data, or because the story's `play` no longer found what it looks for. So a `play` that finds a button by a text
+with a limit takes that text from the `args` it gets: `canvas.getByRole('button', { name: args.action })`.
+
+Types are read as they're written, in the project's own files: interfaces, unions, lists, `Partial`, `Pick`,
+`(typeof KINDS)[number]` and the like. One that takes working out, like a package's or a Zod schema's `z.infer`, says
+nothing, so the check knows only what the stories give. A story that fails as it is isn't looked into, nor is a change
+that keeps its `play` from finding what it looks for. `--quiet` looks only at the `limits`.
 
 ## Sizes and themes
 

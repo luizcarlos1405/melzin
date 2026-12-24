@@ -25,7 +25,8 @@ packages/melzin/
     ui/                    its page and controls, as Svelte views with stories: Melzin designs its own canvas
   melzin.config.ts         the config that shows those views on Melzin's own canvas
   src/sources/             turn stories and htmlboard's HTML folders into the canvas's designs
-  src/analyzer/            reads a view's file: its props, its callbacks and the isolation rules
+  src/analyzer/            reads a view's file: its props, its callbacks, its types and the isolation rules
+  src/hostile/             what a view can't hold: the states to try from its story, and the search for what breaks it
   src/commands/, routes/   melzin check, shot, inspect, state, catalog and skills, and what they ask the server
   skills/melzin/           the skill for AI agents, which `melzin skills install` copies into a project
   tests/                   Bun tests; tests/fixtures/ holds the small projects they run Melzin on

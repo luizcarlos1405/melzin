@@ -35,7 +35,8 @@ component the app renders. Nothing gets handed off or translated.
 - **Explore first, wire up last.** Compare directions in plain HTML, add props and states once one wins, then wire
   it into the app. Each stage grows the same file, so code never gets in the way of exploring.
 - **Every state, visible.** A view's states are stories, such as empty, typical, very long text and huge numbers.
-  The canvas shows them all side by side, at each size and theme, and lets you edit any of them live.
+  The canvas shows them all side by side, at each size and theme, and lets you edit any of them live. `melzin check`
+  tries the ones nobody wrote, and says what a view can't hold: "title over 25 characters".
 - **Made for AI authors.** Views are plain Svelte files in your repository, so any agent can edit them, many at a
   time, and git diffs them. Commands tell an agent what broke and show it a story as a picture or as text. They
   also say what you've selected when you say "this".

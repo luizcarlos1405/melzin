@@ -165,7 +165,14 @@ export const LongName: Story = {
   about, and each is named after what it shows.
 - **Hostile states go next to the typical ones,** since they find a design's limits before users do: no items, one
   item, more items than fit; long text, text with no place to break (a pasted link, a long name), huge numbers;
-  every optional prop missing.
+  every optional prop missing. `melzin check` tries most of these by itself, from `AsDesigned` and the props' types, and
+  notes what breaks. So write the ones that look different, like an empty list's message, and huge numbers, which it
+  doesn't try.
+- **`limits`** says what the app sends, next to `args`: `limits: { 'member.name': 60, tags: [0, 5], icon: 'fixed' }`.
+  A number is the most characters or items, a pair the least and the most, and `'fixed'` what's always as the story has
+  it. `melzin check` then fails when the view doesn't hold that much, and tries no more. Take the numbers from what the
+  app does, like its form's `maxlength` or the server's validation. Never copy the one a note says: that's what the view
+  holds today, and a limit of it checks nothing. If you can't find what the app sends, ask, or make the view hold more.
 - **State the view keeps itself,** like a filter or whether a form is open, is a prop with a default that the
   view's own buttons change: `let { show = 'all' }: Props = $props()`, and `onclick={() => (show = 'done')}`. A story
   can then start anywhere: `args: { ...AsDesigned.args, show: 'done' }`.
@@ -233,19 +240,21 @@ in as props.
 
 Before you report back:
 
-1. **Check it.** `npx melzin check src/lib/MemberCard.svelte`, or a stories file, a story, a folder, or nothing for
-   all of them. It renders each story at each size and in each theme out of sight, and lists what's wrong: a story
-   that doesn't load or throws, a `play` that fails, script errors, missing files, fonts that didn't load, text cut
-   off or spilling out of its box (in a menu or a dialog it opens too), and broken isolation rules. Each finding says
-   what to write instead. Fix them, and check again until it passes. Notes don't fail the check: raise the contrast
-   of text it calls too faint, unless it's meant to be, like a placeholder. It can't measure text over an image, which
-   it says. It gives no note for text in a form field or a shadow root, for text that's covered, scrolled out of its
-   box or behind an open modal dialog, or for text on a gradient that reads well on one of its colors: look at those
-   yourself. When you changed a module or styles that other views use too, `npx melzin check --changed HEAD` checks
-   every story your changes touch while they aren't committed. Once you commit them, name the commit or branch your
-   work started from: `npx melzin check --changed main`. It can't see what a script fetches or imports by a name only
-   known as it runs, or the classes Tailwind finds by scanning files no story loads: check everything when you changed
-   those.
+1. **Check it.** `npx melzin check src/lib/MemberCard.svelte`, or a stories file, a story, a folder, or nothing for all
+   of them. It renders each story at each size and in each theme out of sight, and lists what's wrong: a story that
+   doesn't load or throws, a `play` that fails, script errors, missing files, fonts that didn't load, text cut off or
+   spilling out of its box (in a menu or a dialog it opens too), and broken isolation rules. Each finding says what to
+   write instead. Fix them, and check again until it passes. Notes don't fail the check: raise the contrast of text it
+   calls too faint, unless it's meant to be, like a placeholder. It can't measure text over an image, which it says. It
+   gives no note for text in a form field or a shadow root, for text that's covered, scrolled out of its box or behind
+   an open modal dialog, or for text on a gradient that reads well on one of its colors: look at those yourself. Notes
+   also say what a view can't hold, like `title over 25 characters` or `no items in options`. Make the view hold it: let
+   the text wrap or end in an ellipsis, let the list wrap or scroll, show something when it's empty. When the app never
+   sends that, say so instead, in the props' types when a value is always there, or in the stories file's `limits`. When
+   you changed a module or styles that other views use too, `npx melzin check --changed HEAD` checks every story your
+   changes touch while they aren't committed. Once you commit them, name the commit or branch your work started from:
+   `npx melzin check --changed main`. It can't see what a script fetches or imports by a name only known as it runs, or
+   the classes Tailwind finds by scanning files no story loads: check everything when you changed those.
 2. **Look at it,** the hostile stories too, and text you moved past its box with a negative margin, a relative offset
    or a translation, which check takes as meant where it crosses no edge and covers nothing:
    `npx melzin shot src/lib/MemberCard.stories.ts:LongName` saves a PNG and prints where. An image costs you by its
