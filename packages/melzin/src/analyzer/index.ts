@@ -9,6 +9,8 @@ import { loadsOf, type SourceLoads } from './loads.ts'
 import { moduleImports, valueImports, type ValueImport } from './rules/script/imports.ts'
 import { exportedFunctions, type ModuleExports } from './rules/script/network.ts'
 import type { Node } from './rules/script/tree.ts'
+import type { DeclaredType, TakenTypes, TypeNames } from './shape.ts'
+import { typeNames } from './type-names.ts'
 import type { Finding, IconPackage, ViewInfo, ViewProblem } from './types.ts'
 
 export type { IconPackage, ViewInfo, ViewProblem }
@@ -64,6 +66,10 @@ export interface SourceRead {
   loads: SourceLoads
   /** What a module's functions do, for who imports them. */
   exports?: ModuleExports
+  /** Its types, for the shapes of what the views that import them take (shape.ts). */
+  types: TypeNames
+  /** What a component takes, by its types. */
+  takes?: TakenTypes
 }
 
 /**
@@ -77,13 +83,34 @@ export async function readSource(file: string, source: string, root: string): Pr
     const view = parsed(() => readView(compiler, source, file))
     if (view === undefined) return undefined
     const roots = codeOf(view)
-    return { source: view.reading.source, findings: viewFindings(view, file), imports: valueImports(roots), loads: loadsOf(roots, view.reading.source) }
+    return {
+      source: view.reading.source,
+      findings: viewFindings(view, file),
+      imports: valueImports(roots),
+      loads: loadsOf(roots, view.reading.source),
+      types: typeNames(view.body, view.reading.declared),
+      takes: view.takes,
+    }
   }
   if (!/\.[cm]?[jt]sx?$/.test(file)) return undefined
   const module = parsed(() => parseSync(file, source))
   if (module === undefined || module.errors.length > 0) return undefined
   const program = module.program as unknown as Node
-  return { source, findings: [], imports: moduleImports(program), loads: loadsOf(program), exports: exportedFunctions(program) }
+  return {
+    source,
+    findings: [],
+    imports: moduleImports(program),
+    loads: loadsOf(program),
+    exports: exportedFunctions(program),
+    types: typeNames(program.body, await typedefsIn(source, module.comments as unknown as Node[], root)),
+  }
+}
+
+/** The types a module's JSDoc declares. */
+async function typedefsIn(source: string, comments: readonly Node[], root: string): Promise<ReadonlyMap<string, DeclaredType>> {
+  if (!comments.some((comment) => /@typedef\b/.test(comment.value))) return new Map()
+  const { loadCompiler, typedefsOf } = await import('./svelte.ts')
+  return typedefsOf(await loadCompiler(root), source, comments)
 }
 
 /** What a parser makes of a file, undefined when it can't. Only the parser's errors: a rule's own would be a bug. */

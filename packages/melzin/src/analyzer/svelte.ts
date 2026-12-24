@@ -64,15 +64,7 @@ export function readView(compiler: Compiler, text: string, file: string): ReadVi
   const ast = parseView(compiler, source, file)
   const scripts = [ast.module, ast.instance].filter((script): script is Node => script !== null && script !== undefined)
   const body: Node[] = scripts.flatMap((script) => script.content.body)
-  const reading: Reading = {
-    compiler,
-    source,
-    comments: ((ast.comments ?? []) as Node[]).filter((comment) => comment.type === 'Block').sort((a, b) => a.start - b.start),
-    declared: new Map(),
-    imported: new Map(),
-    merged: new Set(),
-    unread: [],
-  }
+  const reading = readingOf(compiler, source, ast.comments ?? [])
   const imports = importsOf(body, reading)
   declareTypes(body, reading)
   declareTypedefs(reading)
@@ -80,6 +72,25 @@ export function readView(compiler: Compiler, text: string, file: string): ReadVi
   // Svelte 4's $$restProps: the props it doesn't name, passed on
   if (takes.rest === undefined && has([ast.instance, ast.fragment], (node) => node.name === '$$restProps')) takes.rest = '$$restProps'
   return { ast, scripts, body, reading, imports, takes }
+}
+
+function readingOf(compiler: Compiler, source: string, comments: readonly Node[]): Reading {
+  return {
+    compiler,
+    source,
+    comments: comments.filter((comment) => comment.type === 'Block').sort((a, b) => a.start - b.start),
+    declared: new Map(),
+    imported: new Map(),
+    merged: new Set(),
+    unread: [],
+  }
+}
+
+/** The types that a module's JSDoc declares, by name: its types are TypeScript's, which Svelte's compiler parses. */
+export function typedefsOf(compiler: Compiler, source: string, comments: readonly Node[]): ReadonlyMap<string, Declared> {
+  const reading = readingOf(compiler, source, comments)
+  declareTypedefs(reading)
+  return reading.declared
 }
 
 /** What a view's file says. Throws when it doesn't parse, with where and why. */
@@ -183,6 +194,8 @@ export interface PropsRead {
   unnamed: boolean
   /** Where it calls $props(), and whether that has a type. */
   call?: { statement: Node; declarator: Node; typed: boolean }
+  /** The type of what $props() gives, as written. */
+  type?: TypeNode
 }
 
 /**
@@ -373,6 +386,7 @@ function runesProps(statement: Node, declarator: Node, reading: Reading, read: P
     }
   }
 
+  if (type !== undefined) read.type = type
   const fromType: Read = type === undefined ? { members: [], extends: [], ok: true } : membersOf(type, reading)
   if (type !== undefined && !fromType.ok) reading.unread.push(unreadType(type, reading))
   read.extends.push(...fromType.extends)
