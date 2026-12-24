@@ -56,8 +56,13 @@ export function scanOf(read: Iterable<string>): Scan {
  */
 export function scansFile(scan: Scan, file: string): boolean {
   if (!SCANNED_KINDS.has(kindOf(file))) return false
-  if (file.startsWith('../')) return scan.outside.some((folder) => within(file, folder))
+  if (file.startsWith('../')) return isInside(scan.outside, file)
   return scan.folders.has(topFolder(file)) || scan.folders.has('')
+}
+
+/** Whether a path is in one of these folders, at any depth: both from the root. */
+export function isInside(folders: Iterable<string>, path: string): boolean {
+  return [...folders].some((folder) => within(path, folder))
 }
 
 /** A file's kind, by its extension in lower case: `.svelte`, or '' for a file with none. */

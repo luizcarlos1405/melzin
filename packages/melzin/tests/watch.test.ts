@@ -3,7 +3,8 @@
 // in a folder outside it. reloads.test.ts has the pages Vite loads again as it optimizes packages.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { writeFileSync } from 'node:fs'
+import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { Browser, Page } from 'playwright-core'
@@ -198,8 +199,7 @@ for (const [how, setup] of Object.entries(TAILWIND_SETUPS)) {
     })
 
     test('a file added in a folder new at the top of the project counts, as Tailwind scans the whole project', async () => {
-      await mkdir(join(root, 'explore', 'bold'), { recursive: true })
-      await writeFile(join(root, 'explore', 'bold', 'Note.svelte'), '<p class="min-h-[97px]">Bold</p>\n')
+      await addFolder(join(root, 'explore'), { 'bold/Note.svelte': '<p class="min-h-[97px]">Bold</p>\n' })
       await eventually(async () => expect(await classStyle(page, 'min-h-[97px]', 'min-height')).toBe('97px'))
     })
 
@@ -290,7 +290,8 @@ for (const [how, setup] of Object.entries(OUTSIDE_SETUPS)) {
         'package.json': '{ "name": "mono", "private": true, "type": "module", "workspaces": ["apps/*", "packages/*"] }\n',
         'apps/web/package.json': '{ "name": "web", "private": true, "type": "module" }\n',
         'apps/web/melzin.preview.js': "import './client/main.css'\nexport default {}\n",
-        'apps/web/client/main.css': "@import 'tailwindcss';\n@source '../../../packages/ui';\n",
+        'apps/web/client/main.css': "@import 'tailwindcss';\n@import '../../../packages/theme/theme.css';\n@source '../../../packages/ui';\n",
+        'packages/theme/theme.css': '.themed { min-height: 11px }\n',
         ...Object.fromEntries(Object.entries(TAILWIND_VIEW('Note', 'text-red-600')).map(([path, content]) => [`apps/web/${path}`, content])),
         'packages/ui/package.json': '{ "name": "ui", "private": true, "type": "module" }\n',
         'packages/ui/Button.svelte': '<button class="min-w-[83px]">Button</button>\n',
@@ -313,9 +314,26 @@ for (const [how, setup] of Object.entries(OUTSIDE_SETUPS)) {
       expect(await classStyle(page, 'min-w-[83px]', 'min-width')).toBe('83px') // from the file there at the start
       await writeFile(join(mono, 'packages', 'ui', 'Tall.svelte'), '<p class="min-h-[372px]">Tall</p>\n')
       await eventually(async () => expect(await classStyle(page, 'min-h-[372px]', 'min-height')).toBe('372px'))
-      await mkdir(join(mono, 'packages', 'ui', 'forms'))
-      await writeFile(join(mono, 'packages', 'ui', 'forms', 'Field.svelte'), '<p class="min-h-[373px]">Field</p>\n')
+      await addFolder(join(mono, 'packages', 'ui', 'forms'), { 'Field.svelte': '<p class="min-h-[373px]">Field</p>\n' })
       await eventually(async () => expect(await classStyle(page, 'min-h-[373px]', 'min-height')).toBe('373px'))
+    })
+
+    test('a file that Vite gives its watcher before the watcher finds it counts too, as when a compile for the themes reads it first', async () => {
+      const path = join(mono, 'packages', 'ui', 'Read.svelte')
+      writeFileSync(path, '<p class="min-h-[374px]">Read</p>\n')
+      server.vite.watcher.add(path) // as Vite does with each file outside the root that a compile read
+      await eventually(async () => expect(await classStyle(page, 'min-h-[374px]', 'min-height')).toBe('374px'))
+    })
+
+    test('a save of a file it reads elsewhere outside the root still reaches the frames, as Vite has it, also of one it reads since', async () => {
+      const theme = (file: string) => join(mono, 'packages', 'theme', file)
+      expect(await classStyle(page, 'themed', 'min-height')).toBe('11px')
+      await writeFile(theme('more.css'), '.more { min-height: 21px }\n')
+      await writeFile(theme('theme.css'), "@import './more.css';\n.themed { min-height: 12px }\n")
+      await eventually(async () => expect(await classStyle(page, 'themed', 'min-height')).toBe('12px'))
+      expect(await classStyle(page, 'more', 'min-height')).toBe('21px')
+      await writeFile(theme('more.css'), '.more { min-height: 22px }\n')
+      await eventually(async () => expect(await classStyle(page, 'more', 'min-height')).toBe('22px'))
     })
   })
 }
@@ -353,6 +371,20 @@ async function linkPackages(root: string, names: string[]): Promise<void> {
 /** Writes files, by their paths from the root, at once. */
 async function writeAll(root: string, files: Record<string, string>): Promise<void> {
   await Promise.all(Object.entries(files).map(([path, content]) => writeFile(join(root, path), content)))
+}
+
+/**
+ * Adds a folder with its files, by their paths from it, all at once. On a busy machine Bun's fs.watch
+ * misses about one in thirty of the files written in a folder just made, and nothing that listens
+ * there hears of them.
+ */
+async function addFolder(path: string, files: Record<string, string>): Promise<void> {
+  const made = await mkdtemp(join(tmpdir(), 'melzin-folder-'))
+  for (const [file, content] of Object.entries(files)) {
+    await mkdir(dirname(join(made, file)), { recursive: true })
+    await writeFile(join(made, file), content)
+  }
+  await rename(made, path)
 }
 
 /** A style an element with these classes gets in a page, as the browser computes it. */

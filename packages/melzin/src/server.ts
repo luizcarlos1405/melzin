@@ -62,7 +62,7 @@ import { FRAME_PATH, INDEX_JSON_PATH, frameErrorHtml, frameHtml, frameUrl, pageU
 import { DEFAULT_PORT, PACKAGE_ROOT, VERSION } from './package.ts'
 import { servePageViews } from './page-views.ts'
 import { commandRoutes, type CommandRoutes } from './routes/index.ts'
-import { scanOf, scansFile, type Scan } from './scans.ts'
+import { isInside, scanOf, scansFile, type Scan } from './scans.ts'
 import { htmlDesigns, serveHtmlFolders } from './sources/html.ts'
 import { isPage } from './sources/htmlboard.ts'
 import { storyDesigns } from './sources/stories.ts'
@@ -540,6 +540,11 @@ function scannedStylesheets(state: State, vite: ViteDevServer, sent: () => void)
     const from = fromRoot(state.config.root, path) ?? normalizePath(relative(state.realRoot, path))
     return isAbsolute(from) ? undefined : from
   }
+  // Vite gives its watcher each file outside the root that a compile read, and the watcher tells of no
+  // file it was given: one added while a stylesheet compiles, for the themes say, would go unheard. So the
+  // files in the folders watched here are left to the watcher, which finds each one and tells of it.
+  const watch = vite.watcher.add.bind(vite.watcher)
+  vite.watcher.add = (paths) => watch([paths].flat().filter((path) => !isInside(watched, fromProject(path) ?? '')))
   // Once a burst, as a stylesheet may have read a thousand files, and a checkout add as many
   const send = () => {
     timer = undefined
