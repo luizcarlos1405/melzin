@@ -342,16 +342,24 @@ async function playContext(context: StoryContext, args: LiveArgs, tick: () => Pr
   return play
 }
 
-/** Each edit as the view gets it: with Dates where the story had them, and no callbacks, which JSON can't hold. */
+/**
+ * Whether an edit can't set an arg, as it's a callback, which JSON can't hold: an `on…` prop that the story
+ * sets to a function, or doesn't set. One it sets to anything else, like `onlyStep: true`, is as any other.
+ */
+function isCallback(name: string, story: Args): boolean {
+  return CALLBACK_PROP.test(name) && (story[name] === undefined || typeof story[name] === 'function')
+}
+
+/** Each edit as the view gets it: with Dates where the story had them, and no callbacks. */
 function revived(edits: Record<string, unknown>, story: Args): Args {
   const args: Args = {}
-  for (const [name, edit] of Object.entries(edits)) if (!CALLBACK_PROP.test(name)) args[name] = revive(edit, story[name])
+  for (const [name, edit] of Object.entries(edits)) if (!isCallback(name, story)) args[name] = revive(edit, story[name])
   return args
 }
 
 /** Puts an arg back as the frame started it: its edit, else what the story sets, else nothing. */
 function setArg(args: LiveArgs, name: string): void {
-  if (Object.hasOwn(edits, name) && !CALLBACK_PROP.test(name)) args.args[name] = revive(edits[name], args.story[name])
+  if (Object.hasOwn(edits, name) && !isCallback(name, args.story)) args.args[name] = revive(edits[name], args.story[name])
   else if (Object.hasOwn(args.story, name)) args.args[name] = args.story[name]
   else delete args.args[name]
 }
@@ -386,7 +394,7 @@ function sameJson(one: unknown, other: unknown): boolean {
 function currentArgs(): FrameArg[] {
   const args = live
   if (args === null) return []
-  return Object.keys(args.args).map((name) => describeArg(name, args.args[name], Object.hasOwn(edits, name) && !CALLBACK_PROP.test(name)))
+  return Object.keys(args.args).map((name) => describeArg(name, args.args[name], Object.hasOwn(edits, name) && !isCallback(name, args.story)))
 }
 
 /** The edits the frame's <iframe> sets with `data-args`, or undefined when it has none. */

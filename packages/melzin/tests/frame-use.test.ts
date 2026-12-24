@@ -45,14 +45,14 @@ const LINKS = (polls: string) => `<script>
 `
 
 const LIST = `<script>
-  let { title, items = $bindable([]), done = $bindable(false), when, onadd } = $props()
+  let { title, items = $bindable([]), done = $bindable(false), when, onlyChecked = false, onadd } = $props()
   let clicks = $state(0)
 </script>
 
 <h1>{title}</h1>
 <button onclick={() => clicks++}>Clicked {clicks}</button>
 <ul>
-  {#each items as item}<li class:checked={item.checked}><button onclick={() => (item.checked = !item.checked)}>{item.name}</button></li>{/each}
+  {#each items.filter((item) => item.checked || !onlyChecked) as item}<li class:checked={item.checked}><button onclick={() => (item.checked = !item.checked)}>{item.name}</button></li>{/each}
 </ul>
 <button onclick={() => { items.push({ name: \`Item \${items.length + 1}\`, checked: false }); onadd?.(items.length) }}>Add</button>
 <label><input type="checkbox" bind:checked={done} /> Done</label>
@@ -80,6 +80,7 @@ const PROJECT = {
     "export default { component: List, args: { title: 'Groceries', items: [{ name: 'Milk', checked: false }], done: false, when: new Date('2026-02-01T00:00:00Z') } }",
     'export const Typical = {}',
     'export const Answered = { args: { onadd: (count) => Promise.resolve(count) } }',
+    'export const OnlyChecked = { args: { onlyChecked: true, onadd: undefined } }',
     'export const Updated = {',
     '  play: async ({ canvas, updateArgs, resetArgs }) => {',
     "    await updateArgs({ title: 'From play' })",
@@ -316,6 +317,30 @@ describe.skipIf(BROWSER_PATH === undefined)('a frame in use', () => {
       expect(played.status).toBe('ready')
       expect(await heading()).toBe('Played')
       expect(await page.locator('.tone').getAttribute('data-tone')).toBe('Played')
+    })
+
+    test("an `on…` prop the story sets to no function is edited as any other, and a callback it leaves out by hand can't be", async () => {
+      await openFrame(page, server, 'src/List.stories.js', 'OnlyChecked')
+      const items = page.locator('li')
+      expect(await items.count()).toBe(0)
+      await setEdits({ onlyChecked: false, onadd: 'not a function' })
+      expect(await items.count()).toBe(1)
+      expect((await args())?.slice(-2)).toEqual([
+        { name: 'onlyChecked', json: 'false', edited: true },
+        { name: 'onadd', fixed: 'undefined', edited: false },
+      ])
+      // As it renders, too
+      await page.evaluate((url) => {
+        const iframe = document.createElement('iframe')
+        iframe.setAttribute('data-args', JSON.stringify({ onlyChecked: false }))
+        iframe.src = url
+        document.body.append(iframe)
+      }, page.url())
+      const nested = page.frameLocator('iframe')
+      await eventually(async () => expect(await nested.locator('html').getAttribute('data-melzin-status')).toBe('ready'))
+      expect(await nested.locator('li').count()).toBe(1)
+      await setEdits({})
+      expect(await items.count()).toBe(0)
     })
 
     test("the <iframe>'s data-args edits the args as the story renders, and as it changes", async () => {
