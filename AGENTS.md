@@ -101,8 +101,8 @@ CI runs everything in the table on every push and pull request, on Bun 1.4.2 and
 - Unit-test the core. Test the shell against a real server or browser, as `tests/helpers.ts` sets them up.
 - A test that runs a command which can write to the home folder passes it a temporary `HOME`. A test once
   installed the skill into the real `~/.claude/skills`.
-- Vite's watcher drops a second change to the same file within 50 ms, so a test that saves a file twice waits
-  between the saves.
+- Vite's watcher drops a second change to the same file within 50 ms, and the server hears of it a moment later
+  (`src/writes.ts`), so a test that needs it to hear of each save waits between them.
 - When a change silences a check's false alarms, test what the check stops seeing too.
 - Before calling a change done, break each part of it on purpose and run the tests again. This has found parts no
   test covered, and bugs that reviews missed.

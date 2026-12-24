@@ -1,6 +1,7 @@
-// What the server notices while it runs: story files added and changed, a preview file created, and
-// files added that a stylesheet compiled by Tailwind scans for the classes it builds, in the root or
-// in a folder outside it. reloads.test.ts has the pages Vite loads again as it optimizes packages.
+// What the server notices while it runs: story files added and changed, a preview file created, files
+// written again too soon for Vite's watcher to tell of it, and files added that a stylesheet compiled
+// by Tailwind scans for the classes it builds, in the root or in a folder outside it. reloads.test.ts
+// has the pages Vite loads again as it optimizes packages.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { writeFileSync } from 'node:fs'
@@ -10,7 +11,7 @@ import { dirname, join } from 'node:path'
 import type { Browser, Page } from 'playwright-core'
 import type { MelzinServer } from '../src/server.ts'
 import { frameUrl, startServer } from '../src/server.ts'
-import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, eventually, launchBrowser, makeProject, openFrame, serve, styleOf } from './helpers.ts'
+import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, eventually, launchBrowser, makeProject, openFrame, readFrame, serve, styleOf } from './helpers.ts'
 
 setDefaultTimeout(TEST_TIMEOUT)
 
@@ -92,6 +93,122 @@ function changeOf(server: MelzinServer, path: string): Promise<number> {
 const STORIES = (component: string, story: string) => `import View from './${component}.svelte'\nexport default { component: View }\nexport const ${story} = {}\n`
 /** A preview file that loads the stylesheet, and lays its stories out this way. */
 const PREVIEW = (layout: string) => `import './src/app.css'\nexport default { parameters: { layout: '${layout}' } }\n`
+
+describe('a file written again too soon for the watcher to tell of it', () => {
+  /** How long after the server heard of a file it's written again, in ms: Vite's watcher tells of no other change to it for 50. */
+  const GAPS = [5, 15, 30, 45]
+  const DROPS_MS = 50
+
+  let root: string
+  let server: MelzinServer
+
+  beforeAll(async () => {
+    root = await makeProject({
+      'melzin.config.js': "export default { views: ['src/**/*.svelte'] }\n",
+      'melzin.preview.js': PREVIEW('padded'),
+      'src/app.css': 'body { background: rgb(1, 2, 3) }\n',
+      'src/Note.svelte': '<p>Note</p>\n',
+      'src/Note.stories.js': STORIES('Note', 'Typical'),
+      'src/Alone.svelte': '<script>let { text } = $props()</script>\n<p>{text}</p>\n',
+    })
+    server = await serve('.', { root })
+  }, HOOK_TIMEOUT)
+  afterAll(async () => {
+    await server?.close()
+    if (root !== undefined) await rm(root, { recursive: true, force: true })
+  }, HOOK_TIMEOUT)
+
+  /**
+   * Writes a file, and writes it again `gap` ms after the server heard of the first. Once more when a busy
+   * machine took longer over it than the watcher tells of nothing, as it tells of the second write then.
+   */
+  const writeTwice = async (file: string, first: string, then: string, gap: number) => {
+    const path = join(root, file)
+    for (let tries = 0; tries < 20; tries++) {
+      await Bun.sleep(100) // the watcher tells of the first write
+      const heard = changeOf(server, path)
+      await writeFile(path, first)
+      const since = await heard
+      await Bun.sleep(gap)
+      await writeFile(path, then)
+      if (performance.now() - since < DROPS_MS) return
+    }
+    throw new Error(`the machine is too busy to write ${file} again within ${DROPS_MS} ms`)
+  }
+
+  test('a stories file lists the stories of its last write', async () => {
+    for (const gap of GAPS) {
+      await writeTwice('src/Note.stories.js', '', STORIES('Note', `After${gap}`), gap)
+      await eventually(async () => expect(await storiesOf(server)).toEqual([`src/Note.stories.js#After${gap}`]))
+    }
+    expect(server.problems()).toEqual([])
+  })
+
+  test('a view with no stories file shows by its last write', async () => {
+    for (const gap of GAPS) {
+      await writeTwice('src/Alone.svelte', '<script>let { text } = $props()</script>\n', '<p>Alone</p>\n', gap)
+      await eventually(async () => expect(await storiesOf(server)).toContain('src/Alone.svelte#AsDesigned'))
+      await writeTwice('src/Alone.svelte', '', '<script>let { text } = $props()</script>\n<p>{text}</p>\n', gap)
+      await eventually(async () => expect(await storiesOf(server)).not.toContain('src/Alone.svelte#AsDesigned'))
+    }
+  })
+
+  test("so do the preview file's layout and the themes in its stylesheet", async () => {
+    for (const [index, gap] of GAPS.entries()) {
+      const isFullscreen = index % 2 === 0
+      await writeTwice('melzin.preview.js', '', PREVIEW(isFullscreen ? 'fullscreen' : 'padded'), gap)
+      await eventually(async () => {
+        const board = await (await fetch(new URL('/__melzin/board.json', server.url))).json()
+        expect(board.designs[0].startHeight === undefined).toBe(isFullscreen) // as tall as its size
+      })
+      await writeTwice('src/app.css', '', `[data-theme='after-${gap}'] { color: red }\n`, gap)
+      await eventually(async () => expect(server.themes().values).toEqual([`after-${gap}`]))
+    }
+  })
+
+  test('a server closed before it looked at a file again tells of nothing more', async () => {
+    const closed = await serve('.', { root })
+    const path = join(root, 'src', 'Note.svelte')
+    const heard: string[] = []
+    closed.vite.watcher.emit('change', path)
+    await writeFile(path, '<p>Note again</p>\n')
+    await closed.close()
+    closed.vite.watcher.on('change', (file) => heard.push(file))
+    await Bun.sleep(200)
+    expect(heard).toEqual([])
+  })
+
+  describe.skipIf(BROWSER_PATH === undefined)('in a frame open', () => {
+    let browser: Browser
+    let page: Page
+    beforeAll(async () => {
+      browser = await launchBrowser()
+      page = await browser.newPage()
+      await writeFile(join(root, 'src', 'Note.stories.js'), STORIES('Note', 'Typical'))
+      await eventually(async () => expect(await storiesOf(server)).toContain('src/Note.stories.js#Typical'))
+      await openFrame(page, server, 'src/Note.stories.js', 'Typical')
+    }, HOOK_TIMEOUT)
+    afterAll(async () => {
+      await browser?.close()
+    }, HOOK_TIMEOUT)
+
+    test('the component shows as last written, emptied before that or half-written', async () => {
+      for (const gap of GAPS) {
+        for (const [how, first] of [['emptied', ''], ['half-written', '<p class="note']] as const) {
+          await writeTwice('src/Note.svelte', first, `<p class="note">${how}, then whole ${gap} ms later</p>\n`, gap)
+          await eventually(async () => expect(await readFrame(page)).toMatchObject({ status: 'ready', text: `${how}, then whole ${gap} ms later` }))
+        }
+      }
+    })
+
+    test('the stylesheet applies as last written', async () => {
+      for (const gap of GAPS) {
+        await writeTwice('src/app.css', '', `body { background: rgb(0, 0, ${gap}) }\n`, gap)
+        await eventually(async () => expect(await styleOf(page, 'body', 'background-color')).toBe(`rgb(0, 0, ${gap})`))
+      }
+    })
+  })
+})
 
 test('a change to the preview file is taken in where the config names it too', async () => {
   const layout = (name: string) => `export default { parameters: { layout: '${name}' } }\n`

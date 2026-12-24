@@ -24,6 +24,9 @@
 // outside it that the compile read files in, which the server then watches. The frames get its new
 // CSS in place, through Vite's hot update.
 //
+// A file written again within a moment is followed to its last write (writes.ts), as Vite's watcher
+// tells of the first one only.
+//
 // Vite loads every page open again when it optimizes a package that a page imports for the first time
 // and that changes the packages it optimized before, and the server does when the preview file
 // changes. The server notes when, and a command whose page was loaded again as it loaded it or used
@@ -72,6 +75,7 @@ import { findThemes } from './themes.ts'
 import { installTimeZone } from './time-zone.ts'
 import { isPageFile, ownViews, ViewIndex, type ViewRead } from './view-index.ts'
 import { storyComponent } from './views.ts'
+import { followWrites } from './writes.ts'
 
 export { DEFAULT_PORT, FRAME_PATH, INDEX_JSON_PATH, VERSION, frameUrl }
 
@@ -502,9 +506,11 @@ function melzinPlugin(state: State, canvas: CanvasRoutes, commands: CommandRoute
       noteReloads(state, server)
       // The themes come from the CSS the preview loads, found again once it compiles anew
       const stylesheets = (scanned = scannedStylesheets(state, server, findAgain))
+      const writes = followWrites(server.watcher)
       server.httpServer?.on('close', () => {
         clearTimeout(themesTimer)
         stylesheets.close()
+        writes.close()
       })
       server.middlewares.use((request, response, next) => {
         if (canvas.handle(request, response) || commands.handle(request, response) || servePageViews(request, response, pages) || serveHtmlFolders(state.config.root, state.config.html, request, response)) return
