@@ -13,12 +13,17 @@ export interface PropInfo {
   name: string
   /** Its type, as written: 'readonly PollOption[]'. None: the view doesn't say. */
   type?: string
-  /** It can be left out: its type says so (`?`), or, with no type, it has a default. */
+  /** It can be left out: its type says so (`?`), or, with no type, it has a default or the view asks about it. */
   optional: boolean
   /** Its default, as written: "'Untitled'". */
   default?: string
   /** It can be bound, so a parent can write `bind:value`. */
   bindable?: boolean
+  /**
+   * A callback the view looks or works another way without: it asks about it, like a Delete button that only
+   * shows with `ondelete`, or its default does something in its place.
+   */
+  askedAbout?: boolean
   /** Its doc comment's text, on one line. */
   doc?: string
 }
@@ -117,4 +122,14 @@ export interface ViewProblem {
 export function stageOf(view: Pick<ViewInfo, 'props' | 'callbacks' | 'snippets' | 'rest' | 'extends'>, unnamed = false): Stage {
   if (view.callbacks.length > 0) return 3
   return unnamed || view.props.length > 0 || view.snippets.length > 0 || view.rest !== undefined || view.extends.length > 0 ? 2 : 1
+}
+
+/**
+ * The `on…` props a view doesn't get from a story that doesn't set them, where a frame gives it a logger for
+ * any other: those that aren't callbacks, and the callbacks the view asks about and a host can leave out.
+ */
+export function leftOut({ props, callbacks, snippets }: Pick<ViewInfo, 'props' | 'callbacks' | 'snippets'>): string[] {
+  const others = [...props, ...snippets].filter((prop) => CALLBACK_NAME.test(prop.name))
+  const asked = callbacks.filter((callback) => callback.askedAbout && callback.optional)
+  return [...others, ...asked].map((prop) => prop.name)
 }

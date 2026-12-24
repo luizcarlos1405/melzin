@@ -16,6 +16,7 @@ import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import type * as Svelte from 'svelte/compiler'
+import { asksAbout } from './asks.ts'
 import { has, walkTree, type Node } from './rules/script/tree.ts'
 import { withoutStyles } from './rules/text.ts'
 import { CALLBACK_NAME, stageOf, type ImportInfo, type PropInfo, type TypeInfo, type ViewInfo } from './types.ts'
@@ -83,8 +84,12 @@ export function readView(compiler: Compiler, text: string, file: string): ReadVi
 
 /** What a view's file says. Throws when it doesn't parse, with where and why. */
 export function analyzeSvelte(compiler: Compiler, source: string, file: string): ViewInfo {
-  const { ast, scripts, reading, imports, takes } = readView(compiler, source, file)
+  const view = readView(compiler, source, file)
+  const { ast, scripts, reading, imports, takes } = view
   const rendered = renderedNames(ast.fragment)
+  const asks = asksAbout(view)
+  /** Whether a type says if a prop can be left out. Where none does, the view does by asking about it. */
+  const isTyped = (prop: Prop) => takes.call?.typed === true || prop.type !== undefined || prop.typeText !== undefined
   const props: PropInfo[] = []
   const callbacks: PropInfo[] = []
   const snippets: PropInfo[] = []
@@ -94,7 +99,7 @@ export function analyzeSvelte(compiler: Compiler, source: string, file: string):
     if (prop.type !== undefined) referencesIn(prop.type.node, used)
     const typedSnippet = prop.type === undefined ? prop.typeText === undefined && prop.name === 'children' : isSnippet(prop.type, reading)
     if (typedSnippet || rendered.has(prop.local ?? prop.name)) snippets.push(info)
-    else if (isCallback(prop, reading)) callbacks.push(info)
+    else if (isCallback(prop, reading)) callbacks.push(asks(prop) ? { ...info, optional: info.optional || !isTyped(prop), askedAbout: true } : info)
     else props.push(info)
   }
   if (imports.some((entry) => entry.specifier === 'svelte' && entry.names.includes('createEventDispatcher'))) {
@@ -145,8 +150,8 @@ export interface Prop extends Member {
   /** The name the view's code calls it by, when the destructuring renames it. */
   local?: string
   default?: string
-  /** What its default is: a function, or plainly not one. */
-  defaultKind?: 'function' | 'value'
+  /** Its default, as the view's code has it. */
+  defaultNode?: Node
   bindable?: boolean
 }
 
@@ -387,7 +392,13 @@ function runesProps(statement: Node, declarator: Node, reading: Reading, read: P
     read.props.push(prop)
     byName.delete(member.name)
   }
-  for (const prop of byName.values()) read.props.push({ ...prop, optional: prop.default !== undefined })
+  const isAttribute = type !== undefined && isAttributes(fromType.ok ? fromType.extends : [oneLine(type)])
+  for (const prop of byName.values()) read.props.push({ ...prop, optional: prop.default !== undefined || isAttribute })
+}
+
+/** Whether these types, which the view doesn't declare, are an element's attributes, which can all be left out: `HTMLButtonAttributes`, `Omit<HTMLAttributes<HTMLDivElement>, 'class'>`. */
+function isAttributes(types: string[]): boolean {
+  return types.length > 0 && types.every((type) => /^(\w+<)*((HTML|SVG|MathML|DOM)\w*Attributes|SvelteHTMLElements)\b[^&{]*$/.test(type))
 }
 
 /** What the analyzer says of a props type it can't read. */
@@ -422,11 +433,11 @@ function destructured(pattern: Node, reading: Reading): { props: Prop[]; rest?: 
         const first: Node | undefined = right.arguments[0]
         if (first !== undefined) {
           prop.default = reading.source.slice(first.start, first.end)
-          prop.defaultKind = kindOf(first)
+          prop.defaultNode = first
         }
       } else {
         prop.default = reading.source.slice(right.start, right.end)
-        prop.defaultKind = kindOf(right)
+        prop.defaultNode = right
       }
       value = value.left
     }
@@ -477,18 +488,17 @@ function legacyProp(statement: Node, declarator: Node, name: string, reading: Re
   }
   if (prop.optional) {
     prop.default = reading.source.slice(declarator.init.start, declarator.init.end)
-    prop.defaultKind = kindOf(declarator.init)
+    prop.defaultNode = declarator.init
   }
   const doc = comment === undefined ? undefined : jsdocText(comment.value)
   if (doc !== undefined) prop.doc = doc
   return prop
 }
 
-/** Whether a default is a function, plainly not one, or can't be told. */
-function kindOf(node: Node): Prop['defaultKind'] {
-  if (node.type === 'ArrowFunctionExpression' || node.type === 'FunctionExpression') return 'function'
-  if (['Literal', 'ArrayExpression', 'ObjectExpression', 'TemplateLiteral', 'UnaryExpression', 'BinaryExpression'].includes(node.type)) return 'value'
-  return undefined
+/** Whether a default is plainly no function. `null` can be: none yet, as with `undefined`. */
+function isPlainValue(node: Node | undefined): boolean {
+  if (node?.raw === 'null') return false
+  return ['Literal', 'ArrayExpression', 'ObjectExpression', 'TemplateLiteral', 'UnaryExpression', 'BinaryExpression'].includes(node?.type ?? '')
 }
 
 // ---------------------------------------------------------------- reading types
@@ -587,7 +597,7 @@ function isCallback(prop: Prop, reading: Reading): boolean {
   if (!CALLBACK_NAME.test(prop.name)) return false
   if (prop.type !== undefined) return isFunction(prop.type, reading) !== false
   if (prop.typeText !== undefined) return true
-  return prop.defaultKind !== 'value'
+  return !isPlainValue(prop.defaultNode)
 }
 
 /** Whether a type is a function's: true, false, or undefined when it can't be told (a type from elsewhere). */
@@ -600,23 +610,12 @@ function isFunction(type: TypeNode, reading: Reading, depth = 0): boolean | unde
       return true
     case 'TSParenthesizedType':
       return isFunction({ node: node.typeAnnotation, source }, reading, depth + 1)
-    case 'TSUnionType': {
-      const each = (node.types as Node[]).filter((part) => !isNullish(part)).map((part) => isFunction({ node: part, source }, reading, depth + 1))
-      if (each.includes(true)) return true
-      return each.every((value) => value === false) ? false : undefined
-    }
+    case 'TSUnionType':
+      return isOne((node.types as Node[]).filter((part) => !isNullish(part)).map((part) => isFunction({ node: part, source }, reading, depth + 1)))
     case 'TSTypeLiteral':
-      return (node.members as Node[]).some((member) => member.type === 'TSCallSignatureDeclaration')
-    case 'TSTypeReference': {
-      const name = node.typeName?.type === 'Identifier' ? (node.typeName.name as string) : undefined
-      if (name === 'Function') return true
-      if (name !== undefined && ['Array', 'ReadonlyArray', 'Record', 'Map', 'Set', 'Date', 'Promise', 'Snippet'].includes(name)) return false
-      const declared = name === undefined ? undefined : reading.declared.get(name)
-      if (declared?.kind === 'alias') return isFunction({ node: declared.node.typeAnnotation, source: declared.source }, reading, depth + 1)
-      if (declared?.kind === 'interface') return (declared.node.body.body as Node[]).some((member) => member.type === 'TSCallSignatureDeclaration')
-      if (declared?.kind === 'typedef') return declared.type === undefined ? (declared.members === undefined ? undefined : false) : isFunction(declared.type, reading, depth + 1)
-      return undefined
-    }
+      return hasCall(node.members)
+    case 'TSTypeReference':
+      return isFunctionNamed(node.typeName, reading, depth)
     case 'TSAnyKeyword':
     case 'TSUnknownKeyword':
       return undefined
@@ -624,6 +623,38 @@ function isFunction(type: TypeNode, reading: Reading, depth = 0): boolean | unde
       // Keywords, literals, arrays, tuples, readonly, keyof, templates, mapped types: not functions
       return /^TS(\w+Keyword|LiteralType|ArrayType|TupleType|TypeOperator|TemplateLiteralType|MappedType)$/.test(node.type) ? false : undefined
   }
+}
+
+/** The same, for a type by its name. */
+function isFunctionNamed(type: Node | undefined, reading: Reading, depth: number): boolean | undefined {
+  if (type?.type !== 'Identifier') return undefined
+  const name: string = type.name
+  if (name === 'Function') return true
+  if (['Array', 'ReadonlyArray', 'Record', 'Map', 'Set', 'Date', 'Promise', 'Snippet'].includes(name)) return false
+  const declared = reading.declared.get(name)
+  switch (declared?.kind) {
+    case 'alias':
+      return isFunction({ node: declared.node.typeAnnotation, source: declared.source }, reading, depth + 1)
+    case 'interface': {
+      // It's what it extends too: interface SubmitHandler extends EventHandler<SubmitEvent> {}
+      const heritage = (declared.node.extends ?? []) as Node[]
+      return hasCall(declared.node.body.body) || (depth > 8 ? undefined : isOne(heritage.map((each) => isFunctionNamed(each.expression, reading, depth + 1))))
+    }
+    case 'typedef':
+      return declared.type === undefined ? (declared.members === undefined ? undefined : false) : isFunction(declared.type, reading, depth + 1)
+    default:
+      return undefined
+  }
+}
+
+/** Whether a type's members say how it's called: `{ (vote: Vote): void }`. */
+function hasCall(members: Node[]): boolean {
+  return members.some((member) => member.type === 'TSCallSignatureDeclaration')
+}
+
+/** Whether one of these is true, when some can't be told. */
+function isOne(each: (boolean | undefined)[]): boolean | undefined {
+  return each.includes(true) || (each.includes(undefined) ? undefined : false)
 }
 
 /** A Snippet, or a Snippet or nothing. */

@@ -2,13 +2,13 @@
 // nothing in it: its props, callbacks and snippets, with their types as written, defaults and docs;
 // the types they use; and its stage. On the poll's views, on the catalog fixture's awkward ones (props
 // typed in place, a rest prop, $bindable, JavaScript with no types, a props' type from another file),
-// and on views written here.
+// and on views written here. And which callbacks a view asks about, so its frames leave them out.
 
 import { describe, expect, test } from 'bun:test'
 import { readFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { analyzeView, type ViewInfo } from '../src/analyzer/index.ts'
-import { CALLBACK_NAME, stageOf } from '../src/analyzer/types.ts'
+import { CALLBACK_NAME, leftOut, stageOf } from '../src/analyzer/types.ts'
 import { CALLBACK_PROP } from '../src/client/callbacks.ts'
 
 /** Melzin's package: its Svelte reads the views written here. */
@@ -516,6 +516,328 @@ describe('the props', () => {
 {#if items.length === 0}<svg></svg>{/if}`)
     expect(view.types).toEqual([{ name: 'Item', text: 'interface Item { id: string }', members: [{ name: 'id', type: 'string', optional: false }] }])
     expect(view.svgs).toBe(3)
+  })
+})
+
+/** Those of these forms with which a view asks about its optional `onselect`: each is its script's last lines, its markup, or both. */
+async function asking(forms: readonly string[]): Promise<string[]> {
+  const asks = await Promise.all(
+    forms.map(async (form) => {
+      const script = form.split(/^[<{]/m)[0]!
+      const { callbacks } = await read(`<script lang="ts">
+  let { row, rows, locked, close, onselect }: { row: Row; rows: Row[]; locked: boolean; close: () => void; onselect?: (row: Row) => any } = $props()
+  let saving = $state(false)
+  const select = () => onselect?.(row)
+  function reselect() { select() }
+  function nothing() {}
+  ${script}
+</script>
+
+${form.slice(script.length)}`)
+      return callbacks.find((callback) => callback.name === 'onselect')?.askedAbout ?? false
+    }),
+  )
+  return forms.filter((_, index) => asks[index])
+}
+
+describe('a callback', () => {
+  test("is asked about where the view's look follows from it, or from whether it's set", async () => {
+    const forms = [
+      '{#if onselect}Pick{/if}',
+      '{#if locked}Locked{:else if onselect}Pick{/if}',
+      '{#if !locked && onselect}Pick{/if}',
+      '{#if onselect && !locked}Pick{/if}',
+      '{#if !onselect}Only to look at{/if}',
+      '{#if onselect !== undefined}Pick{/if}',
+      "{#if typeof onselect === 'function'}Pick{/if}",
+      '{#if Boolean(onselect)}Pick{/if}',
+      '{#if !onselect || onselect(row)}Row{/if}',
+      '{#if (onselect as unknown)}Pick{/if}',
+      '{#each onselect ? rows : [] as row}{row.name}{/each}',
+      '{#if locked}{@const onselect = row}Locked{:else if onselect}Pick{/if}',
+      '{#snippet cell()}{#if onselect}Pick{/if}{/snippet}',
+      "<p>{onselect ? 'Pick' : 'Look'}</p>",
+      '<p>{onselect}</p>',
+      '{@html onselect}',
+      '<p title={`Pick ${onselect}`}>Row</p>',
+      "<p title={onselect && 'Pick'}>Row</p>",
+      '<button disabled={!onselect}>Pick</button>',
+      '<button disabled={onselect}>Pick</button>',
+      "<svelte:element this={onselect ? 'button' : 'div'}>Row</svelte:element>",
+      "<div {...onselect && { role: 'button' }}>Row</div>",
+      '<div class:clickable={onselect}>Row</div>',
+      "<div style:cursor={onselect && 'pointer'}>Row</div>",
+      '<div class={{ clickable: onselect }}>Row</div>',
+      "<div class={['row', { clickable: onselect }]}>Row</div>",
+      '<Row class={{ clickable: onselect }} />',
+      '<Row selectable={!!onselect} />',
+      '<Row onselect={onselect ? () => onselect(row) : undefined} />',
+      '<p>{hintFor(!!onselect)}</p>',
+      "const actions = $derived([onselect && { label: 'Pick', run: () => onselect(row) }])",
+      "const actions = $derived.by(() => { const all = []; if (onselect) all.push({ label: 'Pick', run: onselect }); return all })",
+      "$effect(() => { if (onselect) document.title = 'Pick one' })",
+      "$effect(() => { if (!onselect) return; document.title = 'Pick one' })",
+    ]
+    expect(await asking(forms)).toEqual(forms)
+  })
+
+  test("is asked about where the view's look follows from what a variable has of it", async () => {
+    const forms = [
+      'const canPick = $derived(!locked && !!onselect)\n{#if canPick}Pick{/if}',
+      'const canPick = onselect !== undefined\n<Row {canPick} />',
+      'const pick = $derived(!locked && onselect)\n{#if pick}Pick{/if}',
+      "const pick = $derived(!locked && onselect)\nconst label = $derived(pick ? 'Pick' : 'Look')\n<p>{label}</p>",
+      "const isLocked = $derived(onselect ? locked : true)\n<p class={{ clickable: !isLocked }}>Row</p>",
+      '{#each rows as row}{@const canPick = !row.locked && onselect}{#if canPick}Pick{/if}{/each}',
+      'const pick = $derived(onselect ?? null)\n{#if pick}Pick{/if}',
+      'const canPick = $derived(!!onselect || undefined)\n<Row {canPick} />',
+      'const { canPick } = $derived({ canPick: !!onselect })',
+      'const [first] = $derived(onselect ? rows : [])',
+    ]
+    expect(await asking(forms)).toEqual(forms)
+  })
+
+  test("is asked about where something is made with it, and shows, is handed to a component or is kept in a list", async () => {
+    const forms = [
+      '{onselect && hint(onselect)}',
+      '<p title={onselect ? hint(onselect) : undefined}>Row</p>',
+      '{#if onselect && can(onselect)}Pick{/if}',
+      "const actions = $derived([onselect && action('Pick', onselect)].filter(Boolean))",
+      'const search = $derived(onselect && debounce(onselect, 300))\n{#if search}<input oninput={search}>{/if}',
+      'const pick = $derived(onselect ? () => onselect(row) : undefined)\n<Row onselect={pick} />',
+      'const pick = $derived(onselect && select)\n<button disabled={!pick} onclick={pick}>Pick</button>',
+      '{#each rows as row}{@const pick = onselect && (() => onselect(row))}{#if pick}<button onclick={pick}>Pick</button>{/if}{/each}',
+    ]
+    expect(await asking(forms)).toEqual(forms)
+  })
+
+  test('is asked about where the view does something else without it', async () => {
+    const forms = [
+      '<button onclick={onselect ?? close}>Pick</button>',
+      '<button onclick={onselect || close}>Pick</button>',
+      '<button onclick={onselect ? undefined : close}>Pick</button>',
+      '<button onclick={onselect && close}>Pick</button>',
+      '<button onclick={() => (onselect ?? close)(row)}>Pick</button>',
+      'const pick = $derived(onselect ?? close)\n<button onclick={pick}>Pick</button>',
+      'const pick = $derived(onselect ?? close)\nfunction pickNow() { pick(row) }',
+      '<button onclick={() => (onselect ? onselect(row) : close())}>Pick</button>',
+      '<button onclick={() => { if (onselect) onselect(row); else close() }}>Pick</button>',
+      '<button onclick={() => { if (onselect) return onselect(row); close() }}>Pick</button>',
+      '<button onclick={() => { if (onselect) { onselect(row); return } close() }}>Pick</button>',
+      '<button onclick={() => { if (!onselect) close() }}>Pick</button>',
+      '<button onclick={() => { !onselect && close() }}>Pick</button>',
+      '<button onclick={() => !onselect || close()}>Pick</button>',
+      "function onkey({ key }) { switch (key) { case 'Enter': if (onselect) { onselect(row); break } close() } }",
+      'function pickAll() { for (const each of rows) { if (onselect) { onselect(each); continue } close() } }',
+      'async function pick() { const isPicked = onselect ? await onselect(row) : true; if (isPicked) close() }',
+      "function hint() { if (!onselect) return 'Look'; return onselect(row) }",
+      'function pick() { if (onselect) pickAgain() }\nfunction pickAgain() { pick() }', // which never call it
+    ]
+    expect(await asking(forms)).toEqual(forms)
+  })
+
+  test("isn't asked about where the view only calls it, or guards the call and does nothing else without it", async () => {
+    const forms = [
+      '<button onclick={() => onselect?.(row)}>Pick</button>',
+      '<button onclick={() => onselect(row)}>Pick</button>',
+      '{#if onselect?.(row)}Picked{/if}',
+      '<div class={{ picked: onselect?.(row) }}>Row</div>',
+      '<button onclick={() => { if (onselect) onselect(row) }}>Pick</button>',
+      '<button onclick={() => onselect && onselect(row)}>Pick</button>',
+      '<button onclick={() => !onselect || onselect(row)}>Pick</button>',
+      '<button onclick={() => { if (!locked && onselect) onselect(row) }}>Pick</button>',
+      '<button onclick={() => { if (onselect && !locked) onselect(row) }}>Pick</button>',
+      "<button onclick={() => { if (typeof onselect === 'function') onselect(row) }}>Pick</button>",
+      '<button onclick={() => { if (Boolean(onselect)) onselect!(row) }}>Pick</button>',
+      '<button onclick={() => (onselect ? onselect(row) : null)}>Pick</button>',
+      '<button onclick={() => { if (!onselect) return; onselect(row) }}>Pick</button>',
+      '<button onclick={() => { if (!onselect) { return } onselect(row) }}>Pick</button>',
+      'function pick() { if (!onselect) return null; return onselect(row) }',
+      '<button onclick={() => { if (onselect) { close(); onselect(row) } }}>Pick</button>',
+      "function onkey(event) { if (event.key === 'Enter' && onselect) { event.preventDefault(); onselect(row) } }",
+      "function onkey({ key }) { switch (key) { case 'Enter': if (!onselect) break; onselect(row) } }",
+      'async function pick() { if (!onselect) return; saving = true; await onselect(row); saving = false }',
+      'async function pick() { if (onselect && (await onselect(row)) === false) return; close() }',
+      'function pickAll() { for (const each of rows) { if (!onselect) continue; onselect(each) } }',
+      'function pick() { if (onselect) onselect(rows.filter((each) => { return !each.locked })[0]); close() }',
+      'function pick() { if (onselect) { if (locked) return; onselect(row) } close() }',
+      'function pick() { if (onselect) close(); else return; onselect(row) }',
+      'function pick() { if (onselect) select() }',
+      'function pick() { if (onselect) reselect() }',
+      '$effect(() => { if (onselect) setTimeout(() => onselect(row), 300) })',
+      "$effect(() => { if (!onselect) return; const pick = () => onselect(row); addEventListener('focus', pick); return () => removeEventListener('focus', pick) })",
+      '$effect(() => { if (onselect) new ResizeObserver(() => onselect(row)).observe(document.body) })',
+      '$effect(() => { if (onselect) (async () => { await onselect(row) })() })',
+      '$effect(() => { onselect && setTimeout(onselect, 300) })',
+      '<button onclick={() => onselect && setTimeout(onselect, 300)}>Pick</button>',
+      'function pickSoon() { return onselect && setTimeout(onselect, 300) }',
+      '$effect(() => { void onselect })',
+      '<button onclick={onselect ?? (() => {})}>Pick</button>',
+      '<button onclick={onselect ?? nothing}>Pick</button>',
+      '<button onclick={onselect ?? noop}>Pick</button>', // imported, as from lodash
+    ]
+    expect(await asking(forms)).toEqual([])
+  })
+
+  test("isn't asked about where the view only calls or guards what a variable has of it, or never reads the variable", async () => {
+    const forms = [
+      'const canPick = $derived(!locked && !!onselect)',
+      'const canPick = $derived(!locked && !!onselect)\n<button onclick={() => { if (canPick) onselect(row) }}>Pick</button>',
+      'const canPick = $derived(!locked && !!onselect)\n<button onclick={canPick ? () => onselect(row) : undefined}>Pick</button>',
+      'const pick = $derived(!locked && onselect)\nfunction pickNow() { if (pick) pick(row) }',
+      'const pick = $derived(locked ? undefined : onselect)\nfunction pickNow() { pick?.(row) }',
+      'const pick = $derived(!locked && onselect)\nconst pickNow = $derived(saving ? undefined : pick)\nfunction go() { if (pickNow) pickNow(row) }',
+      'const pick = $derived(onselect ? () => onselect(row) : undefined)\n<button onclick={pick}>Pick</button>',
+      'const pick = $derived(onselect && select)\n<button onclick={() => pick?.()}>Pick</button>',
+      'const pick = $derived(onselect ? select : undefined)\n<button onclick={() => { if (pick) pick() }}>Pick</button>',
+      'const pick = $derived(onselect && debounce(onselect, 300))\n<button onclick={() => { if (pick) pick(row) }}>Pick</button>',
+      'const pick = $derived(onselect ?? nothing)\n<button onclick={() => { if (onselect) pick(row) }}>Pick</button>',
+      '{#each rows as row}{@const pick = onselect && (() => onselect(row))}<button onclick={pick}>Pick</button>{/each}',
+      'const pick = $derived(onselect && again)\nconst again = $derived(pick && rows)', // which go round
+    ]
+    expect(await asking(forms)).toEqual([])
+  })
+
+  test("isn't asked about in a view that throws without it, which needs it", async () => {
+    const forms = [
+      "if (!onselect) throw new Error('List needs onselect')\n{#if onselect}Pick{/if}",
+      "$effect(() => { if (saving || !onselect) { close(); throw new Error('List needs onselect') } })\n<button disabled={!onselect}>Pick</button>",
+      "if (onselect) select()\nelse throw new Error('List needs onselect')\n{#if onselect}Pick{/if}",
+    ]
+    expect(await asking(forms)).toEqual([])
+    const throwsAtItsAnswer = "async function pick() { if ((await onselect?.(row)) === false) throw new Error('Not picked') }\n{#if onselect}Pick{/if}"
+    expect(await asking([throwsAtItsAnswer])).toEqual([throwsAtItsAnswer])
+  })
+
+  test("isn't asked about where it's an element's event handler, or goes to a component or a function, which may ask in turn", async () => {
+    const forms = [
+      '<button onclick={onselect}>Pick</button>',
+      '<button {onselect}>Pick</button>',
+      '<button on:click={onselect}>Pick</button>',
+      '<button onclick={locked ? undefined : onselect}>Pick</button>',
+      '<button onclick={onselect ? (event) => { event.stopPropagation(); onselect(row) } : undefined}>Pick</button>',
+      '<button onclick={onselect ? select : undefined}>Pick</button>',
+      '<button on:click={onselect ? select : undefined}>Pick</button>',
+      '<button onclick={onselect && select}>Pick</button>',
+      '<button onclick={onselect && once(onselect)}>Pick</button>',
+      '<Row {onselect} />',
+      '<Row pick={onselect} />',
+      'const canPick = $derived(!locked && !!onselect)\n<Row pick={canPick ? onselect : undefined} />',
+      '<my-row pick={onselect}></my-row>',
+      '<div use:drag={onselect}>Row</div>',
+      '{@render cell(onselect)}',
+      'close(onselect)',
+      '<div class={once(onselect)}>Row</div>',
+    ]
+    expect(await asking(forms)).toEqual([])
+  })
+
+  test("is asked about in a view that parses but doesn't compile, too", async () => {
+    const forms = ['{@const misplaced = row}{#if onselect}Pick{/if}']
+    expect(await asking(forms)).toEqual(forms)
+  })
+
+  test("isn't asked about where the name is another's", async () => {
+    const forms = [
+      '{#each rows as onselect}{#if onselect}Row{/if}{/each}',
+      '{#snippet cell(onselect)}{#if onselect}Row{/if}{/snippet}',
+      '{#if locked}{@const onselect = row}{#if onselect}Row{/if}{/if}',
+      '{#each rows as pick}{#if locked}{@const pick = onselect}<button onclick={pick}>Pick</button>{/if}{#if pick}Row{/if}{/each}',
+      '{#if row.onselect}Row{/if}',
+      '<div class={{ onselect: row.onselect }}>Row</div>',
+      '<button onclick={(onselect) => (onselect ? close() : null)}>Pick</button>',
+      'function label(onselect) { return onselect ? 1 : 2 }',
+      'const row2 = { onselect: true }',
+    ]
+    expect(await asking(forms)).toEqual([])
+  })
+
+  test('is asked about by the name the view gives it, or as a member of its props', async () => {
+    const asked = async (props: string, markup: string) => {
+      const { callbacks } = await read(`<script lang="ts">\n  let ${props}: { ondelete?: () => void; onsave?: () => void } = $props()\n  const other = { ondelete: 1 }\n</script>\n\n${markup}`)
+      return callbacks.filter((callback) => callback.askedAbout).map((callback) => callback.name)
+    }
+    expect(await asked('{ ondelete: remove, onsave }', '{#if remove}Delete{/if}{#if ondelete}Not it{/if}')).toEqual(['ondelete'])
+    expect(await asked('{ ondelete: remove, onsave }', '{#if ondelete}Not it{/if}')).toEqual([])
+    expect(await asked('props', "{#if props.ondelete}Delete{/if}{#if props['onsave']}Save{/if}")).toEqual(['ondelete', 'onsave'])
+    expect(await asked('props', '{#if (props as any).ondelete}Delete{/if}<button onclick={() => { if (props.onsave) props.onsave() }}>Save</button>')).toEqual(['ondelete'])
+    expect(await asked('props', '{#if other.ondelete}Not it{/if}{#if ondelete}Nor this{/if}{#each [other] as props}{#if props.ondelete}Nor this{/if}{/each}')).toEqual([])
+    expect(await asked('{ onsave, ...rest }', '{#if rest.ondelete}Delete{/if}')).toEqual(['ondelete'])
+    expect(await asked('{ onsave }', '{#if ondelete}Not it{/if}')).toEqual([])
+
+    const inModule = await read(`<script module>\n  const onsave = 1\n  export const has = onsave ? 1 : 2\n</script>\n\n<script>\n  let { onsave } = $props()\n</script>\n\n<button onclick={onsave}>Save</button>`)
+    expect(inModule.callbacks).toEqual([{ name: 'onsave', optional: false }])
+    const legacy = await read('<script>\n  export let onsave\n  $: canSave = !!onsave\n</script>')
+    expect(legacy.callbacks.map((callback) => callback.askedAbout)).toEqual([true])
+  })
+})
+
+describe('what a frame leaves out when a story does', () => {
+  /** What it leaves out of a view that asks about `ondelete` and only calls `onsave`. */
+  const out = async (script: string, lang = ' lang="ts"') =>
+    leftOut(await read(`<script${lang}>\n  ${script}\n</script>\n\n{#if ondelete}Delete{/if}<button onclick={() => onsave?.()}>Save</button>`))
+
+  test('the optional callbacks the view asks about, not one its type says must be there', async () => {
+    expect(await out('let { ondelete, onsave }: { ondelete?: () => void; onsave?: () => void } = $props()')).toEqual(['ondelete'])
+    expect(await out('let { ondelete, onsave }: { ondelete: () => void; onsave: () => void } = $props()')).toEqual([])
+    expect(await out('let { ondelete, onsave }: { ondelete: (() => void) | undefined; onsave?: () => void } = $props()')).toEqual([])
+  })
+
+  test('with no type, those the view asks about, which says they can be left out', async () => {
+    expect(await out('let { ondelete, onsave } = $props()', '')).toEqual(['ondelete'])
+    expect(await out('export let ondelete\n  export let onsave', '')).toEqual(['ondelete'])
+    expect(await out('/** @type {{ ondelete: () => void, onsave?: () => void }} */\n  let { ondelete, onsave } = $props()', '')).toEqual([])
+    const view = await read('<script>\n  let { ondelete, onsave } = $props()\n</script>\n\n{#if ondelete}Delete{/if}<button onclick={onsave}>Save</button>')
+    expect(view.callbacks).toEqual([
+      { name: 'ondelete', optional: true, askedAbout: true },
+      { name: 'onsave', optional: false },
+    ])
+  })
+
+  test("with a type from another file, none, as it may say they must be there; an element's attributes are all optional", async () => {
+    const typed = (type: string) => out(`import type { Other } from './props.ts'\n  let { ondelete, onsave }: ${type} = $props()`)
+    expect(await typed('Other')).toEqual([])
+    expect(await typed('Other & { title: string }')).toEqual([])
+    expect(await typed('HTMLButtonAttributes')).toEqual(['ondelete'])
+    expect(await typed("Omit<HTMLAttributes<HTMLDivElement>, 'class'> & { title: string }")).toEqual(['ondelete'])
+    expect(await typed("WithElementRef<SvelteHTMLElements['button']>")).toEqual(['ondelete'])
+    expect(await typed('HTMLButtonAttributes & Other')).toEqual([])
+    expect(await typed('WithElementRef<HTMLButtonAttributes & { ondelete: () => void }>')).toEqual([])
+    expect(await out('interface Props extends HTMLButtonAttributes { onsave: () => void }\n  let { ondelete, onsave }: Props = $props()')).toEqual(['ondelete'])
+    expect(await out('interface Props extends HTMLButtonAttributes, Other { onsave: () => void }\n  let { ondelete, onsave }: Props = $props()')).toEqual([])
+  })
+
+  test('those whose default does something in their place, not those whose default does nothing or is from elsewhere', async () => {
+    const typed = (defaults: string, more = '', types = '{ ondelete?: () => void; onsave?: () => void }') => out(`let { ${defaults} }: ${types} = $props()\n  ${more}`)
+    expect(await typed('ondelete, onsave = () => { isOpen = false }', 'let isOpen = $state(true)')).toEqual(['ondelete', 'onsave'])
+    expect(await typed('ondelete, onsave = close', 'let isOpen = $state(true)\n  function close() { isOpen = false }')).toEqual(['ondelete', 'onsave'])
+    expect(await out('let { ondelete, onsave = () => true } = $props()', '')).toEqual(['ondelete', 'onsave'])
+    expect(await typed('ondelete = () => {}, onsave')).toEqual([])
+    expect(await typed('ondelete = nothing, onsave', 'const nothing = () => {}')).toEqual([])
+    expect(await typed('ondelete = fallback, onsave', "import { fallback } from './fallback.ts'")).toEqual([])
+    // A type that says it must be there
+    expect(await typed('ondelete, onsave = () => { isOpen = false }', 'let isOpen = $state(true)', '{ ondelete: () => void; onsave: () => void }')).toEqual([])
+    // No default
+    expect(await out('let { ondelete = undefined, onsave } = $props()', '')).toEqual(['ondelete'])
+    expect(await out('let { ondelete = null, onsave = null } = $props()', '')).toEqual(['ondelete'])
+  })
+
+  test("not one whose type is a function's through what it extends, or may be", async () => {
+    const typed = (types: string) => out(`${types}\n  let { ondelete, onsave }: { ondelete: Handler; onsave: Handler } = $props()`)
+    expect(await typed('interface Call { (): void }\n  interface Handler extends Call {}')).toEqual([])
+    expect(await typed("import type { EventHandler } from 'svelte/elements'\n  interface Handler extends EventHandler<SubmitEvent, HTMLFormElement> {}")).toEqual([])
+    expect(await typed('interface Base { at: string }\n  interface Handler extends Base {}')).toEqual(['ondelete', 'onsave'])
+    expect(await typed('interface Handler extends Handler {}')).toEqual([]) // as it's being written
+  })
+
+  test("the on… props that aren't callbacks, asked about or not", async () => {
+    const view = await read(`<script lang="ts">
+  import type { Snippet } from 'svelte'
+  let { onlyStep, online, onheader, title, onsave }: { onlyStep?: boolean; online: boolean; onheader?: Snippet; title?: string; onsave: () => void } = $props()
+</script>
+
+{#if title}{title}{/if}{@render onheader?.()}`)
+    expect(leftOut(view)).toEqual(['onlyStep', 'online', 'onheader'])
   })
 })
 

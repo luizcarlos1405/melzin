@@ -1,10 +1,10 @@
 // Only the analyzer knows Svelte's compiler (decision 11): src/analyzer/svelte.ts is the one module in
-// src/ that loads svelte/compiler. With the rules about how Svelte writes a component
-// (analyzer/rules/svelte/), it's loaded by the analyzer's index, only when a view is read, and by the
-// plugin for ESLint. The rules about plain JavaScript (analyzer/rules/script/) need none of it. The
-// renderer compiles views through vite-plugin-svelte, and the catalog and the isolation check read them
-// through the analyzer's index, knowing no Svelte: the analyzer says which files are views, and which
-// icon packages are made for them.
+// src/ that loads svelte/compiler. With what tells whether a view asks about a callback (analyzer/asks.ts)
+// and the rules about how Svelte writes a component (analyzer/rules/svelte/), it's loaded by the
+// analyzer's index, only when a view is read, and by the plugin for ESLint. The rules about plain
+// JavaScript (analyzer/rules/script/) need none of it. The renderer compiles views through
+// vite-plugin-svelte, and the catalog and the isolation check read them through the analyzer's index,
+// knowing no Svelte: the analyzer says which files are views, and which icon packages are made for them.
 
 import { describe, expect, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -74,7 +74,7 @@ describe("Svelte's compiler", () => {
 
 /** The analyzer's modules about Svelte. */
 function knowsSvelte(file: string): boolean {
-  return file === 'analyzer/svelte.ts' || file.startsWith('analyzer/rules/svelte/')
+  return ['analyzer/svelte.ts', 'analyzer/asks.ts'].includes(file) || file.startsWith('analyzer/rules/svelte/')
 }
 
 describe('the catalog and the isolation check', () => {
