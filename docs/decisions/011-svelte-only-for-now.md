@@ -1,7 +1,9 @@
 # 11. Svelte only for now, with other frameworks kept possible
 
 - **Status:** accepted. That the canvas knows no framework is superseded by
-  [17](017-melzin-designs-its-own-canvas.md): its own controls are Svelte views, compiled with Melzin's Svelte.
+  [17](017-melzin-designs-its-own-canvas.md): its own controls are Svelte views, compiled with Melzin's Svelte. The
+  React renderer is superseded by [19](019-plain-html-pages-test-the-line-around-svelte.md): plain HTML pages test the
+  line.
 - **Date:** 2026-12-03
 - **New**, keeping [2](002-views-are-svelte-components.md) and [7](007-plain-svelte-and-its-own-vite-server.md) as
   they are

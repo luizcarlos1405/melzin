@@ -81,8 +81,9 @@ CI runs everything in the table on every push and pull request, on Bun 1.4.2 and
 - **Only the renderer, the analyzer and the canvas's views know Svelte** ([11](docs/decisions/011-svelte-only-for-now.md),
   [17](docs/decisions/017-melzin-designs-its-own-canvas.md)). `src/analyzer/svelte.ts` is the one module in `src/`
   that loads `svelte/compiler`, and `tests/analyzer-boundary.test.ts` checks it. The canvas's views are compiled by
-  Melzin's build (`build.ts`), with Melzin's own Svelte, never the project's. Everything else stays framework-free,
-  so a React renderer can test the line later (#19).
+  Melzin's build (`build.ts`), with Melzin's own Svelte, never the project's. Everything else stays framework-free:
+  plain HTML pages are views too, and test the line
+  ([19](docs/decisions/019-plain-html-pages-test-the-line-around-svelte.md), #20).
 - **The isolation rules are Melzin's own** ([15](docs/decisions/015-melzin-checks-the-isolation-rules-itself.md)),
   in `src/analyzer/rules/`. `melzin check` and `melzin/eslint` run the same rules, with the same names, messages
   and silencing comments. An AI agent mostly reads the messages, so a false alarm is worse than a miss, and a
