@@ -559,7 +559,8 @@ const EXTREMES: Rgba[] = [
  * away by the boxes around it (visually hidden in a box of 2 px or less, scrolled out of one) or
  * outside the frame; hidden by a solid color, or under something that paints and takes the pointer (a
  * dialog's backdrop); out of reach, inert or behind a modal dialog; and emoji, drawn in colors of
- * their own. Text in a shadow root or a form field isn't looked at.
+ * their own. Text in a shadow root or a form field isn't looked at, nor are the last texts of a page
+ * with too many to look at in time (MOST_MS in stack.ts).
  */
 export function lowContrast(win: Window, doc: Document, measures: Measures = measurer(win, doc)): { low: LowContrast[]; unmeasured: { el: Element; text: string }[] } {
   const { style } = measures

@@ -534,6 +534,30 @@ describe.skipIf(BROWSER_PATH === undefined)('the page checks', () => {
         expect(await asked(`${css} .two::before { background: #1f2937 }`)).toEqual({ times: 5, sheet: true })
       })
 
+      test('a page that is long to answer is asked about the texts there is time for', async () => {
+        /** How many of 20 faint texts are noted on a page that takes `ms` for each answer, by its clock. */
+        const noted = async (ms: number, css = '') => {
+          const found = await inPage({ '/': onPage(css, '<p class="faint">Faint</p>'.repeat(20)) }, async (page) => {
+            await page.evaluate((ms) => {
+              let late = 0
+              performance.now = () => Performance.prototype.now.call(performance) + late
+              document.elementsFromPoint = (x, y) => {
+                late += ms
+                return Document.prototype.elementsFromPoint.call(document, x, y)
+              }
+            }, ms)
+            return call(page, 'check', { fixedHeight: true })
+          })
+          expect(found).toMatchObject([{ kind: 'contrast', text: 'Faint' }])
+          return (found as { count: number }[])[0]!.count
+        }
+        expect(await noted(1100)).toBe(5)
+        // With a kind of pseudo-element there it's asked three times at each, and with both, six
+        const paper = (kind: string) => `p { position: relative; isolation: isolate } p${kind} { content: ''; position: absolute; inset: 0; z-index: -1; background: #1f2937 }`
+        expect(await noted(1100, paper('::before'))).toBe(2)
+        expect(await noted(450, `${paper('::before')} ${paper('::after')}`)).toBe(2)
+      })
+
       test('the page is as it was, and heard nothing, also when it could not be asked', async () => {
         const body = `<p id="none" style="pointer-events: none">Fine</p><p id="some">Fine</p><p class="tag">Fine</p><dialog id="modal">Fine</dialog>
           <script>

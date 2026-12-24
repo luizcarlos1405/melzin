@@ -213,7 +213,8 @@ src/Noisy.stories.ts:Default
   says so. Where nobody can tell what's behind a text, it gets the benefit of the doubt: on a gradient, it's too faint
   only when it is on each of the gradient's colors. Text gets no note, however faint, when it's disabled,
   `aria-hidden`, covered, cut away, scrolled out of its box, `inert` or behind an open modal dialog, nor in a form
-  field or a shadow root. Neither do emoji, which are drawn in colors of their own.
+  field or a shadow root. Neither do emoji, which are drawn in colors of their own. On a page of thousands of texts,
+  the check may not get to them all.
 
 A bracket says which frames had the problem, when not all of them: `[dark]`, `[mobile]`, `[mobile · dark]`.
 

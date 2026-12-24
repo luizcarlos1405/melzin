@@ -91,20 +91,31 @@ interface Listed<T> {
   both: Element[]
 }
 
+/**
+ * About how long the page is asked, in ms. An answer takes longer the more there is on the page, and a
+ * page of thousands of texts on as many pseudo-elements would take longer than a check waits. A note
+ * isn't worth a check that fails, so the texts there's no time for are left out.
+ */
+const MOST_MS = 5000
+
 function listsAt<T extends Spot>(win: Window, doc: Document, texts: readonly T[], { style }: Measures, pseudos: Pseudos): Listed<T>[] {
   const mixed = [...pseudos.values()].some((found) => found.size > 0)
   const asIs = !mixed && ![...doc.querySelectorAll('body, body *')].some((el) => style(el).pointerEvents === 'none')
+  const counted = [...pseudos].filter(([, found]) => [...found.values()].some(({ counts }) => counts))
   return asking(win as Win, doc, asIs, (takes) => {
     const at = ({ x, y }: Spot) => doc.elementsFromPoint(x, y)
     takes('')
-    const listed = texts.map((text): Listed<T> => {
+    // Each kind is asked for twice, and two once more: this much of the time is for the elements
+    const until = win.performance.now() + MOST_MS / (1 + 2 * counted.length + (counted.length > 1 ? 1 : 0))
+    const listed: Listed<T>[] = []
+    for (const text of texts) {
+      if (win.performance.now() > until) break
       const own = at(text)
-      return { text, own, top: own.includes(text.el) ? null : doc.elementFromPoint(text.x, text.y), kinds: [], both: [] }
-    })
-    for (const [name, found] of pseudos) {
-      if (![...found.values()].some(({ counts }) => counts)) continue
+      listed.push({ text, own, top: own.includes(text.el) ? null : doc.elementFromPoint(text.x, text.y), kinds: [], both: [] })
+    }
+    for (const [name, found] of counted) {
       takes(name)
-      const here = texts.map(at)
+      const here = listed.map(({ text }) => at(text))
       takes('', name)
       for (const [i, { text, kinds }] of listed.entries()) {
         if (here[i]!.some((el) => found.get(el)?.counts)) kinds.push({ name, all: at(text), here: here[i]! })
