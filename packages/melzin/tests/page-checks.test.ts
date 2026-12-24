@@ -359,6 +359,38 @@ describe.skipIf(BROWSER_PATH === undefined)('the page checks', () => {
         )
       })
 
+      test("a table's row, and the group it's in, are behind their cells and over the table", async () => {
+        const css = 'table { background: #1f2937; color: #111111 }'
+        const table = '<table><tr><td>Fine</td><td class="pale">Pale</td></tr></table>'
+        const before = "content: ''; position: absolute; inset: 0"
+        // A layer in each cell, behind its text
+        const fill = 'td { position: relative } i { position: absolute; inset: 0; z-index: -1 }'
+        const filled = '<table><tr><td><i></i>Fine</td><td class="pale"><i></i>Pale</td></tr></table>'
+        // Rows that are no tr, on the page's own dark color
+        const rows = '.rows { display: table-row-group } .row { display: table-row } .row span { display: table-cell } .on { background: #ffffff; color: #111111 }'
+        await expectNotes(
+          ['a row', `${css} tr { background: #ffffff }`, table, PALE],
+          ['a head and a foot', `${css} thead { background: #ffffff } tfoot { background: #eeeeee }`, '<table><thead><tr><th>Fine</th><th class="pale">Pale</th></tr></thead><tfoot><tr><td>Fine</td><td class="pale">Pale</td></tr></tfoot></table>', 'Pale: 1.3, #cccccc on #eeeeee', PALE],
+          ['a row on its group', `${css} tbody { background: #1f2937 } tr { background: #ffffff }`, table, PALE],
+          ['a cell on its row', `${css} tr { background: #1f2937 } td { background: #ffffff }`, table, PALE],
+          ['cells that take no pointer', `${css} tr { background: #ffffff } td { pointer-events: none }`, table, PALE],
+          ['cells that go on into the next row', `${css} .on { background: #ffffff } .on + tr { color: #ffffff }`, '<table><tr class="on"><td rowspan="2">Fine</td><td rowspan="2" class="pale">Pale</td><td>Fine</td></tr><tr><td>Fine</td></tr></table>', PALE],
+          ['elements with no box between them', `${rows} .none { display: contents }`, '<div class="rows on"><div class="none"><div class="row"><div class="none"><span>Fine</span><span class="pale">Pale</span></div></div></div></div>', PALE],
+          ['a block right in a row, with no cell', rows, '<div class="row on"><p>Fine</p></div><div class="row on"><p class="pale">Pale</p></div>', PALE],
+          ['a text right in a row, under a tint', `${rows} main::after { ${before}; background: rgb(255 255 255 / 0.8); pointer-events: none }`, '<div class="on"><div class="row on">Fine</div><div class="row on"><b class="pale" style="display: contents">Pale</b></div></div><div class="row">Fine</div><div class="row faint">Faint</div>', PALE, FAINT],
+          // A row that's moved takes its color along, over the next one, and not its group's
+          ['a row over another', `${css} table { border-spacing: 0 } .on { background: #ffffff; transform: translateY(26px) } .on + tr td { background: #1f2937 }`, '<table><tr class="on"><td>Fine</td><td class="pale">Pale</td></tr><tr><td>Hidden</td><td>Hidden</td></tr></table>', PALE],
+          ["a row moved off its group's color", 'table { background: #ffffff; color: #111111; border-spacing: 0 } tbody { background: #1f2937 } tbody tr { transform: translateY(26px) } tfoot { color: transparent }', '<table><tbody><tr><td>Fine</td><td class="pale">Pale</td></tr></tbody><tfoot><tr><td>Under</td><td>Under</td></tr></tfoot></table>', PALE],
+          ['two rows on their group', `${css} table { border-spacing: 0 } tbody { background: rgb(255 255 255 / 0.5) } .on { transform: translateY(26px) } .on + tr { color: transparent }`, '<table><tr class="on"><td>Fine</td><td class="faint">Faint</td></tr><tr><td>Under</td><td>Under</td></tr></table>', 'Faint: 2.4, #4b5563 on #8f949b'],
+          ['a layer at a z-index below 0, that the row keeps over its color', `${css} tr { background: #1f2937; isolation: isolate } ${fill} i { background: #ffffff }`, filled, PALE],
+          ['one that the row hides', `${css} table { isolation: isolate } tr { background: #ffffff } ${fill} i { background: #1f2937 }`, filled, PALE],
+          ['a row with a ::before over its color', `${css} tr { position: relative; isolation: isolate; background: #1f2937 } tr::before { ${before}; z-index: -1; background: #ffffff }`, table, PALE],
+          ['a row with a ::before over the color of its group', `${css} tbody { background: #1f2937 } tr { position: relative; isolation: isolate } tr::before { ${before}; z-index: -1; background: #ffffff }`, table, PALE],
+          ['a row with a ::before under its cells only', `${css} tbody { background: #1f2937 } tr, td { position: relative } tr::before { ${before}; background: #ffffff }`, table, PALE],
+          ['a row with a ::before under it', `${css} tr { position: relative; background: #ffffff } tr::before { ${before}; z-index: -1; background: #1f2937 }`, table, PALE],
+        )
+      })
+
       test('text under a layer is left alone when the layer hides it, or paints something and takes the pointer', async () => {
         const css = '.over { position: absolute; inset: 0; width: 200px; height: 100px }'
         const under = '<p class="faint">Faint</p><div class="over"></div>'

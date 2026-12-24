@@ -64,10 +64,11 @@ export function stacksAt<T extends Spot>(win: Window, doc: Document, texts: read
   return listsAt(win, doc, texts, measures, pseudos).flatMap(({ text, own, top, kinds }) => {
     const el = boxOf(text.el, style)
     if (!own.includes(el) && top !== text.el && doc.elementFromPoint(text.x, text.y) !== text.el) return []
-    const layers = layersAt(
+    const listed = layersAt(
       own,
       kinds.map(({ name, here, all }) => ({ all, here: here.map((each) => placed(each, name)) })),
     )
+    const layers = withRows(listed, own, el, pseudos, style)
     const { over, behind } = aroundText(
       el,
       layers.map((layer) => (el.contains(layer.el) ? { ...layer, level: levelIn(el, layer, pseudos, style) } : layer)),
@@ -110,6 +111,31 @@ function listsAt<T extends Spot>(win: Window, doc: Document, texts: readonly T[]
   })
 }
 
+/**
+ * With the rows of the tables there, and the groups they're in, like a tbody: the page never lists
+ * them, so they're found from what's right in one, as a cell is, or the text itself. Each is painted
+ * under what's in it, but for what a z-index below 0 takes under it too, when it isn't a stacking
+ * context.
+ */
+function withRows(layers: readonly Layer<Element>[], own: readonly Element[], text: Element, pseudos: Pseudos, style: StyleOf): Layer<Element>[] {
+  const all = [...layers]
+  for (const each of [text, ...own]) {
+    for (let box = isRow(each, style) ? each : boxAround(each, style); box !== null && isRow(box, style); box = boxAround(box, style)) {
+      const row = box
+      if ((isBare(style(row)) && row !== text) || all.some(({ el, pseudo }) => pseudo === undefined && el === row)) continue
+      const keeps = isContext(row, style)
+      const last = all.findLastIndex((layer) => row.contains(layer.el) && (keeps || (levelIn(row, layer, pseudos, style) ?? 0) >= 0))
+      all.splice(last < 0 ? all.findIndex(({ el, pseudo }) => pseudo === undefined && el.contains(row)) : last + 1, 0, { el: row })
+    }
+  }
+  return all
+}
+
+/** Whether an element is laid out as a table's row, or as a group of them. */
+function isRow(el: Element, style: StyleOf): boolean {
+  return /^table-(?:row|header|footer)/.test(style(el).display)
+}
+
 /** What a layer paints at a text: its fill, read once for all the texts on it, and how it sits to this one. */
 function painter(doc: Document, { style, rect }: Measures, pseudos: Pseudos): (text: Spot, layer: Around<Element>) => Box {
   // The body's background is the page's, painted under everything in it, unless the page's root has one
@@ -119,9 +145,10 @@ function painter(doc: Document, { style, rect }: Measures, pseudos: Pseudos): (t
   if (paper === doc.body) fills.set(doc.body, NOTHING)
   const fillAt = (el: Element, { x, y }: Spot): Fill => {
     if (!fills.has(el)) fills.set(el, fillOf(doc, style(el), rect(el)))
-    // One with padding is also listed where its lines run out below its box, and its background isn't there
+    // One with padding is also listed where its lines run out below its box, and its background isn't
+    // there. A row's is behind the whole of its cells, also where one goes on into the next row.
     const { left, right, top, bottom } = rect(el)
-    return el === root || (x >= left && x < right && y >= top && y < bottom) ? fills.get(el)! : NOTHING
+    return el === root || style(el).display === 'table-row' || (x >= left && x < right && y >= top && y < bottom) ? fills.get(el)! : NOTHING
   }
   return (spot, { el, pseudo, inside, unsure }) => {
     const text = spot.el
