@@ -21,6 +21,7 @@
 import type { InPageProblem } from '../core/checks.ts'
 import { contrastAt, needs, onlyEmoji, over, shownRatio, type Rgba } from '../core/contrast.ts'
 import type { CheckOptions } from '../core/inspector.ts'
+import { insideOf, shownPart, type Edges } from '../core/stack.ts'
 import { colorOf } from './colors.ts'
 import { generatedPattern, selectorOf } from './elements.ts'
 import { inTopLayer, modalOf, topLayer } from './fit.ts'
@@ -99,6 +100,8 @@ export interface Measures {
   hidden(node: Element | Text): boolean
   /** It hides or scrolls what overflows it. */
   keeps(el: Element): boolean
+  /** Where what's in it can show: inside it and the boxes around it that keep what overflows them, and the window. */
+  sight(el: Element): Edges
 }
 
 export function measurer(win: Window, doc: Document): Measures {
@@ -121,7 +124,21 @@ export function measurer(win: Window, doc: Document): Measures {
     return closed || style(up).contentVisibility === 'hidden' || hidden(up)
   })
   const keeps = (el: Element) => style(el).overflowX !== 'visible' || style(el).overflowY !== 'visible'
-  return { style, rect, hidden, keeps }
+  const sight: (el: Element) => Edges = cache((el) => {
+    const page = { left: 0, right: win.innerWidth, top: 0, bottom: win.innerHeight }
+    if (el === doc.body) return page // what the body hides, the window's edge does
+    const own = style(el)
+    const around = own.position === 'absolute' || own.position === 'fixed' ? containerOf(el, style) : el.parentElement
+    const past = around === null ? page : sight(around)
+    if (!keeps(el) || own.display === 'inline' || own.display === 'contents') return past
+    const r = rect(el)
+    const px = (value: string) => parseFloat(value) || 0
+    const inside = { ...past }
+    if (own.overflowX !== 'visible') Object.assign(inside, { left: r.left + px(own.borderLeftWidth), right: r.right - px(own.borderRightWidth) })
+    if (own.overflowY !== 'visible') Object.assign(inside, { top: r.top + px(own.borderTopWidth), bottom: r.bottom - px(own.borderBottomWidth) })
+    return insideOf(inside, past)
+  })
+  return { style, rect, hidden, keeps, sight }
 }
 
 /** Where a page's layout goes wrong. */
@@ -140,7 +157,6 @@ export interface Layout {
 type Axis = 'x' | 'y'
 /** Where a text or a box starts and ends, each way. */
 const SIDES = { x: ['left', 'right'], y: ['top', 'bottom'] } as const
-type Edges = Record<(typeof SIDES)[Axis][number], number>
 /** How many px past a box still count as inside it, each way. */
 type Slack = Record<Axis, number>
 
@@ -529,21 +545,22 @@ const EXTREMES: Rgba[] = [
 /**
  * The page's texts too close in color to what's behind them for AA (`low`), and the ones over a
  * picture, which can't be measured (`unmeasured`): an image, or an image file as a background.
- * What's behind a text is what the page paints under the middle of its first line (stack.ts): the
- * boxes there, blended down to the first opaque color, else to the page's own backdrop (the Canvas
- * color of its color scheme). A gradient may put any of its stops behind the text, and the worst
- * counts; a box between the text and its background that fades (opacity) fades the text.
+ * What's behind a text is what the page paints under the middle of the part of its first line that
+ * shows (stack.ts): the boxes there, blended down to the first opaque color, else to the page's own
+ * backdrop (the Canvas color of its color scheme). A gradient may put any of its stops behind the
+ * text, and the worst counts; a box between the text and its background that fades (opacity) fades
+ * the text.
  *
  * Decorations count too: pseudo-elements, and layers that take no pointer. Where nobody can tell what
  * one puts behind the text, it counts in the text's favor: the best of a gradient's stops, and maybe
  * nothing when it's blurred or smaller than the line. Over a picture in one, a text is `unmeasured`
  * only when it's too faint without the picture.
  *
- * Left alone: text hidden, transparent, disabled or aria-hidden; visually hidden, in a box of 2 px or
- * less that hides its overflow, or whose first line's middle is cut away or outside the frame; hidden
- * by a solid color, or under something that paints and takes the pointer (a dialog's backdrop); out of
- * reach, inert or behind a modal dialog; and emoji, drawn in colors of their own. Text in a shadow
- * root isn't looked at.
+ * Left alone: text hidden, transparent, disabled or aria-hidden; with nothing left of it to see, cut
+ * away by the boxes around it (visually hidden in a box of 2 px or less, scrolled out of one) or
+ * outside the frame; hidden by a solid color, or under something that paints and takes the pointer (a
+ * dialog's backdrop); out of reach, inert or behind a modal dialog; and emoji, drawn in colors of
+ * their own. Text in a shadow root isn't looked at.
  */
 export function lowContrast(win: Window, doc: Document, measures: Measures = measurer(win, doc)): { low: LowContrast[]; unmeasured: { el: Element; text: string }[] } {
   const { style } = measures
@@ -575,7 +592,7 @@ export function lowContrast(win: Window, doc: Document, measures: Measures = mea
   return { low, unmeasured }
 }
 
-/** A text to measure: its color, its first line, and the middle of it. */
+/** A text to measure: its color, the part of its first line that shows, and the middle of it. */
 interface InkedText {
   el: Element
   text: string
@@ -586,14 +603,7 @@ interface InkedText {
 }
 
 /** The page's texts that show in a color of their own, one for each element: the first in it that isn't all emoji. */
-function inkedTexts(win: Window, doc: Document, { style, rect, hidden, keeps }: Measures): InkedText[] {
-  const tucked = (el: Element) => {
-    for (let box: Element | null = el; box !== null && box !== doc.body; box = box.parentElement) {
-      const r = rect(box)
-      if ((r.width <= 2 || r.height <= 2) && keeps(box)) return true
-    }
-    return false
-  }
+function inkedTexts(win: Window, doc: Document, { style, hidden, sight }: Measures): InkedText[] {
   const texts: InkedText[] = []
   const seen = new Set<Element>()
   const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT)
@@ -606,12 +616,12 @@ function inkedTexts(win: Window, doc: Document, { style, rect, hidden, keeps }: 
     const ink = colorOf(doc, style(el).webkitTextFillColor || style(el).color)
     if (ink[3] === 0) continue // transparent on purpose, like a button that covers a dialog's backdrop
     range.selectNodeContents(node)
-    const line = [...range.getClientRects()].find((r) => r.width > 0 && r.height > 0)
-    if (line === undefined) continue
-    const x = line.left + line.width / 2
-    const y = line.top + line.height / 2
-    if (x < 0 || y < 0 || x >= win.innerWidth || y >= win.innerHeight || tucked(el)) continue
-    texts.push({ el, text: snippet(node.data), ink, line, x, y })
+    for (const r of range.getClientRects()) {
+      const line = shownPart(r, sight(el))
+      if (line === null) continue
+      texts.push({ el, text: snippet(node.data), ink, line, x: (line.left + line.right) / 2, y: (line.top + line.bottom) / 2 })
+      break
+    }
   }
   return texts
 }

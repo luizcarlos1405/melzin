@@ -266,6 +266,34 @@ describe.skipIf(BROWSER_PATH === undefined)('the page checks', () => {
         )
       })
 
+      test('text cut off by its box, or by the window, is measured in the part of its first line that shows', async () => {
+        const css = '.cut { width: 6rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }'
+        const long = 'someone.with.a.long.address@example.com'
+        const cut = `${long}: 1.9, #4b5563 on #1f2937`
+        await expectNotes(
+          ['an ellipsis', css, `<p class="cut">${long}</p>`],
+          ['an ellipsis, faint', css, `<p class="cut faint">${long}</p>`, cut],
+          ['a span in the box that cuts it', css, `<p class="cut"><span>${long}</span></p><p class="cut"><span class="faint">${long}</span></p>`, cut],
+          ['right to left', css, `<div dir="rtl"><p class="cut">${long}</p><p class="cut faint">${long}</p></div>`, cut],
+          ['a wider box in the one that cuts it', `${css} .wide { width: 20rem; overflow: hidden }`, `<div class="cut"><p class="wide faint">${long}</p></div>`, cut],
+          ['one way only', '.cut { width: 6rem; height: 2px; overflow-x: clip; white-space: nowrap }', `<p class="cut faint">${long}</p>`, cut],
+          ['across the middle', 'p { height: 10px; overflow: hidden }', '<p>Fine</p><p class="faint">Faint</p>', FAINT],
+          ["inside the box's borders", '.thick { width: 20px; height: 4px; border: 60px solid #ffffff; overflow: hidden; white-space: nowrap }', `<div class="thick" id="a"><p class="faint">${long}</p></div><script>a.scrollTo(100, 10)</script>`, cut],
+          ["the window's edge", 'p { padding-left: 340px; white-space: nowrap }', `<p>${long}</p><p class="faint">${long}</p>`, cut],
+          ['a first line scrolled away', '.list { width: 100px; height: 24px; margin-top: 100px; overflow: hidden }', '<div class="list faint" id="a">First line, then the second line</div><script>a.scrollTop = 24</script>', 'First line, then the second line: 1.9, #4b5563 on #1f2937'],
+          ['a box placed out of the one that cuts it', '.short { width: 6rem; height: 24px; overflow: hidden } .out { position: absolute; top: 100px; left: 150px }', '<div class="short"><span class="out">Fine</span><span class="out faint" style="top: 140px">Faint</span></div>', FAINT],
+          // These cut nothing
+          ['a page that does not scroll', 'body { height: 20px; overflow: hidden } p { margin-top: 40px }', '<p>Fine</p><p class="faint">Faint</p>', FAINT],
+          ['an inline box', 'span { overflow: hidden; background: #111827 } b { position: relative; top: 40px }', '<span><b class="faint">Faint</b></span>', FAINT],
+          ['an element with no box', 'div { overflow: hidden } .none { display: contents }', '<div class="none"><p class="faint">Faint</p></div>', FAINT],
+          // Nothing left of these to see
+          ['a box placed in the one that cuts it', '.short { position: relative; width: 6rem; height: 24px; overflow: hidden } .out { position: absolute; top: 100px; left: 150px }', '<div class="short"><span class="out faint">Faint</span></div>'],
+          ['a closed panel', '.closed { height: 0; overflow: hidden }', '<div class="closed faint">Faint</div>'],
+          ['scrolled out of a list', '.list { height: 24px; overflow: auto }', '<div class="list faint"><p>Faint</p><p style="color: #475569">Below</p></div>', FAINT],
+          ['read aloud only', '.aloud { position: absolute; width: 1px; height: 1px; overflow: hidden }', '<span class="aloud faint">Faint</span>'],
+        )
+      })
+
       test('text that takes no pointer is measured on what it is painted on, and a layer that takes none counts behind text and not over it', async () => {
         const css = '.none { pointer-events: none } .layer { position: absolute; inset: 0; pointer-events: none }'
         const both = '<p class="over">Fine</p><p class="over faint">Faint</p>'
@@ -306,6 +334,7 @@ describe.skipIf(BROWSER_PATH === undefined)('the page checks', () => {
           ['a tag cut out of paper', `${tag} .tag.pale { color: #cccccc }`, tags, PALE],
           // Nothing keeps its ::before over the row, which hides it
           ['a tag behind its row', `${tag} main { isolation: isolate } .row { isolation: auto; background: #1f2937 }`, '<div class="row"><span class="tag">Dark</span></div>', 'Dark: 1.2, #17140a on #1f2937'],
+          ['a tag with an ellipsis', `${tag} .tag { display: block; width: 6rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #cccccc }`, '<div class="row"><p class="tag">someone.with.a.long.address@example.com</p></div>', 'someone.with.a.long.address@example.com: 1.6, #cccccc on #ffffff'],
           ['a card under its text', ".card { position: relative; color: #111111 } .card::before { content: ''; position: absolute; inset: 0; background: #ffffff } .card p { position: relative }", '<div class="card"><p>Fine</p><p class="pale">Pale</p></div>', PALE],
           ['a card that stands on a shadow', ".card { position: relative; background: #ffffff; color: #111111 } .card::before { content: ''; position: absolute; inset: 4px -4px -4px 4px; z-index: -1; background: #111111 }", '<div class="card"><p>Fine</p><p class="pale">Pale</p></div>', PALE],
           ["a card that keeps it over its own color", `${card} .card { background: #ffffff } .card::before { background: #1f2937 }`, cards, FAINT],

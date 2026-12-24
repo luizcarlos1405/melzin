@@ -1,6 +1,7 @@
-// What a page paints at a text, for the page checks' notes on faint text: at a point of it, the boxes
-// over the text and the ones behind it, each element's own and its pseudo-elements'. client/stack.ts
-// asks the page what's there, and this reads its answer: the elements at the point, from the top down.
+// What a page paints at a text, for the page checks' notes on faint text: the part of the text's line
+// that shows, and at a point of it the boxes over the text and the ones behind it, each element's own
+// and its pseudo-elements'. client/stack.ts asks the page what's there, and this reads its answer: the
+// elements at the point, from the top down.
 //
 //   - A pseudo-element is listed as its element: `tag, row, tag, card` is a tag over a row, over the
 //     tag's ::before, over a card. An element that follows itself is listed once, so without the row
@@ -14,6 +15,28 @@
 /** The pseudo-elements that can paint something behind a text. */
 export const PSEUDOS = ['::before', '::after'] as const
 export type PseudoName = (typeof PSEUDOS)[number]
+
+/** Where a box or a line starts and ends, each way. */
+export type Edges = Record<'left' | 'right' | 'top' | 'bottom', number>
+
+/** What's this thin or less can't be read, like the text only a screen reader reads in a box of 1 px. */
+const THIN = 2
+
+/** The part of a box inside another. With no part inside, it ends before it starts. */
+export function insideOf(box: Edges, other: Edges): Edges {
+  return {
+    left: Math.max(box.left, other.left),
+    right: Math.min(box.right, other.right),
+    top: Math.max(box.top, other.top),
+    bottom: Math.min(box.bottom, other.bottom),
+  }
+}
+
+/** The part of a text's line that shows, inside what cuts it (`sight`); null with nothing left of it to read. */
+export function shownPart(line: Edges, sight: Edges): Edges | null {
+  const part = insideOf(line, sight)
+  return part.right - part.left > THIN && part.bottom - part.top > THIN ? part : null
+}
 
 /** A box painted at a point: an element's own, or one of its pseudo-elements'. */
 export interface Layer<T> {

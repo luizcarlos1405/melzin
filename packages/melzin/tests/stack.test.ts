@@ -1,9 +1,26 @@
-// What a page paints at a text, read from the elements it lists there: where the pseudo-elements are
-// among the boxes, and which boxes are over the text and behind it (canvas/core/stack.ts). An element is
-// a name here. page-checks.test.ts asks real pages.
+// What a page paints at a text, read from the elements it lists there: the part of a text's line that
+// shows, where the pseudo-elements are among the boxes, and which boxes are over the text and behind it
+// (canvas/core/stack.ts). An element is a name here. page-checks.test.ts asks real pages.
 
 import { describe, expect, test } from 'bun:test'
-import { aroundText, layersAt, type Kind, type Layer, type PseudoElement } from '../src/canvas/core/stack.ts'
+import { aroundText, insideOf, layersAt, shownPart, type Kind, type Layer, type PseudoElement } from '../src/canvas/core/stack.ts'
+
+describe('the part of a line that shows', () => {
+  const line = { left: 10, right: 110, top: 20, bottom: 40 }
+
+  test('is what is left inside the box that cuts it', () => {
+    expect(insideOf(line, { left: 0, right: 60, top: 30, bottom: 90 })).toEqual({ left: 10, right: 60, top: 30, bottom: 40 })
+    expect(shownPart(line, { left: 0, right: 390, top: 0, bottom: 600 })).toEqual(line)
+    expect(shownPart(line, { left: 50, right: 60, top: 0, bottom: 30 })).toEqual({ left: 50, right: 60, top: 20, bottom: 30 })
+  })
+
+  test('is nothing when it is cut away, or down to 2 px either way', () => {
+    expect(shownPart(line, { left: 200, right: 390, top: 0, bottom: 600 })).toBeNull()
+    expect(shownPart(line, { left: 0, right: 12, top: 0, bottom: 600 })).toBeNull()
+    expect(shownPart(line, { left: 0, right: 390, top: 38, bottom: 600 })).toBeNull()
+    expect(shownPart(line, { left: 0, right: 12.5, top: 0, bottom: 600 })).toEqual({ ...line, right: 12.5 })
+  })
+})
 
 /** Layers as names, from the top down: `card::before`, with a ? when nobody can tell whether it's there. */
 const named = (layers: readonly Layer<string>[]) => layers.map(({ el, pseudo = '', unsure }) => `${el}${pseudo}${unsure ? '?' : ''}`).join(' > ')
