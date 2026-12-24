@@ -336,6 +336,9 @@ describe.skipIf(BROWSER_PATH === undefined)('the page checks', () => {
         const tags = '<div class="row"><span class="tag">Fine</span> <span class="tag pale">Pale</span></div>'
         const card = ".card { position: relative; isolation: isolate; padding: 8px } .card::before { content: ''; position: absolute; inset: 0; z-index: -1 }"
         const cards = '<div class="card"><p>Fine</p><p class="faint">Faint</p></div>'
+        const paper = (selector: string) => `.card { position: relative } ${selector} { content: ''; position: absolute; inset: 0; background: #ffffff }`
+        const fill = (kind: string) => `a { position: relative; z-index: 1 } a${kind} { content: ''; position: absolute; inset: 0; z-index: -1; background: #1f2937 }`
+        const onPaper = '<div class="card"><a>Fine</a> <a style="color: #3f3f46">Dim</a></div>'
         await expectNotes(
           ['a tag cut out of paper', `${tag} .tag.pale { color: #cccccc }`, tags, PALE],
           // Nothing keeps its ::before over the row, which hides it
@@ -347,9 +350,13 @@ describe.skipIf(BROWSER_PATH === undefined)('the page checks', () => {
           ["an inline one, whose own color is painted over it", ".tag { position: relative; isolation: isolate; background: #ffffff; color: #111111 } .tag::before { content: ''; position: absolute; inset: 0; z-index: -1; background: #111111 }", '<span class="tag">Fine</span> <span class="tag"><span class="pale">Pale</span></span>', PALE],
           ['paper over its shadow, one of each kind', `${card} .card { color: #111111 } .card::after { content: ''; position: absolute; inset: 0; z-index: -1; background: #ffffff } .card::before { z-index: -2; background: #111111 }`, '<div class="card"><p>Fine</p><p class="pale">Pale</p></div>', PALE],
           ['cells of a grid', ".stack { display: grid; color: #111111 } .stack::before { content: ''; grid-area: 1 / 1; background: #ffffff } .stack p { grid-area: 1 / 1 }", '<div class="stack"><p>Fine</p></div><div class="stack"><p class="pale">Pale</p></div>', PALE],
+          // Which of two elements' is on top the page says: their z-indexes count in contexts of their own
+          ["a link's fill on its card's paper", `${paper('.card::before')} ${fill('::after')}`, onPaper, 'Dim: 1.4, #3f3f46 on #1f2937'],
+          ["a link's fill on its card's paper, the other way round", `${paper('.card::after')} ${fill('::before')}`, onPaper, 'Dim: 1.4, #3f3f46 on #1f2937'],
           ["a button's fill, in a box of its own", "button { position: relative; isolation: isolate; border: 0; padding: 8px; background: #ffffff; color: #ffffff; font: inherit } .in { position: absolute; inset: 0 } .in::before { content: ''; position: absolute; inset: 0; z-index: -1; background: #1d4ed8 }", '<button><i class="in"></i>Fine</button> <button style="color: #1e40af"><i class="in"></i>Dark</button>', 'Dark: 1.3, #1e40af on #1d4ed8'],
           ['the whole page, by the body', "body { background: #ffffff } .page { display: none } body::before { content: ''; position: fixed; inset: 0; z-index: -1; background: #1f2937 }", '<p>Fine</p><p class="faint">Faint</p>', FAINT],
           ['the whole page, by the body, and a tag on it', `${tag} .page { display: none } .row { isolation: auto } body::after { content: ''; position: fixed; inset: 0; z-index: -10; background: #1f2937 }`, '<div class="row"><span class="tag">Fine</span></div>'],
+          ["the whole page, by the body, over a tag's", `${tag} .page { display: none } .row { isolation: auto } .tag::before { z-index: -20 } body::after { content: ''; position: fixed; inset: 0; z-index: -10; background: #1f2937 }`, '<div class="row"><span class="tag">Dark</span></div>', 'Dark: 1.2, #17140a on #1f2937'],
           ['the whole page, by its root', ".page { display: none } html::before { content: ''; position: fixed; inset: 0; z-index: -1; background: #1f2937 }", '<p>Fine</p>'],
           ['a gradient, light at one end', `${card} .card::before { background: linear-gradient(#ffffff, #1f2937) }`, '<div class="card"><p>Fine</p></div>'],
           ['a gradient, light all over', `${card} .card::before { background: linear-gradient(#ffffff, #eeeeee) }`, '<div class="card"><p>Light</p></div>', 'Light: 1.2, #e4e4e7 on #ffffff'],

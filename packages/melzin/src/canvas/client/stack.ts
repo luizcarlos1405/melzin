@@ -61,12 +61,13 @@ export function stacksAt<T extends Spot>(win: Window, doc: Document, texts: read
     // The page lists its root everywhere, so nobody can tell whether one of the root's is there
     return { el, pseudo, paints: found?.counts === true, z, sunk, unsure: el === doc.documentElement }
   }
-  return listsAt(win, doc, texts, measures, pseudos).flatMap(({ text, own, top, kinds }) => {
+  return listsAt(win, doc, texts, measures, pseudos).flatMap(({ text, own, top, kinds, both }) => {
     const el = boxOf(text.el, style)
     if (!own.includes(el) && top !== text.el && doc.elementFromPoint(text.x, text.y) !== text.el) return []
     const listed = layersAt(
       own,
       kinds.map(({ name, here, all }) => ({ all, here: here.map((each) => placed(each, name)) })),
+      both,
     )
     const layers = withRows(listed, own, el, pseudos, style)
     const { over, behind } = aroundText(
@@ -86,6 +87,8 @@ interface Listed<T> {
   /** The element on top of them all, asked for only when the text's own isn't there. */
   top: Element | null
   kinds: { name: PseudoName; all: Element[]; here: Element[] }[]
+  /** With two kinds there, the elements that have either. */
+  both: Element[]
 }
 
 function listsAt<T extends Spot>(win: Window, doc: Document, texts: readonly T[], { style }: Measures, pseudos: Pseudos): Listed<T>[] {
@@ -96,7 +99,7 @@ function listsAt<T extends Spot>(win: Window, doc: Document, texts: readonly T[]
     takes('')
     const listed = texts.map((text): Listed<T> => {
       const own = at(text)
-      return { text, own, top: own.includes(text.el) ? null : doc.elementFromPoint(text.x, text.y), kinds: [] }
+      return { text, own, top: own.includes(text.el) ? null : doc.elementFromPoint(text.x, text.y), kinds: [], both: [] }
     })
     for (const [name, found] of pseudos) {
       if (![...found.values()].some(({ counts }) => counts)) continue
@@ -107,6 +110,9 @@ function listsAt<T extends Spot>(win: Window, doc: Document, texts: readonly T[]
         if (here[i]!.some((el) => found.get(el)?.counts)) kinds.push({ name, all: at(text), here: here[i]! })
       }
     }
+    const withBoth = listed.filter(({ kinds }) => kinds.length > 1)
+    if (withBoth.length > 0) takes(...PSEUDOS)
+    for (const each of withBoth) each.both = at(each.text)
     return listed
   })
 }

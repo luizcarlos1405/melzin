@@ -6,7 +6,8 @@
 //   - A pseudo-element is listed as its element: `tag, row, tag, card` is a tag over a row, over the
 //     tag's ::before, over a card. An element that follows itself is listed once, so without the row
 //     that's `tag, card`. The page is asked for its list without a kind of pseudo-element, with it, and
-//     with nothing else, and the three together say where each one is.
+//     with nothing else, and the three together say where each one is. A fourth, with both kinds and
+//     nothing else, says which of the two kinds' are over the other's.
 //   - A block is listed where its box is painted, under its text. What lies between the two, like a
 //     button's fill at z-index: -1, is listed over the block, as what covers its text is.
 //
@@ -70,13 +71,14 @@ export interface Kind<T> {
 
 /**
  * The boxes at a point, from the top down: the elements' own, as the page lists them without
- * pseudo-elements (`own`), and in their places the pseudo-elements that paint something.
+ * pseudo-elements (`own`), and in their places the pseudo-elements that paint something. With two
+ * kinds there, `both` is the page's list of the two and nothing else.
  */
-export function layersAt<T>(own: readonly T[], kinds: readonly Kind<T>[]): Layer<T>[] {
+export function layersAt<T>(own: readonly T[], kinds: readonly Kind<T>[], both: readonly T[] = []): Layer<T>[] {
   // The pseudo-elements over each of `own`, and under them all
   const places = [...own, null].map((): PseudoElement<T>[] => [])
-  // The later kind first, since an element's ::after goes over its ::before with the same z-index
-  for (const { all, here } of [...kinds].reverse()) {
+  const among = placesAmong(kinds, both)
+  for (const { all, here } of kinds) {
     let box = 0
     let next = 0
     for (const [i, el] of all.entries()) {
@@ -85,11 +87,7 @@ export function layersAt<T>(own: readonly T[], kinds: readonly Kind<T>[]): Layer
       // Its box and its pseudo-element both come next: listed as one, or first the one that's over the other
       const asOne = isBox && !all.includes(el, i + 1)
       if (found !== undefined && (!isBox || asOne || !found.sunk)) {
-        const place = places[asOne && found.sunk ? box + 1 : box]!
-        // Under those of its kind, as the page lists them, and over the other kind's with a lower z-index
-        const last = place.findLastIndex(({ pseudo }) => pseudo === found.pseudo)
-        const lower = place.findIndex(({ z }, i) => i > last && z < found.z)
-        place.splice(lower < 0 ? place.length : lower, 0, found)
+        places[asOne && found.sunk ? box + 1 : box]!.push(found)
         next++
         if (asOne) box++
       } else if (isBox) {
@@ -98,9 +96,28 @@ export function layersAt<T>(own: readonly T[], kinds: readonly Kind<T>[]): Layer
     }
   }
   return places.flatMap((place, i) => [
-    ...place.filter(({ paints }) => paints).map(({ el, pseudo, unsure }): Layer<T> => ({ el, pseudo, ...(unsure ? { unsure } : {}) })),
+    ...place
+      .filter(({ paints }) => paints)
+      .sort((a, b) => among(a) - among(b))
+      .map(({ el, pseudo, unsure }): Layer<T> => ({ el, pseudo, ...(unsure ? { unsure } : {}) })),
     ...own.slice(i, i + 1).map((el) => ({ el })),
   ])
+}
+
+/**
+ * Where each pseudo-element at a point is among the two kinds', from the top down, as the page lists
+ * them together (`both`). An element with one of each is listed there twice, or once when nothing is
+ * between the two, so its upper one is the first: the one with the higher z-index, or its ::after when
+ * they have the same. With one kind there, `both` is empty and none goes before another.
+ */
+function placesAmong<T>(kinds: readonly Kind<T>[], both: readonly T[]): (one: PseudoElement<T>) => number {
+  const here = kinds.flatMap((kind) => kind.here)
+  return (one) => {
+    const other = here.find(({ el, pseudo }) => el === one.el && pseudo !== one.pseudo)
+    const lower = other !== undefined && (other.z > one.z || (other.z === one.z && one.pseudo === '::before'))
+    // A half more, under its upper one when the two are listed as one
+    return lower ? both.lastIndexOf(one.el) + 0.5 : both.indexOf(one.el)
+  }
 }
 
 /** A box over a text or behind it. */

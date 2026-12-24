@@ -32,6 +32,8 @@ describe('the pseudo-elements among the boxes', () => {
     here: here.map((own) => ({ pseudo, paints: true, z: 0, sunk: false, ...own })),
   })
   const stack = (own: string, ...kinds: Kind<string>[]) => named(layersAt(own.split(' > '), kinds))
+  /** With two kinds there, listed together too. */
+  const stackOfTwo = (own: string, both: string, ...kinds: Kind<string>[]) => named(layersAt(own.split(' > '), kinds, both.split(' > ')))
 
   test('none: the elements as the page lists them', () => {
     expect(stack('p > card > html')).toBe('p > card > html')
@@ -53,17 +55,25 @@ describe('the pseudo-elements among the boxes', () => {
   })
 
   test("an element's two: the one with the higher z-index first, and ::after when they have the same", () => {
-    const both = (before: Placed, after: Placed) => stack('p > card > html', kind('::before', 'p > card > html', before), kind('::after', 'p > card > html', after))
+    const both = (before: Placed, after: Placed) => stackOfTwo('p > card > html', 'card', kind('::before', 'p > card > html', before), kind('::after', 'p > card > html', after))
     expect(both({ el: 'card' }, { el: 'card' })).toBe('p > card::after > card::before > card > html')
     expect(both({ el: 'card', z: -1 }, { el: 'card', z: -2 })).toBe('p > card::before > card::after > card > html')
     expect(both({ el: 'card', z: -2 }, { el: 'card', z: -1 })).toBe('p > card::after > card::before > card > html')
     expect(both({ el: 'card', z: -1, sunk: true }, { el: 'card' })).toBe('p > card::after > card > card::before > html')
   })
 
-  test("two elements', one of each kind: the one with the higher z-index first, and those of a kind as the page lists them", () => {
-    const page = kind('::after', 'p > page > html', { el: 'page', z: -10, sunk: true })
-    expect(stack('p > html', kind('::before', 'p > tag > html', { el: 'tag', z: -1, sunk: true }), page)).toBe('p > tag::before > page::after > html')
-    expect(stack('p > html', kind('::before', 'p > high > low > html', { el: 'high', z: -11 }, { el: 'low', z: -1 }), page)).toBe('p > page::after > high::before > low::before > html')
+  test("two elements', one of each kind: as the page lists the two kinds together, whatever their z-indexes", () => {
+    const [before, after] = [kind('::before', 'link > card > html', { el: 'card' }), kind('::after', 'link > card > html', { el: 'link', z: -1, sunk: true })]
+    expect(stackOfTwo('link > card > html', 'link > card', before, after)).toBe('link > link::after > card::before > card > html')
+    expect(stackOfTwo('link > card > html', 'card > link', before, after)).toBe('link > card::before > link::after > card > html')
+  })
+
+  test("another element's between an element's two: the page lists the element twice, its upper one first", () => {
+    const tagAndCard = [{ el: 'tag', z: -2, sunk: true }, { el: 'card', z: -3 }]
+    const [before, after] = [kind('::before', 'p > tag > card > html', ...tagAndCard), kind('::after', 'p > card > html', { el: 'card', z: -1 })]
+    expect(stackOfTwo('p > card > html', 'card > tag > card', before, after)).toBe('p > card::after > tag::before > card::before > card > html')
+    const [upper, lower] = [kind('::before', 'p > card > html', { el: 'card', z: -1 }), kind('::after', 'p > tag > card > html', ...tagAndCard)]
+    expect(stackOfTwo('p > card > html', 'card > tag > card', upper, lower)).toBe('p > card::before > tag::after > card::after > card > html')
   })
 
   test("those of several elements, each in its place", () => {
@@ -71,9 +81,18 @@ describe('the pseudo-elements among the boxes', () => {
     expect(stack('p > tag > card > html', kind('::before', 'p > tag > card > html', { el: 'tag' }, { el: 'card' }))).toBe('p > tag::before > tag > card::before > card > html')
   })
 
+  test("an element listed twice with another's between: its own is over its box, or under it when it's sunk there", () => {
+    expect(stack('p > card > html', kind('::before', 'p > card > mark > card > html', { el: 'card', z: -1 }, { el: 'mark', z: -2 }))).toBe('p > card::before > mark::before > card > html')
+    expect(stack('p > card > html', kind('::before', 'p > card > mark > card > html', { el: 'mark', z: -1, sunk: true }, { el: 'card', z: -2, sunk: true }))).toBe('p > card > mark::before > card::before > html')
+  })
+
   test("one that paints nothing is left out, and holds its place for the rest", () => {
     expect(stack('p > card > html', kind('::before', 'link > card > p > card > html', { el: 'link', paints: false }, { el: 'card' }))).toBe('card::before > p > card > html')
     expect(stack('p > card > html', kind('::before', 'card > p > card > html', { el: 'card', paints: false }))).toBe('p > card > html')
+  })
+
+  test('an element the page lists only with them, for a reason of its own, moves none of the rest', () => {
+    expect(stack('p > card > html', kind('::before', 'p > odd > card > html', { el: 'card' }))).toBe('p > card::before > card > html')
   })
 
   test('one nobody can tell is there stays so', () => {
