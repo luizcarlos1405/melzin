@@ -3,7 +3,7 @@
 // while the view is shown, through the <iframe>'s `data-args` or `setEdits`.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { rm, writeFile } from 'node:fs/promises'
+import { rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Browser, Page } from 'playwright-core'
 import type { FrameArg, FrameEvent } from '../src/frame-state.ts'
@@ -100,6 +100,12 @@ const PROJECT = {
     '<button onclick="null.open()">Break</button>',
     '',
   ].join('\n'),
+}
+
+/** Saves a file in one step. Written in place, a busy machine's watcher may find it empty first, and the story then renders twice. */
+async function save(path: string, content: string): Promise<void> {
+  await writeFile(`${path}.new`, content)
+  await rename(`${path}.new`, path)
 }
 
 /** The events of a frame, without when they happened, which no test can know. */
@@ -227,7 +233,7 @@ describe.skipIf(BROWSER_PATH === undefined)('a frame in use', () => {
       await page.getByRole('button', { name: 'Move' }).click()
       await page.evaluate(() => Object.assign(window, { marker: true }))
       try {
-        await writeFile(join(root, 'src', 'Links.svelte'), LINKS('Every poll'))
+        await save(join(root, 'src', 'Links.svelte'), LINKS('Every poll'))
         await eventually(async () => expect((await readFrame(page)).text).toStartWith('Every poll'))
         const frame = await readFrame(page)
         expect(frame.status).toBe('ready')
@@ -239,7 +245,7 @@ describe.skipIf(BROWSER_PATH === undefined)('a frame in use', () => {
         await page.getByRole('link', { name: 'Every poll' }).click()
         expect(said((await readFrame(page)).events).at(-1)).toEqual({ type: 'link', seq: 3, render: 2, play: false, url: '/polls?page=2', label: 'Every poll' })
       } finally {
-        await writeFile(join(root, 'src', 'Links.svelte'), LINKS('All polls'))
+        await save(join(root, 'src', 'Links.svelte'), LINKS('All polls'))
       }
     })
   })
