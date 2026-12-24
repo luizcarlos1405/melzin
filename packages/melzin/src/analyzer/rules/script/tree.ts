@@ -122,10 +122,16 @@ function pathOf(node: Node, declared: ReadonlySet<string>): GlobalRead['path'] |
       return path as [string, ...string[]]
     }
     if (at.type !== 'MemberExpression') return undefined
-    const name = !at.computed ? at.property.name : typeof at.property.value === 'string' ? at.property.value : undefined
+    const name = memberName(at)
     // What it's indexed by isn't known, so what's read is what it's in: localStorage[key]
     path = name === undefined ? [] : [name, ...path]
   }
+}
+
+/** The name a member is read by: hash, for `location.hash` and `location['hash']`. Undefined when it's worked out. */
+export function memberName({ computed, property }: Node): string | undefined {
+  if (!computed) return property.name
+  return typeof property.value === 'string' ? property.value : undefined
 }
 
 /** The types of the nodes that are functions. */

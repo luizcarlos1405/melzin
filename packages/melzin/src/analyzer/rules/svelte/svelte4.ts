@@ -7,7 +7,7 @@ import type { Finding } from '../../types.ts'
 import { isTypeScript, keyName, oneLine, type Prop, type ReadView } from '../../svelte.ts'
 import { addBound, bare, FUNCTIONS, has, isFunction, isInside, isValue, walkTree, type Node } from '../script/tree.ts'
 import { listed, short } from '../text.ts'
-import { codeOf, isState, namesIn, variablesIn } from './code.ts'
+import { codeOf, COMPONENTS, isState, nodesOf, scopesOf, variablesIn, type Nodes } from './code.ts'
 import { MOST_PROPS, typed } from './props.ts'
 
 /** Each old syntax, by the function that finds it in a view and says what to write instead. */
@@ -28,7 +28,7 @@ const SYNTAX: readonly ((view: View) => Old[])[] = [
 
 interface View extends ReadView {
   /** The nodes of a type in its code, with the node each is in. */
-  all: (type: string) => Found[]
+  all: Nodes['all']
   /** A node's code on one line, or … when it's long. */
   code: (node: Node) => string
   /** Whether a name there is a function's own or a block's, like an {#each}'s item, rather than the view's. */
@@ -41,11 +41,6 @@ interface View extends ReadView {
   file: string
 }
 
-interface Found {
-  node: Node
-  parent: Node
-}
-
 interface Old {
   node: Pick<Node, 'start' | 'end'>
   what: string
@@ -56,28 +51,13 @@ interface Old {
 const TOGETHER = " Change all of this file's Svelte 4 syntax in one edit, since some of it doesn't work beside Svelte 5's."
 
 export function svelte4(read: ReadView, declared: ReadonlySet<string>, file: string): Finding[] {
-  const all = nodesOf(read)
+  const nodes = nodesOf(codeOf(read))
   const code: View['code'] = (node) => short(oneLine({ node, source: read.reading.source }))
-  const view: View = { ...read, all, code, isLocal: localsOf(all), variables: variablesIn(read.ast.instance?.content.body ?? []), declared, file }
+  const scopeOf = scopesOf(nodes)
+  const isLocal: View['isLocal'] = (name) => scopeOf(name) !== undefined
+  const view: View = { ...read, all: nodes.all, code, isLocal, variables: variablesIn(read.ast.instance?.content.body ?? []), declared, file }
   const found = SYNTAX.flatMap((find) => find(view)).sort((a, b) => a.node.start - b.node.start)
   return found.map(({ node: { start, end }, what, fix }, at) => ({ rule: 'no-svelte-4', start, end, message: `${what} is Svelte 4's. ${fix}${at === 0 && found.length > 1 ? TOGETHER : ''}` }))
-}
-
-function nodesOf(view: ReadView): View['all'] {
-  const found = new Map<string, Found[]>()
-  walkTree(codeOf(view), (node, parent) => {
-    if (!found.has(node.type)) found.set(node.type, [])
-    found.get(node.type)!.push({ node, parent: parent! })
-  })
-  return (type) => found.get(type) ?? []
-}
-
-/** What has names of its own. A let: gives its name to the element it's on. */
-const SCOPES = [...FUNCTIONS, 'EachBlock', 'AwaitBlock', 'SnippetBlock', 'LetDirective']
-
-function localsOf(all: View['all']): View['isLocal'] {
-  const scopes = SCOPES.flatMap(all).map(({ node, parent }) => ({ scope: node.type === 'LetDirective' ? parent : node, names: namesIn([node]) }))
-  return (name) => scopes.some(({ scope, names }) => names.has(name.name) && isInside(name, scope))
 }
 
 /** What changes in the view's hosts. Svelte drops what an old one passes, on:vote or slot="footer", without a word. */
@@ -298,8 +278,6 @@ function callbackName(event: string): string {
 function identifier(name: string): string {
   return name.replace(/[^\w$]+(\w)/g, (_, letter: string) => letter.toUpperCase())
 }
-
-const COMPONENTS = ['Component', 'SvelteComponent', 'SvelteSelf']
 
 /** `on:click={vote}`, `on:click` alone, which passes the event on, and `on:vote={…}` on a component. */
 function events({ all }: View): Old[] {

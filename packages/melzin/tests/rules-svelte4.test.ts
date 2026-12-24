@@ -117,6 +117,9 @@ describe('a plain variable', () => {
     ['through a $derived.by', 'let page = 1\nconst first = $derived.by(() => { const at = page; return at * 10 })', '{first}<button onclick={() => page++}>Next</button>', 'page = $state(1)'],
     ['inside', "let form = { name: '' }", '<input bind:value={form.name} />', "form = $state({ name: '' })"],
     ['holding elements it shows something by', 'const rows: Record<string, HTMLElement> = {}\nconst ids = [\'a\']', "{#each ids as id (id)}<li bind:this={rows[id]}>{rows[id] ? 'shown' : ''}</li>{/each}", 'rows: Record<string, HTMLElement> = $state({})'],
+    ["in the {:else} of an {#if} with an {@const} of that name", "let poll = ''\nconst polls = ['a']", "{#if polls.length > 0}{@const poll = polls[0]}{poll}{:else}{poll}{/if}<button onclick={() => (poll = 'b')}>b</button>", "poll = $state('')"],
+    ["by whether a block with an {@const} of that name is there", "let poll = ''\nconst polls = ['a']", "{#if poll}{@const poll = polls[0]}{poll}{/if}<button onclick={() => (poll = 'b')}>b</button>", "poll = $state('')"],
+    ['beside a block with an {@const} of that name', "let poll = ''\nconst polls = ['a']", "{#if polls.length > 0}{@const poll = polls[0]}{poll}{/if}{poll}<button onclick={() => (poll = 'b')}>b</button>", "poll = $state('')"],
   ])('is state when the view changes and shows it, %s', async (_, script, markup, line) => expect(await messages(view(script, markup))).toEqual([says(line)]))
 
   /** The ones it finds in Svelte 4's syntax. */
@@ -150,6 +153,7 @@ describe('a plain variable', () => {
     ["its module's, which Svelte 4 didn't follow either", '</script>\n<script module lang="ts">\nlet views = 0', '{views}<button onclick={() => views++}>Add</button>'],
     ["another variable of that name", 'let open = false\nconst toggle = (open: boolean) => { open = !open }', '<button onclick={() => toggle(true)}>{open}</button>'],
     ["an {#each}'s item of that name", "let poll = ''\nconst polls = ['a']\nconst choose = (to: string) => { poll = to }", '{#each polls as poll (poll)}<button onclick={() => choose(poll)}>{poll}</button>{/each}'],
+    ["an {@const} of that name", "let poll = ''\nconst polls = ['a']\nconst choose = (to: string) => { poll = to }", '{#if polls.length > 0}{@const poll = polls[0]!}<button onclick={() => choose(poll)}>{poll}</button>{/if}'],
   ])("isn't when it's %s", async (_, script, markup) => expect(await messages(view(script, markup))).toEqual([]))
 
   test('is found in a view whose styles need a preprocessor', async () => {
