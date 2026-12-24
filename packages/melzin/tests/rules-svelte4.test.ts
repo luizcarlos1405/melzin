@@ -108,6 +108,9 @@ test('it points at the old syntax, once at what the view does in many places, an
 describe('a plain variable', () => {
   const toggle = '<button onclick={() => (open = !open)}>{open}</button>'
   const says = (line: string) => `A plain variable for state is Svelte 4's. Write let ${line}, since with runes the page doesn't follow a plain one.`
+  const workOut = (name: string, when: string) => `Work it out in a $derived ${when}, alone or with the value that it's set beside: const { …, ${name} } = $derived(…).`
+  const throws = (name: string) => `A plain variable for state is Svelte 4's. With runes the page doesn't follow a plain one, and in $state this one throws, as it's set while the page renders. ${workOut(name, 'instead')}`
+  const mayThrow = (name: string) => ` If that throws state_unsafe_mutation, it's set while the page renders. ${workOut(name, 'then')}`
 
   test.each([
     ['in a file with runes', 'let { label }: { label: string } = $props()\nlet open = false', `{label}${toggle}`, 'open = $state(false)'],
@@ -116,6 +119,7 @@ describe('a plain variable', () => {
     ['through a $derived', "let query = ''\nconst found = $derived(['tea'].filter((each) => each.includes(query)))", "{found}<button onclick={() => (query = 'a')}>a</button>", "query = $state('')"],
     ['through a $derived.by', 'let page = 1\nconst first = $derived.by(() => { const at = page; return at * 10 })', '{first}<button onclick={() => page++}>Next</button>', 'page = $state(1)'],
     ['inside', "let form = { name: '' }", '<input bind:value={form.name} />', "form = $state({ name: '' })"],
+    ['given to an action', "import { tooltip } from './tooltip'\nlet label = ''", "<p use:tooltip={label}>Tea</p><button onclick={() => (label = 'a')}>a</button>", "label = $state('')"],
     ['holding elements it shows something by', 'const rows: Record<string, HTMLElement> = {}\nconst ids = [\'a\']', "{#each ids as id (id)}<li bind:this={rows[id]}>{rows[id] ? 'shown' : ''}</li>{/each}", 'rows: Record<string, HTMLElement> = $state({})'],
     ["in the {:else} of an {#if} with an {@const} of that name", "let poll = ''\nconst polls = ['a']", "{#if polls.length > 0}{@const poll = polls[0]}{poll}{:else}{poll}{/if}<button onclick={() => (poll = 'b')}>b</button>", "poll = $state('')"],
     ["by whether a block with an {@const} of that name is there", "let poll = ''\nconst polls = ['a']", "{#if poll}{@const poll = polls[0]}{poll}{/if}<button onclick={() => (poll = 'b')}>b</button>", "poll = $state('')"],
@@ -129,11 +133,17 @@ describe('a plain variable', () => {
     expect(await plain("export let polls: string[]\nlet query = ''\n$: found = polls.filter((each) => each.includes(query))", `{found}<button on:click={() => (query = 'a')}>a</button>`)).toEqual(['query'])
     // It starts from the last value, so it isn't only worked out
     expect(await plain('export let last: number\nlet at = 0\n$: at = Math.min(at, last)', '{at}<button on:click={() => at++}>Next</button>')).toEqual(['at'])
+    // Its $: becomes an $effect, which can change state
+    expect(await plain('export let value: number\nlet last = 0\nlet total = 0\nconst remember = (to: number) => { last = to; return to }\n$: total += remember(value)', '{total}{last}')).toEqual(['last'])
+    // What a function does with the handler that it's given, now or later, isn't known, but an on: only takes the one it gives back
+    const debounced = view("import { debounce } from './debounce'\nlet query = ''", "{query}<button on:click={debounce(() => (query = 'a'))}>a</button>")
+    expect((await messages(debounced))[0]).toStartWith(`${says("query = $state('')")} Change all of this file's`)
   })
 
   test.each([
     ['what a $: works out', 'export let polls: string[]\nlet first = ""\n$: first = polls[0]!', '{first}<button on:click={() => (first = "a")}>a</button>'],
     ['what only a $: sets', 'export let votes: number[]\nlet total = 0\n$: { total = 0; votes.forEach((each) => { total += each }) }', '{total}'],
+    ["what only a function reads and sets that a $: works a value out with, as a $derived then calls it", 'export let value: number\nlet last = 0\nconst change = (to: number) => { const by = to - last; last = to; return by }\n$: by = change(value)', '{by}'],
     ['what a $: sets but nothing reads', 'export let open: boolean\nlet last = 0\n$: if (open) last = 1', '<button on:click={() => (last = 0)}>Open</button>'],
     ['a prop by another name', 'let klass = "card"\nexport { klass as class }', '<button class={klass} on:click={() => (klass = "wide")}>Open</button>'],
     ["a component's let: of that name", "import Card from './Card.svelte'\nlet poll = ''\nexport const choose = (to: string) => { poll = to }", '<Card let:poll>{poll}</Card>'],
@@ -155,6 +165,73 @@ describe('a plain variable', () => {
     ["an {#each}'s item of that name", "let poll = ''\nconst polls = ['a']\nconst choose = (to: string) => { poll = to }", '{#each polls as poll (poll)}<button onclick={() => choose(poll)}>{poll}</button>{/each}'],
     ["an {@const} of that name", "let poll = ''\nconst polls = ['a']\nconst choose = (to: string) => { poll = to }", '{#if polls.length > 0}{@const poll = polls[0]!}<button onclick={() => choose(poll)}>{poll}</button>{/if}'],
   ])("isn't when it's %s", async (_, script, markup) => expect(await messages(view(script, markup))).toEqual([]))
+
+  describe("that's set as the page renders, where $state throws, is worked out in a $derived", () => {
+    const FILTER = 'const filter = (list: string[]) => { const found = list.filter(Boolean); count = found.length; return found }'
+    test.each([
+      ["a function that a $: works a value out with, and the markup shows it", `export let items: string[]\nlet count = 0\n${FILTER}\n$: found = filter(items)`, '{found}{count}'],
+      ['a function that the markup calls, and another part of the markup shows it', `let count = 0\n${FILTER}`, "{#each filter(['a']) as each (each)}{each}{/each}{#if count > 0}{count}{/if}"],
+      ['a $derived, and another reads it', 'let count = 0\nconst found = $derived((count = 1))\nconst label = $derived(`${count} found`)', '{found}{label}'],
+      ['a $derived.by, and the markup shows it', 'let count = 0\nconst found = $derived.by(() => { count = 1; return 1 })', '{found}{count}'],
+      ['a function called like another of a function of its own', 'let count = 0\nconst add = () => { const keep = () => { count += 1 }; keep(); return 1 }\nconst other = () => { const keep = () => {}; keep() }', '{add()}{count}'],
+      ['a $derived, and a bind: shows it', `let count = 0\n${FILTER}\nconst found = $derived(filter(['a']))`, '{found}<input bind:value={count} />'],
+      ['a $derived, and a $: does something with it', `let count = 0\n${FILTER}\nconst found = $derived(filter(['a']))\n$: if (count > 0) console.log(count)`, '{found}'],
+      ['a $derived, and a handler sets it too', `let count = 0\n${FILTER}\nconst found = $derived(filter(['a']))`, '{found}{count}<button onclick={() => (count = 0)}>Clear</button>'],
+      ['a function that empties an object and fills it', "let count: Record<string, string> = {}\nconst check = (name: string) => { count = {}; if (!name) count.name = 'No name'; return !name }\nconst valid = $derived(check(''))", '{valid}{count.name}'],
+      ['a function that only fills an object', "const count: Record<string, string> = {}\nconst check = (name: string) => { count.name = name; return !name }\nconst valid = $derived(check(''))", '{valid}{count.name}'],
+      ["one that a list's own method calls", 'let count = 0', '{[1].map((each) => { count += each; return each })}{count}'],
+      ['one that untrack() calls', "import { untrack } from 'svelte'\nlet count = 0\nconst found = $derived(untrack(() => { count = 1; return 1 }))", '{found}{count}'],
+    ])('%s', async (_, script, markup) => expect((await messages(view(script, markup))).filter((each) => each.startsWith('A plain')).map((each) => each.replace(/ Change all of .*/, ''))).toEqual([throws('count')]))
+
+    // What an async function does after an await, it does once the page has rendered
+    test.each([
+      ['at first', 'count = 1; await 0', 'now'],
+      ['after an await', 'await 0; count = 1', 'later'],
+      ['to what it awaits', 'count = await of', 'later'],
+      ['in what it awaits', 'await (count = 1)', 'now'],
+      ['with what it calls after an await', 'await 0; add()', 'later'],
+      ['with what it calls to wait for', 'await add()', 'now'],
+      ['when what it awaited fails', "try { await 0 } catch { count = 1 }", 'later'],
+      ['after an await that may not come', 'if (of) await 0; count = 1', 'now'],
+      ['beside an await that may not come', 'if (of) await 0; else count = 1', 'now'],
+      ['after an else with an await', 'if (of) of++; else await 0; count = 1', 'now'],
+      ['after an await that may not come, in its branch', 'if (of) { await 0; count = 1 }', 'later'],
+      ['after a && with an await', 'of && (await 0); count = 1', 'now'],
+      ['after a ? with an await', 'of ? await 0 : 0; count = 1', 'now'],
+      ['after a case with an await', 'switch (of) { case 1: await 0 } count = 1', 'now'],
+      ['after an await in its case', 'switch (of) { case 1: await 0; count = 1 }', 'later'],
+      ['after a loop with an await', 'for (const each of [of]) await each; count = 1', 'now'],
+      ['after an await in its loop', 'while (of) { await 0; count = 1 }', 'later'],
+      ["after another function's await", 'const wait = async () => { await 0 }; count = 1', 'now'],
+    ])('or is state when an {#await} calls an async function that sets it %s: %s, %s', async (_, body, when) => {
+      const script = `let count = 0\nconst add = () => { count += 1 }\nconst load = async (of: number) => { ${body} }`
+      expect(await messages(view(script, '{#await load(1)}Loading{/await}{count}'))).toEqual([when === 'now' ? throws('count') : says('count = $state(0)')])
+    })
+
+    test.each([
+      ["another function gets the one that sets it, like a menu's item", "import { item } from './menu'\nlet open = false\nconst items = $derived([item('Close', () => (open = false))])", '{items}{open}'],
+      ['another function made the one that sets it, which the page calls', "import { once } from './once'\nlet open = false\nconst first = once(() => { open = true })", '{first()}{open}'],
+      ['a $: gives it to another function', "import { columns } from './columns'\nexport let rows: string[]\nlet open = ''\nfunction edit(row: string) { open = row }\n$: all = columns(rows, edit)", '{all}{open}'],
+    ])("or in one if $state turns out to throw, when that can't be told: %s", async (_, script, markup) => {
+      const [plain] = (await messages(view(script, markup))).filter((each) => each.startsWith('A plain')).map((each) => each.replace(/ Change all of .*/, ''))
+      const line = /let (open = .+)/.exec(script)![1]!
+      expect(plain).toBe(says(line.replace(/= (.+)/, '= $state($1)')) + mayThrow('open'))
+    })
+  })
+
+  test.each([
+    ['another function gets', "import { item } from './menu'\nlet open = false\nconst items = $derived([item(open ? 'Close' : 'Open', () => (open = !open))])", '{items}'],
+    ['another function made', "import { once } from './once'\nlet last = 0\nconst sign = once((to: number) => { last = to; return last })", '{sign(1)}'],
+    ['a {@render} calls for its argument', 'let last = 0\nconst sign = (to: number) => { const by = to - last; last = to; return by }', '{#snippet row(by: number)}{by}{/snippet}{@render row(sign(1) + last)}'],
+    ['a text calls before it shows it', 'let last = 0\nconst sign = (to: number) => { last = to; return to }', '{`${sign(1)} ${last}`}'],
+    ['a $derived holds', 'let last = 0\nconst sign = $derived((to: number) => { last += to; return last })', '{sign(1)}'],
+  ])("isn't when only what sets it as the page renders reads it, as a function that %s", async (_, script, markup) => expect(await messages(view(script, markup))).toEqual([]))
+
+  test.each(['copyWithin(0, 1)', 'fill(0)', 'pop()', 'push(1)', 'shift()', 'splice(0, 1)', 'unshift(1)'])("isn't when a $derived changes it where it is, as state throws there: %s", async (change) => {
+    const script = (list: string) => `let seen = [3, 1, 2]\nconst count = $derived.by(() => { ${list}.${change}; return seen.length })`
+    expect(await plain(script('seen'), '{count}<button onclick={() => (seen = [])}>Clear</button>')).toEqual([])
+    expect(await plain(script('seen.slice()'), '{count}<button onclick={() => (seen = [])}>Clear</button>')).toEqual(['seen'])
+  })
 
   test('is found in a view whose styles need a preprocessor', async () => {
     expect(await messages(`${view('let open = false', toggle)}\n<style lang="scss">\n$red: #f00;\nbutton { color: $red }\n</style>`)).toEqual([says('open = $state(false)')])

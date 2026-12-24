@@ -12,7 +12,7 @@ const CASES: Partial<Record<RuleName, { flags: string[]; leaves: string[] }>> = 
   },
   'no-location': {
     flags: ['const a = location.hash', "window.location.href = '/x'", "location.assign('/x')", "history.pushState({}, '', '/x')", 'const a = document.location.search', 'const { pathname } = location'],
-    leaves: ['let { location }: { location: { city: string } } = $props()\nconst a = location.city', "const history: string[] = []\nhistory.push('x')", 'const shown = { location: 1 }\nshown.location', "let { location = 'Lisbon' }: { location?: string } = $props()\nconst a = location.length", 'const last = (...history: string[]) => history.at(-1)', 'class Trip { location = 1; history() {} }'],
+    leaves: ['let { location }: { location: { city: string } } = $props()\nconst a = location.city', "const history: string[] = []\nhistory.push('x')", 'const shown = { location: 1 }\nshown.location', "let { location = 'Lisbon' }: { location?: string } = $props()\nconst a = location.length", 'const last = (...history: string[]) => history.at(-1)', 'class Trip { location = 1; history() {} }', 'class Trip { constructor(private location: string) { location.trim() } }'],
   },
   'no-clock': {
     flags: ['const a = Date.now()', 'const a = new Date()', 'const a = Date()', 'const now = Date.now', 'const a = Temporal.Now.instant()', "import { SvelteDate } from 'svelte/reactivity'\nconst a = new SvelteDate()"],

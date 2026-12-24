@@ -157,6 +157,23 @@ work beside Svelte 5's.
 | `<script context="module">` | `<script module>` |
 | `beforeUpdate`, `afterUpdate` | `$effect.pre`, `$effect` |
 
+What a `$derived` keeps for itself stays a plain variable, like the last value worth showing while a new one loads:
+
+```svelte
+let last = 1
+const sign = $derived.by(() => {
+  if (value) last = Math.sign(value)
+  return last
+})
+```
+
+Svelte throws when a `$derived` or the markup changes `$state`. So when the page shows something else that's found on the
+way, like how many a search found, work both out together rather than set one from inside the other:
+
+```svelte
+const { found, count } = $derived(search(items, query))
+```
+
 ## Silencing a finding
 
 When a finding is wrong for a view, silence it with ESLint's comments and say why after `--`. `melzin check` reads

@@ -46,28 +46,27 @@ export function isInside({ start, end }: Pick<Node, 'start' | 'end'>, outer: Pic
   return outer.start <= start && end <= outer.end
 }
 
-/** Adds the names a pattern binds: `a`, `{ a, b: [c] }`, `...rest`. */
-export function addBound(pattern: Node | null | undefined, names: Set<string>): void {
+/** What a pattern gives a value to: `a`, `poll.title`, and each of those in `{ a, b: [c] }` and `[a = 1, ...rest]`. */
+export function targetsOf(pattern: Node | null | undefined): Node[] {
   switch (pattern?.type) {
-    case 'Identifier':
-      names.add(pattern.name)
-      break
     case 'ObjectPattern':
-      for (const each of pattern.properties) addBound(each.type === 'RestElement' ? each : each.value, names)
-      break
+      return pattern.properties.flatMap((each: Node) => targetsOf(each.type === 'RestElement' ? each : each.value))
     case 'ArrayPattern':
-      for (const each of pattern.elements) addBound(each, names)
-      break
+      return pattern.elements.flatMap((each: Node | null) => targetsOf(each))
     case 'AssignmentPattern':
-      addBound(pattern.left, names)
-      break
+      return targetsOf(pattern.left)
     case 'RestElement':
-      addBound(pattern.argument, names)
-      break
+      return targetsOf(pattern.argument)
     case 'TSParameterProperty':
-      addBound(pattern.parameter, names)
-      break
+      return targetsOf(pattern.parameter)
+    default:
+      return pattern ? [bare(pattern)] : []
   }
+}
+
+/** Adds the names a declaration's pattern binds: `a`, `{ a, b: [c] }`, `...rest`. */
+export function addBound(pattern: Node | null | undefined, names: Set<string>): void {
+  for (const each of targetsOf(pattern)) names.add(each.name)
 }
 
 /**

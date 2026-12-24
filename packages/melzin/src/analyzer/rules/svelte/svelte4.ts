@@ -3,12 +3,13 @@
 // already uses runes, and its migration leaves createEventDispatcher.
 
 import { basename } from 'node:path'
-import type { Finding } from '../../types.ts'
+import { CALLBACK_NAME, type Finding } from '../../types.ts'
 import { isTypeScript, keyName, oneLine, type Prop, type ReadView } from '../../svelte.ts'
-import { addBound, bare, FUNCTIONS, has, isFunction, isInside, isValue, walkTree, type Node } from '../script/tree.ts'
+import { addBound, bare, FUNCTIONS, has, isFunction, isInside, isValue, targetsOf, walkTree, type Node } from '../script/tree.ts'
 import { listed, short } from '../text.ts'
 import { codeOf, COMPONENTS, isState, nodesOf, scopesOf, variablesIn, type Nodes } from './code.ts'
 import { MOST_PROPS, typed } from './props.ts'
+import { runningWith } from './running.ts'
 
 /** Each old syntax, by the function that finds it in a view and says what to write instead. */
 const SYNTAX: readonly ((view: View) => Old[])[] = [
@@ -31,6 +32,8 @@ interface View extends ReadView {
   all: Nodes['all']
   /** A node's code on one line, or … when it's long. */
   code: (node: Node) => string
+  /** What a name holds from where it's declared, in const label = … or function label() { … }, wherever that is. */
+  held: (name: string) => readonly Node[]
   /** Whether a name there is a function's own or a block's, like an {#each}'s item, rather than the view's. */
   isLocal: (name: Node) => boolean
   /** Its variables, without its module's, which Svelte 4 doesn't follow. */
@@ -55,9 +58,19 @@ export function svelte4(read: ReadView, declared: ReadonlySet<string>, file: str
   const code: View['code'] = (node) => short(oneLine({ node, source: read.reading.source }))
   const scopeOf = scopesOf(nodes)
   const isLocal: View['isLocal'] = (name) => scopeOf(name) !== undefined
-  const view: View = { ...read, all: nodes.all, code, isLocal, variables: variablesIn(read.ast.instance?.content.body ?? []), declared, file }
+  const view: View = { ...read, all: nodes.all, code, held: heldIn(nodes), isLocal, variables: variablesIn(read.ast.instance?.content.body ?? []), declared, file }
   const found = SYNTAX.flatMap((find) => find(view)).sort((a, b) => a.node.start - b.node.start)
   return found.map(({ node: { start, end }, what, fix }, at) => ({ rule: 'no-svelte-4', start, end, message: `${what} is Svelte 4's. ${fix}${at === 0 && found.length > 1 ? TOGETHER : ''}` }))
+}
+
+/** What the names that these nodes declare hold (View's held). */
+function heldIn({ all }: Nodes): View['held'] {
+  const held = new Map<string, Node[]>()
+  for (const { node } of ['VariableDeclarator', 'FunctionDeclaration'].flatMap(all)) {
+    const name: string | undefined = node.id?.name
+    if (name !== undefined) held.set(name, [...(held.get(name) ?? []), node.init ?? node])
+  }
+  return (name) => held.get(name) ?? []
 }
 
 /** What changes in the view's hosts. Svelte drops what an old one passes, on:vote or slot="footer", without a word. */
@@ -106,10 +119,26 @@ function rootOf(expression: Node): Node {
   return node.object || node.callee ? rootOf(node.object ?? node.callee) : node
 }
 
-/** What the view sets: open = true, count += 1, count++, bind:value={poll.title}. */
+const SETS = ['AssignmentExpression', 'UpdateExpression', 'BindDirective']
+
+/** What the view sets. */
 function setIn({ all }: View): Node[] {
-  const targets = [...all('AssignmentExpression').map(({ node }) => node.left), ...all('UpdateExpression').map(({ node }) => node.argument), ...all('BindDirective').map(({ node }) => node.expression)]
-  return targets.map(bare)
+  return SETS.flatMap(all).flatMap(({ node }) => setBy(node))
+}
+
+/** What a node sets: open = true, count += 1, count++, [first, last] = names, bind:value={poll.title}. */
+function setBy(node: Node): Node[] {
+  return SETS.includes(node.type) ? targetsOf(node.left ?? node.argument ?? node.expression) : []
+}
+
+/** The methods that change a list where it is. */
+const IN_PLACE = ['copyWithin', 'fill', 'pop', 'push', 'reverse', 'shift', 'sort', 'splice', 'unshift']
+
+/** What a node changes a part of: seen.push(poll), delete seen[poll.id]. Not polls.filter(isOpen).sort(), which sorts a list of its own. */
+function changedBy(node: Node): Node[] {
+  if (node.type === 'UnaryExpression' && node.operator === 'delete') return [node.argument]
+  const method: Node | undefined = node.callee && bare(node.callee)
+  return IN_PLACE.includes(method?.property?.name) && bare(method!.object).type !== 'CallExpression' ? [method!.object] : []
 }
 
 /** The line that takes the view's props, with their types, as typed-props asks. */
@@ -128,24 +157,101 @@ function taken({ name, local = name, default: value = '' }: Prop, isSet: boolean
   return field(name, local) + (given && ` = ${given}`)
 }
 
+/** What to write for a variable that can't be $state, as it's set while the page renders. */
+function workOut(name: string, when: 'instead' | 'then'): string {
+  return `Work it out in a $derived ${when}, alone or with the value that it's set beside: const { …, ${name} } = $derived(…).`
+}
+
 /**
  * `let open = false`, which the view sets, and `let form = { name: '' }`, which it changes inside, when its markup, a $derived or
- * a $: reads it.
+ * a $: reads it. Not one that's only read by what sets it as the page renders: it's what a $derived remembers.
  */
 function plainState(view: View): Old[] {
   const { ast, scripts, all, variables } = view
   const statements = reactiveIn(view)
-  const derived = all('CallExpression').filter(({ node }) => rootOf(node).name === '$derived').map(({ node }) => node.arguments)
-  const read = namesRead([ast.fragment, ...statements, ...derived], view)
+  const read = namesRead([ast.fragment, ...statements, ...worksOutIn(view)], view)
 
   // Not what its script sets as it runs, which is only once, or in a $:, which becomes a $derived
-  const functions = FUNCTIONS.flatMap(all).map(({ node }) => node)
+  const functions = [...FUNCTIONS.flatMap(all).map(({ node }) => node), ...derivedIn(view)]
   const targets = setIn(view).filter((each) => !isInsideOne(each, scripts) || (isInsideOne(each, functions) && !isInsideOne(each, statements)))
   const [set, changed] = [namesOf(targets, view), namesOf(targets.map(rootOf), view)]
   const others = [...propsOf(view), ...statements.map((each) => workedOutBy(each, view))]
+  const { surely, maybe, readBeside } = setAsItRenders(view)
   return variables
     .filter(({ id: { name }, init }) => (isLiteral(init) ? changed : set).has(name) && read.has(name) && !isState(init) && !others.includes(name))
-    .map((each) => ({ node: each.id, what: 'A plain variable for state', fix: `Write let ${stateLine(each, view)}, since with runes the page doesn't follow a plain one.` }))
+    .filter(({ id: { name } }) => !maybe.has(name) || readBeside.has(name))
+    .map((each) => {
+      const { name } = each.id
+      const asState = [
+        `Write let ${stateLine(each, view)}, since with runes the page doesn't follow a plain one.`,
+        ...(maybe.has(name) ? [`If that throws state_unsafe_mutation, it's set while the page renders. ${workOut(name, 'then')}`] : []),
+      ]
+      const fix = surely.has(name) ? ["With runes the page doesn't follow a plain one, and in $state this one throws, as it's set while the page renders.", workOut(name, 'instead')] : asState
+      return { node: each.id, what: 'A plain variable for state', fix: fix.join(' ') }
+    })
+}
+
+/**
+ * What the view sets as its page renders: `surely`, or `maybe`, as when it gives the function that sets it to another one. And what
+ * of that is `readBeside` it too, in a part of the page that doesn't set it, so that shows what it was.
+ */
+function setAsItRenders(view: View): Record<'surely' | 'maybe' | 'readBeside', Set<string>> {
+  const statements = reactiveIn(view)
+  const values = statements.filter((each) => workedOutBy(each, view) !== undefined) // each becomes a $derived
+  const parts = [...renderingIn(view), ...values.map((each) => each.body.expression.right)]
+  const setWith = (code: unknown, calls: (call: Node) => boolean) => changedIn(runningWith(code, view.held, calls), view)
+
+  const maybe = setWith(parts, () => true)
+  const readBeside = [...parts, ...statements.filter((each) => !values.includes(each))].flatMap((part) => {
+    const read = [...namesRead(part, view)].filter((name) => maybe.has(name))
+    if (read.length === 0) return []
+    const set = setWith(part, () => true)
+    return read.filter((name) => !set.has(name))
+  })
+  return { surely: setWith(parts, callsNow), maybe, readBeside: new Set(readBeside) }
+}
+
+/**
+ * The code that runs as the page renders, in the parts that it works out one by one, each again when what it reads changes: the
+ * expressions of the markup and the values of its $deriveds. Svelte throws there at a change to $state.
+ */
+function renderingIn(view: View): unknown[] {
+  return [...expressionsIn(view.ast.fragment), ...worksOutIn(view)]
+}
+
+/** An expression, by its type. */
+const EXPRESSION = /(Expression|Literal|^Identifier)$/
+
+/** The expressions of the markup, each whole. Not its handlers, attachments and actions, which run once it's on the page. */
+function expressionsIn(fragment: Node): Node[] {
+  const found: Node[] = []
+  walkTree(fragment, (node) => {
+    if (['OnDirective', 'AttachTag', 'UseDirective'].includes(node.type) || (node.type === 'Attribute' && CALLBACK_NAME.test(node.name))) return false
+    // A {@render} gives its snippet what a component gets as props: it calls none of it
+    const whole = node.type === 'RenderTag' ? bare(node.expression).arguments : EXPRESSION.test(node.type) ? [node] : undefined
+    if (whole === undefined) return
+    found.push(...whole)
+    return false
+  })
+  return found
+}
+
+/** The code that works out each $derived's value. $derived.by(work) calls work, and $derived(work) is work itself. */
+function worksOutIn(view: View): unknown[] {
+  return derivedIn(view).map((each) => (each.callee.property ? each : each.arguments))
+}
+
+/** The methods of a list that call the function they're given now. Any other is taken to call it later, as setInterval does. */
+const EACH = /^(every|filter|find|flatMap|forEach|map|reduce|some)/
+
+/** Whether a call surely runs the function it's given now. Another may keep it, as setInterval does and a menu's item('Close', close). */
+function callsNow({ callee }: Node): boolean {
+  return EACH.test(bare(callee).property?.name) || ['$derived', 'untrack'].includes(rootOf(callee).name)
+}
+
+/** The view's variables that these nodes set, or change inside. */
+function changedIn(nodes: readonly Node[], view: View): Set<string> {
+  return namesOf(nodes.flatMap((each) => [...setBy(each), ...changedBy(each)]).map(rootOf), view)
 }
 
 function isInsideOne(node: Node, outer: readonly Node[]): boolean {
@@ -165,15 +271,15 @@ function stateLine({ id, init }: Node, { reading, code }: View): string {
 }
 
 /**
- * The view's own names that code reads as it runs. A function in it runs later, unless it's passed to another, as the one in
- * polls.filter(…) is. What timer = … sets isn't read there, nor what bind:this={menu} and bind:this={rows[id]} put an
+ * The view's own names that code reads as it runs. A function in it, or that it is, runs later, unless it's passed to another, as
+ * the one in polls.filter(…) is. What timer = … sets isn't read there, nor what bind:this={menu} and bind:this={rows[id]} put an
  * element in.
  */
 function namesRead(code: unknown, view: View): Set<string> {
   const bound = new Set(view.all('BindDirective').flatMap(({ node }) => (node.name === 'this' ? [rootOf(node.expression)] : [])))
   const read: Node[] = []
   walkTree(code, (node, parent, key) => {
-    if (isFunction(node) && parent && parent.type !== 'CallExpression') return false
+    if (isFunction(node) && parent?.type !== 'CallExpression') return false
     const isOnlySet = (parent?.type === 'AssignmentExpression' && key === 'left') || bound.has(node)
     if (node.type === 'Identifier' && isValue(parent, key) && !isOnlySet) read.push(node)
   })
@@ -183,6 +289,11 @@ function namesRead(code: unknown, view: View): Set<string> {
 /** The names among these that are the view's own. */
 function namesOf(nodes: readonly Node[], { isLocal }: View): Set<string> {
   return new Set(nodes.filter((each) => !isLocal(each)).map((each) => each.name))
+}
+
+/** Each `$derived(…)` and `$derived.by(…)`. */
+function derivedIn({ all }: View): Node[] {
+  return all('CallExpression').map(({ node }) => node).filter((each) => rootOf(each).name === '$derived')
 }
 
 function reactiveIn({ all }: View): Node[] {
