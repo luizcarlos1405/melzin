@@ -32,6 +32,37 @@ const PROJECT = {
   'design/styles.css': 'p { color: rgb(255, 0, 0) }\n',
 }
 
+/** A card with a Delete button, that shows always or only with `ondelete`, which its story leaves out. */
+const CARD = (button: 'always' | 'only with it', ondelete = 'ondelete?: () => void') => {
+  const markup = '<button onclick={ondelete}>Delete</button>'
+  return `<script lang="ts">let { ondelete }: { ${ondelete} } = $props()</script>\n<h1>Card</h1>\n${button === 'always' ? markup : `{#if ondelete}${markup}{/if}`}\n`
+}
+const CARD_STORIES = (from: string) => `import Card from '${from}'\nexport default { component: Card }\nexport const Plain = {}\n`
+const CARDS = {
+  'src/Card.svelte': CARD('always'),
+  'src/Asking.svelte': CARD('only with it'),
+  'src/Card.stories.js': CARD_STORIES('./Card.svelte'),
+}
+
+/** Saves the card, and then its story file, and sees the button come and go from a frame open on it, the same page all along. */
+async function savesOfCard(root: string, server: MelzinServer, browser: Browser): Promise<void> {
+  const page = await browser.newPage()
+  expect((await openFrame(page, server, 'src/Card.stories.js', 'Plain')).text).toBe('Card Delete')
+  await page.evaluate(() => Object.assign(window, { marker: true }))
+  const saved = async (file: string, content: string, text: string) => {
+    await writeFile(join(root, 'src', file), content)
+    await eventually(async () => expect(await readFrame(page)).toMatchObject({ status: 'ready', text }))
+    expect(await page.evaluate(() => 'marker' in window)).toBe(true)
+  }
+  await saved('Card.svelte', CARD('only with it'), 'Card')
+  // Its type alone, which compiles to the same code
+  await saved('Card.svelte', CARD('only with it', 'ondelete: () => void'), 'Card Delete')
+  await saved('Card.svelte', CARD('only with it'), 'Card')
+  await saved('Card.svelte', CARD('always'), 'Card Delete')
+  await saved('Card.stories.js', CARD_STORIES('./Asking.svelte'), 'Card')
+  await page.close()
+}
+
 const serveProject = (root: string) => startServer({ root, port: 0, logLevel: 'silent', cacheDir: join(root, 'node_modules', '.cache', 'melzin'), browser: null })
 
 describe.skipIf(BROWSER_PATH === undefined)('a story, as its files are saved', () => {
@@ -42,7 +73,7 @@ describe.skipIf(BROWSER_PATH === undefined)('a story, as its files are saved', (
   const pages: Record<'typical' | 'clicked' | 'other', Page> = {} as never
 
   beforeAll(async () => {
-    root = await makeProject(PROJECT)
+    root = await makeProject({ ...PROJECT, ...CARDS })
     server = await serveProject(root)
     browser = await launchBrowser()
     for (const [name, file, story] of [
@@ -102,6 +133,8 @@ describe.skipIf(BROWSER_PATH === undefined)('a story, as its files are saved', (
     expect((await readFrame(pages.typical)).error).toBeUndefined()
   })
 
+  test('a view saved that starts to ask about a callback its story leaves out, or stops, shows so in place', () => savesOfCard(root, server, browser))
+
   test('a stylesheet saved changes the frames in place, without rendering their stories again', async () => {
     const status = () => pages.clicked.evaluate(() => Object.assign(window, { statuses: [] as string[] }))
     await status()
@@ -129,6 +162,7 @@ describe.skipIf(BROWSER_PATH === undefined)("a story, with the app's own Vite co
       'melzin.config.js': 'export default { viteConfig: true }\n',
       'src/Note.svelte': NOTE('{text} {clicks}'),
       'src/Note.stories.js': NOTE_STORIES('First'),
+      ...CARDS,
     })
     await mkdir(join(root, 'node_modules', '@sveltejs'))
     const plugin = join('node_modules', '@sveltejs', 'vite-plugin-svelte')
@@ -150,6 +184,8 @@ describe.skipIf(BROWSER_PATH === undefined)("a story, with the app's own Vite co
     await eventually(async () => expect(await page.evaluate(() => 'marker' in window)).toBe(false))
     await eventually(async () => expect(await readFrame(page)).toMatchObject({ status: 'ready', text: 'First! 1' }))
   })
+
+  test('a view saved that starts to ask about a callback its story leaves out, or stops, shows so in place', () => savesOfCard(root, server, browser))
 })
 
 describe.skipIf(BROWSER_PATH === undefined)('the canvas, as files are saved', () => {

@@ -55,6 +55,7 @@ import type { FoundBrowser } from './canvas/server/browser.ts'
 import { canvasRoutes, type CanvasRoutes } from './canvas/server/routes.ts'
 import { display, loadConfig, PREVIEW_FILES, resolveConfig, THEME_ATTRIBUTE, type MelzinConfig, type ResolvedConfig } from './config.ts'
 import { installDeterminism } from './determinism.ts'
+import { frameCallbacks } from './frame-callbacks.ts'
 import { installEventLog } from './frame-log.ts'
 import { MelzinError } from './errors.ts'
 import { FRAME_PATH, INDEX_JSON_PATH, frameErrorHtml, frameHtml, frameUrl, pageUrl, scriptJson } from './html.ts'
@@ -347,7 +348,7 @@ async function findComponents(state: State, vite: ViteDevServer): Promise<void> 
 
 /** The component a story file shows, from the root; undefined when it names none that resolves, or one outside the root. */
 async function componentOf(state: State, vite: ViteDevServer, storyFile: StoryFile): Promise<string | undefined> {
-  const path = await storyComponent(vite, state.config.root, storyFile).catch(() => undefined)
+  const path = (await storyComponent(vite, state.config.root, storyFile).catch(() => undefined))?.files.at(-1)
   return path === undefined ? undefined : (fromRoot(state.config.root, path) ?? fromRoot(state.realRoot, path))
 }
 
@@ -432,6 +433,7 @@ function melzinPlugin(state: State, canvas: CanvasRoutes, commands: CommandRoute
   let vite: ViteDevServer
   let themesTimer: ReturnType<typeof setTimeout> | undefined
   let scanned: ReturnType<typeof scannedStylesheets> | undefined
+  const callbacks = frameCallbacks(state.config.root, () => vite)
   const pages = {
     root: state.config.root,
     page: (file: string) => {
@@ -459,10 +461,18 @@ function melzinPlugin(state: State, canvas: CanvasRoutes, commands: CommandRoute
     resolveId(id) {
       return id.startsWith(`${FRAME_MODULE}?`) ? `\0${id}` : undefined
     },
-    load(id) {
+    async load(id) {
       if (!id.startsWith(`\0${FRAME_MODULE}?`)) return undefined
       const file = new URLSearchParams(id.slice(id.indexOf('?') + 1)).get('file') ?? ''
-      return frameModule(state, file)
+      return frameModule(state, file, await callbacks.leftOut(id, state.index.get(file)))
+    },
+    // A save that changes which callbacks the frames leave out sends them their module, written anew. Vite
+    // awaits this before it tells the frames, and might tell them nothing of a view whose types alone changed
+    async hotUpdate(change) {
+      const { name, moduleGraph } = this.environment
+      if (name !== 'client') return undefined // where the frames are
+      const outdated = (await callbacks.outdated(change)).flatMap((id) => moduleGraph.getModuleById(id) ?? [])
+      return outdated.length === 0 ? undefined : [...change.modules, ...outdated]
     },
     // After Vite's own hook has put what a stylesheet's compile read in the module graph
     transform: {
@@ -667,9 +677,10 @@ function notAStoryFile(state: State, file: string): string {
 /**
  * The module a frame loads: it imports the project's Svelte, Melzin's runtime, and then the story.
  * It takes Vite's hot updates of the story file and the preview file, which load through it: it runs
- * anew in the frames that have it, and renders their story again, in place.
+ * anew in the frames that have it, and renders their story again, in place. `leftOut`: the `on…` props
+ * the frames leave out when a story doesn't set them (frame-callbacks.ts).
  */
-function frameModule(state: State, file: string): string {
+function frameModule(state: State, file: string, leftOut: readonly string[]): string {
   const { root } = state.config
   // Only story files: the frame page checks too, but a file can go between the page and its module.
   const entry = state.index.get(file)
@@ -692,6 +703,7 @@ function frameModule(state: State, file: string): string {
     `  hot: import.meta.hot,`,
     `  url: import.meta.url,`,
     `  runtime: ${JSON.stringify(svelteName(root, CLIENT_DIR))},`,
+    `  leftOut: ${JSON.stringify(leftOut)},`,
     `});`,
     `if (import.meta.hot) import.meta.hot.accept();`,
     '',

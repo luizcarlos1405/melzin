@@ -267,6 +267,98 @@ describe.skipIf(BROWSER_PATH === undefined)('frames', () => {
     })
   })
 
+  describe("the on… props a story doesn't set", () => {
+    // A chore whose Delete button only shows with `ondelete`, which closes itself without `oncancel` or `onskip`
+    const CHORE = `<script lang="ts">
+  let { title, ondone, onrename, ondelete, oncancel, onskip = () => (isOpen = false), onlyStep }: {
+    title: string
+    ondone: () => void
+    onrename?: () => void
+    ondelete?: () => void
+    oncancel?: () => void
+    onskip?: () => void
+    onlyStep?: boolean
+  } = $props()
+  let isOpen = $state(true)
+  const cancel = $derived(oncancel ?? (() => (isOpen = false)))
+</script>
+
+<h1>{title}{onlyStep ? ', the only step' : ''}</h1>
+{#if isOpen}
+  <button onclick={() => ondone()}>Done</button>
+  <button onclick={() => onrename?.()}>Rename</button>
+  {#if ondelete}<button onclick={() => ondelete()}>Delete</button>{/if}
+  <button onclick={() => cancel()}>Cancel</button>
+  <button onclick={() => onskip()}>Skip</button>
+{/if}
+`
+    const STORIES = `import Chore from './Chore.svelte'
+export default { component: Chore, args: { title: 'Dishes' } }
+export const Typical = {}
+export const WithAll = { args: { ondelete: () => {}, oncancel: () => {}, onskip: () => {}, onlyStep: true } }
+export const Changed = {
+  play: async ({ args, canvas, updateArgs, resetArgs }) => {
+    const seen = []
+    const look = () => seen.push([typeof args.ondelete, canvas.queryByRole('button', { name: 'Delete' }) !== null])
+    look()
+    await updateArgs({ ondelete: () => {} })
+    look()
+    await resetArgs()
+    look()
+    Object.assign(window, { seen })
+  },
+}
+`
+    let root: string
+    let server: MelzinServer
+    beforeAll(async () => {
+      root = await makeProject({ 'melzin.config.js': 'export default {}\n', 'src/Chore.svelte': CHORE, 'src/Chore.stories.js': STORIES })
+      server = await startServer({ root, port: 0, logLevel: 'silent', cacheDir: join(root, 'node_modules', '.cache', 'melzin'), browser: null })
+    }, HOOK_TIMEOUT)
+    afterAll(async () => {
+      await server?.close()
+      if (root !== undefined) await rm(root, { recursive: true, force: true })
+    }, HOOK_TIMEOUT)
+
+    const click = (name: string) => page.getByRole('button', { name }).click()
+    const called = async () => (await readFrame(page)).events.map((event) => event.type === 'call' && event.prop)
+
+    test("aren't there when the view asks about an optional one, or it's no callback, and any other logs", async () => {
+      expect((await openFrame(page, server, 'src/Chore.stories.js', 'Typical')).text).toBe('Dishes Done Rename Cancel Skip')
+      await click('Done')
+      await click('Rename')
+      await click('Cancel')
+      expect((await readFrame(page)).text).toBe('Dishes') // closed by the view itself
+      expect(await called()).toEqual(['ondone', 'onrename'])
+    })
+
+    test("aren't there when their default does something, which runs", async () => {
+      await openFrame(page, server, 'src/Chore.stories.js', 'Typical')
+      await click('Skip')
+      expect((await readFrame(page)).text).toBe('Dishes')
+      expect(await called()).toEqual([])
+    })
+
+    test('are there in a story that sets them, logged', async () => {
+      const all = 'Dishes, the only step Done Rename Delete Cancel Skip'
+      expect((await openFrame(page, server, 'src/Chore.stories.js', 'WithAll')).text).toBe(all)
+      await click('Delete')
+      await click('Cancel')
+      await click('Skip')
+      expect((await readFrame(page)).text).toBe(all)
+      expect(await called()).toEqual(['ondelete', 'oncancel', 'onskip'])
+    })
+
+    test("come and go with play's updateArgs and resetArgs", async () => {
+      expect((await openFrame(page, server, 'src/Chore.stories.js', 'Changed')).status).toBe('ready')
+      expect(await page.evaluate(() => (window as unknown as { seen: unknown }).seen)).toEqual([
+        ['undefined', false],
+        ['function', true],
+        ['undefined', false],
+      ])
+    })
+  })
+
   describe('a view that fills the window with height: 100%', () => {
     let root: string
     let server: MelzinServer

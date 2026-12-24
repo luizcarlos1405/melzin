@@ -29,6 +29,27 @@ describe('withCallbackLoggers', () => {
     expect(Object.keys({ ...args })).toEqual([])
   })
 
+  test("one to leave out isn't there unless the story sets it, which is then logged", () => {
+    const { calls, log } = logged()
+    const target: Record<string, any> = { onselect: () => 'own' }
+    const args = withCallbackLoggers(target, log, ['ondelete', 'onselect', 'onlyStep'])
+    expect([args.ondelete, args.onlyStep]).toEqual([undefined, undefined])
+    expect(['ondelete' in args, 'onselect' in args, 'onsave' in args]).toEqual([false, true, true])
+    expect(Object.getOwnPropertyDescriptor(args, 'ondelete')).toBeUndefined()
+    expect(args.onselect('pizza')).toBe('own')
+    // As play's updateArgs sets one, and its resetArgs takes it away
+    target.ondelete = () => 'set later'
+    expect(args.ondelete()).toBe('set later')
+    delete target.ondelete
+    expect(args.ondelete).toBeUndefined()
+    args.onsave()
+    expect(calls).toEqual([
+      ['onselect', ['pizza']],
+      ['ondelete', []],
+      ['onsave', []],
+    ])
+  })
+
   test("a callback the story sets is logged as it runs, and gives back what it returns", async () => {
     const { calls, log } = logged()
     const own = (count: number) => Promise.resolve(count * 2)

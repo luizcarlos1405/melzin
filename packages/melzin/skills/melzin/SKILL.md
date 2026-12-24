@@ -202,16 +202,22 @@ export const LongName: Story = {
 The view gets a callback prop for each thing it sends out, and the app renders it from a host.
 
 - A callback is named `on` and what happened, in lower case, and takes one object with named fields:
-  `onfollow: (event: { handle: string }) => void`, called as `onfollow({ handle: member.handle })`. A prop whose name
-  starts with `on` and a letter is a callback, so name other props differently.
+  `onfollow: (event: { handle: string }) => void`, called as `onfollow({ handle: member.handle })`. Name other props
+  differently, so that none reads as a callback.
 - When the view needs to know how it went, its callback returns a promise, like
   `onadd: (chore: { title: string }) => Promise<void>`. The view then shows what's on its way and what failed, and
   stories reach those states with a promise that never settles, `onadd: () => new Promise(() => {})`, and one that
   fails, `onadd: () => Promise.reject(new Error('HTTP 500'))`. Write `await onadd(…)`, not `.then`: on the canvas, a
-  callback that no story sets returns nothing.
-- Every callback is logged in the frame's console, as `[melzin] follow { handle: 'ana' }`: one that no story sets,
-  and one it sets, which then runs. A story whose view needs `.then` sets the callback, as
+  callback the story doesn't set returns nothing.
+- A callback is logged in the frame's console, as `[melzin] follow { handle: 'ana' }`: one the story doesn't set, and
+  one it sets, which then runs. A story whose view needs `.then` sets the callback, as
   `onadd: () => Promise.resolve()`.
+- An optional callback the view asks about, as in `{#if ondelete}`, `disabled={!onsave}` or `oncancel ?? close`, makes
+  two states, with a story for each. A story has it only when it sets it, `args: { ondelete: () => {} }`: `AsDesigned`
+  does when the design shows the Delete button. A story that leaves it out shows what a host that leaves it out gets.
+  With a props type imported from another file, Melzin can't tell that it's optional: there, leave it out with
+  `args: { ondelete: undefined }`. A callback the view only calls, `onsave?.({ title })`, needs no story of its own,
+  since every story logs it.
 - Links to the app's pages come in as props, `href: string`, one for each item of a list: only the host knows the
   app's routes. In a frame, a link clicked or a form sent is logged, not followed, so the frame stays on its story.
 - The **host** is app code with no stories, like a `mount` call, a SvelteKit page or a container component. It

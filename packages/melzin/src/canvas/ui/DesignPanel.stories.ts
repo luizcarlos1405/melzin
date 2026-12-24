@@ -36,7 +36,8 @@ const USED: CanvasEvent[] = [
 const meta = {
   component: DesignPanel,
   decorators: [() => ({ Component: InPage, props: { side: 'right' } })],
-  args: panelAfter(POLL, USED),
+  // With its Use button, as on the canvas: a design opened alone has none (Opened.stories.ts)
+  args: { ...panelAfter(POLL, USED), onUse: () => {} },
 } satisfies Meta<typeof DesignPanel>
 export default meta
 type Story = StoryObj<typeof meta>

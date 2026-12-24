@@ -50,7 +50,7 @@ export async function findViews(context: RoutesContext, vite: ViteDevServer, pat
       problems.push({ file: storyFile.file, message: "its default export names no component it imports, so the catalog can't find its view" })
       continue
     }
-    const path = await componentFile(vite, component, join(paths.root, storyFile.file))
+    const path = (await componentFiles(vite, component, join(paths.root, storyFile.file))).files.at(-1)
     if (path === undefined) {
       problems.push({ file: storyFile.file, message: `${component.name} comes from ${component.specifier}, which doesn't resolve to a file` })
       continue
@@ -65,29 +65,39 @@ export async function findViews(context: RoutesContext, vite: ViteDevServer, pat
   return views
 }
 
-/** The component a story file shows, resolved as its frames resolve it: its file, absolute, or undefined when it names none that resolves. */
-export async function storyComponent(vite: ViteDevServer, root: string, storyFile: StoryFile): Promise<string | undefined> {
-  return storyFile.component === undefined ? undefined : componentFile(vite, storyFile.component, join(root, storyFile.file))
+/** Where a story file's component is found. */
+export interface ComponentFiles {
+  /**
+   * The files it's found through, absolute, the one it's written in last: its import resolved as the frames
+   * resolve it, then followed through the modules that export it again, like a folder's index.ts.
+   */
+  files: string[]
+  /** The specifier that leads to no file, when one of them, or the story file, imports it from there. */
+  missing?: string
 }
 
-/**
- * The file a story file's component is written in: its import resolved as the frames resolve it, then
- * followed through the modules that export it again, like a folder's index.ts. Undefined when it
- * doesn't resolve.
- */
-async function componentFile(vite: ViteDevServer, component: NonNullable<StoryFile['component']>, importer: string): Promise<string | undefined> {
-  let file = await resolvedFile(vite, component.specifier, importer)
-  let name = component.imported
-  for (let hop = 0; hop < MOST_HOPS && file !== undefined && !isView(file); hop++) {
+/** The component a story file shows, resolved as its frames resolve it: in no file when it names none. */
+export async function storyComponent(vite: ViteDevServer, root: string, storyFile: StoryFile): Promise<ComponentFiles> {
+  return storyFile.component === undefined ? { files: [] } : componentFiles(vite, storyFile.component, join(root, storyFile.file))
+}
+
+async function componentFiles(vite: ViteDevServer, component: NonNullable<StoryFile['component']>, importer: string): Promise<ComponentFiles> {
+  const files: string[] = []
+  let from = importer
+  let { specifier, imported: name } = component
+  while (files.length <= MOST_HOPS) {
+    const file = await resolvedFile(vite, specifier, from)
+    if (file === undefined) return { files, missing: specifier }
+    files.push(file)
+    if (isView(file)) break
     const source = await readFile(file, 'utf8').catch(() => '')
     const exported = (await readSource(file, source, vite.config.root))?.exports?.byName.get(name)
-    if (exported === undefined || !('specifier' in exported)) return file
-    const next = await resolvedFile(vite, exported.specifier, file)
-    if (next === undefined) return file
-    file = next
+    if (exported === undefined || !('specifier' in exported)) break
+    from = file
+    specifier = exported.specifier
     name = exported.name
   }
-  return file
+  return { files }
 }
 
 /** A specifier resolved as the frames resolve it, from `importer`: the file, absolute, or undefined. */

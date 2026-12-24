@@ -1,8 +1,13 @@
-// Every `on*` prop of a story is logged as the view calls it. One the story doesn't set reads as a
-// logger, so a view's callbacks show up in the frame instead of failing on `undefined is not a
-// function`, and one the story sets is logged before it runs, so a story can answer a callback, with
+// Every callback of a story, its `on…` props, is logged as the view calls it. One the story doesn't set
+// reads as a logger, so a view's callbacks show up in the frame instead of failing on `undefined is not
+// a function`, and one the story sets is logged before it runs, so a story can answer a callback, with
 // `onsave: () => Promise.resolve()`, and still see it called. The args are wrapped in a proxy rather
-// than given the loggers up front, since a component's props aren't known before it renders.
+// than given the loggers up front, since the props a view takes aren't all known.
+//
+// Some `on…` props aren't there unless the story sets them, as in a host that leaves them out: one that
+// isn't a callback, like `onlyStep`, and an optional one the view asks about, as `{#if ondelete}` does, or
+// has a default for that does something. So a story shows the view with it and another without it. The
+// server names them, from the view's file.
 
 /** Prop names Melzin treats as callbacks: `on` and then a letter, like `onvote` or `onSelect`. */
 export const CALLBACK_PROP = /^on[A-Za-z]/
@@ -14,11 +19,12 @@ type Callback = (...args: unknown[]) => unknown
 const wrapped = new WeakSet<object>()
 
 /**
- * The args, where reading an `on*` prop they don't have gives a logger for it, the same one each time,
+ * The args, where reading an `on…` prop they don't have gives a logger for it, the same one each time,
  * and reading one they set to a function gives that function, logged as it's called, the same wrapper
  * each time. A prop the story sets to anything else, even `undefined`, stays as the story set it.
+ * `leftOut`: the `on…` props that get no logger.
  */
-export function withCallbackLoggers<T extends Record<string, unknown>>(args: T, log: CallbackLog): T {
+export function withCallbackLoggers<T extends Record<string, unknown>>(args: T, log: CallbackLog, leftOut: readonly string[] = []): T {
   if (wrapped.has(args)) return args
   const loggers = new Map<string, Callback>()
   const loggerFor = (prop: string) => {
@@ -47,7 +53,7 @@ export function withCallbackLoggers<T extends Record<string, unknown>>(args: T, 
     return logged
   }
   const isUnsetCallback = (target: T, key: PropertyKey): key is string =>
-    typeof key === 'string' && CALLBACK_PROP.test(key) && !Object.hasOwn(target, key)
+    typeof key === 'string' && CALLBACK_PROP.test(key) && !leftOut.includes(key) && !Object.hasOwn(target, key)
   /** A callback the story set, which can be logged: a proxy may only give another value for a property it may change. */
   const ownCallback = (target: T, key: string): Callback | undefined => {
     if (!CALLBACK_PROP.test(key)) return undefined

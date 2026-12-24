@@ -39,9 +39,10 @@ export interface StoryContext<TArgs = Args> {
   /** The story file's title: its `title`, or its path without `.stories.ts`. */
   title: string
   /**
-   * The props the component gets, as deep state. Every `on*` prop the story doesn't set reads as a
-   * logger, so the view's callbacks show up in the frame instead of failing, and one it sets is logged
-   * before it runs.
+   * The props the component gets, as deep state. A callback the story doesn't set, an `on…` prop, reads
+   * as a logger, so the view's callbacks show up in the frame instead of failing, and one it sets is
+   * logged before it runs. An optional one the view asks about, as `{#if ondelete}` does, isn't there
+   * unless the story sets it.
    */
   args: TArgs
   parameters: Parameters
@@ -147,7 +148,7 @@ interface BaseStoryAnnotations<TArgs> {
 export type StoryAnnotations<TArgs = Args, TRequiredArgs = Partial<TArgs>> = BaseStoryAnnotations<TArgs> &
   ({} extends TRequiredArgs ? { args?: TRequiredArgs } : { args: TRequiredArgs })
 
-/** The `on*` props that take a function: a story can leave these out, since each gets a logger. */
+/** The `on…` props that take a function: a story can leave these out, since one the view requires gets a logger. */
 export type CallbackProps<TProps> = {
   [K in keyof TProps]-?: K extends `on${string}` ? (NonNullable<TProps[K]> extends (...args: any[]) => any ? K : never) : never
 }[keyof TProps]

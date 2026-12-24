@@ -497,10 +497,31 @@ A story's frame is at `/__melzin/frame?file=src/Poll.stories.ts&story=AsDesigned
 The frame mounts the component with the merged args, inside its decorators: the story's own innermost, then the
 file's, then the preview file's.
 
-- **Callbacks log.** Every `on*` prop a story doesn't set gets a logger, so `onvote({ optionId })` shows up in the
-  frame's console as `[melzin] vote { optionId: 'pizza' }` instead of failing. One the story sets is logged as it
-  runs, so a story that answers a callback, with `onadd: () => Promise.resolve()`, still shows it called. A prop
-  that starts with `on` and a letter is a callback, so name other props differently.
+- **Callbacks log.** A callback the story doesn't set, an `on…` prop, gets a logger, so `onvote({ optionId })` shows up
+  in the frame's console as `[melzin] vote { optionId: 'pizza' }` instead of failing. One the story sets is logged as
+  it runs, so a story that answers a callback, with `onadd: () => Promise.resolve()`, still shows it called.
+- **An optional callback the view asks about is there only when the story sets it,** so one story shows the view
+  without it and another with it, as hosts would. This view only calls `onopen`, and asks about `ondelete`:
+
+  ```svelte
+  <script lang="ts">
+    let { onopen, ondelete }: { onopen?: () => void; ondelete?: () => void } = $props()
+  </script>
+
+  <button onclick={() => onopen?.()}>Open</button>
+  {#if ondelete}<button onclick={ondelete}>Delete</button>{/if}
+  ```
+
+  ```ts
+  export const AsDesigned: Story = {} // Open, which logs, and no Delete
+  export const WithDelete: Story = { args: { ondelete: () => {} } } // both, and both log
+  ```
+
+  `disabled={!onsave}` and `oncancel ?? close` ask too, and a default that does something runs in the callback's
+  place. A guard around the call doesn't ask, like `if (onsave) onsave(draft)`, nor does handing the callback to a
+  component. Melzin reads the view's file alone: with a props type imported from another of your files, it can't tell
+  what's optional, so every callback logs. To leave one out yourself, set it to `undefined`:
+  `args: { ondelete: undefined }`. An `on…` prop that isn't a function, like `onlyStep?: boolean`, gets no logger.
 - **Links and forms are logged, not followed,** so a frame stays on its story: a link clicked, a form sent, and,
   in a browser with the Navigation API, such as Chromium, a script's `location.href = …`.
   `window.open(…)` opens nothing. What moves within the page still works: a link to a place on it,

@@ -20,7 +20,7 @@ import type { Component, mount as svelteMount, tick as svelteTick, unmount as sv
 import { ARGS_ATTRIBUTE, STATUS_ATTRIBUTE, type FrameArg, type FrameState, type FrameStatus, type NewFrameEvent } from '../frame-state.ts'
 import type { Args, ContextEntries, PlayContext, StoryContext } from '../types.ts'
 import { asBound } from './bound.ts'
-import { CALLBACK_PROP, eventName, withCallbackLoggers } from './callbacks.ts'
+import { CALLBACK_PROP, eventName, withCallbackLoggers, type CallbackLog } from './callbacks.ts'
 import { composeStory, type ComposedStory } from './compose.ts'
 import { decorateStory, type Layer } from './decorate.ts'
 import { StoryError, describeError, describeLoadError } from './errors.ts'
@@ -47,6 +47,8 @@ export interface FrameOptions {
   url?: string
   /** The folder of Melzin's own components, as Svelte names its files: no element is written there for the project. */
   runtime?: string
+  /** The `on…` props that aren't there unless the story sets them, where any other gets a logger (callbacks.ts). */
+  leftOut?: readonly string[]
 }
 
 /** What Frame.svelte exports. */
@@ -219,7 +221,7 @@ async function renderStory(options: FrameOptions): Promise<void> {
     root.style.display = story.parameters.layout === 'fullscreen' ? 'contents' : ''
     edits = editsOfFrame() ?? edits
     const args = (options.stateOf ?? ((plain: Args) => plain))({ ...story.args, ...revived(edits, story.args) })
-    const context = storyContext(story, root, signal, args, (prop, callArgs) => {
+    const context = storyContext(story, root, signal, args, options.leftOut, (prop, callArgs) => {
       const name = eventName(prop)
       if (!signal.aborted) record({ type: 'call', name, prop, args: callArgs, shown: showArgs(callArgs) })
       console.info(`[melzin] ${name}`, ...callArgs)
@@ -280,12 +282,12 @@ function loaded(module: string): boolean {
   return performance.getEntriesByType('resource').some((entry) => moduleOf(entry.name) === module)
 }
 
-function storyContext(story: ComposedStory, canvasElement: HTMLElement, abortSignal: AbortSignal, args: Args, log: (prop: string, args: unknown[]) => void): StoryContext {
+function storyContext(story: ComposedStory, canvasElement: HTMLElement, abortSignal: AbortSignal, args: Args, leftOut: FrameOptions['leftOut'], log: CallbackLog): StoryContext {
   return {
     id: story.id,
     name: story.name,
     title: story.title,
-    args: withCallbackLoggers(asBound(args), log),
+    args: withCallbackLoggers(asBound(args), log, leftOut),
     parameters: story.parameters,
     component: story.component,
     canvasElement,
