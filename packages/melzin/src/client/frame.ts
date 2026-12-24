@@ -84,6 +84,10 @@ let rendering: Promise<void> | null = null
 let mounted: FrameExports | null = null
 /** The instant the clock showed when the page started, for a story that stops saying its own. */
 let startClock: number | undefined
+/** The time zone the page started in: the story's, when it's written in place. */
+let startTimeZone: string | undefined
+/** The time zone the story set as it last rendered. */
+let lastTimeZone: string | undefined
 /** The story's export name, from the frame's address as it loaded: a view's `history.pushState` can change the address. */
 let storyName: string | undefined
 /** The edits to the story's args, by name, as JSON: the <iframe>'s `data-args`, or `setEdits`'. */
@@ -144,6 +148,8 @@ async function renderStory(options: FrameOptions): Promise<void> {
   const frame = window.__melzin
   const exportName = (storyName ??= new URLSearchParams(location.search).get('story') ?? '')
   const pageClock = (startClock ??= frame.now)
+  const isFirst = frame.render === 0
+  if (isFirst) startTimeZone = frame.timeZone
   const abort = new AbortController()
   current = abort
   const { signal } = abort
@@ -161,8 +167,9 @@ async function renderStory(options: FrameOptions): Promise<void> {
   frame.failedWhile = undefined
   frame.errors = []
   document.documentElement.setAttribute(STATUS_ATTRIBUTE, 'loading')
-  // A save's modules run in the machine's time zone, as the page's first did, whatever the story before set
-  frame.setTimeZone?.(undefined)
+  // A save's modules run at the instant and in the time zone the page's first did, whatever the story before set
+  frame.setClock(pageClock)
+  frame.setTimeZone?.(startTimeZone)
   // The log goes on through a save, which it marks
   frame.render += 1
   if (frame.render > 1) record({ type: 'render' })
@@ -206,6 +213,12 @@ async function renderStory(options: FrameOptions): Promise<void> {
     }
     if (signal.aborted) return
     const story = composeStory({ file: options.file, exportName, stories, preview })
+    // A save set another time zone: the page's modules made their local times in the one before, so they all run anew
+    if (!isFirst && story.timeZone !== lastTimeZone) {
+      location.reload()
+      return
+    }
+    lastTimeZone = story.timeZone
     document.title = `${story.name} · ${story.title}`
     frame.story = { id: story.id, file: story.file, story: story.exportName, name: story.name, title: story.title }
 

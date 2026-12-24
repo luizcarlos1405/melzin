@@ -133,7 +133,7 @@ interface BaseStoryAnnotations<TArgs> {
   now?: Now
   /**
    * The time zone of the story's local times, on every machine: an IANA name like 'America/Sao_Paulo',
-   * or 'UTC'. Default: the machine's.
+   * or 'UTC'. Default: the machine's. Written in place, its files run in it too.
    */
   timeZone?: string
   /** The sizes it shows at on the canvas, instead of its file's, like `['mobile']`. Written in place. */

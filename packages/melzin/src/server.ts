@@ -172,7 +172,7 @@ interface State {
   /** What keeps a view that `views` names off the canvas. */
   viewProblems: { file: string; message: string }[]
   preview: string | undefined
-  /** What the preview file says for the canvas: its parameters.layout. */
+  /** What the preview file says for the canvas and the frames: its parameters.layout and its time zone. */
   previewEntry: PreviewEntry
   project: string
   themes: Themes
@@ -180,6 +180,8 @@ interface State {
   themeFiles: ReadonlySet<string>
   /** When Vite last told the pages open to load again, as performance.now() says: -Infinity until it does. */
   reloadedAt: number
+  /** Settles once every change the server has heard of is read. */
+  changesRead: Promise<unknown>
 }
 
 export async function startServer(options: ServerOptions = {}): Promise<MelzinServer> {
@@ -206,6 +208,7 @@ export async function startServer(options: ServerOptions = {}): Promise<MelzinSe
     themes: configuredThemes(config),
     themeFiles: new Set(),
     reloadedAt: -Infinity,
+    changesRead: Promise.resolve(),
   }
   showViews(state) // the pages: the components wait for Vite
   const cacheDir = options.cacheDir ?? join(root, 'node_modules', '.cache', 'melzin')
@@ -302,7 +305,7 @@ async function findStoryThemes(state: State, vite: ViteDevServer): Promise<void>
   if (found.problem !== undefined && found.problem !== before.problem) vite.config.logger.warn(`melzin: the themes couldn't all be read: ${found.problem}`, { timestamp: true })
 }
 
-/** What the preview file says for the canvas, read from its source. */
+/** What the preview file says for the canvas and the frames, read from its source. */
 async function readPreview(preview: string | undefined): Promise<PreviewEntry> {
   if (preview === undefined) return { problems: [] }
   try {
@@ -500,10 +503,11 @@ function melzinPlugin(state: State, canvas: CanvasRoutes, commands: CommandRoute
       // board if it changed. A frame takes the change itself, through Vite's hot reload.
       const changed = (removed: boolean) => (path: string) => {
         if (state.themeFiles.has(normalizePath(path))) findAgain()
-        void fileChanged(state, vite, path, removed)
+        const read = fileChanged(state, vite, path, removed)
           .then((previewChanged) => previewChanged && findAgain())
           .catch((error) => vite.config.logger.error(String(error)))
           .finally(() => canvas.changed(addressesOf(state.config, path)))
+        state.changesRead = Promise.all([state.changesRead, read])
       }
       server.watcher.on('add', changed(false))
       server.watcher.on('change', changed(false))
@@ -629,6 +633,8 @@ async function route(state: State, vite: ViteDevServer, request: IncomingMessage
     return true
   }
   if (url.pathname !== FRAME_PATH) return false
+  // A frame that a save loads again can ask before the save is read, and its page starts in its time zone
+  await state.changesRead
 
   const file = url.searchParams.get('file') ?? ''
   const story = url.searchParams.get('story') ?? ''
@@ -648,18 +654,19 @@ async function route(state: State, vite: ViteDevServer, request: IncomingMessage
   }
   const found = entry.stories.find((candidate) => candidate.story === story)
   const title = found === undefined ? `${story || 'No story'} · ${entry.title}` : `${found.name} · ${found.title}`
+  const timeZone = found?.timeZone ?? state.previewEntry.timeZone
   // A theme named light or dark is the system's mode too, wherever the frame is opened
   const scheme = theme === 'light' || theme === 'dark' ? theme : undefined
   const html = frameHtml({
     title,
     theme: theme === undefined ? undefined : { attribute: state.themes.attribute, value: theme },
     // The probe first, so the canvas hears of every file the story loads and the page is in its mode;
-    // then the frozen clock and seeded randomness, the time zone the story can set, and the log of what
-    // happens in the frame
+    // then the frozen clock and seeded randomness, the story's time zone, and the log of what happens in
+    // the frame
     setup: [
       probeScript(scheme),
       `(${installDeterminism.toString()})(globalThis, ${scriptJson(`${file}:${story}`)}, ${DEFAULT_NOW});`,
-      `(${installTimeZone.toString()})(globalThis);`,
+      `(${installTimeZone.toString()})(globalThis${timeZone === undefined ? '' : `, ${scriptJson(timeZone)}`});`,
       `(${installEventLog.toString()})(globalThis);`,
     ].join('\n'),
     module: `${FRAME_MODULE}?file=${encodeURIComponent(file)}`,

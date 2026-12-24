@@ -220,6 +220,17 @@ describe.each([
     expect(at(2026, 6, 15, 9)).toBe('2026-07-15T09:00:00.000Z')
   })
 
+  test('starts in the time zone its page gives, and in the machine\'s when the browser doesn\'t know it', () => {
+    const started = (start: string) => {
+      const window = newWindow()
+      installDeterminism(window, 'seed', NOW)
+      install(window, start)
+      return [window.__melzin.timeZone, new window.Date(2026, 0, 15, 9).toISOString()]
+    }
+    expect(started('Asia/Tokyo')).toEqual(['Asia/Tokyo', '2026-01-15T00:00:00.000Z'])
+    expect(started('Sao_Paulo')).toEqual([undefined, new globalThis.Date(2026, 0, 15, 9).toISOString()])
+  })
+
   test("with none, everything is the machine's", () => {
     const { Date, Intl, Temporal, frame, at } = frameIn()
     expect(at(2026, 2, 8, 2, 30)).toBe(new globalThis.Date(2026, 2, 8, 2, 30).toISOString())

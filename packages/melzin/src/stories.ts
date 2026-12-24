@@ -2,8 +2,9 @@
 // (TypeScript included, with Vite's parser) for its named exports and what its default export says
 // statically, as Storybook's indexer does. The frames then run the files themselves. What the canvas
 // needs before a frame loads is read the same way, written in place: the sizes and themes a story
-// shows in, and its parameters.layout, which says how tall its frames are. So is the component the
-// default export names, and the import it comes from, for the catalog to find the view.
+// shows in, and its parameters.layout, which says how tall its frames are. So is its time zone, which
+// its frame starts in, so the files it's made of run in it, and the component the default export names,
+// with the import it comes from, for the catalog to find the view.
 
 import { readFile } from 'node:fs/promises'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
@@ -44,12 +45,16 @@ export interface StoryEntry {
   themes?: string[]
   /** Its parameters.layout, its own or its file's, when either says. */
   layout?: string
+  /** Its time zone, its own or its file's, when it's written in place. */
+  timeZone?: string
 }
 
-/** What a preview file says statically, for the canvas. */
+/** What a preview file says statically, for the canvas and the frames. */
 export interface PreviewEntry {
   /** Its parameters.layout: every story's, unless its file or itself says another. */
   layout?: string
+  /** Its time zone, when it's written in place: every story's, unless its file or itself says another. */
+  timeZone?: string
   problems: string[]
 }
 
@@ -145,6 +150,7 @@ export function indexStoryFile(file: string, source: string): StoryFile {
   }
 
   const placed = placement(metaObject, declarations, 'its', problems)
+  const zoned = timeZoneOf(metaObject, declarations)
   const stories = exported
     .filter(({ name }) => isExportStory(name, filters))
     .map(({ name, init }): StoryEntry => {
@@ -157,9 +163,11 @@ export function indexStoryFile(file: string, source: string): StoryFile {
       const sizes = own.sizes ?? placed.sizes
       const themes = own.themes ?? placed.themes
       const layout = own.layout ?? placed.layout
+      const timeZone = timeZoneOf(properties, declarations) ?? zoned
       if (sizes !== undefined) entry.sizes = sizes
       if (themes !== undefined) entry.themes = themes
       if (layout !== undefined) entry.layout = layout
+      if (timeZone !== undefined) entry.timeZone = timeZone
       return entry
     })
   if (stories.length === 0 && hasDefault) problems.push('it has no stories: add a named export, like export const AsDesigned = {}')
@@ -180,7 +188,7 @@ export function ownStories(file: string, view: NonNullable<StoryFile['view']>): 
   return { file, title, view, stories: [story], problems: [] }
 }
 
-/** What the preview file says for the canvas, from its source: its parameters.layout. Never throws. */
+/** What the preview file says for the canvas and the frames, from its source: its parameters.layout and its time zone. Never throws. */
 export function indexPreview(file: string, source: string): PreviewEntry {
   let program: Program
   try {
@@ -197,8 +205,10 @@ export function indexPreview(file: string, source: string): PreviewEntry {
     if (node.type === 'ExportDefaultDeclaration') preview = resolveObject(node.declaration, declarations)
   }
   const problems: string[] = []
-  const { layout } = placement(preview === undefined ? undefined : objectProperties(preview, declarations), declarations, 'its', problems, ['layout'])
-  return layout === undefined ? { problems } : { layout, problems }
+  const properties = preview === undefined ? undefined : objectProperties(preview, declarations)
+  const { layout } = placement(properties, declarations, 'its', problems, ['layout'])
+  const timeZone = timeZoneOf(properties, declarations)
+  return { ...(layout === undefined ? {} : { layout }), ...(timeZone === undefined ? {} : { timeZone }), problems }
 }
 
 /**
@@ -433,6 +443,15 @@ function placement(
     else placed.layout = value
   }
   return placed
+}
+
+/**
+ * The time zone a story file, a story or the preview file sets, when it's written in place. One that isn't
+ * is no problem: the frame sets it once the files have run, all but the local times they made as they did.
+ */
+function timeZoneOf(properties: Map<string, Node> | undefined, declarations: Map<string, Node | undefined>): string | undefined {
+  const value = properties?.get('timeZone')
+  return value === undefined ? undefined : staticString(value, declarations)
 }
 
 /** A list of strings written in place, like `['mobile', 'desktop']`, or undefined. */

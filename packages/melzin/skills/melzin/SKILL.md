@@ -330,9 +330,8 @@ syntax, and Svelte's own tools check the rest:
   seeded, so a story looks the same on every load. The locale is the machine's, so a view formats dates and numbers in
   the one it's given.
 - **Local times are the machine's** until the story, its file or the preview file sets a `timeZone`. When the project's
-  views show local times, set it in the preview file, `timeZone: 'America/Sao_Paulo'`, so they show the same on every
-  machine. Dates in the args are written with their offset or a `Z`, `new Date('2030-05-01T08:00:00-03:00')`: a story
-  file runs before its time zone is known, so `new Date(2030, 4, 1, 8)` there is still the machine's.
+  views show local times, set it in the preview file, written in place, `timeZone: 'America/Sao_Paulo'`, so they show
+  the same on every machine. A date a story file makes from a local time, `new Date(2030, 4, 1, 8)`, is a time there too.
 - **The preview file,** `melzin.preview.ts` at the root, loads the app's global styles and fonts into every frame.
   When a story looks bare, it's the first thing to check. Its `context` gives every story's components Svelte
   contexts, like a locale.

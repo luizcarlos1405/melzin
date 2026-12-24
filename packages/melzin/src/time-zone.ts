@@ -15,11 +15,11 @@ import type { FrameState } from './frame-state.ts'
  * - `Temporal.Now.timeZoneId()`, which the rest of `Temporal.Now` asks (determinism.ts), and an
  *   `Instant`'s `toLocaleString`, where the browser has Temporal.
  *
- * Modules run before the story says its time zone, and a save can change it. So each call looks it up:
- * a formatter made at the top of a module follows it too. Without one, each call goes straight to the
- * browser's own.
+ * `start`: the time zone the story sets, when it's written in place, so its files run in it. One worked
+ * out as they run is only known then. So each call looks it up, and a formatter made at the top of a
+ * module follows it too. Without one, each call goes straight to the browser's own.
  */
-export function installTimeZone(global: any): void {
+export function installTimeZone(global: any, start?: string): void {
   const frame: FrameState = global.__melzin
   const { Intl, Temporal } = global
   const FrameDate = global.Date
@@ -223,5 +223,11 @@ export function installTimeZone(global: any): void {
   if (Temporal) {
     replace(Temporal.Now, 'timeZoneId', () => zone!.id)
     replace(Temporal.Instant.prototype, 'toLocaleString', toLocale)
+  }
+
+  try {
+    frame.setTimeZone(start)
+  } catch {
+    // The browser doesn't know it, as the story's frame says once its files have run (client/compose.ts)
   }
 }

@@ -545,11 +545,11 @@ file's, then the preview file's.
   time. The locale is the machine's, so a view formats dates and numbers in one it's given.
 - **Local times are the machine's, or those of the time zone the story sets** with `timeZone: 'America/Sao_Paulo'`, or
   `'UTC'`, in the same places as `now`. They then show the same on every machine, on the canvas and in the commands:
-  `Date`, `Temporal` and each `Intl.DateTimeFormat` with no time zone of its own follow it, and a `now` that says no
-  offset, like `'2030-05-01T08:00'`, is a time there. When the project's views show local times, set it in the preview
-  file. Modules run before the story's time zone is known, so a sample date that a story file makes from a local time,
-  like `new Date(2030, 4, 1, 8)`, is the machine's: write it with its offset, as
-  `new Date('2030-05-01T08:00:00-03:00')`.
+  `Date`, `Temporal` and each `Intl.DateTimeFormat` with no time zone of its own follow it, and a `now` with a time and
+  no offset, like `'2030-05-01T08:00'`, is a time there. (A date alone, `'2030-05-01'`, is midnight in UTC, as in any
+  script.) When the project's views show local times, set it in the preview file. Write it in place, as text: the frame
+  then starts in it, and a sample date that a story file makes from a local time, like `new Date(2030, 4, 1, 8)`, is a
+  time there too. One worked out in code is known only once the files have run, so such a date is still the machine's.
 - **Errors are reported, not hidden.** A story that throws, a failing `play`, or a story file Melzin can't read
   shows what went wrong in the frame.
 

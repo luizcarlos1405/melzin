@@ -98,6 +98,27 @@ describe('indexStoryFile', () => {
     ])
   })
 
+  test("reads the time zone written in place, the story's replacing its file's, and leaves one worked out in code to the frame", () => {
+    const indexed = indexStoryFile(
+      'src/Members.stories.ts',
+      `import { HERE } from './shared'
+      const THERE = 'Asia/Kolkata'
+      export default { component: Members, timeZone: 'America/Sao_Paulo' } satisfies Meta
+      export const Typical = {}
+      export const Elsewhere = { timeZone: THERE }
+      export const Computed = { timeZone: HERE }`,
+    )
+    expect(indexed.stories.map(({ story, timeZone }) => [story, timeZone])).toEqual([
+      ['Typical', 'America/Sao_Paulo'],
+      ['Elsewhere', 'Asia/Kolkata'],
+      ['Computed', 'America/Sao_Paulo'],
+    ])
+    expect(indexed.problems).toEqual([])
+    expect(indexStoryFile('src/Members.stories.ts', 'export default { component: Members, timeZone: here() }\nexport const Typical = {}')).toMatchObject({ problems: [], stories: [expect.not.objectContaining({ timeZone: expect.anything() })] })
+    expect(indexPreview('melzin.preview.ts', "export default { timeZone: 'UTC' } satisfies Preview")).toEqual({ timeZone: 'UTC', problems: [] })
+    expect(indexPreview('melzin.preview.ts', 'export default { timeZone: here() }')).toEqual({ problems: [] })
+  })
+
   test("reads the preview file's parameters.layout", () => {
     expect(indexPreview('melzin.preview.ts', "import './app.css'\nexport default { parameters: { layout: 'fullscreen' } } satisfies Preview")).toEqual({ layout: 'fullscreen', problems: [] })
     expect(indexPreview('melzin.preview.ts', 'const preview = { args: {} }\nexport default preview')).toEqual({ problems: [] })
