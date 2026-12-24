@@ -87,6 +87,15 @@ function withinTopLayer(element: Element): boolean {
   }
 }
 
+/** The modal dialog an element is in, if any: while it's open, the rest of the page is inert. */
+export function modalOf(element: Element): Element | null {
+  try {
+    return element.closest('dialog:modal')
+  } catch {
+    return null
+  }
+}
+
 /**
  * Whether a box places the boxes in it positioned absolutely (or, with `fixed`, fixed) in place of the
  * page (or the window): positioned itself (for absolute ones), or transformed, filtered or contained.

@@ -19,11 +19,11 @@
 // client/check.js.
 
 import type { InPageProblem } from '../core/checks.ts'
-import { contrastAt, needs, onlyEmoji, shownRatio, type Rgba } from '../core/contrast.ts'
+import { contrastAt, needs, onlyEmoji, over, shownRatio, type Rgba } from '../core/contrast.ts'
 import type { CheckOptions } from '../core/inspector.ts'
 import { colorOf } from './colors.ts'
 import { generatedPattern, selectorOf } from './elements.ts'
-import { inTopLayer, topLayer } from './fit.ts'
+import { inTopLayer, modalOf, topLayer } from './fit.ts'
 import { toRest, travelOf } from './rest.ts'
 import { stacksAt } from './stack.ts'
 
@@ -520,6 +520,12 @@ export interface LowContrast {
   background: string
 }
 
+/** What an unknown page may be, at most: a text that's too faint on both is too faint on any color. */
+const EXTREMES: Rgba[] = [
+  [0, 0, 0, 1],
+  [255, 255, 255, 1],
+]
+
 /**
  * The page's texts too close in color to what's behind them for AA (`low`), and the ones over a
  * picture, which can't be measured (`unmeasured`): an image, or an image file as a background.
@@ -550,15 +556,19 @@ export function lowContrast(win: Window, doc: Document, measures: Measures = mea
 
   const low: LowContrast[] = []
   const unmeasured: { el: Element; text: string }[] = []
-  for (const { el, text, ink, line, over, behind } of stacksAt(win, doc, inkedTexts(win, doc, measures), measures)) {
+  for (const { el, text, ink, line, over: above, behind } of stacksAt(win, doc, inkedTexts(win, doc, measures), measures)) {
+    // Behind a modal dialog that lets the page show through, nobody can tell the page's color: it's inert
+    const modal = modalOf(el)
+    const under = modal === null ? behind : behind.filter((box) => modal.contains(box.el))
+    const backdrops = modal === null ? [backdrop] : EXTREMES.map((page) => over(color(win.getComputedStyle(modal, '::backdrop').backgroundColor), page))
     // The boxes from the text up to the first with something behind the text in it fade it with their opacity
     let fade = 1
     for (let box: Element | null = el; box !== null && box !== doc.documentElement; box = box.parentElement) {
-      if (behind.some((each) => each.paints && box!.contains(each.el))) break
+      if (under.some((each) => each.paints && box!.contains(each.el))) break
       fade *= parseFloat(style(box).opacity)
     }
     const needed = needs(style(el).fontSize, style(el).fontWeight)
-    const found = contrastAt({ ink, fade, needs: needed, width: line.right - line.left, height: line.bottom - line.top }, { over, behind }, [backdrop])
+    const found = contrastAt({ ink, fade, needs: needed, width: line.right - line.left, height: line.bottom - line.top }, { over: above, behind: under }, backdrops)
     if (found === 'picture') unmeasured.push({ el, text })
     else if (found !== null) low.push({ el, text, needs: needed, ...found })
   }

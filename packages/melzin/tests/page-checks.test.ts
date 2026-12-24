@@ -260,6 +260,9 @@ describe.skipIf(BROWSER_PATH === undefined)('the page checks', () => {
           // Neither of these makes the page inert
           ["one that isn't modal", css, '<p>Fine</p><p class="faint">Faint</p><dialog open style="top: 200px"><p class="pale">Pale</p></dialog>', PALE, FAINT],
           ['a popover', css, '<p>Fine</p><p class="faint">Faint</p><div popover id="a" style="top: 200px"><p class="pale">Pale</p></div><script>a.showPopover()</script>', PALE, FAINT],
+          // The page shows through these, and its color can't be read: a text is too faint only when it is on black and on white
+          ['a see-through one', 'body { background: #ffffff } dialog { border: 0; background: rgb(255 255 255 / 0.1); color: #e4e4e7 }', '<dialog id="a"><p>Fine</p></dialog><script>a.showModal()</script>'],
+          ['a see-through one over a dark backdrop', 'dialog { border: 0; background: none; color: #e4e4e7 } dialog::backdrop { background: rgb(0 0 0 / 0.9) }', '<dialog id="a"><p>Fine</p><p style="color: #222222">Dark</p></dialog><script>a.showModal()</script>', 'Dark: 1.3, #222222 on #000000'],
         )
       })
 
