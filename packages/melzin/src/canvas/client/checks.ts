@@ -14,23 +14,24 @@
 // scroll, content hidden or moved off the page on purpose, boxes placed out of the flow, like a
 // dropdown or a tooltip, past the boxes around them, and text a negative margin, a relative offset or
 // a translation moves past a box that draws no edge, onto nothing. Files that aren't there, scripts
-// that throw and console errors are read from outside the page (server/pages.ts). The math of
-// contrast is in core/contrast.ts. Ported from htmlboard's client/check.js.
+// that throw and console errors are read from outside the page (server/pages.ts). What's behind a text
+// is read by stack.ts, and the math of contrast is in core/contrast.ts. Ported from htmlboard's
+// client/check.js.
 
 import type { InPageProblem } from '../core/checks.ts'
-import { colorsBehind, imagesBehind, needs, onlyEmoji, shownRatio, worstContrast, type Rgba } from '../core/contrast.ts'
+import { contrastAt, needs, onlyEmoji, shownRatio, type Rgba } from '../core/contrast.ts'
 import type { CheckOptions } from '../core/inspector.ts'
 import { colorOf } from './colors.ts'
 import { generatedPattern, selectorOf } from './elements.ts'
 import { inTopLayer, topLayer } from './fit.ts'
 import { toRest, travelOf } from './rest.ts'
+import { stacksAt } from './stack.ts'
 
 /** Elements listed for a problem; the rest are counted. */
 const MOST = 5
 
 const MEDIA = 'img, svg, video, canvas, picture, iframe, embed, object, input, select, textarea, button'
 const NOT_TEXT = new Set(['script', 'style', 'noscript', 'template', 'textarea', 'option', 'title'])
-const PICTURES = new Set(['img', 'svg', 'video', 'canvas', 'picture', 'iframe', 'embed', 'object'])
 const CLIPS = new Set(['hidden', 'clip'])
 const SCROLLS = new Set(['auto', 'scroll'])
 /** The colors in a computed value, like a box's shadows: rgb() and the functions of wider gamuts. */
@@ -522,24 +523,60 @@ export interface LowContrast {
 /**
  * The page's texts too close in color to what's behind them for AA (`low`), and the ones over a
  * picture, which can't be measured (`unmeasured`): an image, or an image file as a background.
- * What's behind a text is what the page shows under the middle of its first line: the boxes there,
- * blended down to the first opaque color, else to the page's own backdrop (the Canvas color of its
- * color scheme). A gradient may put any of its stops behind the text, and the worst counts; a box
- * between the text and its background that fades (opacity) fades the text.
+ * What's behind a text is what the page paints under the middle of its first line (stack.ts): the
+ * boxes there, blended down to the first opaque color, else to the page's own backdrop (the Canvas
+ * color of its color scheme). A gradient may put any of its stops behind the text, and the worst
+ * counts; a box between the text and its background that fades (opacity) fades the text.
  *
- * Left alone: text hidden, transparent, visually hidden (in a box of 2 px or less that hides its
- * overflow), disabled or aria-hidden, covered by something that paints (a dialog's backdrop), or
- * outside the frame; and emoji, drawn in colors of their own.
+ * Decorations count too: pseudo-elements, and layers that take no pointer. Where nobody can tell what
+ * one puts behind the text, it counts in the text's favor: the best of a gradient's stops, and maybe
+ * nothing when it's blurred or smaller than the line. Over a picture in one, a text is `unmeasured`
+ * only when it's too faint without the picture.
+ *
+ * Left alone: text hidden, transparent, disabled or aria-hidden; visually hidden, in a box of 2 px or
+ * less that hides its overflow, or whose first line's middle is cut away or outside the frame; hidden
+ * by a solid color, or under something that paints and takes the pointer (a dialog's backdrop); out of
+ * reach, inert or behind a modal dialog; and emoji, drawn in colors of their own. Text in a shadow
+ * root isn't looked at.
  */
 export function lowContrast(win: Window, doc: Document, measures: Measures = measurer(win, doc)): { low: LowContrast[]; unmeasured: { el: Element; text: string }[] } {
-  const { style, rect, hidden, keeps } = measures
+  const { style } = measures
   const color = (text: string) => colorOf(doc, text)
   const probe = doc.createElement('span')
   probe.style.cssText = 'display: none; color: Canvas;'
   doc.documentElement.append(probe)
   const backdrop = color(win.getComputedStyle(probe).color)
   probe.remove()
-  const paints = (box: Element) => PICTURES.has(box.localName) || style(box).backgroundImage !== 'none' || color(style(box).backgroundColor)[3] > 0
+
+  const low: LowContrast[] = []
+  const unmeasured: { el: Element; text: string }[] = []
+  for (const { el, text, ink, line, over, behind } of stacksAt(win, doc, inkedTexts(win, doc, measures), measures)) {
+    // The boxes from the text up to the first with something behind the text in it fade it with their opacity
+    let fade = 1
+    for (let box: Element | null = el; box !== null && box !== doc.documentElement; box = box.parentElement) {
+      if (behind.some((each) => each.paints && box!.contains(each.el))) break
+      fade *= parseFloat(style(box).opacity)
+    }
+    const needed = needs(style(el).fontSize, style(el).fontWeight)
+    const found = contrastAt({ ink, fade, needs: needed, width: line.right - line.left, height: line.bottom - line.top }, { over, behind }, [backdrop])
+    if (found === 'picture') unmeasured.push({ el, text })
+    else if (found !== null) low.push({ el, text, needs: needed, ...found })
+  }
+  return { low, unmeasured }
+}
+
+/** A text to measure: its color, its first line, and the middle of it. */
+interface InkedText {
+  el: Element
+  text: string
+  ink: Rgba
+  line: Edges
+  x: number
+  y: number
+}
+
+/** The page's texts that show in a color of their own, one for each element: the first in it that isn't all emoji. */
+function inkedTexts(win: Window, doc: Document, { style, rect, hidden, keeps }: Measures): InkedText[] {
   const tucked = (el: Element) => {
     for (let box: Element | null = el; box !== null && box !== doc.body; box = box.parentElement) {
       const r = rect(box)
@@ -547,9 +584,7 @@ export function lowContrast(win: Window, doc: Document, measures: Measures = mea
     }
     return false
   }
-
-  const low: LowContrast[] = []
-  const unmeasured: { el: Element; text: string }[] = []
+  const texts: InkedText[] = []
   const seen = new Set<Element>()
   const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT)
   const range = doc.createRange()
@@ -558,7 +593,7 @@ export function lowContrast(win: Window, doc: Document, measures: Measures = mea
     if (!node.data.trim() || el === null || seen.has(el) || NOT_TEXT.has(el.localName) || onlyEmoji(node.data) || hidden(node)) continue
     seen.add(el)
     if (el.closest('svg, [aria-hidden="true"], :disabled, [aria-disabled="true"], [inert]') !== null) continue
-    const ink = color(style(el).webkitTextFillColor || style(el).color)
+    const ink = colorOf(doc, style(el).webkitTextFillColor || style(el).color)
     if (ink[3] === 0) continue // transparent on purpose, like a button that covers a dialog's backdrop
     range.selectNodeContents(node)
     const line = [...range.getClientRects()].find((r) => r.width > 0 && r.height > 0)
@@ -566,44 +601,9 @@ export function lowContrast(win: Window, doc: Document, measures: Measures = mea
     const x = line.left + line.width / 2
     const y = line.top + line.height / 2
     if (x < 0 || y < 0 || x >= win.innerWidth || y >= win.innerHeight || tucked(el)) continue
-    const text = snippet(node.data)
-    // What the page shows there, the box on top first: what's over the text, then it and what's under it
-    const stack = doc.elementsFromPoint(x, y)
-    const at = stack.indexOf(el)
-    if (at > 0 && stack.slice(0, at).some((box) => !el.contains(box) && paints(box))) continue
-    const under = at >= 0 ? stack.slice(at) : [el, ...ancestors(el)] // one that takes no pointer: what's around it
-    // The boxes behind it, down to the first with a solid color of its own; a picture among them, and
-    // it can't be measured
-    const boxes: Element[] = []
-    let picture = false
-    for (const box of under) {
-      const own = style(box)
-      if ((PICTURES.has(box.localName) && box !== el) || imagesBehind(own, rect(box)).picture) {
-        picture = true
-        break
-      }
-      boxes.push(box)
-      if (color(own.backgroundColor)[3] >= 1) break
-    }
-    if (picture) {
-      unmeasured.push({ el, text })
-      continue
-    }
-    const behind = colorsBehind(
-      backdrop,
-      boxes.reverse().map((box) => ({ color: color(style(box).backgroundColor), stops: imagesBehind(style(box), rect(box)).stops.map(color) })),
-    )
-    // The boxes from the text up to the first with a background of its own fade it with their opacity
-    let fade = 1
-    for (let box: Element | null = el; box !== null && box !== doc.documentElement; box = box.parentElement) {
-      if (paints(box)) break
-      fade *= parseFloat(style(box).opacity)
-    }
-    const needed = needs(style(el).fontSize, style(el).fontWeight)
-    const worst = worstContrast(ink, fade, behind)
-    if (worst.ratio < needed) low.push({ el, text, needs: needed, ...worst })
+    texts.push({ el, text: snippet(node.data), ink, line, x, y })
   }
-  return { low, unmeasured }
+  return texts
 }
 
 /** A bit of a text, on one line: at most 40 characters, counted by code point so an emoji isn't cut in half. */

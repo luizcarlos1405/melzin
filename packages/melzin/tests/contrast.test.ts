@@ -5,11 +5,13 @@
 import { describe, expect, test } from 'bun:test'
 import {
   colorsBehind,
+  contrastAt,
   contrastRatio,
   hex,
   imagesBehind,
   isClear,
   layersOf,
+  looksOf,
   luminance,
   needs,
   onlyEmoji,
@@ -17,6 +19,8 @@ import {
   rgbOf,
   shownRatio,
   worstContrast,
+  type Inked,
+  type Painted,
   type Rgba,
 } from '../src/canvas/core/contrast.ts'
 
@@ -129,6 +133,115 @@ describe('colors as computed styles give them', () => {
     expect(image('url("data:image/png;base64,AAAA")')).toEqual({ picture: false, stops: [] })
     // Each layer with its own size and repeat
     expect(image('url("icon.svg"), linear-gradient(#000000, #ffffff)', '16px, auto', 'no-repeat, repeat')).toEqual({ picture: false, stops: ['#000000', '#ffffff'] })
+  })
+})
+
+describe('what the page paints at a text', () => {
+  const HALF: Rgba = [0, 0, 0, 0.5]
+  /** A box around the text, white and bigger than its line, unless it says otherwise. */
+  const box = (own: Partial<Painted> = {}): Painted => ({ color: WHITE, stops: [], paints: true, picture: false, width: 100, height: 40, place: 'around', pseudo: false, pointer: true, opacity: 1, plain: true, ...own })
+  /** A layer beside the text that takes no pointer. */
+  const layer = (own: Partial<Painted> = {}): Painted => box({ place: 'beside', pointer: false, ...own })
+  const line = { width: 50, height: 20 }
+
+  describe('the ways a box may look', () => {
+    const look = (color: Rgba, picture = false) => ({ color, stops: [], picture })
+
+    test('one, as its colors say, for a box around the text or a layer that takes the pointer', () => {
+      for (const pointer of [true, false]) expect(looksOf(box({ stops: [BLACK, WHITE], pointer }), line)).toEqual([{ color: WHITE, stops: [BLACK, WHITE], picture: false }])
+      expect(looksOf(box({ place: 'beside', width: 5, unsure: true }), line)).toEqual([look(WHITE)])
+      expect(looksOf(box({ place: 'beside', picture: true, opacity: 0.3 }), line)).toEqual([look(WHITE, true)])
+    })
+
+    test("one for each stop of a decoration's gradient, over its color and faded by its opacity", () => {
+      for (const own of [layer(), box({ pseudo: true }), box({ place: 'inside' })]) expect(looksOf(own, line)).toEqual([look(WHITE)])
+      expect(looksOf(layer({ stops: [BLACK, HALF, BLACK], opacity: 0.5 }), line)).toEqual([look([0, 0, 0, 0.5]), look([127.5, 127.5, 127.5, 0.5])])
+    })
+
+    test("a decoration may not be there when it's blurred, smaller than the line, or nobody can tell where it is", () => {
+      for (const own of [{ plain: false }, { width: 48 }, { height: 18 }, { unsure: true }]) expect([own, looksOf(layer(own), line)]).toEqual([own, [look(WHITE), look(NONE)]])
+      // A line's box is measured to a fraction of a pixel
+      expect(looksOf(layer({ width: 49.5, height: 19.5 }), line)).toEqual([look(WHITE)])
+    })
+
+    test("a decoration's picture may be anything, or not be there", () => {
+      expect(looksOf(layer({ color: NONE, picture: true }), line)).toEqual([look(NONE), look(NONE, true)])
+    })
+
+    test('a layer that takes the pointer and is faded or blurred looks as its colors say, or as a decoration', () => {
+      expect(looksOf(box({ place: 'beside', opacity: 0.2 }), line)).toEqual([look([255, 255, 255, 0.2]), look(WHITE)])
+      expect(looksOf(box({ place: 'beside', plain: false }), line)).toEqual([look(WHITE), look(NONE)])
+    })
+  })
+
+  describe('how the text reads on it', () => {
+    /** Black text, unless it says otherwise, on a black page. */
+    const reads = ({ over = [], behind = [], pages = [BLACK], ...text }: Partial<Inked> & { over?: Painted[]; behind?: Painted[]; pages?: Rgba[] }) => {
+      const found = contrastAt({ ink: BLACK, fade: 1, needs: 4.5, ...line, ...text }, { over, behind }, pages)
+      return found === null || found === 'picture' ? found : `${shownRatio(found.ratio)}, ${found.color} on ${found.background}`
+    }
+
+    test('null when it reads well, and its contrast when it is too faint', () => {
+      expect(reads({})).toBe('1, #000000 on #000000')
+      expect(reads({ behind: [box()] })).toBeNull()
+      expect(reads({ behind: [box()], ink: gray(0x94) })).toBe('3, #949494 on #ffffff')
+      expect(reads({ behind: [box()], ink: gray(0x94), needs: 3 })).toBeNull()
+      expect(reads({ behind: [box()], fade: 0.5 })).toBe('3.9, #808080 on #ffffff')
+    })
+
+    test('the boxes behind it count down to the first that hides the rest', () => {
+      expect(reads({ behind: [box(), box({ color: BLACK })] })).toBeNull()
+      expect(reads({ behind: [box({ color: BLACK }), box()] })).toBe('1, #000000 on #000000')
+      expect(reads({ behind: [box({ color: HALF }), box()] })).toBeNull()
+      expect(reads({ behind: [layer({ color: [0, 0, 0, 0.8] }), box()] })).toBe('1.6, #000000 on #333333')
+      expect(reads({ behind: [layer({ color: BLACK, opacity: 0.8 }), box()] })).toBe('1.6, #000000 on #333333')
+    })
+
+    test("the worst stop of a gradient counts in a box around it, and the best in a decoration", () => {
+      const stops = [WHITE, BLACK]
+      expect(reads({ behind: [box({ stops })] })).toBe('1, #000000 on #000000')
+      expect(reads({ behind: [layer({ stops })] })).toBeNull()
+      expect(reads({ behind: [layer({ stops: [BLACK, gray(0x22)] })] })).toBe('1.3, #000000 on #222222')
+    })
+
+    test("it's too faint only when it is whichever way the page looks behind it", () => {
+      // A white glow over the black page: there, it reads well, and not without it
+      expect(reads({ behind: [layer({ plain: false })] })).toBeNull()
+      expect(reads({ behind: [layer({ plain: false, color: gray(0x22) }), layer({ plain: false, color: gray(0x44) })] })).toBe('2.1, #000000 on #444444')
+      // Nobody can tell the page's color under a modal dialog that shows it
+      expect(reads({ pages: [BLACK, WHITE] })).toBeNull()
+      expect(reads({ pages: [BLACK, WHITE], ink: gray(0x94), behind: [box({ color: [255, 255, 255, 0.99] })] })).toBe('3, #949494 on #ffffff')
+      // With too many ways to tell, it's left alone
+      const glows = (count: number) => Array.from({ length: count }, (_, i) => layer({ plain: false, color: gray(i) }))
+      expect(reads({ behind: glows(6) })).toBe('1, #000000 on #050505')
+      expect(reads({ behind: Array.from({ length: 7 }, (_, i) => layer({ plain: false, color: [i, i, i, 0.5] })) })).toBeNull()
+    })
+
+    test("over a picture it can't be measured, unless a decoration draws it and the text reads well without it", () => {
+      const picture = { color: NONE, picture: true }
+      expect(reads({ behind: [box(picture), box()] })).toBe('picture')
+      expect(reads({ behind: [box({ ...picture, place: 'beside' }), box()] })).toBe('picture')
+      expect(reads({ behind: [box(), box(picture)] })).toBeNull()
+      expect(reads({ behind: [layer(picture), box()] })).toBeNull()
+      expect(reads({ behind: [layer(picture)] })).toBe('picture')
+      expect(reads({ behind: [layer({ color: HALF }), box(picture)] })).toBe('picture')
+      // A shade on the picture, put there for the text: it reads well on its color, or can't be measured
+      const shade = box({ place: 'beside', color: BLACK, opacity: 0.5 })
+      expect(reads({ behind: [shade, box(picture)], ink: WHITE })).toBeNull()
+      expect(reads({ behind: [shade, box(picture)], ink: gray(0x33) })).toBe('picture')
+    })
+
+    test('null when a layer over it hides it, or paints something and takes the pointer', () => {
+      const covered = (own: Painted) => reads({ over: [own] }) === null
+      expect(covered(box({ place: 'beside', color: HALF }))).toBe(true)
+      expect(covered(box({ place: 'beside', color: NONE, picture: true }))).toBe(true)
+      expect(covered(box({ place: 'beside', color: NONE, paints: false }))).toBe(false)
+      // Whatever takes the pointer or not, a solid color over the whole line hides it
+      for (const own of [layer(), box({ pseudo: true }), box({ pseudo: true, pointer: false }), box({ place: 'inside' }), layer({ stops: [WHITE, BLACK] }), layer({ picture: true })]) expect([own, covered(own)]).toEqual([own, true])
+      for (const changed of [{ color: HALF }, { opacity: 0.5 }, { width: 20 }, { plain: false }, { stops: [WHITE, HALF], color: NONE }, { color: NONE, picture: true }]) {
+        for (const own of [layer(changed), box({ pseudo: true, ...changed }), box({ place: 'inside', ...changed })]) expect([own, covered(own)]).toEqual([own, false])
+      }
+    })
   })
 })
 

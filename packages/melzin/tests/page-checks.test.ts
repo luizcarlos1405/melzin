@@ -225,9 +225,13 @@ describe.skipIf(BROWSER_PATH === undefined)('the page checks', () => {
           p { margin: 0 }
           .page { position: fixed; inset: 0; background: #1f2937 }
           main { position: relative }
+          .faint { color: #4b5563 }
+          .pale { color: #cccccc }
           ${css}
         </style>
         <div class="page"></div><main>${body}</main>`
+      const FAINT = 'Faint: 1.9, #4b5563 on #1f2937'
+      const PALE = 'Pale: 1.6, #cccccc on #ffffff'
 
       /** Checks each page's contrast notes, one page after another in one tab: each is done once it has loaded. */
       async function expectNotes(...cases: Case[]): Promise<void> {
@@ -245,6 +249,145 @@ describe.skipIf(BROWSER_PATH === undefined)('the page checks', () => {
         expect(Object.fromEntries(found)).toEqual(Object.fromEntries(cases.map(([about, , , ...notes]) => [about, notes])))
       }
 
+      test("text outside an open modal dialog is left alone, and the text in the topmost one is measured", async () => {
+        const css = 'dialog, [popover] { border: 0; background: #ffffff; color: #111111 }'
+        await expectNotes(
+          ['one', css, '<h1>Fine</h1><p class="faint">Faint</p><dialog id="a"><p>Fine</p><p class="pale">Pale</p></dialog><script>a.showModal()</script>', PALE],
+          ['two, the second on top', css, '<dialog id="a"><p class="pale">First</p></dialog><dialog id="b"><p class="pale">Pale</p></dialog><script>a.showModal(); b.showModal()</script>', PALE],
+          ['two, the first on top', css, '<dialog id="a"><p class="pale">Pale</p></dialog><dialog id="b"><p class="pale">Second</p></dialog><script>b.showModal(); a.showModal()</script>', PALE],
+          ['one in another', css, '<dialog id="a" style="height: 400px"><p class="pale">First</p><dialog id="b"><p class="pale">Pale</p></dialog></dialog><script>a.showModal(); b.showModal()</script>', PALE],
+          ['a popover in one', css, '<dialog id="a"><p>Fine</p><div popover id="b"><p class="pale">Pale</p></div></dialog><script>a.showModal(); b.showPopover()</script>', PALE],
+          // Neither of these makes the page inert
+          ["one that isn't modal", css, '<p>Fine</p><p class="faint">Faint</p><dialog open style="top: 200px"><p class="pale">Pale</p></dialog>', PALE, FAINT],
+          ['a popover', css, '<p>Fine</p><p class="faint">Faint</p><div popover id="a" style="top: 200px"><p class="pale">Pale</p></div><script>a.showPopover()</script>', PALE, FAINT],
+        )
+      })
+
+      test('text that takes no pointer is measured on what it is painted on, and a layer that takes none counts behind text and not over it', async () => {
+        const css = '.none { pointer-events: none } .layer { position: absolute; inset: 0; pointer-events: none }'
+        const both = '<p class="over">Fine</p><p class="over faint">Faint</p>'
+        const over = '.over { position: relative }'
+        const fill = 'button { display: flex; isolation: isolate; border: 0; padding: 0; background: none; color: #ffffff } i { flex: none; width: 100%; margin-right: -100%; z-index: -1; background: #e0e7ff }'
+        await expectNotes(
+          ['the text', css, '<p class="none">Fine</p><p class="none faint">Faint</p>', FAINT],
+          ['around the text', css, '<div class="none"><p>Fine</p><p class="faint">Faint</p></div>', FAINT],
+          ['by an !important class', '.none { pointer-events: none !important; background: #ffffff; color: #111111 }', '<div class="none"><p>Fine</p><p class="pale">Pale</p></div>', PALE],
+          ['a gradient around the text', `${css} .none { background: linear-gradient(#1f2937, #e4e4e7) }`, '<div class="none"><p>Light</p></div>', 'Light: 1, #e4e4e7 on #e4e4e7'],
+          ['the body, and not what is in it', 'html { background: #1f2937 } body { background: #ffffff; color: #111111; pointer-events: none } body > * { pointer-events: auto } .page { display: none }', '<p>Fine</p><p class="pale">Pale</p>', PALE],
+          ['the layer that draws the page', '.page { pointer-events: none }', '<p>Fine</p><p class="faint">Faint</p>', FAINT],
+          ['a gradient over the text', `${css} .layer { background: linear-gradient(transparent, #000000) }`, '<p>Fine</p><p class="faint">Faint</p><div class="layer"></div>', FAINT],
+          ['a faded layer behind the text', `${css} ${over} .layer { background: #ffffff; opacity: 0.05 }`, `<div class="layer"></div>${both}`, 'Faint: 1.6, #4b5563 on #2a3441'],
+          ['a blended layer behind the text', `${css} ${over} .layer { background: #ffffff; mix-blend-mode: multiply }`, `<div class="layer"></div><p class="over">Fine</p>`],
+          // The text may be on any part of a gradient, so it's too faint only when it is on every part
+          ['a gradient behind the text', `${css} ${over} .layer { background: linear-gradient(#ffffff, #1f2937) }`, `<div class="layer"></div><p class="over">Fine</p>`],
+          ['a gradient behind the text, dark all over', `${css} ${over} .layer { background: linear-gradient(#374151, #111827) }`, `<div class="layer"></div>${both}`, 'Faint: 2.3, #4b5563 on #111827'],
+          // A picture there says nothing of a text that reads well without it
+          ['a picture behind the text', `${css} ${over} .layer { background: url(/photo.png) }`, `<div class="layer"></div>${both}`, 'Faint: over a picture'],
+          ['a picture that takes it, behind the text', '.over { position: relative } img { position: absolute; inset: 0; width: 100%; height: 100% }', '<img src="/photo.png" alt=""><p class="over">Fine</p>', 'Fine: over a picture'],
+          ["a picture that takes it, in the text's element", 'main { z-index: 0 } img { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100% }', '<p>Fine<img src="/photo.png" alt=""></p>', 'Fine: over a picture'],
+          ['a drawing behind the text, not shown', `${css} ${over} .layer { opacity: 0 }`, `<div class="layer"><svg width="390" height="100"></svg></div>${both}`, FAINT],
+          ['a line behind the text', `${css} ${over} .layer { inset: 11px 0 auto; height: 2px; background: #ffffff }`, `<div class="layer"></div>${both}`, FAINT],
+          ["a button's fill, light at one end, that takes the pointer", 'button { position: relative; isolation: isolate; border: 0; background: none; color: #ffffff } i { position: absolute; inset: 0; z-index: -1; background: linear-gradient(#ffffff, #1d4ed8) }', '<button><i></i>Fine</button>'],
+          ["a button's fill, in a row with its label", fill, '<button><i></i>Pale</button>', 'Pale: 1.2, #ffffff on #e0e7ff'],
+          ['the same fill, in an element with no box', `${fill} b { display: contents }`, '<button><b><i></i></b>Pale</button>', 'Pale: 1.2, #ffffff on #e0e7ff'],
+          ["a button's fill", `button { position: relative; isolation: isolate; border: 0; padding: 8px; background: none; color: #ffffff; font: inherit } ${css} .layer { z-index: -1; background: #e0e7ff }`, '<button><i class="layer"></i>Pale</button> <button style="color: #111111"><i class="layer"></i>Fine</button>', 'Pale: 1.2, #ffffff on #e0e7ff'],
+        )
+      })
+
+      test('a background drawn by ::before or ::after counts when it is behind the text', async () => {
+        const tag = ".row { isolation: isolate } .tag { position: relative; padding: 2px 8px; color: #17140a } .tag::before { content: ''; position: absolute; inset: 0; z-index: -1; background: #ffffff; clip-path: polygon(0 0, 100% 0, 96% 100%, 2% 100%) }"
+        const tags = '<div class="row"><span class="tag">Fine</span> <span class="tag pale">Pale</span></div>'
+        const card = ".card { position: relative; isolation: isolate; padding: 8px } .card::before { content: ''; position: absolute; inset: 0; z-index: -1 }"
+        const cards = '<div class="card"><p>Fine</p><p class="faint">Faint</p></div>'
+        await expectNotes(
+          ['a tag cut out of paper', `${tag} .tag.pale { color: #cccccc }`, tags, PALE],
+          // Nothing keeps its ::before over the row, which hides it
+          ['a tag behind its row', `${tag} main { isolation: isolate } .row { isolation: auto; background: #1f2937 }`, '<div class="row"><span class="tag">Dark</span></div>', 'Dark: 1.2, #17140a on #1f2937'],
+          ['a card under its text', ".card { position: relative; color: #111111 } .card::before { content: ''; position: absolute; inset: 0; background: #ffffff } .card p { position: relative }", '<div class="card"><p>Fine</p><p class="pale">Pale</p></div>', PALE],
+          ['a card that stands on a shadow', ".card { position: relative; background: #ffffff; color: #111111 } .card::before { content: ''; position: absolute; inset: 4px -4px -4px 4px; z-index: -1; background: #111111 }", '<div class="card"><p>Fine</p><p class="pale">Pale</p></div>', PALE],
+          ["a card that keeps it over its own color", `${card} .card { background: #ffffff } .card::before { background: #1f2937 }`, cards, FAINT],
+          ["an inline one, whose own color is painted over it", ".tag { position: relative; isolation: isolate; background: #ffffff; color: #111111 } .tag::before { content: ''; position: absolute; inset: 0; z-index: -1; background: #111111 }", '<span class="tag">Fine</span> <span class="tag"><span class="pale">Pale</span></span>', PALE],
+          ['paper over its shadow, one of each kind', `${card} .card { color: #111111 } .card::after { content: ''; position: absolute; inset: 0; z-index: -1; background: #ffffff } .card::before { z-index: -2; background: #111111 }`, '<div class="card"><p>Fine</p><p class="pale">Pale</p></div>', PALE],
+          ['cells of a grid', ".stack { display: grid; color: #111111 } .stack::before { content: ''; grid-area: 1 / 1; background: #ffffff } .stack p { grid-area: 1 / 1 }", '<div class="stack"><p>Fine</p></div><div class="stack"><p class="pale">Pale</p></div>', PALE],
+          ["a button's fill, in a box of its own", "button { position: relative; isolation: isolate; border: 0; padding: 8px; background: #ffffff; color: #ffffff; font: inherit } .in { position: absolute; inset: 0 } .in::before { content: ''; position: absolute; inset: 0; z-index: -1; background: #1d4ed8 }", '<button><i class="in"></i>Fine</button> <button style="color: #1e40af"><i class="in"></i>Dark</button>', 'Dark: 1.3, #1e40af on #1d4ed8'],
+          ['the whole page, by the body', "body { background: #ffffff } .page { display: none } body::before { content: ''; position: fixed; inset: 0; z-index: -1; background: #1f2937 }", '<p>Fine</p><p class="faint">Faint</p>', FAINT],
+          ['the whole page, by the body, and a tag on it', `${tag} .page { display: none } .row { isolation: auto } body::after { content: ''; position: fixed; inset: 0; z-index: -10; background: #1f2937 }`, '<div class="row"><span class="tag">Fine</span></div>'],
+          ['the whole page, by its root', ".page { display: none } html::before { content: ''; position: fixed; inset: 0; z-index: -1; background: #1f2937 }", '<p>Fine</p>'],
+          ['a gradient, light at one end', `${card} .card::before { background: linear-gradient(#ffffff, #1f2937) }`, '<div class="card"><p>Fine</p></div>'],
+          ['a gradient, light all over', `${card} .card::before { background: linear-gradient(#ffffff, #eeeeee) }`, '<div class="card"><p>Light</p></div>', 'Light: 1.2, #e4e4e7 on #ffffff'],
+          // A glow fades out, and nobody can tell where
+          ['a glow', `${card} .card::before { background: #ffffff; filter: blur(40px) }`, '<div class="card"><p>Fine</p></div>'],
+          ['a glow, too faint with it and without it', `${card} .card::before { background: #374151; filter: blur(40px) }`, cards, FAINT],
+          ['a picture', `${card} .card::before { background: url(/photo.png) center / cover }`, cards, 'Faint: over a picture'],
+          ['a picture, as its content', `${card} .card::before { content: url(/photo.png) }`, cards, 'Faint: over a picture'],
+          // In the flow or in the line of its element's own text, it may be under the text or not
+          ['a band under its own text', "p::before { content: ''; display: block; height: 24px; margin-bottom: -24px; background: #374151 }", '<p>Fine</p><p class="faint">Faint</p>', FAINT],
+          ['a mark in its line, under its own text', "p::before { content: ''; margin-right: -80px; padding: 0 40px; background: #ffffff }", '<p style="color: #111111">Fine</p>'],
+          ['a shade on a picture of the card', `${card} .card { background: url(/photo.png) } .card::before { background: rgb(0 0 0 / 0.5) }`, '<div class="card"><p>Fine</p></div>', 'Fine: over a picture'],
+        )
+      })
+
+      test('a ::before or ::after that is not behind the text, or is smaller than a letter, does not matter', async () => {
+        const css = ".at { position: relative; isolation: isolate } .at::after { content: ''; position: absolute }"
+        const both = '<p class="at">Fine</p><p class="at faint">Faint</p>'
+        await expectNotes(
+          ['an underline', `${css} .at::after { inset: auto 0 0; height: 2px; background: #e4e4e7 }`, both, FAINT],
+          ['a line through it', `${css} .at::after { inset: 50% 0 auto; height: 2px; background: #ffffff }`, both, FAINT],
+          ['a line behind it', `${css} .at::after { inset: 11px 0 auto; z-index: -1; height: 2px; background: #e4e4e7 }`, both, FAINT],
+          ['a line down behind it', `${css} .at::after { inset: 0 auto 0 16px; z-index: -1; width: 4px; background: #e4e4e7 }`, both, FAINT],
+          ['a band at the top of the page, by its root', ".page { display: none } html::before { content: ''; position: absolute; inset: 0 0 auto; height: 40px; background: #1f2937 }", '<p style="margin-top: 100px; color: #111111">Fine</p>'],
+          ['a badge at its end', `${css} .at::after { inset: 0 0 auto auto; z-index: -1; width: 24px; height: 24px; background: #ffffff }`, both, FAINT],
+          // It may be behind a letter or two, and not the others
+          ['a mark under its middle', `${css} .at::after { inset: 0 auto 0 12px; z-index: -1; width: 12px; background: #e4e4e7 }`, '<p class="at">Fine</p>'],
+          ['a mark in its line, under its middle', "p::before { content: ''; margin: 0 -24px 0 12px; padding: 0 6px; background: #e4e4e7 }", '<p>Fine</p><p><span>Fine</span></p>'],
+          ["a link that covers its card", ".card { position: relative; background: #1f2937 } a { color: inherit } a::after { content: ''; position: absolute; inset: 0 }", '<div class="card"><a href="#a">Fine</a><p class="faint">Faint</p></div>', FAINT],
+          ['a tint on its card', `${css} .at { background: #1f2937 } .at::after { inset: 0; background: rgb(255 255 255 / 0.05) }`, both, FAINT],
+          ["a tint on its card, not shown", `${css} .at { background: #1f2937 } .at::after { inset: 0; background: #ffffff; opacity: 0 }`, both, FAINT],
+          ["a gradient around its card's edge", `${css} .at { background: #1f2937 } .at::after { inset: 0; padding: 1px; background: linear-gradient(red, blue); mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0) }`, both, FAINT],
+          ['a quote mark', "p::before { content: '\\201C'; background: #ffffff }", '<p>Fine</p><p class="faint">Faint</p>', FAINT],
+        )
+      })
+
+      test("a ::before at a z-index below 0 goes over its element's own color when that is a stacking context, and under it when it isn't", async () => {
+        const css = ".card { position: relative; background: #ffffff } .card::before { content: ''; position: absolute; inset: 0; z-index: -1; background: #1f2937 }"
+        const card = (style: string) => `<div class="card" style="${style}"><p>Light</p></div>`
+        const transforms = ['transform: translate(0)', 'translate: 0', 'rotate: 1deg', 'scale: 1.01', 'perspective: 10px', 'transform-style: preserve-3d', 'will-change: transform']
+        const paints = ['opacity: 0.99', 'isolation: isolate', 'mix-blend-mode: multiply', 'filter: blur(0)', 'backdrop-filter: blur(1px)', 'clip-path: inset(0)', 'mask-image: linear-gradient(#000, #000)', 'contain: paint']
+        await expectNotes(
+          ['stacking contexts', css, ['z-index: 0', 'position: sticky; top: 0', 'position: fixed; top: 500px', ...transforms, ...paints].map(card).join('')],
+          ...['z-index: auto', 'overflow: hidden', 'contain: style', 'will-change: contents'].map((style): Case => [style, css, card(style), 'Light: 1.2, #e4e4e7 on #ffffff']),
+        )
+      })
+
+      test('text under a layer is left alone when the layer hides it, or paints something and takes the pointer', async () => {
+        const css = '.over { position: absolute; inset: 0; width: 200px; height: 100px }'
+        const under = '<p class="faint">Faint</p><div class="over"></div>'
+        await expectNotes(
+          ['a shade that takes the pointer', `${css} .over { background: rgb(0 0 0 / 0.1) }`, under],
+          ['a gradient that takes the pointer', `${css} .over { background: linear-gradient(transparent, #000000) }`, under],
+          ['a layer that paints nothing', css, under, FAINT],
+          ['a shade not shown', `${css} .over { background: #000000; opacity: 0 }`, under, FAINT],
+          ['a tooltip that takes no pointer', `${css} .over { background: #000000; pointer-events: none }`, under],
+          ['a tooltip over a part of it', `${css} .over { width: 24px; background: #000000; pointer-events: none }`, under, FAINT],
+          ["a button's label under its spinner", 'button { position: relative; border: 0; background: #1f2937; font: inherit } .over { position: absolute; inset: 0; background: #1f2937 }', '<button class="faint">Faint<i class="over"></i></button>'],
+          ["a button's label under a shine", 'button { position: relative; border: 0; background: #1f2937; font: inherit } .over { position: absolute; inset: 0; background: rgb(255 255 255 / 0.05) }', '<button class="faint">Faint<i class="over"></i></button>', FAINT],
+          ["a cover whose z-index doesn't count", '.over { height: 24px; margin-top: -24px; transform: translate(0); z-index: -1; background: #374151 }', '<div class="faint">Faint<div class="over"></div></div>'],
+          ['a cover drawn by ::after', ".closed { position: relative } .closed::after { content: ''; position: absolute; inset: 0; background: #374151 }", '<p class="closed faint">Faint</p>'],
+        )
+      })
+
+      test("a layer behind the text that is faded, or not shown, isn't taken as solid", async () => {
+        const css = '.layer { position: absolute; inset: 0; width: 100%; height: 100% } .over { position: relative }'
+        await expectNotes(
+          ["a card's gradient on hover, not shown", `${css} main { background: #ffffff; color: #111827 } .layer { background: linear-gradient(90deg, #4f46e5, #9333ea); opacity: 0 }`, '<div class="layer"></div><p class="over">Fine</p><p class="over pale">Pale</p>', PALE],
+          ['a sheen', `${css} .layer { background: #ffffff; opacity: 0.1 }`, '<div class="layer"></div><p class="over">Fine</p>'],
+          ['a glow', `${css} .layer { background: #e4e4e7; filter: blur(40px) }`, '<div class="layer"></div><p class="over">Fine</p>'],
+          // It's put on the picture for the text to be read on
+          ['a shade on a picture', `${css} .layer { opacity: 0.5 } div.layer { background: #000000 } img { opacity: 1 }`, '<img class="layer" src="/photo.png" alt=""><div class="layer"></div><p class="over">Fine</p><p class="over" style="color: #333333">Dark</p>', 'Dark: over a picture'],
+          ['a faded picture', `${css} .layer { opacity: 0.3 }`, '<img class="layer" src="/photo.png" alt=""><p class="over">Fine</p>', 'Fine: over a picture'],
+        )
+      })
+
       test("an emoji has colors of its own, and the text around it doesn't", async () => {
         const css = '.white { background: #ffffff }'
         await expectNotes(
@@ -253,6 +396,98 @@ describe.skipIf(BROWSER_PATH === undefined)('the page checks', () => {
           ['before a word, in the same element', css, '<p class="white">🏡<br>Home</p>', 'Home: 1.2, #e4e4e7 on #ffffff'],
           ["a check mark, drawn in the text's color", css, '<span class="white">✓</span>', '✓: 1.2, #e4e4e7 on #ffffff'],
         )
+      })
+
+      test("text outside its element's box, and a page's color wherever it is set", async () => {
+        const own = (css: string) => `.page { display: none } ${css}`
+        const endAtMiddle = `for (const p of document.querySelectorAll('p')) {
+          const range = document.createRange()
+          range.selectNodeContents(p)
+          const { top, height } = range.getBoundingClientRect()
+          p.style.height = top + height / 2 - p.getBoundingClientRect().top + 'px'
+        }`
+        const long = '<p>Supercalifragilisticexpialidocious</p><p class="faint">Supercalifragilisticexpialidocious</p>'
+        await expectNotes(
+          ['past its side', 'p { width: 60px; background: #ffffff }', long, 'Supercalifragilisticexpialidocious: 1.9, #4b5563 on #1f2937'],
+          ['past its side, with no pointer', 'p { width: 60px; background: #ffffff; pointer-events: none }', long, 'Supercalifragilisticexpialidocious: 1.9, #4b5563 on #1f2937'],
+          ['past its side, under a layer with no pointer', 'p { width: 60px; background: #ffffff } .over { position: absolute; inset: 0; pointer-events: none }', `${long}<div class="over"></div>`, 'Supercalifragilisticexpialidocious: 1.9, #4b5563 on #1f2937'],
+          ['below it', 'p { height: 4px; margin-bottom: 80px; background: #ffffff; line-height: 60px }', '<p>Fine</p><p class="faint">Faint</p>', FAINT],
+          ['below it, with padding', 'p { height: 4px; padding: 6px; margin-bottom: 80px; background: #ffffff }', '<p>Fine</p><p class="faint">Faint</p>', FAINT],
+          ["below it, from the line's middle", 'p { box-sizing: border-box; padding: 6px; margin-bottom: 80px; background: #ffffff }', `<p>Fine</p><p class="faint">Faint</p><script>${endAtMiddle}</script>`, FAINT],
+          ['in an element with no box', '.none { display: contents }', '<div class="none">Fine</div><div class="none faint">Faint</div>', FAINT],
+          ['in an element with no box, under a layer that paints nothing', '.none { display: contents } .over { position: absolute; inset: 0 }', '<div class="none">Fine</div><div class="none faint">Faint</div><div class="over"></div>', FAINT],
+          ["in place of a picture that isn't there", '', '<object data="/gone.svg" type="image/svg+xml">Fine <p class="faint">Faint</p></object>', FAINT],
+          ['on a color written another way', 'p { background: oklch(1 0 0) }', '<p>Light</p>', 'Light: 1.2, #e4e4e7 on #ffffff'],
+          // The body's color is the page's, under a layer at a negative z-index and past the body's own box
+          ["a layer over the body's color", own('body { background: #ffffff } .low { position: fixed; inset: 0; z-index: -10; background: #1f2937 }'), '<div class="low"></div><p>Fine</p><p class="faint">Faint</p>', FAINT],
+          ["a layer under the body's own color", own('html { background: #eeeeee } body { background: #ffffff; color: #111111 } .low { position: fixed; inset: 0; z-index: -10; background: #1f2937 }'), '<div class="low"></div><p>Fine</p><p class="pale">Pale</p>', PALE],
+          ["below the body's box", own('body { height: 20px; background: #1f2937 } p { position: absolute; top: 200px }'), '<p>Fine</p><p class="faint" style="top: 240px">Faint</p>', FAINT],
+          // Its opacity fades the text over the page, but not over a background in the same box
+          ['in a faded box', '.faded { opacity: 0.3 }', '<p class="faded">Dim</p>', 'Dim: 2.3, #5a616c on #1f2937'],
+          ['in a faded card', ".card { position: relative; isolation: isolate; opacity: 0.55; color: #111111 } .card::before { content: ''; position: absolute; inset: 0; z-index: -1; background: #ffffff }", '<div class="card">Fine</div>'],
+        )
+      })
+
+      test('the page is asked once at each text, and again only for pseudo-elements that may be behind one', async () => {
+        const css = "p { position: relative; isolation: isolate } p::before { content: ''; position: absolute; inset: 0; z-index: -1 }"
+        const body = '<p>One</p><p class="two">Two</p>'
+        /** How many times a page is asked what's at a point, and whether it wears a sheet then. */
+        const asked = (css: string) =>
+          inPage({ '/': onPage(css, body) }, async (page) => {
+            await page.evaluate(() => {
+              const heard = Object.assign(window, { times: 0, sheet: false })
+              document.elementsFromPoint = (x, y) => {
+                heard.times++
+                heard.sheet ||= document.adoptedStyleSheets.length > 0
+                return Document.prototype.elementsFromPoint.call(document, x, y)
+              }
+            })
+            await call(page, 'check', { fixedHeight: true })
+            return page.evaluate(() => {
+              const { times, sheet } = window as unknown as { times: number; sheet: boolean }
+              return { times, sheet }
+            })
+          })
+        expect(await asked('')).toEqual({ times: 2, sheet: false })
+        // They're listed as their element, but paint nothing, or aren't shown
+        expect(await asked(css)).toEqual({ times: 2, sheet: true })
+        expect(await asked(`${css} p::before { background: #ffffff; opacity: 0 }`)).toEqual({ times: 2, sheet: true })
+        // Which texts one is at, then what is around it there
+        expect(await asked(`${css} .two::before { background: #1f2937 }`)).toEqual({ times: 5, sheet: true })
+      })
+
+      test('the page is as it was, and heard nothing, also when it could not be asked', async () => {
+        const body = `<p id="none" style="pointer-events: none">Fine</p><p id="some">Fine</p><p class="tag">Fine</p><dialog id="modal">Fine</dialog>
+          <script>
+            const sheet = new CSSStyleSheet()
+            sheet.replaceSync('.tag { letter-spacing: 1px }')
+            document.adoptedStyleSheets = [sheet]
+            modal.showModal()
+            window.heard = []
+            for (const type of ['transitionrun', 'transitionstart', 'transitionend', 'transitioncancel']) document.addEventListener(type, ({ propertyName }) => heard.push(type + ' ' + propertyName))
+            new MutationObserver((records) => heard.push(...records.map(({ type }) => type))).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true })
+          </script>`
+        const css = "*, ::backdrop { transition: all 0.2s allow-discrete } #modal { transition: none } .tag { position: relative } .tag::before { content: ''; position: absolute; inset: 0; background: #1f2937 }"
+        const state = () => ({
+          sheets: document.adoptedStyleSheets.map((sheet) => sheet.cssRules[0]?.cssText),
+          pointer: ['#none', '#some'].map((selector) => getComputedStyle(document.querySelector(selector)!).pointerEvents),
+          heard: (window as unknown as { heard: string[] }).heard,
+        })
+        const before = { sheets: ['.tag { letter-spacing: 1px; }'], pointer: ['none', 'auto'], heard: [] }
+        await inPage({ '/': onPage(css, body) }, async (page) => {
+          expect(await page.evaluate(state)).toEqual(before)
+          await call(page, 'check', { fixedHeight: true })
+          await page.waitForTimeout(300)
+          expect(await page.evaluate(state)).toEqual(before)
+          await page.evaluate(() => {
+            document.elementsFromPoint = () => {
+              throw new Error('No answer')
+            }
+          })
+          expect(await call(page, 'check', { fixedHeight: true }).catch((error: Error) => error.message)).toContain('No answer')
+          await page.waitForTimeout(300)
+          expect(await page.evaluate(state)).toEqual(before)
+        })
       })
     })
 
