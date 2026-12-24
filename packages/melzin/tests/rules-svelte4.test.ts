@@ -23,6 +23,8 @@ describe('says what to write instead of', () => {
     ['props that the view sets', view("export let query = ''\nexport let open: boolean", '<input bind:value={query} /><button onclick={() => (open = !open)}>Open</button>'), `${props}let { query = $bindable(''), open = $bindable() }: { query?: string; open: boolean } = $props().`],
     ['many props, with the last one set', view(`export let a = 1\n${five}`, '<input bind:value={e} />'), `${props}let { a = 1, b, c, d, … }: { a?: number; b: string; c: string; d: string; … } = $props(). The others that the view sets need $bindable() too, like e = $bindable().`],
     ['a prop that the view changes inside', view('export let form: { name: string }', '<button onclick={() => (form.name = "")}>Clear</button>'), `${props}let { form }: { form: { name: string } } = $props(). A change inside a prop, as to form.name, ${inside}`],
+    ['a prop that the view sorts as the page renders', view('export let items: number[]', '{#each items.sort() as item (item)}{item}{/each}'), `${props}let { items }: { items: number[] } = $props(). items.sort() changes items itself, which throws in a $derived or the markup when it's state: write items.slice().sort().`],
+    ['props that the view sorts as the page renders', view('export let todo: number[]\nexport let done: number[]', '{#each todo.sort() as each (each)}{each}{/each}{#each done.sort().reverse() as each (each)}{each}{/each}{todo.sort().length}'), `${props}let { todo, done }: { todo: number[]; done: number[] } = $props(). todo.sort() and done.sort() change the lists themselves, which throws in a $derived or the markup when they're state: write todo.slice().sort() and done.slice().sort().`],
     ['a prop whose items the view changes', view('export let todos: { done: boolean }[]', '{#each todos.filter(Boolean) as todo (todo)}<input type="checkbox" bind:checked={todo.done} />{/each}'), `${props}let { todos }: { todos: { done: boolean }[] } = $props(). A change inside a prop, as to todo.done, ${inside}`],
   ])('%s', says)
 
@@ -32,6 +34,13 @@ describe('says what to write instead of', () => {
     ['$: with a long value', view("const polls: string[] = []\n$: long = polls.filter((poll) => poll.length > 10).map((poll) => poll.toUpperCase())"), "$: is Svelte 4's. Write let long = $derived(…)."],
     ['$: with a value from a field of that name', view('const folder = { files: [1] }\n$: files = folder.files'), "$: is Svelte 4's. Write let files = $derived(folder.files)."],
     ['$: for a variable that has a let', view('const count = 1\nlet doubled: number\n$: doubled = count * 2'), "$: is Svelte 4's. Write let doubled = $derived(count * 2), in place of its own let."],
+    ['$: that sorts a part of a prop', view('let { poll }: { poll: { options: number[] } } = $props()\n$: sorted = poll.options.sort((a, b) => a - b)'), "$: is Svelte 4's. Write let sorted = $derived(poll.options.sort((a, b) => a - b)). poll.options.sort(…) changes poll.options itself, which throws in a $derived or the markup when it's state: write poll.options.slice().sort(…)."],
+    ['$: that sorts a list that may not be there', view('let { polls }: { polls?: number[] } = $props()\n$: sorted = polls?.sort() ?? []'), "$: is Svelte 4's. Write let sorted = $derived(polls?.sort() ?? []). polls?.sort() changes polls itself, which throws in a $derived or the markup when it's state: write polls?.slice().sort()."],
+    ['$: that calls a function that sorts a prop', view('let { polls }: { polls: number[] } = $props()\nconst byName = () => polls.sort()\n$: sorted = byName()'), "$: is Svelte 4's. Write let sorted = $derived(byName()). polls.sort() changes polls itself, which throws in a $derived or the markup when it's state: write polls.slice().sort()."],
+    ["$: that sorts a copy, beside a const with several names", view('const { polls } = { polls: [3, 1] }\n$: sorted = [...polls].sort()'), "$: is Svelte 4's. Write let sorted = $derived([...polls].sort())."],
+    ['$: that sorts a list of its own', view('const polls = [3, 1]\n$: sorted = polls.filter(Boolean).sort()'), "$: is Svelte 4's. Write let sorted = $derived(polls.filter(Boolean).sort())."],
+    ["$: that sorts a function's own list", view('const polls = [3, 1]\n$: sorted = [[2, 1]].map((polls) => polls.sort())'), "$: is Svelte 4's. Write let sorted = $derived([[2, 1]].map((polls) => polls.sort()))."],
+    ['$: that sorts a list from elsewhere', view("import { SIZES } from './sizes'\n$: sorted = SIZES.sort()"), "$: is Svelte 4's. Write let sorted = $derived(SIZES.sort())."],
     ['$: that sets a store', view("import { errors } from './errors'\nconst open = true\n$: $errors = open ? [] : ['closed']"), other],
     ['$: with something to do', view("const open = true\n$: if (open) console.log('open')"), other],
     ["$: that adds to a variable's value", view('const count = 1\nlet total = 0\n$: total += count'), other],
@@ -234,12 +243,30 @@ describe('a plain variable', () => {
   })
 
   test.each([
+    ['sort()', 'sort()'],
+    ['sort((a, b) => a - b)', 'sort(…)'],
+    ['reverse()', 'reverse()'],
+  ])('is state when the page only sorts it, as it can sort a copy: %s', async (call, short) => {
+    const script = `let open = false\nlet seen = [3, 1, 2]\nconst sorted = $derived(seen.${call})`
+    expect(await messages(view(script, `{sorted}${toggle}<button onclick={() => (seen = [])}>Clear</button>`))).toEqual([
+      `${says('open = $state(false)')} Change all of this file's Svelte 4 syntax in one edit, since some of it doesn't work beside Svelte 5's.`,
+      `${says('seen = $state([3, 1, 2])')} seen.${short} changes seen itself, which throws in a $derived or the markup when it's state: write seen.slice().${short}.`,
+    ])
+  })
+
+  test.each([
     ...['every', 'filter', 'find', 'findLast', 'flatMap', 'forEach', 'map', 'reduce', 'some'].map((each): [string, string] => [`[1].${each}`, 'now']),
     ['setInterval', 'later'],
     ['wait.then', 'later'],
   ])('needs untrack() in an $effect when the $effect adds to it as it runs: %s(…) calls what adds to it %s', async (call, when) => {
     const [message] = await messages(view(`let total = 0\nconst wait = Promise.resolve()\n$effect(() => { ${call}(() => { total += 1 }) })`, '{total}'))
     expect(message!.endsWith('untrack(() => { … }).')).toBe(when === 'now')
+  })
+
+  test('is state with no word of a copy when only what a handler or a snippet gets sorts it', async () => {
+    const script = 'let seen = [3, 1, 2]\nconst sort = () => { seen.sort(); seen = [...seen] }'
+    const markup = '{seen}<button onclick={sort}>Sort</button>{#snippet row(by: () => void)}<button onclick={by}>Sort</button>{/snippet}{@render row(() => { seen.reverse(); seen = [...seen] })}'
+    expect(await messages(view(script, markup))).toEqual([says('seen = $state([3, 1, 2])')])
   })
 
   test('needs untrack() only when the $effect reads it as well', async () => {

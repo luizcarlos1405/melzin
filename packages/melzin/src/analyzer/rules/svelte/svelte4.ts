@@ -97,6 +97,7 @@ function exportedProps(view: View): Old[] {
     `Take the props from $props(): ${propsLine(view, isSet)}.`,
     ...(left ? [`The others that the view sets need $bindable() too, like ${taken(left, true)}.`] : []),
     ...(inside ? [`A change inside a prop, as to ${view.code(inside)}, only shows when the host has it in $state: set the prop to a changed copy instead.`] : []),
+    ...onACopy(renderingIn(view), propsOf(view), view),
   ]
   return [{ node: props[0]!.at!, what: 'export let', fix: fix.join(' ') }]
 }
@@ -139,6 +140,27 @@ function changedBy(node: Node): Node[] {
   if (node.type === 'UnaryExpression' && node.operator === 'delete') return [node.argument]
   const method: Node | undefined = node.callee && bare(node.callee)
   return IN_PLACE.includes(method?.property?.name) && bare(method!.object).type !== 'CallExpression' ? [method!.object] : []
+}
+
+/** items.sort() and items.reverse(), which put a list in order where it is. */
+function isSort({ callee }: Node): boolean {
+  return ['reverse', 'sort'].includes(callee && bare(callee).property?.name)
+}
+
+/** What to write when this code, which runs as the page renders, sorts some of the view's lists, by these names, where they are. */
+function onACopy(rendering: unknown, names: readonly string[], view: View): string[] {
+  const { all, code, isLocal } = view
+  const isOne = (node: Node) => isSort(node) && changedBy(node).map(rootOf).some((root) => names.includes(root.name) && !isLocal(root))
+  if (!all('CallExpression').some(({ node }) => isOne(node))) return [] // as in most views, which needn't be followed then
+  const lines = maybeRunning(rendering, view).filter(isOne).map((sort) => {
+    const { object, optional, property } = bare(sort.callee)
+    const [list, dot, call] = [code(object), optional ? '?.' : '.', `${property.name}(${sort.arguments.length === 0 ? '' : '…'})`]
+    return { list, now: `${list}${dot}${call}`, copy: `${list}${dot}slice().${call}` }
+  })
+  const sorts = [...new Map(lines.map((each) => [each.now, each])).values()]
+  if (sorts.length === 0) return []
+  const changes = sorts.length === 1 ? `changes ${sorts[0]!.list} itself, which throws in a $derived or the markup when it's state` : "change the lists themselves, which throws in a $derived or the markup when they're state"
+  return [`${listed(sorts.map((each) => each.now), sorts.length)} ${changes}: write ${listed(sorts.map((each) => each.copy), sorts.length)}.`]
 }
 
 /** The line that takes the view's props, with their types, as typed-props asks. */
@@ -187,6 +209,7 @@ function plainState(view: View): Old[] {
         `Write let ${stateLine(each, view)}, since with runes the page doesn't follow a plain one.`,
         ...(maybe.has(name) ? [`If that throws state_unsafe_mutation, it's set while the page renders. ${workOut(name, 'then')}`] : []),
         ...(again.has(name) ? [AGAIN] : []),
+        ...onACopy(renderingIn(view), [name], view),
       ]
       const fix = surely.has(name) ? ["With runes the page doesn't follow a plain one, and in $state this one throws, as it's set while the page renders.", workOut(name, 'instead')] : asState
       return { node: each.id, what: 'A plain variable for state', fix: fix.join(' ') }
@@ -195,13 +218,14 @@ function plainState(view: View): Old[] {
 
 /**
  * What the view sets as its page renders: `surely`, or `maybe`, as when it gives the function that sets it to another one. And what
- * of that is `readBeside` it too, in a part of the page that doesn't set it, so that shows what it was.
+ * of that is `readBeside` it too, in a part of the page that doesn't set it, so that shows what it was. A list that the view only
+ * sorts isn't here, as it can sort a copy.
  */
 function setAsItRenders(view: View): Record<'surely' | 'maybe' | 'readBeside', Set<string>> {
   const statements = reactiveIn(view)
   const values = statements.filter((each) => workedOutBy(each, view) !== undefined) // each becomes a $derived
   const parts = [...renderingIn(view), ...values.map((each) => each.body.expression.right)]
-  const setWith = (code: unknown, calls: (call: Node) => boolean) => changedIn(runningWith(code, view.held, calls), view)
+  const setWith = (code: unknown, calls: (call: Node) => boolean) => changedIn(runningWith(code, view.held, calls).filter((each) => !isSort(each)), view)
 
   const maybe = setWith(parts, () => true)
   const readBeside = [...parts, ...statements.filter((each) => !values.includes(each))].flatMap((part) => {
@@ -241,6 +265,11 @@ function expressionsIn(fragment: Node): Node[] {
 /** The code that works out each $derived's value. $derived.by(work) calls work, and $derived(work) is work itself. */
 function worksOutIn(view: View): unknown[] {
   return derivedIn(view).map((each) => (each.callee.property ? each : each.arguments))
+}
+
+/** What may run with this code. Nothing says when a function that's given to another runs, so it may be then too. */
+function maybeRunning(code: unknown, { held }: View): Node[] {
+  return runningWith(code, held, () => true)
 }
 
 /** What to write in an $effect that would run again at its own change. */
@@ -328,8 +357,10 @@ function reactiveFix(node: Node, view: View): string {
   if (name === undefined) {
     return `Write $derived.by(() => { … }) for a value it works out, or $effect(() => { … }) for something it does. An effect runs again when anything it reads changes, even what it sets itself or what a callback it calls reads. If it does either, ${UNTRACK}`
   }
-  const hasLet = view.variables.some(({ id }) => id.name === name)
-  return `Write let ${name} = $derived(${view.code(node.body.expression.right)})${hasLet ? ', in place of its own let' : ''}.`
+  const variables = view.variables.flatMap(({ id }) => id.name ?? []) // const { a, b } = … has none
+  const { right } = node.body.expression
+  const fix = `Write let ${name} = $derived(${view.code(right)})${variables.includes(name) ? ', in place of its own let' : ''}.`
+  return [fix, ...onACopy(right, [...propsOf(view), ...variables], view)].join(' ')
 }
 
 /** The variable that a `$: doubled = count * 2` works out. Not a prop, a store, or one that starts from its last value: `$: at = Math.min(at, last)`. */

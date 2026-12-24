@@ -174,6 +174,8 @@ way, like how many a search found, work both out together rather than set one fr
 const { found, count } = $derived(search(items, query))
 ```
 
+For the same reason, sort a copy of a list there, `items.slice().sort()`, as `items.sort()` changes `items` itself.
+
 An `$effect` that both reads and sets a `$state` runs again at its own change, for ever with `count++`: read what it
 should follow first, and do the rest in `untrack(() => { … })`.
 

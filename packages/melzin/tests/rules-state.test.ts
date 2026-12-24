@@ -151,6 +151,22 @@ const EFFECT: Record<string, Case & { alone: string; told: string }> = {
   'keeps the last one': { line: 'let now = 0', script: 'let before = $state(0)\n$effect(() => { before = now; now = value })', markup: '{before}{now}', shows: ['01', '12'], alone: '11', told: 'let before = $state(0)\n$effect(() => { const next = value; untrack(() => { before = now; now = next }) })' },
 }
 
+/** Views that sort a list where it is as the page renders, which Svelte throws at once it's state, and what the rule says makes of them. */
+const SORT: Record<string, { script: string; markup: string; told: string; shown?: string }> = {
+  'a $: sorts a prop': { script: 'export let items: number[]\n$: sorted = items.sort()', markup: '{sorted.join()}', told: 'let { items = $bindable() }: { items: number[] } = $props()\nlet sorted = $derived(items.slice().sort())' },
+  'a $: sorts a variable': { script: 'let items = [3, 1, 2]\n$: sorted = items.sort()', markup: '{sorted.join()}', told: 'let items = $state([3, 1, 2])\nlet sorted = $derived(items.slice().sort())' },
+  'a $derived sorts a variable': { script: 'let items = [3, 1, 2]\nconst sorted = $derived(items.sort())', markup: '{sorted.join()}', told: 'let items = $state([3, 1, 2])\nconst sorted = $derived(items.slice().sort())' },
+  'the markup calls a function that sorts a prop': { script: 'export let items: number[]\nconst sorted = () => items.sort()', markup: '{sorted().join()}', told: 'let { items = $bindable() }: { items: number[] } = $props()\nconst sorted = () => items.slice().sort()' },
+  'the markup sorts a prop': { script: 'export let items: number[]', markup: '{items.sort().join()}', told: 'let { items = $bindable() }: { items: number[] } = $props()', shown: '{items.slice().sort().join()}' },
+  'the markup sorts a variable': { script: 'let items = [3, 1, 2]', markup: '{items.sort().join()}', told: 'let items = $state([3, 1, 2])', shown: '{items.slice().sort().join()}' },
+  'a $: sorts one that has no value yet, or else another': { script: 'let items = [3, 1, 2]\nlet first: number[] | undefined\n$: sorted = first?.sort() ?? items.sort()', markup: '{sorted.join()}', told: 'let items = $state([3, 1, 2])\nlet first: number[] | undefined\nlet sorted = $derived(first?.slice().sort() ?? items.slice().sort())' },
+}
+
+/** One of those, with a button that adds to the list. */
+function sorting(script: string, markup: string): string {
+  return view(script, `<p>${markup}</p><button onclick={() => (items = [...items, 0])}>Click</button>`)
+}
+
 function sourceOf({ line, script = '', markup, button = '<button onclick={() => value++}>Click</button>' }: Case): string {
   return view(`let value = $state(1)\n${line}\n${script}`, `<p>${markup}</p>${button}`)
 }
@@ -197,6 +213,13 @@ test.each(Object.entries(EFFECT))('it says what an $effect needs too when it %s'
   expect(await told(each)).toEqual({ line: inState(each.line), more: ' An $effect here both reads and sets it, and would then run again at its own change: read what it should follow first, and do the rest in untrack(() => { … }).' })
 })
 
+test.each(Object.entries(SORT))('it says to sort a copy when %s', async (_, { script, markup, told }) => {
+  const said = (await findings(sorting(script, markup))).map((each) => each.message).join('\n')
+  expect(said).toContain(told.split('\n')[0]!)
+  const [change, copy] = script.includes('first?.') ? ['first?.sort() and items.sort() change the lists themselves', 'first?.slice().sort() and items.slice().sort()'] : ['items.sort() changes items itself', 'items.slice().sort()']
+  expect(said.split(`${change}, which throws in a $derived or the markup when ${change!.includes(' and ') ? "they're" : "it's"} state: write ${copy}.`).length - 1).toBe(1)
+})
+
 describe.skipIf(BROWSER_PATH === undefined)('in its frame', () => {
   let root: string
   let server: MelzinServer
@@ -224,9 +247,14 @@ describe.skipIf(BROWSER_PATH === undefined)('in its frame', () => {
       views.set(`Alone${at}`, sourceOf({ ...each, line }))
       views.set(`Effect${at}`, sourceOf({ ...each, line, script: `import { untrack } from 'svelte'\n${each.told}` }))
     })
+    Object.values(SORT).forEach(({ markup, told, shown = markup }, at) => {
+      const source = sorting(told, shown)
+      views.set(`Sort${at}`, source)
+      views.set(`Itself${at}`, source.replaceAll('.slice()', ''))
+    })
     const files = [...views].flatMap(([name, source]) => [
       [`src/${name}.svelte`, source],
-      [`src/${name}.stories.js`, `import View from './${name}.svelte'\nexport default { component: View }\nexport const Typical = {}\n`],
+      [`src/${name}.stories.js`, `import View from './${name}.svelte'\nexport default { component: View, args: { items: [3, 1, 2] } }\nexport const Typical = {}\n`],
     ])
     root = await makeProject(Object.fromEntries(files))
     server = await startServer({ root, port: 0, logLevel: 'silent', cacheDir: join(root, 'node_modules', '.cache', 'melzin'), browser: null })
@@ -285,5 +313,12 @@ describe.skipIf(BROWSER_PATH === undefined)('in its frame', () => {
 
     const { error, text } = await open(`Alone${at}`)
     expect(error ?? text).toContain(each.alone)
+  })
+
+  test.each(Object.keys(SORT).map((name, at) => [name, at] as const))('a view works with a sorted copy, as the rule says, and not with the list itself, when %s', async (_, at) => {
+    await open(`Sort${at}`)
+    await shows(['1,2,3', '0,1,2,3'])
+
+    expect((await open(`Itself${at}`)).error).toContain('state_unsafe_mutation')
   })
 })
