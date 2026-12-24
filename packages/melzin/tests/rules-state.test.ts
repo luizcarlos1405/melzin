@@ -1,6 +1,6 @@
 // no-svelte-4 and a plain variable, in views that a frame renders: written as the rule says, the view works, and a view that the
 // rule says nothing of works as it is, and would throw with the variable in $state. Svelte throws at a change to $state as the page
-// renders or a $derived works out its value, only then: its compiler takes such views without a
+// renders or a $derived works out its value, and at an $effect that never ends, only then: its compiler takes such views without a
 // word.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
@@ -140,6 +140,17 @@ const STATE: Record<string, Case> = {
   'the page sorts a part of it': { line: 'let items = [3, 1, 2]', markup: '{#each items.filter((each) => each !== 2).sort() as each (each)}{each}{/each}', shows: ['13', '013'], button: '<button onclick={() => (items = [...items, 0])}>Click</button>' },
 }
 
+/** Views with an $effect that reads what it sets, which its own change runs again with only the variable in $state. */
+const EFFECT: Record<string, Case & { alone: string; told: string }> = {
+  'counts with it': { line: 'let runs = 0', script: '$effect(() => { value; runs++ })', markup: '{runs}', shows: ['1', '2'], alone: 'effect_update_depth_exceeded', told: '$effect(() => { value; untrack(() => { runs++ }) })' },
+  'counts with it before the page shows': { line: 'let runs = 0', script: '$effect.pre(() => { value; runs += 1 })', markup: '{runs}', shows: ['1', '2'], alone: 'effect_update_depth_exceeded', told: '$effect.pre(() => { value; untrack(() => { runs += 1 }) })' },
+  'calls a function that counts with it': { line: 'let runs = 0', script: 'const count = () => { runs++ }\n$effect(() => { value; count() })', markup: '{runs}', shows: ['1', '2'], alone: 'effect_update_depth_exceeded', told: 'const count = () => { runs++ }\n$effect(() => { value; untrack(count) })' },
+  'adds up a list with it': { line: 'let total = 0', script: '$effect(() => { total = 0; [value, 1].forEach((each) => { total += each }) })', markup: '{total}', shows: ['2', '3'], alone: 'effect_update_depth_exceeded', told: '$effect(() => { const votes = [value, 1]; untrack(() => { total = 0; votes.forEach((each) => { total += each }) }) })' },
+  'adds to a copy of it': { line: 'let list: number[] = []', script: '$effect(() => { list = [...list, value] })', markup: '{list.join()}', shows: ['1', '1,2'], alone: 'effect_update_depth_exceeded', told: '$effect(() => { const next = value; untrack(() => { list = [...list, next] }) })' },
+  'adds to it': { line: 'let list: number[] = []', script: '$effect(() => { list.push(value) })', markup: '{list.join()}', shows: ['1', '2'], button: '<button onclick={() => { list = []; value++ }}>Click</button>', alone: 'effect_update_depth_exceeded', told: '$effect(() => { const next = value; untrack(() => { list.push(next) }) })' },
+  'keeps the last one': { line: 'let now = 0', script: 'let before = $state(0)\n$effect(() => { before = now; now = value })', markup: '{before}{now}', shows: ['01', '12'], alone: '11', told: 'let before = $state(0)\n$effect(() => { const next = value; untrack(() => { before = now; now = next }) })' },
+}
+
 function sourceOf({ line, script = '', markup, button = '<button onclick={() => value++}>Click</button>' }: Case): string {
   return view(`let value = $state(1)\n${line}\n${script}`, `<p>${markup}</p>${button}`)
 }
@@ -182,6 +193,10 @@ test.each(Object.entries(STATE))('it says to put a variable in $state when %s', 
   expect(await told(each)).toEqual({ line: expect.stringMatching(/^let .+ = \$state/), more: '' })
 })
 
+test.each(Object.entries(EFFECT))('it says what an $effect needs too when it %s', async (_, each) => {
+  expect(await told(each)).toEqual({ line: inState(each.line), more: ' An $effect here both reads and sets it, and would then run again at its own change: read what it should follow first, and do the rest in untrack(() => { … }).' })
+})
+
 describe.skipIf(BROWSER_PATH === undefined)('in its frame', () => {
   let root: string
   let server: MelzinServer
@@ -204,6 +219,11 @@ describe.skipIf(BROWSER_PATH === undefined)('in its frame', () => {
       views.set(`UnsureState${at}`, sourceOf({ ...each, line: inState(each.line) }))
     })
     for (const [at, each] of Object.values(STATE).entries()) views.set(`State${at}`, sourceOf({ ...each, line: (await told(each)).line }))
+    Object.values(EFFECT).forEach((each, at) => {
+      const line = inState(each.line)
+      views.set(`Alone${at}`, sourceOf({ ...each, line }))
+      views.set(`Effect${at}`, sourceOf({ ...each, line, script: `import { untrack } from 'svelte'\n${each.told}` }))
+    })
     const files = [...views].flatMap(([name, source]) => [
       [`src/${name}.svelte`, source],
       [`src/${name}.stories.js`, `import View from './${name}.svelte'\nexport default { component: View }\nexport const Typical = {}\n`],
@@ -257,5 +277,13 @@ describe.skipIf(BROWSER_PATH === undefined)('in its frame', () => {
   test.each(Object.entries(STATE).map(([name, each], at) => [name, each, at] as const))('a view works with the variable in $state, as the rule says, when %s', async (_, each, at) => {
     await open(`State${at}`)
     await shows(each.shows)
+  })
+
+  test.each(Object.entries(EFFECT).map(([name, each], at) => [name, each, at] as const))('a view works as the rule says, and not with only $state, when its $effect %s', async (_, each, at) => {
+    await open(`Effect${at}`)
+    await shows(each.shows)
+
+    const { error, text } = await open(`Alone${at}`)
+    expect(error ?? text).toContain(each.alone)
   })
 })

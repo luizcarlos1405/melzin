@@ -177,6 +177,7 @@ function plainState(view: View): Old[] {
   const [set, changed] = [namesOf(targets, view), namesOf(targets.map(rootOf), view)]
   const others = [...propsOf(view), ...statements.map((each) => workedOutBy(each, view))]
   const { surely, maybe, readBeside } = setAsItRenders(view)
+  const again = readAndSet(view)
   return variables
     .filter(({ id: { name }, init }) => (isLiteral(init) ? changed : set).has(name) && read.has(name) && !isState(init) && !others.includes(name))
     .filter(({ id: { name } }) => !maybe.has(name) || readBeside.has(name))
@@ -185,6 +186,7 @@ function plainState(view: View): Old[] {
       const asState = [
         `Write let ${stateLine(each, view)}, since with runes the page doesn't follow a plain one.`,
         ...(maybe.has(name) ? [`If that throws state_unsafe_mutation, it's set while the page renders. ${workOut(name, 'then')}`] : []),
+        ...(again.has(name) ? [AGAIN] : []),
       ]
       const fix = surely.has(name) ? ["With runes the page doesn't follow a plain one, and in $state this one throws, as it's set while the page renders.", workOut(name, 'instead')] : asState
       return { node: each.id, what: 'A plain variable for state', fix: fix.join(' ') }
@@ -241,12 +243,28 @@ function worksOutIn(view: View): unknown[] {
   return derivedIn(view).map((each) => (each.callee.property ? each : each.arguments))
 }
 
+/** What to write in an $effect that would run again at its own change. */
+const UNTRACK = 'read what it should follow first, and do the rest in untrack(() => { … }).'
+const AGAIN = `An $effect here both reads and sets it, and would then run again at its own change: ${UNTRACK}`
+
 /** The methods of a list that call the function they're given now. Any other is taken to call it later, as setInterval does. */
 const EACH = /^(every|filter|find|flatMap|forEach|map|reduce|some)/
 
 /** Whether a call surely runs the function it's given now. Another may keep it, as setInterval does and a menu's item('Close', close). */
 function callsNow({ callee }: Node): boolean {
   return EACH.test(bare(callee).property?.name) || ['$derived', 'untrack'].includes(rootOf(callee).name)
+}
+
+/** What an $effect both reads and sets as it runs, like runs in runs++. */
+function readAndSet(view: View): Set<string> {
+  const effects = view.all('CallExpression').map(({ node }) => node).filter((each) => ['$effect', '$effect.pre'].includes(view.code(each.callee)))
+  const names = effects.flatMap((effect) => {
+    const running = runningWith(effect, view.held, (call) => call === effect || EACH.test(bare(call.callee).property?.name))
+    const onlySet = running.filter((each) => each.operator === '=').flatMap(setBy).map(rootOf)
+    const read = namesOf(running.filter((each) => each.type === 'Identifier' && !onlySet.includes(each)), view)
+    return [...changedIn(running, view)].filter((name) => read.has(name))
+  })
+  return new Set(names)
 }
 
 /** The view's variables that these nodes set, or change inside. */
@@ -308,7 +326,7 @@ function reactive(view: View): Old[] {
 function reactiveFix(node: Node, view: View): string {
   const name = workedOutBy(node, view)
   if (name === undefined) {
-    return "Write $derived.by(() => { … }) for a value it works out, or $effect(() => { … }) for something it does. An effect runs again when anything it reads changes, even what it sets itself or what a callback it calls reads. If it does either, read what it should follow first, and do the rest in untrack(() => { … })."
+    return `Write $derived.by(() => { … }) for a value it works out, or $effect(() => { … }) for something it does. An effect runs again when anything it reads changes, even what it sets itself or what a callback it calls reads. If it does either, ${UNTRACK}`
   }
   const hasLet = view.variables.some(({ id }) => id.name === name)
   return `Write let ${name} = $derived(${view.code(node.body.expression.right)})${hasLet ? ', in place of its own let' : ''}.`

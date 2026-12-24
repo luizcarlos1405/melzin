@@ -233,6 +233,23 @@ describe('a plain variable', () => {
     expect(await plain(script('seen.slice()'), '{count}<button onclick={() => (seen = [])}>Clear</button>')).toEqual(['seen'])
   })
 
+  test.each([
+    ...['every', 'filter', 'find', 'findLast', 'flatMap', 'forEach', 'map', 'reduce', 'some'].map((each): [string, string] => [`[1].${each}`, 'now']),
+    ['setInterval', 'later'],
+    ['wait.then', 'later'],
+  ])('needs untrack() in an $effect when the $effect adds to it as it runs: %s(…) calls what adds to it %s', async (call, when) => {
+    const [message] = await messages(view(`let total = 0\nconst wait = Promise.resolve()\n$effect(() => { ${call}(() => { total += 1 }) })`, '{total}'))
+    expect(message!.endsWith('untrack(() => { … }).')).toBe(when === 'now')
+  })
+
+  test('needs untrack() only when the $effect reads it as well', async () => {
+    const said = await messages(view('let [runs, last] = [0, 0]\nlet total = 0\nlet at = 0\n$effect(() => { total += 1; at = 1 })', '{total}{at}'))
+    expect(said.map((each) => [/let (\w+)/.exec(each)![1], each.includes('untrack(')])).toEqual([
+      ['total', true],
+      ['at', false],
+    ])
+  })
+
   test('is found in a view whose styles need a preprocessor', async () => {
     expect(await messages(`${view('let open = false', toggle)}\n<style lang="scss">\n$red: #f00;\nbutton { color: $red }\n</style>`)).toEqual([says('open = $state(false)')])
   })

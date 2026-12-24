@@ -174,6 +174,9 @@ way, like how many a search found, work both out together rather than set one fr
 const { found, count } = $derived(search(items, query))
 ```
 
+An `$effect` that both reads and sets a `$state` runs again at its own change, for ever with `count++`: read what it
+should follow first, and do the rest in `untrack(() => { … })`.
+
 ## Silencing a finding
 
 When a finding is wrong for a view, silence it with ESLint's comments and say why after `--`. `melzin check` reads
