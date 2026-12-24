@@ -523,17 +523,24 @@ export const Changed = {
       expect(await open('src/Machine.stories.js', 'InKolkata')).toEqual(Array(2).fill('4 Nov 09:00, 9h, now 17:30:00'))
     })
 
-    test('a page asked for as the server hears of a save waits for it to be read', async () => {
-      const file = join(root, 'src', 'Added.stories.js')
-      await writeFile(file, stories(", timeZone: 'Asia/Tokyo'"))
-      server.vite.watcher.emit('add', file)
-      // Asked for in the same breath, as no frame could: through the server's own handlers
-      const page = await new Promise<string>((resolve, reject) => {
-        const response = { statusCode: 0, getHeader() {}, setHeader() {}, end: (body: string) => resolve(`${response.statusCode} ${body}`) }
-        server.vite.middlewares.handle({ method: 'GET', url: '/__melzin/frame?file=src/Added.stories.js&story=Typical', headers: { host: 'localhost' } } as never, response as never, reject)
-      })
+    test('a page asked for as the server hears of a save, of its story file or of the preview file, waits for it to be read', async () => {
+      /** The page of the story, asked for in the same breath as the watcher tells of a file, as no frame could: through the server's own handlers. */
+      const pageAsHeardOf = (event: 'add' | 'change', path: string) => {
+        server.vite.watcher.emit(event, join(root, path))
+        return new Promise<string>((resolve, reject) => {
+          const response = { statusCode: 0, getHeader() {}, setHeader() {}, end: (body: string) => resolve(`${response.statusCode} ${body}`) }
+          server.vite.middlewares.handle({ method: 'GET', url: '/__melzin/frame?file=src/Added.stories.js&story=Typical', headers: { host: 'localhost' } } as never, response as never, reject)
+        })
+      }
+      await writeFile(join(root, 'src', 'Added.stories.js'), stories(", timeZone: 'Asia/Tokyo'"))
+      const page = await pageAsHeardOf('add', 'src/Added.stories.js')
       expect(page).toStartWith('200 ')
       expect(page).toContain('(globalThis, "Asia/Tokyo");')
+
+      await writeFile(join(root, 'src', 'Added.stories.js'), stories(''))
+      await pageAsHeardOf('change', 'src/Added.stories.js')
+      await writeFile(join(root, 'melzin.preview.js'), "export default { timeZone: 'Asia/Seoul' }\n")
+      expect(await pageAsHeardOf('change', 'melzin.preview.js')).toContain('(globalThis, "Asia/Seoul");')
     })
   })
 

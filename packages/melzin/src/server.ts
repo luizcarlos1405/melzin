@@ -61,6 +61,7 @@ import { MelzinError } from './errors.ts'
 import { FRAME_PATH, INDEX_JSON_PATH, frameErrorHtml, frameHtml, frameUrl, pageUrl, scriptJson } from './html.ts'
 import { DEFAULT_PORT, PACKAGE_ROOT, VERSION } from './package.ts'
 import { servePageViews } from './page-views.ts'
+import { Queues } from './queues.ts'
 import { commandRoutes, type CommandRoutes } from './routes/index.ts'
 import { isInside, scanOf, scansFile, type Scan } from './scans.ts'
 import { htmlDesigns, serveHtmlFolders } from './sources/html.ts'
@@ -90,6 +91,9 @@ const FRAME_MODULE = '/@melzin/frame.js'
  * so the board names it, and the selectors of the canvas, check and inspect leave it out.
  */
 export const SCOPING_CLASS = '^svelte-[a-z0-9]+$'
+/** The queues that aren't a file's own (State's queues): the preview file's changes, whichever name it has, and the looks for the themes. */
+const PREVIEW = 'preview'
+const THEMES = 'themes'
 /** Saves this close together find the themes once. */
 const THEMES_MS = 50
 /**
@@ -180,8 +184,8 @@ interface State {
   themeFiles: ReadonlySet<string>
   /** When Vite last told the pages open to load again, as performance.now() says: -Infinity until it does. */
   reloadedAt: number
-  /** Settles once every change the server has heard of is read. */
-  changesRead: Promise<unknown>
+  /** The changes the server has heard of and has yet to read, one file's after another (queueOf), and the looks for the themes (THEMES). */
+  queues: Queues
 }
 
 export async function startServer(options: ServerOptions = {}): Promise<MelzinServer> {
@@ -208,7 +212,7 @@ export async function startServer(options: ServerOptions = {}): Promise<MelzinSe
     themes: configuredThemes(config),
     themeFiles: new Set(),
     reloadedAt: -Infinity,
-    changesRead: Promise.resolve(),
+    queues: new Queues(),
   }
   showViews(state) // the pages: the components wait for Vite
   const cacheDir = options.cacheDir ?? join(root, 'node_modules', '.cache', 'melzin')
@@ -289,8 +293,16 @@ function configuredThemes(config: ResolvedConfig): Themes {
   return { attribute, values: [], from: 'css', sources: [] }
 }
 
-/** Finds the themes in the CSS the preview file loads, when the config doesn't name them. */
-async function findStoryThemes(state: State, vite: ViteDevServer): Promise<void> {
+/**
+ * Finds the themes in the CSS the preview file loads, when the config doesn't name them. One look
+ * after another: one whose CSS takes long to compile would otherwise end after the next one, and put
+ * back the themes the CSS had before.
+ */
+function findStoryThemes(state: State, vite: ViteDevServer): Promise<void> {
+  return state.queues.add(THEMES, () => lookForThemes(state, vite))
+}
+
+async function lookForThemes(state: State, vite: ViteDevServer): Promise<void> {
   const configured = configuredThemes(state.config)
   if (configured.from !== 'css' || state.preview === undefined) {
     state.themes = configured
@@ -503,11 +515,11 @@ function melzinPlugin(state: State, canvas: CanvasRoutes, commands: CommandRoute
       // board if it changed. A frame takes the change itself, through Vite's hot reload.
       const changed = (removed: boolean) => (path: string) => {
         if (state.themeFiles.has(normalizePath(path))) findAgain()
-        const read = fileChanged(state, vite, path, removed)
+        state.queues
+          .add(queueOf(state.config, path), () => fileChanged(state, vite, path, removed))
           .then((previewChanged) => previewChanged && findAgain())
-          .catch((error) => vite.config.logger.error(String(error)))
           .finally(() => canvas.changed(addressesOf(state.config, path)))
-        state.changesRead = Promise.all([state.changesRead, read])
+          .catch((error) => vite.config.logger.error(String(error)))
       }
       server.watcher.on('add', changed(false))
       server.watcher.on('change', changed(false))
@@ -638,10 +650,10 @@ async function route(state: State, vite: ViteDevServer, request: IncomingMessage
     return true
   }
   if (url.pathname !== FRAME_PATH) return false
-  // A frame that a save loads again can ask before the save is read, and its page starts in its time zone
-  await state.changesRead
-
   const file = url.searchParams.get('file') ?? ''
+  // A frame that a save loads again can ask before the save is read, and its page starts in its time zone
+  await state.queues.done(resolve(state.config.root, file), PREVIEW)
+
   const story = url.searchParams.get('story') ?? ''
   const entry = state.index.get(file)
   if (entry === undefined) {
@@ -750,16 +762,26 @@ function svelteName(root: string, path: string): string {
   return normalizePath(inside ? from : path)
 }
 
+/** Where the preview file may be: where the config names it, or at the root under the names it has by default. */
+function previewFiles(config: ResolvedConfig): string[] {
+  if (config.previewIsDefault) return PREVIEW_FILES.map((name) => resolve(config.root, name))
+  return config.preview === undefined ? [] : [config.preview]
+}
+
+/** The queue a file's changes are read in, one after another: its own, but for the preview file's names, as a change to one can choose another. */
+function queueOf(config: ResolvedConfig, path: string): string {
+  return previewFiles(config).includes(path) ? PREVIEW : path
+}
+
 /**
  * Keeps the index, the views and the preview file up to date with a file that changed. Resolves to true
  * when it was the preview file: its layout and the CSS it loads may have changed.
  */
 async function fileChanged(state: State, vite: ViteDevServer, path: string, removed: boolean): Promise<boolean> {
   const { config } = state
-  const candidates = PREVIEW_FILES.map((name) => resolve(config.root, name))
-  const candidate = config.previewIsDefault && candidates.includes(path)
-  if (candidate) {
-    const preview = candidates.find((each) => !(removed && each === path) && existsFile(each))
+  const isPreview = previewFiles(config).includes(path)
+  if (isPreview && config.previewIsDefault) {
+    const preview = previewFiles(config).find((each) => !(removed && each === path) && existsFile(each))
     if (preview !== state.preview) {
       state.preview = preview
       // Every frame module names the preview file, so they're all stale.
@@ -770,7 +792,7 @@ async function fileChanged(state: State, vite: ViteDevServer, path: string, remo
       vite.environments.client.hot.send({ type: 'full-reload', path: '*' })
     }
   }
-  if (candidate || path === state.preview) {
+  if (isPreview) {
     state.previewEntry = await readPreview(state.preview)
     return true
   }
