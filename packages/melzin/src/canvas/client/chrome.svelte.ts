@@ -47,8 +47,10 @@ export interface CanvasProps {
   onPanelUse: () => void
   onClosePanel: () => void
   onEditArg: (edit: { name: string; value: unknown }) => void
+  onLeaveOut: (arg: { name: string }) => void
   onResetArg: (arg: { name: string }) => void
   onResetArgs: () => void
+  onTry: (one: { label: string }) => void
   onClearEvents: () => void
 }
 
@@ -92,8 +94,10 @@ export function mountCanvas(body: HTMLElement): CanvasProps {
     onPanelUse: nothing,
     onClosePanel: nothing,
     onEditArg: nothing,
+    onLeaveOut: nothing,
     onResetArg: nothing,
     onResetArgs: nothing,
+    onTry: nothing,
     onClearEvents: nothing,
   })
   mount(Canvas, { target: body, props })
@@ -112,8 +116,10 @@ export interface OpenedProps {
   onTogglePanel: () => void
   onClosePanel: () => void
   onEditArg: (edit: { name: string; value: unknown }) => void
+  onLeaveOut: (arg: { name: string }) => void
   onResetArg: (arg: { name: string }) => void
   onResetArgs: () => void
+  onTry: (one: { label: string }) => void
   onClearEvents: () => void
 }
 
@@ -133,8 +139,10 @@ export function mountOpened(body: HTMLElement): OpenedProps {
     onTogglePanel: nothing,
     onClosePanel: nothing,
     onEditArg: nothing,
+    onLeaveOut: nothing,
     onResetArg: nothing,
     onResetArgs: nothing,
+    onTry: nothing,
     onClearEvents: nothing,
   })
   mount(Opened, { target: body, props })

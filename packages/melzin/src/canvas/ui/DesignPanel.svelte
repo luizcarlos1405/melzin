@@ -1,13 +1,13 @@
 <!--
   The panel for a design (#9), at the canvas's right for the design selected, and beside a design
-  opened on its own: its story's args, which an edit changes in every frame of the story until the
-  tab reloads, and what happened in its frame, the callbacks its view called and the links, forms
-  and pages it would have gone to. The core says what it shows (core/panel.ts), and the shell what
-  its buttons do. An arg is edited as JSON, sent as it's typed whenever it's JSON; what isn't stays
-  in its field, and says why.
+  opened on its own: its story's args (ArgControls.svelte), which an edit changes in every frame of the
+  story until the tab reloads, and what happened in its frame, the callbacks its view called and the
+  links, forms and pages it would have gone to. The core says what it shows (core/panel.ts), and the
+  shell what its buttons do.
 -->
 <script lang="ts">
   import type { PanelArgs, PanelEntry, PanelView } from '../core/panel.ts'
+  import ArgControls from './ArgControls.svelte'
   import Icon from './Icon.svelte'
 
   interface Props {
@@ -24,56 +24,18 @@
     /** Uses the design, or stops using it; none where its page always takes clicks and keys, as opened on its own. */
     onUse?: () => void
     onClose: () => void
-    /** An arg edited: what its field says, as JSON's value. */
+    /** An arg edited: what its control says, as JSON's value. */
     onEdit: (edit: { name: string; value: unknown }) => void
+    /** An arg left out, as one that can be missing is. */
+    onLeaveOut: (arg: { name: string }) => void
     onResetArg: (arg: { name: string }) => void
     onResetArgs: () => void
+    /** The story tried with something its frame offers, by its name, or no more. */
+    onTry: (one: { label: string }) => void
     onClear: () => void
   }
 
-  let { design, using, args, events, count, onUse, onClose, onEdit, onResetArg, onResetArgs, onClear }: Props = $props()
-
-  /** What's typed in an arg's field, while it's typed or isn't JSON, by story and arg: the field shows it rather than the arg. */
-  let drafts: Record<string, string> = $state({})
-  /** Why what's typed in a field isn't JSON. */
-  let wrongs: Record<string, string> = $state({})
-  const keyOf = (name: string) => `${design?.ref ?? ''}\n${name}`
-
-  function typed(name: string, text: string): void {
-    const key = keyOf(name)
-    drafts[key] = text
-    let value: unknown
-    try {
-      value = JSON.parse(text)
-    } catch (error) {
-      wrongs[key] = error instanceof Error ? error.message : String(error)
-      return
-    }
-    delete wrongs[key]
-    onEdit({ name, value })
-  }
-
-  /** Done typing: the field shows the arg as its frame says it, unless what's typed isn't JSON. */
-  function left(name: string): void {
-    const key = keyOf(name)
-    if (wrongs[key] === undefined) delete drafts[key]
-  }
-
-  function reset(name: string): void {
-    delete drafts[keyOf(name)]
-    delete wrongs[keyOf(name)]
-    onResetArg({ name })
-  }
-
-  function resetAll(): void {
-    for (const key of Object.keys(drafts)) if (key.startsWith(keyOf(''))) delete drafts[key]
-    for (const key of Object.keys(wrongs)) if (key.startsWith(keyOf(''))) delete wrongs[key]
-    onResetArgs()
-  }
-
-  /** The rows a field takes for its text, up to 10: each line, and what it wraps to at about 42 characters a row. */
-  const rowsOf = (text: string) => Math.min(10, text.split('\n').reduce((rows, line) => rows + Math.max(1, Math.ceil(line.length / 42)), 0))
-  const fixedText = (fixed: string) => (fixed === 'a function' ? 'A function: what it’s called with shows in the events.' : `Not JSON, so it can’t be edited here: ${fixed}.`)
+  let { design, using, args, events, count, onUse, onClose, onEdit, onLeaveOut, onResetArg, onResetArgs, onTry, onClear }: Props = $props()
 
   /** The log, which follows what's added at its end while it's scrolled there. */
   let log: HTMLElement | null | undefined = $state() // null once it's gone, with no design selected
@@ -112,54 +74,7 @@
     {#if design.ref !== null}<p class="panel-ref" title={design.ref}>{design.ref}</p>{/if}
 
     {#if args.kind !== 'none'}
-      <section class="part part--args" aria-labelledby="args-title">
-        <div class="part-head">
-          <h3 id="args-title">Args</h3>
-          <span class="part-note">every frame of the story</span>
-          {#if args.kind === 'shown' && args.edited}
-            <button class="text-button" type="button" title="Put every arg back as the story sets it" onclick={resetAll}>Reset</button>
-          {/if}
-        </div>
-        {#if args.kind === 'waiting'}
-          <p class="part-empty">They show once its page has loaded.</p>
-        {:else if args.list.length === 0}
-          <p class="part-empty">The story sets none.</p>
-        {:else}
-          <div class="args">
-            {#each args.list as arg, index (arg.name)}
-              {@const key = keyOf(arg.name)}
-              <div class="arg" class:is-edited={arg.edited} class:is-wrong={wrongs[key] !== undefined}>
-                <div class="arg-head">
-                  <label class="arg-name" for="arg-{index}">{arg.name}</label>
-                  {#if arg.edited}
-                    <span class="arg-edited">edited</span>
-                    <button class="mini" type="button" title="Put it back as the story sets it" aria-label="Put {arg.name} back as the story sets it" onclick={() => reset(arg.name)}><Icon name="reset" /></button>
-                  {/if}
-                </div>
-                {#if arg.json !== undefined}
-                  {@const text = drafts[key] ?? arg.json}
-                  <textarea
-                    class="code"
-                    id="arg-{index}"
-                    rows={rowsOf(text)}
-                    spellcheck="false"
-                    aria-invalid={wrongs[key] !== undefined}
-                    aria-describedby={wrongs[key] === undefined ? undefined : `arg-${index}-wrong`}
-                    value={text}
-                    oninput={(event) => typed(arg.name, event.currentTarget.value)}
-                    onblur={() => left(arg.name)}
-                  ></textarea>
-                  {#if wrongs[key] !== undefined}
-                    <p class="arg-wrong" id="arg-{index}-wrong">Not JSON: {wrongs[key]}. The frames show the last that was.</p>
-                  {/if}
-                {:else}
-                  <p class="arg-fixed">{fixedText(arg.fixed ?? 'not JSON')}</p>
-                {/if}
-              </div>
-            {/each}
-          </div>
-        {/if}
-      </section>
+      <div class="part part--args"><ArgControls story={design.ref} {args} {onEdit} {onLeaveOut} onReset={onResetArg} onResetAll={onResetArgs} {onTry} /></div>
     {/if}
 
     <section class="part part--events" aria-labelledby="events-title">
@@ -256,10 +171,11 @@
   .use[aria-pressed='true'] { border-color: transparent; background: var(--m-accent); color: var(--m-on-accent); }
   .use :global(svg) { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
-  /* Its two parts, each with a title bar: the args take what they need, up to half the panel, and the events the rest */
+  /* Its two parts, each with a title bar: the args take what they need, up to most of the panel, and the events the rest */
   .part { display: flex; flex-direction: column; min-height: 0; margin-top: 14px; border-top: 1px solid var(--m-line-soft); }
-  .part--args { flex: 0 1 auto; max-height: 50%; }
+  .part--args { flex: 0 1 auto; max-height: 65%; }
   .part--events { flex: 1 1 0; }
+  .part--args + .part--events { margin-top: 0; }
 
   .part-head { display: flex; flex: none; align-items: baseline; gap: 8px; padding: 10px 12px 6px 16px; }
   .part-head h3 { margin: 0; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--m-text-soft); }
@@ -279,36 +195,6 @@
   }
 
   .text-button:hover { background: var(--m-wash); color: var(--m-text); }
-
-  /* The args, one under the other: a name, and its value as JSON to edit */
-  .args { min-height: 0; overflow-y: auto; padding: 0 12px 12px 16px; scrollbar-width: thin; scrollbar-color: var(--m-line) transparent; }
-  .arg { padding: 6px 0; }
-  .arg-head { display: flex; align-items: center; gap: 6px; }
-  .arg-name { display: block; flex: 1; min-width: 0; padding: 2px 0 4px; font: 12px/1.5 var(--mono); color: var(--m-text-soft); overflow-wrap: anywhere; }
-  .arg-edited { font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--m-accent-text); }
-  .arg.is-edited .arg-name { color: var(--m-accent-text); }
-  .arg.is-edited .code { border-color: var(--m-accent); }
-  .arg.is-wrong .code, .arg.is-wrong .code:focus { border-color: var(--danger); }
-  .arg-fixed { margin: 0; font-size: 12px; line-height: 1.5; color: var(--m-text-faint); }
-  .arg-wrong { margin: 4px 0 0; font-size: 12px; line-height: 1.5; color: var(--danger); overflow-wrap: anywhere; }
-
-  .code {
-    display: block;
-    box-sizing: border-box;
-    width: 100%;
-    margin: 0;
-    padding: 6px 8px;
-    border: 1px solid var(--m-line-soft);
-    border-radius: 6px;
-    background: var(--m-canvas);
-    color: var(--m-text);
-    font: 12px/1.5 var(--mono);
-    resize: vertical;
-    scrollbar-width: thin;
-    scrollbar-color: var(--m-line) transparent;
-  }
-
-  .code:focus { border-color: var(--m-accent); outline: none; box-shadow: 0 0 0 3px var(--m-accent-wash); }
 
   /* The events, oldest first, as a log reads */
   .log { flex: 1; min-height: 0; overflow-y: auto; padding: 0 12px 8px 16px; scrollbar-width: thin; scrollbar-color: var(--m-line) transparent; }
@@ -373,6 +259,6 @@
     }
 
     .panel > *, .part--args, .part--events { flex: none; max-height: none; }
-    .args, .log { overflow: visible; }
+    .log { overflow: visible; }
   }
 </style>

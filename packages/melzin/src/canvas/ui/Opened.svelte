@@ -30,12 +30,14 @@
     onClosePanel: () => void
     /** An arg of the design's story, edited in the panel: JSON's value. */
     onEditArg: (edit: { name: string; value: unknown }) => void
+    onLeaveOut: (arg: { name: string }) => void
     onResetArg: (arg: { name: string }) => void
     onResetArgs: () => void
+    onTry: (one: { label: string }) => void
     onClearEvents: () => void
   }
 
-  let { design, canvas, page, notice, panelShown, panel, onReload, onTogglePanel, onClosePanel, onEditArg, onResetArg, onResetArgs, onClearEvents }: Props = $props()
+  let { design, canvas, page, notice, panelShown, panel, onReload, onTogglePanel, onClosePanel, onEditArg, onLeaveOut, onResetArg, onResetArgs, onTry, onClearEvents }: Props = $props()
 
   /** px: the room around the screen: at its sides, above it for its name, and below it for its size and the toolbar. */
   const ABOVE = 44
@@ -69,7 +71,7 @@
   </main>
   <!-- With no design, there's nothing for it to show: the notice says why -->
   {#if panelShown && design !== null}
-    <DesignPanel {...panel} onClose={onClosePanel} onEdit={onEditArg} {onResetArg} {onResetArgs} onClear={onClearEvents} />
+    <DesignPanel {...panel} onClose={onClosePanel} onEdit={onEditArg} {onLeaveOut} {onResetArg} {onResetArgs} {onTry} onClear={onClearEvents} />
   {/if}
 </div>
 

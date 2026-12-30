@@ -65,8 +65,10 @@
     onClosePanel: () => void
     /** An arg of the selected design's story, edited in the panel: JSON's value. */
     onEditArg: (edit: { name: string; value: unknown }) => void
+    onLeaveOut: (arg: { name: string }) => void
     onResetArg: (arg: { name: string }) => void
     onResetArgs: () => void
+    onTry: (one: { label: string }) => void
     onClearEvents: () => void
   }
 
@@ -102,8 +104,10 @@
     onPanelUse,
     onClosePanel,
     onEditArg,
+    onLeaveOut,
     onResetArg,
     onResetArgs,
+    onTry,
     onClearEvents,
   }: Props = $props()
 </script>
@@ -139,6 +143,6 @@
     <div class="notice" id="notice" role="alert" hidden={notice === null}>{notice}</div>
   </main>
   {#if panelShown}
-    <DesignPanel {...panel} onUse={onPanelUse} onClose={onClosePanel} onEdit={onEditArg} {onResetArg} {onResetArgs} onClear={onClearEvents} />
+    <DesignPanel {...panel} onUse={onPanelUse} onClose={onClosePanel} onEdit={onEditArg} {onLeaveOut} {onResetArg} {onResetArgs} {onTry} onClear={onClearEvents} />
   {/if}
 </div>

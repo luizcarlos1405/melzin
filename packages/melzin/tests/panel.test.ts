@@ -1,7 +1,7 @@
 // The panel and the use mode on the canvas, in a real browser: the panel shows the selected design's
 // story's args and what happens in its frame, an edit changes every frame of the story, and the
 // design in use takes clicks and keys until Escape or a click outside it, while the wheel still moves
-// the canvas over it. canvas-panel.test.ts has the core's side.
+// the canvas over it. canvas-panel.test.ts has the core's side, and arg-controls.test.ts the args' controls.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { rm } from 'node:fs/promises'
@@ -90,7 +90,7 @@ describe.skipIf(BROWSER_PATH === undefined)('the panel and the design in use', (
     await panel.getByRole('heading', { name: 'Typical', exact: true }).waitFor()
     expect(await panel.innerText()).toContain('src/Note.stories.js:Typical')
     expect(await panel.innerText()).toContain('mobile')
-    await eventually(async () => expect(await panel.getByLabel('title', { exact: true }).inputValue()).toBe('"Lunch"'))
+    await eventually(async () => expect(await panel.getByLabel('title', { exact: true }).inputValue()).toBe('Lunch'))
     expect(await panel.getByText('Nothing yet.').count()).toBe(1)
 
     // U: its page takes clicks and keys, and has the focus
@@ -103,7 +103,7 @@ describe.skipIf(BROWSER_PATH === undefined)('the panel and the design in use', (
     await page.keyboard.type('Hi')
     expect(await note.inputValue()).toBe('Hi')
     // The view set its bound prop: the panel says the args as they are
-    await eventually(async () => expect(await panel.getByLabel('note', { exact: true }).inputValue()).toBe('"Hi"'))
+    await eventually(async () => expect(await panel.getByLabel('note', { exact: true }).inputValue()).toBe('Hi'))
     await frameOf(page, mobile).getByRole('button', { name: 'Send' }).click()
     await frameOf(page, mobile).getByRole('link', { name: 'Elsewhere' }).click()
     const log = panel.getByRole('log')
@@ -138,12 +138,14 @@ describe.skipIf(BROWSER_PATH === undefined)('the panel and the design in use', (
     const page = await openCanvas(mobile)
     const panel = page.locator('#panel')
     const title = panel.getByLabel('title', { exact: true })
+    const putBack = panel.getByRole('button', { name: 'Put title back as the story sets it' })
     const headings = () => Promise.all([mobile, desktop].map((id) => frameOf(page, id).locator('h1').innerText()))
+    await panel.getByRole('button', { name: 'JSON' }).click()
     await eventually(async () => expect(await title.inputValue()).toBe('"Lunch"'))
     await title.fill('"Tea"')
     await eventually(async () => expect(await headings()).toEqual(['Tea', 'Tea']))
     expect(await page.locator('.frame iframe[data-args]').count()).toBe(2)
-    await eventually(async () => expect(await panel.getByText('edited', { exact: true }).count()).toBe(1))
+    await eventually(async () => expect(await putBack.count()).toBe(1))
 
     // Not JSON: the frames keep the last that was
     await title.fill('"Tea')
@@ -152,21 +154,32 @@ describe.skipIf(BROWSER_PATH === undefined)('the panel and the design in use', (
     await page.waitForTimeout(300)
     expect(await headings()).toEqual(['Tea', 'Tea'])
 
-    // Put back as the story sets it
-    await panel.getByRole('button', { name: 'Put title back as the story sets it' }).click()
+    // Put back as the story sets it, by itself or with every one
+    await putBack.click()
     await eventually(async () => expect(await headings()).toEqual(['Lunch', 'Lunch']))
     expect(await page.locator('.frame iframe[data-args]').count()).toBe(0)
     await eventually(async () => expect(await title.inputValue()).toBe('"Lunch"'))
     expect(await panel.getByText(/^Not JSON:/).count()).toBe(0)
-    expect(await panel.getByText('edited', { exact: true }).count()).toBe(0)
+    expect(await putBack.count()).toBe(0)
+    await title.fill('"Tea"')
+    await title.fill('Tea')
+    await panel.getByText(/^Not JSON:/).waitFor()
+    await panel.getByRole('button', { name: 'Reset', exact: true }).click()
+    await eventually(async () => expect(await title.inputValue()).toBe('"Lunch"'))
+    expect(await panel.getByText(/^Not JSON:/).count()).toBe(0)
 
-    // The story's other frame, selected, has the edit too, and says so
-    await title.fill('"Soup"')
+    // The story's other frame, selected, has the edit too, and says so, in its control as in JSON. Left, a field has its arg as its frame writes it
+    await title.fill('  "Soup"')
     await eventually(async () => expect(await headings()).toEqual(['Soup', 'Soup']))
+    expect(await title.inputValue()).toBe('  "Soup"')
+    await title.blur()
+    expect(await title.inputValue()).toBe('"Soup"')
     await clickOn(page, desktop)
     await eventually(async () => expect(await selected(page)).toContain('Typical · desktop'))
-    await eventually(async () => expect(await panel.getByLabel('title', { exact: true }).inputValue()).toBe('"Soup"'))
-    expect(await panel.getByText('edited', { exact: true }).count()).toBe(1)
+    await eventually(async () => expect(await title.inputValue()).toBe('"Soup"'))
+    await panel.getByRole('button', { name: 'JSON' }).click()
+    expect(await title.inputValue()).toBe('Soup')
+    expect(await putBack.count()).toBe(1)
 
     // R loads every page again: each renders its story with the edits
     const marked = () => Promise.all([mobile, desktop].map((id) => frameOf(page, id).locator('html').evaluate(() => 'marker' in window)))
@@ -183,7 +196,7 @@ describe.skipIf(BROWSER_PATH === undefined)('the panel and the design in use', (
     await page.locator('#sizes-menu input[value="desktop"]').uncheck()
     await eventually(async () => expect(await desktopPage.count()).toBe(0))
     await page.keyboard.press('Escape')
-    await panel.getByLabel('title', { exact: true }).fill('"Stew"')
+    await title.fill('Stew')
     await eventually(async () => expect(await frameOf(page, mobile).locator('h1').innerText()).toBe('Stew'))
     await page.locator('#sizes').click()
     await page.locator('#sizes-menu input[value="desktop"]').check()

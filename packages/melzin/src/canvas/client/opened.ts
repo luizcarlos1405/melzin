@@ -218,8 +218,10 @@ async function start(): Promise<void> {
     const args = argsNow()
     dispatch({ type: 'edit', name, value, ...(args === undefined ? {} : { args }) })
   }
+  chrome.onLeaveOut = ({ name }) => dispatch({ type: 'leave-out', name })
   chrome.onResetArg = ({ name }) => dispatch({ type: 'reset-args', names: [name] })
   chrome.onResetArgs = () => dispatch({ type: 'reset-args', names: null })
+  chrome.onTry = ({ label }) => dispatch({ type: 'try', label })
   chrome.onClearEvents = () => dispatch({ type: 'clear-events' })
   listenKeys((command) => {
     switch (command) {

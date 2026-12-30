@@ -6,7 +6,7 @@
 import type { Meta, StoryObj } from 'melzin'
 import { openedState, openedUpdate, openedView, type OpenedEvent } from '../core/opened.ts'
 import { panelShownAtStart } from '../core/panel.ts'
-import { at, designOf, POLL, POLL_ARGS, pollVote } from './boards.ts'
+import { at, designOf, POLL, POLL_ARGS, POLL_OFFERS, pollVote } from './boards.ts'
 import Opened from './Opened.svelte'
 
 const MOBILE = designOf(POLL, 'src/Poll.stories.ts', 'As Designed · mobile · light')
@@ -22,6 +22,7 @@ function opened(name: string, events: OpenedEvent[] = []) {
 
 const VOTED: OpenedEvent[] = [
   { type: 'args', args: POLL_ARGS },
+  { type: 'offers', offers: POLL_OFFERS },
   { type: 'frame-events', events: [pollVote(1, '14:03:09', 'pizza'), pollVote(2, '14:03:12', 'sushi')], fresh: true, time: at('14:03:00') },
 ]
 

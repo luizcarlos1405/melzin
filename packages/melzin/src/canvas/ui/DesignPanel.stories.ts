@@ -5,9 +5,10 @@
 
 import type { Meta, StoryObj } from 'melzin'
 import { NO_PANEL, type FrameEvent } from '../core/panel.ts'
+import type { ArgFields } from '../core/shapes.ts'
 import type { CanvasEvent } from '../core/state.ts'
 import type { Board } from '../core/types.ts'
-import { at, designOf, panelAfter, POLL, POLL_ARGS, pollVote } from './boards.ts'
+import { argsSaying, at, boardOf, designOf, panelAfter, POLL, POLL_ARGS, POLL_OFFERS, pollVote } from './boards.ts'
 import DesignPanel from './DesignPanel.svelte'
 import InPage from './InPage.svelte'
 
@@ -29,6 +30,7 @@ const EVENTS: FrameEvent[] = [
 const USED: CanvasEvent[] = [
   { type: 'use', id: DESIGN.id, now: 0 },
   { type: 'args', id: DESIGN.id, args: POLL_ARGS, now: 0 },
+  { type: 'offers', id: DESIGN.id, offers: POLL_OFFERS, now: 0 },
   { type: 'edit', ref: REF, name: 'totalLabel', value: '1,284,031 votes', now: 0 },
   { type: 'frame-events', id: DESIGN.id, events: EVENTS, fresh: true, time: at('14:03:00'), now: 0 },
 ]
@@ -55,9 +57,63 @@ export const ItsPageLoading: Story = {
   args: panelAfter(POLL, [{ type: 'select', id: DESIGN.id, fit: false, now: 0 }]),
 }
 
-/** What's typed in an arg's field isn't JSON: it says why, and the frames keep the last that was. */
+/** The poll tried with long texts, in all its frames: the button stays pressed while they show. */
+export const Tried: Story = {
+  args: panelAfter(POLL, [...USED.slice(0, 3), { type: 'try', id: DESIGN.id, label: 'Long texts', now: 0 }]),
+}
+
+const CHORE = boardOf('chores', { 'src/ChoreCard.stories.ts': ['As Designed'] })
+const CHORE_CARD = CHORE.designs[0]!
+const text = { shape: { is: 'text' } } as const
+const CHORE_TAKES: ArgFields = {
+  title: text,
+  priority: { shape: { is: 'choice', of: ['low', 'normal', 'high'] } },
+  repeats: { shape: { is: 'choice', of: ['never', 'every day', 'every week', 'every two weeks', 'every month'] } },
+  done: { shape: { is: 'boolean' } },
+  minutes: { shape: { is: 'number' }, optional: true },
+  due: { shape: { is: 'date' }, optional: true },
+  note: { ...text, optional: true },
+  steps: { shape: { is: 'list', of: { is: 'object', has: { id: text, label: text, done: { shape: { is: 'boolean' } } } } } },
+  tags: { shape: { is: 'list', of: { is: 'text' } } },
+  owner: { shape: { is: 'object', has: { name: text, photo: { ...text, optional: true } } }, null: true },
+  place: { shape: { is: 'object', has: { street: text } }, optional: true },
+  urgent: { shape: { is: 'boolean' }, optional: true },
+}
+const CHORE_ARGS = {
+  title: 'Water the plants on the balcony and in the kitchen',
+  priority: 'normal',
+  repeats: 'every week',
+  done: true,
+  minutes: 15,
+  due: { $date: '2026-02-01T18:30:00.000Z' },
+  note: 'The orchid only on Sundays',
+  steps: [
+    { id: 'can', label: 'Fill the watering can', done: true },
+    { id: 'balcony', label: 'Balcony first', done: false },
+    { id: 'kitchen', label: 'Then the kitchen', done: false },
+  ],
+  tags: ['home', 'plants'],
+  owner: { name: 'Ana' },
+}
+
+/** A chore card's args, with a control of each kind: its note left out, its owner edited, and one of its steps open. */
+export const EveryControl: Story = {
+  args: panelAfter(CHORE, [
+    { type: 'select', id: CHORE_CARD.id, fit: false, now: 0 },
+    { type: 'args', id: CHORE_CARD.id, args: argsSaying(CHORE_ARGS, ['ontoggle', 'onrename']), now: 0 },
+    { type: 'offers', id: CHORE_CARD.id, offers: { takes: CHORE_TAKES, keys: [{ list: 'steps', by: ['id'] }], tries: ['Long texts', 'Long words', 'No items', 'One item', 'Many items', 'Nothing optional'].map((label) => ({ label, edits: { title: label } })) }, now: 0 },
+    { type: 'leave-out', id: CHORE_CARD.id, name: 'note', now: 0 },
+    { type: 'edit', ref: CHORE_CARD.ref!, name: 'owner', value: { name: 'Ana Souza' }, now: 0 },
+  ]),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByRole('button', { name: 'Balcony first' }))
+  },
+}
+
+/** The args as JSON, for what has no control: one's text isn't JSON, so it says why, and the frames keep the last that was. */
 export const NotJson: Story = {
   play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByRole('button', { name: 'JSON' }))
     const field = canvas.getByLabelText('totalLabel')
     await userEvent.clear(field)
     await userEvent.type(field, '"1,284,031 votes')

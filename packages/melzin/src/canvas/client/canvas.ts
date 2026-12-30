@@ -888,6 +888,9 @@ async function start(): Promise<void> {
     const args = argsNow(state.selected)
     if (ref !== null) dispatch({ type: 'edit', ref, name, value, ...(args === undefined ? {} : { args }), now: performance.now() })
   }
+  chrome.onLeaveOut = ({ name }) => {
+    if (state.selected !== null) dispatch({ type: 'leave-out', id: state.selected, name, now: performance.now() })
+  }
   chrome.onResetArg = ({ name }) => {
     const ref = selectedRef()
     if (ref !== null) dispatch({ type: 'reset-args', ref, names: [name], now: performance.now() })
@@ -895,6 +898,9 @@ async function start(): Promise<void> {
   chrome.onResetArgs = () => {
     const ref = selectedRef()
     if (ref !== null) dispatch({ type: 'reset-args', ref, names: null, now: performance.now() })
+  }
+  chrome.onTry = ({ label }) => {
+    if (state.selected !== null) dispatch({ type: 'try', id: state.selected, label, now: performance.now() })
   }
   chrome.onClearEvents = () => {
     if (state.selected !== null) dispatch({ type: 'clear-events', id: state.selected, now: performance.now() })
