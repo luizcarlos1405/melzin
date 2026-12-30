@@ -4,7 +4,7 @@
 import { describe, expect, test } from 'bun:test'
 import { join, resolve } from 'node:path'
 import { readSource } from '../src/analyzer/index.ts'
-import type { Fields, Shape } from '../src/analyzer/shape.ts'
+import { isData, type Fields, type Shape } from '../src/analyzer/shape.ts'
 import { viewFields, type TypeSources } from '../src/shapes.ts'
 
 const ROOT = resolve(import.meta.dir, '..')
@@ -134,6 +134,20 @@ describe('the shape of a type', () => {
     for (const type of ['() => void', 'Map<string, number>', 'any', 'unknown', 'Missing', 'string extends infer T ? T : never', 'Record<string, number>', "typeof import('./a')", 'Uppercase<string>', '{ a: string }[keyof Missing]', 'Missing.Name', 'string | Missing']) {
       expect([type, await shape(type)]).toEqual([type, UNKNOWN])
     }
+  })
+
+  test('is unknown for what is called as a function, whatever else it has, and for an interface that says nothing but an unknown one', async () => {
+    const types = "interface Pick { (id: string): void }\n interface Debounced { (): void; cancel(): void; waits: number }\n interface Submit extends EventHandler<SubmitEvent> {}\n interface Attributes extends ButtonAttributes { tone: string }\n interface Empty {}"
+    for (const type of ['Pick', 'Debounced', '{ (id: string): void }', 'Submit', 'Pick | string']) expect([type, await shape(type, types)]).toEqual([type, UNKNOWN])
+    expect(await shape('Attributes', types)).toEqual({ is: 'object', has: { tone: { shape: TEXT } } })
+    expect(await shape('Empty', types)).toEqual({ is: 'object', has: {} })
+  })
+
+  test("is data's, but for a function's, and an object's that nothing is known of", async () => {
+    const types = 'interface Debounced extends EventHandler { cancel(): void }'
+    for (const type of ['string', 'boolean', 'Date', "'on' | 'off'", 'unknown[]', "{ step: number }", '{ open(): void; at: { day: Date } }', "'auto' | number"]) expect([type, isData(await shape(type, types))]).toEqual([type, true])
+    for (const type of ['() => void', 'string | (() => void)', 'Missing', 'Debounced', '{}', '{ at: { open(): void } }']) expect([type, isData(await shape(type, types))]).toEqual([type, false])
+    expect(isData({ is: 'either', of: [TEXT, UNKNOWN] })).toBe(false)
   })
 
   test("knows an object's members, a method's and a quoted name's too", async () => {

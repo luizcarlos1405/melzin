@@ -15,9 +15,9 @@ import type { StoryOutline } from '../hostile/outline.ts'
 import { brokenBoxes, limitProblem, nowhereProblem, stuckProblem, untriedProblem } from '../hostile/problems.ts'
 import { searchLimits, type Findings, type Outcome, type Render } from '../hostile/search.ts'
 import { hostileStates, type State } from '../hostile/states.ts'
-import { viewFields } from '../shapes.ts'
+import { typeSources, viewFields } from '../shapes.ts'
 import type { StoryFile } from '../stories.ts'
-import { packageOf, pathsFrom, resolvedFile, storyComponent } from '../views.ts'
+import { pathsFrom, storyComponent } from '../views.ts'
 import type { RoutesContext, Shared } from './index.ts'
 
 /** The longest it looks in one page. Most views take a fraction of a second. */
@@ -62,13 +62,7 @@ export async function takenBy(file: StoryFile, context: RoutesContext, shared: S
   const paths = pathsFrom(context)
   const view = (await storyComponent(vite, paths.root, file)).files.at(-1)
   if (view === undefined) return undefined
-  return viewFields(view, {
-    read: (path) => shared.reads().read(path, paths.show(path)),
-    async resolve(specifier, importer) {
-      const path = await resolvedFile(vite, specifier, importer, { ofTypes: true })
-      return path === undefined || packageOf(path) !== undefined ? undefined : path
-    },
-  })
+  return viewFields(view, typeSources(vite, (path) => shared.reads().read(path, paths.show(path))))
 }
 
 export interface LimitsOptions {

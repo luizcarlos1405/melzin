@@ -19,6 +19,7 @@ import type * as Svelte from 'svelte/compiler'
 import { asksAbout } from './asks.ts'
 import { has, walkTree, type Node } from './rules/script/tree.ts'
 import { withoutStyles } from './rules/text.ts'
+import { hasCall } from './shape.ts'
 import { CALLBACK_NAME, stageOf, type ImportInfo, type PropInfo, type TypeInfo, type ViewInfo } from './types.ts'
 
 /** What the analyzer uses of Svelte's compiler. */
@@ -659,11 +660,6 @@ function isFunctionNamed(type: Node | undefined, reading: Reading, depth: number
     default:
       return undefined
   }
-}
-
-/** Whether a type's members say how it's called: `{ (vote: Vote): void }`. */
-function hasCall(members: Node[]): boolean {
-  return members.some((member) => member.type === 'TSCallSignatureDeclaration')
 }
 
 /** Whether one of these is true, when some can't be told. */

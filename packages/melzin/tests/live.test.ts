@@ -42,6 +42,8 @@ const CARDS = {
   'src/Card.svelte': CARD('always'),
   'src/Asking.svelte': CARD('only with it'),
   'src/Card.stories.js': CARD_STORIES('./Card.svelte'),
+  'src/Typed.svelte': '<script lang="ts">import type { Props } from \'./types.ts\'\n  let { online }: Props = $props()</script>\n<h1>Card {online ? \'online\' : \'away\'}</h1>\n',
+  'src/types.ts': 'export interface Props { online?: boolean }\n',
 }
 
 /** Saves the card, and then its story file, and sees the button come and go from a frame open on it, the same page all along. */
@@ -60,6 +62,10 @@ async function savesOfCard(root: string, server: MelzinServer, browser: Browser)
   await saved('Card.svelte', CARD('only with it'), 'Card')
   await saved('Card.svelte', CARD('always'), 'Card Delete')
   await saved('Card.stories.js', CARD_STORIES('./Asking.svelte'), 'Card')
+  // And one whose type is in another file, which no page loads
+  await saved('Card.stories.js', CARD_STORIES('./Typed.svelte'), 'Card away')
+  await saved('types.ts', 'export interface Props { online?: () => void }\n', 'Card online')
+  await saved('types.ts', 'export interface Props { online?: boolean }\n', 'Card away')
   await page.close()
 }
 

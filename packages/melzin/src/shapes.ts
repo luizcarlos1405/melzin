@@ -2,8 +2,10 @@
 // imported from: the shell around it. Each import is resolved as the frames resolve it, and the files are
 // read as the rules read them (rules/reads.ts), so one that didn't change isn't parsed again.
 
+import type { ViteDevServer } from 'vite'
 import type { SourceRead } from './analyzer/index.ts'
 import { fieldsOf, type Fields, type TypeFile } from './analyzer/shape.ts'
+import { packageOf, resolvedFile } from './views.ts'
 
 /** The project's files, by their absolute paths. */
 export interface TypeSources {
@@ -11,6 +13,17 @@ export interface TypeSources {
   read(path: string): Promise<SourceRead | undefined>
   /** Where an import leads: undefined when that isn't a file of the project's. */
   resolve(specifier: string, importer: string): Promise<string | undefined>
+}
+
+/** The project's files, as `read` reads them, and where their imports lead, without having a package loaded for the pages. */
+export function typeSources(vite: ViteDevServer, read: TypeSources['read']): TypeSources {
+  return {
+    read,
+    async resolve(specifier, importer) {
+      const path = await resolvedFile(vite, specifier, importer, { ofTypes: true })
+      return path === undefined || packageOf(path) !== undefined ? undefined : path
+    },
+  }
 }
 
 /** The shape of each prop that the view in this file takes, by name; undefined when the file can't be read as one. */

@@ -171,7 +171,7 @@ class Reader {
       case 'TSIntersectionType':
         return all((node.types as Node[]).map((each) => this.read(each, inner)))
       case 'TSTypeLiteral':
-        return one({ is: 'object', has: this.#members(node.members, inner) })
+        return one(hasCall(node.members) ? UNKNOWN : { is: 'object', has: this.#members(node.members, inner) })
       case 'TSMappedType':
         return one(this.#mapped(node, inner))
       case 'TSIndexedAccessType':
@@ -335,10 +335,12 @@ class Reader {
       if (name !== undefined) given.set(name, arg !== undefined ? this.read(arg, scope) : parameter.default ? this.read(parameter.default, inner) : one(UNKNOWN))
     }
     if (declared.kind === 'alias') return this.read(node.typeAnnotation, inner)
+    if (hasCall(node.body.body)) return one(UNKNOWN)
     const extended = ((node.extends ?? []) as Node[]).map((each) => shapeOf(this.#reference({ ...each, typeName: each.expression }, inner)))
-    // One it extends can be a package's, like HTMLButtonAttributes: its own members are known all the same
+    // One it extends can be a package's, like HTMLButtonAttributes: its own members are known all the same, when it has any
     const inherited = extended.flatMap((each) => (each.is === 'object' ? [each.has] : []))
-    return one({ is: 'object', has: Object.assign({}, ...inherited, this.#members(node.body.body, inner)) as Fields })
+    const has = Object.assign({}, ...inherited, this.#members(node.body.body, inner)) as Fields
+    return one(inherited.length < extended.length && Object.keys(has).length === 0 ? UNKNOWN : { is: 'object', has })
   }
 
   /** TypeScript's own types, by name: a list, a date, and those that change another's members or choices. */
@@ -412,6 +414,17 @@ interface Found {
   file: TypeFile
   declared?: DeclaredType
   constant?: Node
+}
+
+/** Whether an object's type says how it's called, as a function's: `{ (vote: Vote): void }`. */
+export function hasCall(members: readonly Node[]): boolean {
+  return members.some((member) => member.type === 'TSCallSignatureDeclaration')
+}
+
+/** Whether a shape is what data has, and not what may be a function: one of an object that nothing's known of can be. */
+export function isData(shape: Shape): boolean {
+  if (shape.is === 'either') return shape.of.every(isData)
+  return shape.is === 'object' ? Object.values(shape.has).some((member) => isData(member.shape)) : shape.is !== 'unknown'
 }
 
 function one(shape: Shape): Read {

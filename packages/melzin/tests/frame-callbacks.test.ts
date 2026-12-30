@@ -128,6 +128,51 @@ describe('what the frames of a story file leave out', () => {
     expect(await outdated('create', 'Missing.svelte')).toEqual(['Missing.stories.js'])
   })
 
+  test("is of the props' types too, through the files they come from", async () => {
+    const TYPED = (script: string) => `<script lang="ts">\n  ${script}\n</script>\n\n<p>{name}</p>\n`
+    await write('props.ts', "export type { CardProps } from './typed.ts'\n")
+    await write(
+      'typed.ts',
+      `import type { EventHandler } from 'svelte/elements'
+export type Status = 'on' | 'off'
+export interface Handler { (id: string): void }
+export interface CardProps {
+  name: string
+  online?: boolean
+  onboarding?: { step: number }
+  onlyFor: string[] | null
+  onvote?: (id: string) => void
+  onpick(id: string): void
+  onsave: Handler
+  onsubmit?: EventHandler<SubmitEvent>
+  onother?: Missing
+}
+`,
+    )
+    await write('Typed.stories.js', STORIES('default as Card', './Typed.svelte'))
+    const typed = (script: string) => write('Typed.svelte', TYPED(script)).then(() => callbacks.leftOut('Typed.stories.js', { ...server.index.get('src/Card.stories.js')!, file: 'src/Typed.stories.js' }))
+    const ofData = ['online', 'onboarding', 'onlyFor']
+    // Whether it takes them one by one or not, and by a type of its own made of the other's
+    expect(await typed("import type { CardProps } from './props.ts'\n  let { name }: CardProps = $props()")).toEqual(ofData)
+    expect(await typed("import type { CardProps } from './typed.ts'\n  let { name, online, onvote, ...rest }: CardProps = $props()")).toEqual(ofData)
+    expect(await typed("import type { CardProps } from './typed.ts'\n  interface Props extends CardProps { onlyStep?: number }\n  let { name, onlyStep }: Props = $props()")).toEqual(['onlyStep', ...ofData])
+    expect(await typed("import type { CardProps } from './typed.ts'\n  let { name }: Pick<CardProps, 'name' | 'online' | 'onvote'> = $props()")).toEqual(['online'])
+    // One prop of an imported type, beside those that its own file says
+    expect(await typed("import type { Status, Handler } from './typed.ts'\n  let { name, online, onsave, onlyStep }: { name: string; online: Status; onsave: Handler; onlyStep: number } = $props()")).toEqual(['onlyStep', 'online'])
+    expect(await typed("import type { Status } from './typed.ts'\n  let { name, online, onopen }: { name: string; online: Status; onopen: () => void } = $props()")).toEqual(['online'])
+    // With a package's there too
+    expect(await typed("import type { EventHandler } from 'svelte/elements'\n  import type { Status } from './nowhere.ts'\n  let { name, online, onclick }: { name: string; online: Status; onclick: EventHandler } = $props()")).toEqual([])
+
+    // A save of a file that only its types come from
+    expect(await outdated('update', 'typed.ts')).toEqual([])
+    await write('nowhere.ts', "export type { Status } from './typed.ts'\n")
+    await eventually(async () => expect(await outdated('create', 'nowhere.ts')).toEqual(['Typed.stories.js']))
+    expect(await typed("import type { Status } from './nowhere.ts'\n  let { name, online }: { name: string; online: Status } = $props()")).toEqual(['online'])
+    await write('typed.ts', 'export type Status = () => string\n')
+    expect(await outdated('update', 'typed.ts')).toEqual(['Typed.stories.js'])
+    expect(await outdated('update', 'props.ts')).toEqual([])
+  })
+
   test('waits for a file that its editor empties before it writes it', async () => {
     await write('Card.svelte', ASKING('ondelete'))
     await write('Card.stories.js', PROJECT['src/Card.stories.js'])
