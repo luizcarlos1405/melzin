@@ -847,6 +847,54 @@ describe('pictures', () => {
     expect(state.picturing.has('about')).toBe(true)
   })
 
+  describe('of a story whose args are edited', () => {
+    const STORY = 'src/Home.stories.ts:Typical'
+    const board: Board = { ...BOARD, designs: BOARD.designs.map((one) => (one.id === 'home' ? { ...one, ref: STORY } : one)) }
+    const edit = (now: number): CanvasEvent => ({ type: 'edit', ref: STORY, name: 'title', value: 'Dinner', now })
+    const reset = (now: number): CanvasEvent => ({ type: 'reset-args', ref: STORY, names: null, now })
+    /** At 10%, with a picture of the story as it is. */
+    const pictured = (maker: 'server' | 'canvas' = 'server') =>
+      run(zoomedOut(maker), { type: 'board', board, now: 300 }, { type: 'picture', ask: ASK, key: designKey(home), picture: kept('/a.webp', 820), now: 300 })
+
+    test('are none: its page shows, zoomed out too, once it is drawn, until its args are put back', () => {
+      const edited = update(pictured(), edit(1000))
+      expect([...edited.pages.keys()]).toEqual(['home'])
+      expect(framesOf(edited).get('home')).toEqual({ picture: '/a.webp', pictureShown: true, pageDrawn: true })
+      const shown = run(edited, { type: 'page-loaded', id: 'home', building: false, now: 1100 }, { type: 'tick', now: 1100 + DRAWN_MS })
+      expect(framesOf(shown).get('home')).toEqual({ picture: '/a.webp', pictureShown: false, pageDrawn: true })
+      expect(framesOf(update(shown, reset(2000))).get('home')).toEqual({ picture: '/a.webp', pictureShown: true, pageDrawn: false })
+      // Edited zoomed in, it shows as it zooms out
+      const near = run(pictured(), { type: 'open', view: { x: 0, y: 0, z: 1 }, now: 1000 }, { type: 'tick', now: 1000 + SETTLE_MS }, edit(1300), { type: 'page-loaded', id: 'home', building: false, now: 1400 }, { type: 'tick', now: 1400 + DRAWN_MS })
+      const out = run(near, { type: 'open', view: { x: 0, y: 0, z: 0.1 }, now: 2000 }, { type: 'tick', now: 2000 + SETTLE_MS })
+      expect(framesOf(out).get('home')).toEqual({ picture: '/a.webp', pictureShown: false, pageDrawn: true })
+      expect(out.zoomedOut).toBe(true)
+    })
+
+    test('are not made by the canvas, which keeps them for the story as it is', () => {
+      // The nearest two load first
+      const plain = run(zoomedOut('canvas'), { type: 'board', board, now: 300 }, { type: 'page-loaded', id: 'phone', building: false, now: 300 }, { type: 'page-loaded', id: 'about', building: false, now: 300 })
+      const edited = run(plain, edit(1000), { type: 'page-loaded', id: 'home', building: false, now: 1100 }, { type: 'tick', now: 1100 + QUIET_MS })
+      expect(edited.pages.get('home')?.shown).toBe(true)
+      expect(edited.picturing.has('home')).toBe(false)
+      const back = run(edited, reset(3000), { type: 'tick', now: 3000 + QUIET_MS })
+      expect(back.picturing.has('home')).toBe(true)
+      // Edited while one was being made, that one isn't of the story as it is
+      const taking = back.picturing.get('home')!
+      const made = run(back, edit(4000), { type: 'picture-made', id: 'home', ask: ASK, url: 'blob:home', ...taking, now: 4100 })
+      expect(made.pictured.has('home')).toBe(false)
+      expect(made.picturing.has('home')).toBe(false)
+    })
+
+    test('show for the design selected, whose page loads all the same to say its args', () => {
+      const selected = update(pictured(), { type: 'select', id: 'home', fit: false, now: 1000 })
+      expect([...selected.pages.keys()]).toEqual(['home'])
+      const shown = run(selected, { type: 'page-loaded', id: 'home', building: false, now: 1100 }, { type: 'tick', now: 1100 + DRAWN_MS })
+      expect(framesOf(shown).get('home')).toEqual({ picture: '/a.webp', pictureShown: true, pageDrawn: false })
+      // One of no story has none to say
+      expect(update(pictured(), { type: 'select', id: 'about', fit: false, now: 1000 }).pages.size).toBe(0)
+    })
+  })
+
   test(`a page that says it's building is pictured once it says it's done, or ${LOAD_MS / 1000} s after it loaded`, () => {
     let state = zoomedOut('canvas')
     state = run(state, { type: 'page-loaded', id: 'phone', building: true, now: 300 }, { type: 'page-loaded', id: 'about', building: false, now: 300 })
@@ -870,7 +918,8 @@ describe('pictures', () => {
     const rebuilding = update(state, { type: 'page-changed', id: 'phone', building: true, now: 2000 })
     expect(rebuilding.pages.get('phone')!.load).toBeGreaterThan(load)
     expect(followsPage(rebuilding, 'phone')).toBe(true)
-    expect(framesOf(rebuilding).get('phone')).toEqual({ picture: 'blob:phone', pictureShown: true, pageDrawn: true })
+    // Its picture shows meanwhile, however long its page is drawn
+    for (const now of [2000, 2000 + DRAWN_MS]) expect(framesOf(update(rebuilding, { type: 'tick', now })).get('phone')).toEqual({ picture: 'blob:phone', pictureShown: true, pageDrawn: true })
     // Still building, it's the same load; once built, it's pictured again
     const still = update(rebuilding, { type: 'page-changed', id: 'phone', building: true, now: 2100 })
     expect(still.pages.get('phone')!.load).toBe(rebuilding.pages.get('phone')!.load)

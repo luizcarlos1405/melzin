@@ -500,7 +500,8 @@ async function start(): Promise<void> {
       after.ask !== before.ask ||
       after.layout !== before.layout ||
       after.board !== before.board ||
-      after.exporting !== before.exporting
+      after.exporting !== before.exporting ||
+      after.edits !== before.edits
     ) {
       stage.frames(framesOf(after))
     }

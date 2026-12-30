@@ -68,8 +68,17 @@ export type EscapeStep = 'help' | 'stop-using' | 'unpick' | 'deselect' | 'search
 
 /** Whether a design's page shows, live: loaded and drawn a moment, not its picture instead (zoomed out). */
 export function showsPage(state: CanvasState, id: string): boolean {
-  const page = state.pages.get(id)
-  return page !== undefined && page.shown && (!state.zoomedOut || state.failed.has(id))
+  return state.pages.get(id)?.shown === true && !isPictured(state, id)
+}
+
+/** Whether a design is to show as a picture: zoomed out, unless none can be made out of sight, or its story is edited. */
+export function isPictured(state: CanvasState, id: string): boolean {
+  return state.zoomedOut && !state.failed.has(id) && !isEdited(state, id)
+}
+
+/** Whether a design's story is edited: its picture is of the story as it is, so its page shows, zoomed out too. */
+export function isEdited({ designs, edits }: CanvasState, id: string): boolean {
+  return edits.has(designs.get(id)?.ref ?? '')
 }
 
 /**

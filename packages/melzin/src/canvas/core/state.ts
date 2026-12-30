@@ -43,7 +43,7 @@ import {
   type PanelView,
   type StoryArg,
 } from './panel.ts'
-import { keptPick, pagePoint, pickedOverlay, showsPage, withPicked, type PageElement, type Picked, type Picking } from './pick.ts'
+import { isEdited, isPictured, keptPick, pagePoint, pickedOverlay, showsPage, withPicked, type PageElement, type Picked, type Picking } from './pick.ts'
 import {
   designKey,
   isFresh,
@@ -131,8 +131,8 @@ export interface CanvasState {
   /** Pages loaded so far: each load's number (see Page.load). */
   loads: number
   /**
-   * Below PICTURE_ZOOM, designs show as pictures. Zooming in, they come back to life once the canvas
-   * stops, not on the way past.
+   * Below PICTURE_ZOOM, designs show as pictures, but for those of an edited story. Zooming in, they
+   * come back to life once the canvas stops, not on the way past.
    */
   zoomedOut: boolean
   /** The pictures the canvas shows: in the system's mode, at the screen's density. */
@@ -391,7 +391,10 @@ export function initialState(
 
 export function update(state: CanvasState, event: CanvasEvent): CanvasState {
   // A pick lasts while its design is selected, and so does using it, whatever event changed the selection
-  return refresh(keptUse(keptPick(step(state, event))), event.now)
+  const next = keptUse(keptPick(step(state, event)))
+  // Zoomed out, the panel needs the page of the design selected, and a story's edits show in its pages
+  const needsPages = next.zoomedOut && (next.selected !== state.selected || next.edits !== state.edits)
+  return refresh(needsPages ? withPages(next, event.now) : next, event.now)
 }
 
 /** The design in use, only while it's selected. */
@@ -862,13 +865,14 @@ function withPages(state: CanvasState, now: number): CanvasState {
 }
 
 /**
- * Whether a design needs its page loaded: on or near the screen zoomed in; zoomed out, when no
- * picture of it can be made out of sight, or the canvas makes them and its picture is out of date.
+ * Whether a design needs its page loaded: on or near the screen zoomed in; zoomed out, when its page is
+ * to show, or the canvas makes the pictures and its own is out of date. The panel shows the args of the
+ * one selected, which its page says.
  */
 function needsPage(state: CanvasState, id: string, rect: Rect): boolean {
   if (id === state.exporting?.id) return true
   if (isAway(rect, state.view, state.screen)) return false
-  if (!state.zoomedOut || state.failed.has(id)) return true
+  if (!isPictured(state, id) || (id === state.selected && state.designs.get(id)?.ref !== undefined)) return true
   return state.maker === 'canvas' && !freshOf(state, id) && !comingOf(state, id)
 }
 
@@ -885,13 +889,13 @@ function comingOf(state: CanvasState, id: string): boolean {
 }
 
 /**
- * Whether a design's page is drawn: zoomed in; zoomed out, when no picture of it can be made out
- * of sight, or the canvas makes them and its picture is out of date. Otherwise its picture shows
- * instead, and its page, if it's loaded, isn't drawn.
+ * Whether a design's page is drawn: zoomed in; zoomed out, when it's to show rather than a picture, or
+ * the canvas makes the pictures and its own is out of date. Otherwise its picture shows instead, and its
+ * page, if it's loaded, isn't drawn.
  */
 function drawsPage(state: CanvasState, id: string): boolean {
   if (!state.pages.has(id)) return false
-  if (!state.zoomedOut || state.failed.has(id) || id === state.exporting?.id) return true
+  if (!isPictured(state, id) || id === state.exporting?.id) return true
   return state.maker === 'canvas' && !freshOf(state, id) && !comingOf(state, id)
 }
 
@@ -935,12 +939,13 @@ function refresh(state: CanvasState, now: number): CanvasState {
 
 /**
  * The pages the canvas could make a picture of, once each is ready (`at`): loaded and drawn, with no
- * picture of it as it is, being made, or that couldn't be made of this load of it.
+ * picture of it as it is, being made, or that couldn't be made of this load of it. Not of an edited
+ * story: the server keeps it for the story as it is.
  */
 function toPicture(state: CanvasState): { id: string; load: number; rect: Rect; at: number; distance: number }[] {
   const found = []
   for (const [id, page] of state.pages) {
-    if (state.picturing.has(id) || state.unpictured.get(id) === page.load || comingOf(state, id)) continue
+    if (state.picturing.has(id) || state.unpictured.get(id) === page.load || comingOf(state, id) || isEdited(state, id)) continue
     const at = pictureReadyAt(page)
     const rect = state.layout.designs.get(id)
     if (at === null || rect === undefined || freshOf(state, id)) continue
@@ -1013,6 +1018,7 @@ function pictureMade(state: CanvasState, made: Extract<CanvasEvent, { type: 'pic
   picturing.delete(made.id)
   const rect = state.layout.designs.get(made.id)
   const current =
+    !isEdited(state, made.id) &&
     state.pages.get(made.id)?.load === made.load &&
     rect !== undefined &&
     rect.width === made.width &&
