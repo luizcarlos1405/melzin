@@ -186,7 +186,8 @@ describe('a file written again too soon for the watcher to tell of it', () => {
       page = await browser.newPage()
       await writeFile(join(root, 'src', 'Note.stories.js'), STORIES('Note', 'Typical'))
       await eventually(async () => expect(await storiesOf(server)).toContain('src/Note.stories.js#Typical'))
-      await openFrame(page, server, 'src/Note.stories.js', 'Typical')
+      // The server looks at that write again a moment later, and may have the page load again as it's read
+      await eventually(() => openFrame(page, server, 'src/Note.stories.js', 'Typical'))
     }, HOOK_TIMEOUT)
     afterAll(async () => {
       await browser?.close()
