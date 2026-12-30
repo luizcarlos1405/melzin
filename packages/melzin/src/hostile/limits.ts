@@ -30,6 +30,11 @@ export function limitAt(limits: Limits, path: Path): Bounds | 'fixed' | undefine
   return limit === undefined || limit === 'fixed' ? limit : boundsOf(limit)
 }
 
+/** Limits with these args as they are, whatever else they say of them. */
+export function withFixed(limits: Limits, names: readonly string[]): Limits {
+  return limits === 'fixed' ? limits : { ...limits, ...Object.fromEntries(names.map((name) => [pathText([name]), 'fixed' as const])) }
+}
+
 /** A story's limits over its file's, name by name. */
 export function mergedLimits(file: Limits | undefined, story: Limits | undefined): Limits {
   if (story === undefined) return file ?? {}

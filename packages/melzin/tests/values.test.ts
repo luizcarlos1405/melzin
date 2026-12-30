@@ -4,7 +4,7 @@
 import { describe, expect, test } from 'bun:test'
 import { runInNewContext } from 'node:vm'
 import { describeArg, revive, showArgs, showValue } from '../src/client/values.ts'
-import { isPlainObject } from '../src/plain.ts'
+import { isPlainObject, isValidDate } from '../src/plain.ts'
 
 describe('showArgs and showValue', () => {
   test('write a value as JavaScript would, in one line', () => {
@@ -51,10 +51,12 @@ describe('showArgs and showValue', () => {
 })
 
 describe('describeArg', () => {
-  test('gives JSON, two spaces deep, with a Date as its ISO text', () => {
+  test('gives JSON, two spaces deep, with a Date as an object that says it is one', () => {
     expect(describeArg('question', 'Lunch?', false)).toEqual({ name: 'question', json: '"Lunch?"', edited: false })
+    expect(describeArg('question', 'Lunch?', true, true)).toEqual({ name: 'question', json: '"Lunch?"', edited: true, added: true })
     expect(describeArg('options', [{ id: 'a', votes: 3 }], true)).toEqual({ name: 'options', json: '[\n  {\n    "id": "a",\n    "votes": 3\n  }\n]', edited: true })
-    expect(describeArg('closes', new Date('2026-02-01T00:00:00Z'), false).json).toBe('"2026-02-01T00:00:00.000Z"')
+    expect(describeArg('closes', new Date('2026-02-01T00:00:00Z'), false).json).toBe('{\n  "$date": "2026-02-01T00:00:00.000Z"\n}')
+    expect(JSON.parse(describeArg('poll', { days: [new Date(0), '1970-01-01'], at: { closes: new Date(0) } }, false).json!)).toEqual({ days: [{ $date: '1970-01-01T00:00:00.000Z' }, '1970-01-01'], at: { closes: { $date: '1970-01-01T00:00:00.000Z' } } })
     expect(describeArg('empty', null, false).json).toBe('null')
     // A key set to undefined is no key, as JSON has it
     expect(describeArg('poll', { question: 'Lunch?', note: undefined }, false).json).toBe('{\n  "question": "Lunch?"\n}')
@@ -79,30 +81,43 @@ describe('describeArg', () => {
 })
 
 describe('revive', () => {
-  test('makes a Date where the story had one, deep in objects and lists', () => {
-    const like = { closes: new Date('2026-02-01T00:00:00Z'), rounds: [{ at: new Date('2026-01-01T00:00:00Z'), name: 'first' }] }
-    const edit = { closes: '2030-05-01T08:00:00.000Z', rounds: [{ at: '2030-01-01T00:00:00.000Z', name: 'one' }, { at: '2031-01-01T00:00:00.000Z', name: 'two' }] }
-    const revived = revive(edit, like) as typeof like
-    expect(revived.closes).toBeInstanceOf(Date)
-    expect(revived.closes.toISOString()).toBe('2030-05-01T08:00:00.000Z')
-    // A new item takes the shape of the list's last one
-    expect(revived.rounds.map((round) => [round.at instanceof Date, round.name])).toEqual([
-      [true, 'one'],
-      [true, 'two'],
-    ])
+  const ISO = '2030-05-01T08:00:00.000Z'
+  const DATE = { $date: ISO }
+
+  test('makes a Date of what says it is one, wherever it is, whatever the story has there', () => {
+    const task = { title: 'Milk', due: DATE, days: [DATE], none: null }
+    for (const like of [undefined, null, 'a text', { title: ISO }, [], { due: new Date(0) }]) expect(revive(task, like)).toEqual({ title: 'Milk', due: new Date(ISO), days: [new Date(ISO)], none: null })
+    expect(revive([DATE, 'Milk'], ['Milk', new Date(0)])).toEqual([new Date(ISO), 'Milk'])
+    // What it wrote comes back as it was
+    const poll = { closes: new Date(ISO), rounds: [{ at: new Date(0), name: 'first' }], note: undefined }
+    expect(revive(JSON.parse(describeArg('poll', poll, false).json!), undefined)).toEqual({ closes: poll.closes, rounds: poll.rounds })
   })
 
-  test("leaves what isn't a date's text as written", () => {
-    const when = new Date('2026-02-01T00:00:00Z')
-    expect(revive('soon', when)).toBe('soon')
+  test('makes one of a day or an instant as text where the story has a Date, as whoever writes an edit by hand has it', () => {
+    const like = { closes: new Date(0), rounds: [{ at: new Date(0), name: 'first' }] }
+    const edit = { closes: ISO, rounds: [{ at: '2030-01-01', name: '2030-01-01' }, { at: ISO, name: 'two' }] }
+    // A new item takes the shape of the list's last one
+    expect(revive(edit, like)).toEqual({ closes: new Date(ISO), rounds: [{ at: new Date('2030-01-01'), name: '2030-01-01' }, { at: new Date(ISO), name: 'two' }] })
+    // Any other text stays one, though JavaScript would read a year in it
+    for (const text of ['soon', 'Room 2', '2030', '', '2030-13-45']) expect(revive(text, new Date(0))).toBe(text)
+    // As does an instant where the story has a text, or nothing
+    for (const like of [undefined, null, 'a text', new Date(Number.NaN)]) expect(revive(ISO, like)).toBe(ISO)
+  })
+
+  test('leaves the rest as written', () => {
+    const when = new Date(0)
     expect(revive(3, when)).toBe(3)
     expect(revive({ a: 1 }, 'text')).toEqual({ a: 1 })
     expect(revive(['a'], [])).toEqual(['a'])
     expect(revive(null, { when })).toBeNull()
+    // The story's own data can have a `$date`, or something like one
+    expect(revive([DATE], [{ $date: 'x' }])).toEqual([DATE])
+    expect(revive([DATE], [{ at: 'x' }])).toEqual([new Date(ISO)])
+    for (const own of [{ $date: 'soon' }, { ...DATE, zone: 'UTC' }]) expect(revive(own, undefined)).toEqual(own)
   })
 })
 
-test('isPlainObject takes objects of keys and values, from any window', () => {
+test('a plain object and a Date are told apart from any window’s', () => {
   expect(isPlainObject({})).toBe(true)
   expect(isPlainObject(Object.create(null))).toBe(true)
   expect(isPlainObject(new Proxy({ a: 1 }, {}))).toBe(true)
@@ -113,6 +128,8 @@ test('isPlainObject takes objects of keys and values, from any window', () => {
   // Another window's, as a view's values can be
   expect(isPlainObject(runInNewContext('({ a: 1 })'))).toBe(true)
   expect(isPlainObject(runInNewContext('[]'))).toBe(false)
-  expect(describeArg('when', runInNewContext('new Date(0)'), false).json).toBe('"1970-01-01T00:00:00.000Z"')
+  expect([new Date(0), runInNewContext('new Date(0)')].every(isValidDate)).toBe(true)
+  expect([new Date(Number.NaN), runInNewContext('new Date(NaN)'), '1970-01-01', 0, null, undefined].some(isValidDate)).toBe(false)
+  expect(JSON.parse(describeArg('when', runInNewContext('new Date(0)'), false).json!)).toEqual({ $date: '1970-01-01T00:00:00.000Z' })
   expect(revive('2030-05-01T08:00:00.000Z', runInNewContext('new Date(0)'))).toBeInstanceOf(Date)
 })

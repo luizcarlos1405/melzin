@@ -119,6 +119,52 @@ export function usedBy(views: Iterable<string>, files: Files): Set<string> {
   return used
 }
 
+/**
+ * The files that a view uses, at any depth, with the view: those that usedBy finds, reading only the files
+ * on the way to them. Of an index.ts with hundreds of components, that's the one that the view takes.
+ */
+export async function filesUsed(view: string, { read, resolve }: Pick<Project, 'read' | 'resolve'>): Promise<SourceRead[]> {
+  const used = new Map<string, SourceRead>()
+  const whole = new Set<string>()
+
+  /** Where a name that a file imports is written, as `written` finds it. */
+  const writtenIn = async (importer: string, specifier: string, name: string, seen = new Set<string>()): Promise<Written | undefined> => {
+    const target = await resolve(specifier, importer)
+    if (typeof target !== 'object' || seen.has(`${name} ${target.file}`)) return undefined
+    const { file } = target
+    seen.add(`${name} ${file}`)
+    const exports = (await read(file))?.exports
+    if (exports === undefined || name === '*') return { file, name }
+    const exported = exports.byName.get(name)
+    if (exported !== undefined) return 'specifier' in exported ? writtenIn(file, exported.specifier, exported.name, seen) : { file, name }
+    if (name === 'default') return undefined
+    for (const each of exports.all) {
+      const found = await writtenIn(file, each, name, seen)
+      if (found !== undefined) return found
+    }
+    return undefined
+  }
+  const use = async ({ file, name }: Written): Promise<void> => {
+    const source = await read(file)
+    if (source === undefined) return
+    const isNew = !used.has(file)
+    const isNewWhole = name === '*' && !whole.has(file)
+    used.set(file, source)
+    if (isNewWhole) whole.add(file)
+    const taken = source.imports.filter(({ isPassedOn }) => (isPassedOn ? isNewWhole : isNew))
+    await Promise.all(
+      taken.flatMap(({ specifier, names }) =>
+        names.map(async (each) => {
+          const found = await writtenIn(file, specifier, each)
+          if (found !== undefined) await use(found)
+        }),
+      ),
+    )
+  }
+  await use({ file: view, name: 'default' })
+  return [...used.values()]
+}
+
 /** The files a view loads, at any depth, nearest first, each with those in between. */
 export function loadedBy(view: string, files: Files): Map<string, string[]> {
   const loaded = new Map<string, string[]>([[view, []]])

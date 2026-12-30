@@ -1,7 +1,7 @@
 // A frame in use, in a real browser: its log of what happens in it (the callbacks its view calls, the
 // links, forms and pages it would go to, its errors and its renders), its args, which a panel edits
-// while the view is shown, through the <iframe>'s `data-args` or `setEdits`, and the changes to them that
-// the check renders the story with.
+// while the view is shown, through the <iframe>'s `data-args` or `setEdits`, what it says for the panel's
+// controls, and the changes to the args that the check renders the story with.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { rename, rm, writeFile } from 'node:fs/promises'
@@ -77,6 +77,39 @@ const MENU = `<script>
 <select><option>An option</option></select>
 `
 
+const PLAN = `<script lang="ts">
+  import { Tasks } from './parts/index.ts'
+  import type { Task } from './task.ts'
+  interface Props {
+    title: string
+    note?: string
+    due?: Date
+    tasks?: Task[]
+    ondone?: () => void
+  }
+  let { title, note = 'No note', due, tasks = [], ondone }: Props = $props()
+  let opened = $state(0)
+</script>
+
+<h1>{title.trim()}</h1>
+<button onclick={() => opened++}>Opened {opened}</button>
+<p>{note}</p>
+<time>{due === undefined ? 'no date' : due.toISOString()}</time>
+<Tasks {tasks} />
+<datalist id="names">{#each tasks as { name } (name)}<option value={name}></option>{/each}</datalist>
+{#if ondone}<button onclick={() => ondone()}>Done</button>{/if}
+`
+
+const TASKS = `<script lang="ts">
+  import type { Task } from '../task.ts'
+  let { tasks }: { tasks: Task[] } = $props()
+  const dated = $derived(tasks.filter((task) => task.by !== undefined))
+</script>
+
+<ul>{#each tasks as task (task.name)}<li>{task.name}{task.by === undefined ? '' : \`, \${task.by.toISOString()}\`}</li>{/each}</ul>
+<datalist id="dates">{#each dated as { by } (by)}<option value={by?.toISOString()}></option>{/each}</datalist>
+`
+
 /** A decorator that reads the args, around every story: an edit runs it again, and what it wraps stays. */
 const TONE = `<script>\n  let { tone, children } = $props()\n</script>\n\n<div class="tone" data-tone={tone}>{@render children()}</div>\n`
 
@@ -99,6 +132,16 @@ const PROJECT = {
     'export const Typical = {}',
     'export const Answered = { args: { onadd: (count) => Promise.resolve(count) } }',
     'export const OnlyChecked = { args: { onlyChecked: true, onadd: undefined } }',
+    // Its play finds what it uses by the story's own texts, and stops for the test to go on
+    'export const Used = {',
+    '  play: async ({ canvas, userEvent, updateArgs }) => {',
+    "    await updateArgs({ items: [{ name: 'Milk', checked: false }, { name: 'Eggs', checked: true }] })",
+    "    await userEvent.click(canvas.getByRole('button', { name: 'Milk' }))",
+    "    await userEvent.click(canvas.getByRole('checkbox', { name: 'Done' }))",
+    '    await new Promise((resolve) => Object.assign(window, { goOn: resolve }))',
+    '  },',
+    '}',
+    "export const Checked = { play: ({ canvas, userEvent }) => userEvent.click(canvas.getByRole('button', { name: 'Milk' })) }",
     'export const Updated = {',
     '  play: async ({ canvas, updateArgs, resetArgs }) => {',
     "    await updateArgs({ title: 'From play' })",
@@ -118,6 +161,21 @@ const PROJECT = {
     "export const AsDesigned = { limits: { groups: [1, 9] } }",
     "export const Dinner = { args: { title: 'Dinner', groups: [] } }",
     'export const Wrong = { args: [] }',
+    '',
+  ].join('\n'),
+  'src/task.ts': "export type Task = { name: string; by?: Date; state: 'open' | 'done' }\n",
+  'src/parts/Tasks.svelte': TASKS,
+  'src/parts/Marks.svelte': '<script>let { marks } = $props()</script>\n{#each marks as mark (mark.color)}<i>{mark.color}</i>{/each}\n',
+  'src/parts/index.ts': "export { default as Marks } from './Marks.svelte'\nexport { default as Tasks } from './Tasks.svelte'\n",
+  'src/Plan.svelte': PLAN,
+  'src/Plan.stories.js': [
+    "import Plan from './Plan.svelte'",
+    'export default { component: Plan }',
+    "export const AsDesigned = { args: { title: 'Lunch today', note: 'Bring drinks', tasks: [{ name: 'Shop', state: 'open' }, { name: 'cook', state: 'done' }] } }",
+    'export const Untitled = { args: {} }',
+    "export const Framed = { args: { title: 'Lunch today' }, decorators: [(story, { args }) => story({ args: { ...args, note: args.note.toUpperCase() } })] }",
+    // It sets the callback, and a function in a list
+    "export const Called = { args: { title: 'Lunch today', note: 'Bring drinks', tasks: [{ name: 'Shop', state: 'open', ask: () => 'Who?' }], ondone: () => {} } }",
     '',
   ].join('\n'),
   'design/landing.html': [
@@ -291,7 +349,7 @@ describe.skipIf(BROWSER_PATH === undefined)('a frame in use', () => {
         { name: 'title', json: '"Groceries"', edited: false },
         { name: 'items', json: '[\n  {\n    "name": "Milk",\n    "checked": false\n  }\n]', edited: false },
         { name: 'done', json: 'false', edited: false },
-        { name: 'when', json: '"2026-02-01T00:00:00.000Z"', edited: false },
+        { name: 'when', json: '{\n  "$date": "2026-02-01T00:00:00.000Z"\n}', edited: false },
       ])
 
       await setEdits({ title: 'Weekend' })
@@ -300,9 +358,12 @@ describe.skipIf(BROWSER_PATH === undefined)('a frame in use', () => {
       expect(await page.locator('.tone').getAttribute('data-tone')).toBe('Weekend')
       expect((await args())?.[0]).toEqual({ name: 'title', json: '"Weekend"', edited: true })
 
-      await setEdits({ when: '2030-05-01T08:00:00.000Z' })
+      await setEdits({ when: { $date: '2030-05-01T08:00:00.000Z' } })
       expect(await heading()).toBe('Groceries')
       expect(await page.locator('time').textContent()).toBe('2030-05-01T08:00:00.000Z')
+      // Written by hand
+      await setEdits({ when: '2030-05-02' })
+      expect(await page.locator('time').textContent()).toBe('2030-05-02T00:00:00.000Z')
       await setEdits({})
       expect(await page.locator('time').textContent()).toBe('2026-02-01T00:00:00.000Z')
       expect(await clicked.textContent()).toBe('Clicked 3')
@@ -363,6 +424,12 @@ describe.skipIf(BROWSER_PATH === undefined)('a frame in use', () => {
         { name: 'onlyChecked', json: 'false', edited: true },
         { name: 'onadd', fixed: 'undefined', edited: false },
       ])
+      // One that isn't a callback is as any other where the story leaves it out too
+      await openFrame(page, server, 'src/List.stories.js', 'Typical')
+      expect(await items.count()).toBe(1)
+      await setEdits({ onlyChecked: true })
+      expect(await items.count()).toBe(0)
+      await openFrame(page, server, 'src/List.stories.js', 'OnlyChecked')
       // As it renders, too
       await page.evaluate((url) => {
         const iframe = document.createElement('iframe')
@@ -410,6 +477,250 @@ describe.skipIf(BROWSER_PATH === undefined)('a frame in use', () => {
       await eventually(async () => expect(await nested.getByRole('heading').textContent()).toBe('Changed'))
       await setAttribute('{ title: nope')
       await eventually(async () => expect(await nested.getByRole('heading').textContent()).toBe('Groceries'))
+    })
+  })
+
+  describe("for a panel's controls", () => {
+    const setEdits = (edits: Record<string, unknown>) => page.evaluate((edits) => window.__melzin.setEdits?.(edits), edits)
+    const names = () => page.evaluate(() => window.__melzin.args?.().map((arg) => arg.name))
+    const texts = (selector: string) => page.locator(selector).allTextContents()
+    const INSTANT = '2030-05-01T08:00:00.000Z'
+
+    test('says what the view takes, by its types, and what it keys its lists by, in whichever file they are', async () => {
+      await openFrame(page, server, 'src/Plan.stories.js', 'AsDesigned')
+      const text = { shape: { is: 'text' } }
+      const tasks = { is: 'list', of: { is: 'object', has: { name: text, by: { shape: { is: 'date' }, optional: true }, state: { shape: { is: 'choice', of: ['open', 'done'] } } } } }
+      const props = {
+        title: text,
+        note: { ...text, optional: true, default: 'No note' },
+        due: { shape: { is: 'date' }, optional: true },
+        tasks: { shape: tasks, optional: true },
+        ondone: { shape: { is: 'unknown' }, optional: true },
+      }
+      // Each once: the view and the one that shows its tasks key them by the same, and the other one that its index has isn't used.
+      // The tasks with a date are its `dated`, and are still the tasks
+      expect(await page.evaluate(() => window.__melzin.takes?.())).toEqual({ props, keys: [{ list: 'tasks', by: ['name'] }, { list: 'tasks', by: ['by'] }] } as never)
+      // Whatever a story puts in the place of fetch, and in a view with no types
+      await openFrame(page, server, 'src/Menu.stories.js', 'AsDesigned')
+      await page.evaluate(() => Object.assign(window, { fetch: () => Promise.reject(new Error('No network here')) }))
+      const takes = await page.evaluate(() => window.__melzin.takes?.())
+      expect([Object.keys(takes?.props ?? {}), takes?.keys]).toEqual([['title', 'when', 'groups'], [{ list: 'groups', by: ['name'] }, { list: 'dishes', by: ['title'] }]])
+    })
+
+    test('an edit leaves an arg out, and its default shows', async () => {
+      await openFrame(page, server, 'src/Plan.stories.js', 'AsDesigned')
+      await page.getByRole('button', { name: /^Opened/ }).click()
+      await setEdits({ note: undefined })
+      expect(await texts('h1, button, p')).toEqual(['Lunch today', 'Opened 1', 'No note'])
+      expect(await names()).toEqual(['title', 'tasks'])
+      await setEdits({ note: undefined, title: 'Dinner' })
+      expect(await texts('h1, p')).toEqual(['Dinner', 'No note'])
+      await setEdits({ note: 'Bring food' })
+      expect(await texts('h1, button, p')).toEqual(['Lunch today', 'Opened 1', 'Bring food'])
+      await setEdits({})
+      expect(await texts('p')).toEqual(['Bring drinks'])
+    })
+
+    test("the <iframe>'s data-without leaves args out, as the story renders and as it changes", async () => {
+      await openFrame(page, server, 'src/Plan.stories.js', 'AsDesigned')
+      await page.evaluate((url) => {
+        const iframe = document.createElement('iframe')
+        iframe.setAttribute('data-without', '["note"]')
+        iframe.src = url
+        document.body.append(iframe)
+      }, page.url())
+      const nested = page.frameLocator('iframe')
+      await eventually(async () => expect(await nested.locator('html').getAttribute('data-melzin-status')).toBe('ready'))
+      const shown = () => nested.locator('h1, p, li').allTextContents()
+      expect(await shown()).toEqual(['Lunch today', 'No note', 'Shop', 'cook'])
+      const set = (name: string, value: string) => page.evaluate(([name, value]) => document.querySelector('iframe')!.setAttribute(name!, value!), [name, value])
+      await set('data-without', '["tasks"]')
+      await eventually(async () => expect(await shown()).toEqual(['Lunch today', 'Bring drinks']))
+      await set('data-args', '{"title":"Dinner"}')
+      await eventually(async () => expect(await shown()).toEqual(['Dinner', 'Bring drinks']))
+      // Not a list of names: none is left out
+      await set('data-without', '"tasks"')
+      await eventually(async () => expect(await shown()).toEqual(['Dinner', 'Bring drinks', 'Shop', 'cook']))
+      await set('data-without', '["tasks"]')
+      await eventually(async () => expect(await shown()).toEqual(['Dinner', 'Bring drinks']))
+      await set('data-without', '["tasks", 3]')
+      await eventually(async () => expect(await shown()).toEqual(['Dinner', 'Bring drinks', 'Shop', 'cook']))
+    })
+
+    test('an edit sets a Date that the story leaves out, at any depth', async () => {
+      await openFrame(page, server, 'src/Plan.stories.js', 'AsDesigned')
+      const times = () => texts('time, li')
+      const due = { $date: INSTANT }
+      await setEdits({ due, tasks: [{ name: 'Shop', state: 'open', by: due }] })
+      expect(await times()).toEqual([INSTANT, `Shop, ${INSTANT}`])
+      await setEdits({ due })
+      expect(await times()).toEqual([INSTANT, 'Shop', 'cook'])
+      // The story doesn't set it, so without its edit it isn't there
+      const arg = await page.evaluate(() => window.__melzin.args?.().find(({ name }) => name === 'due'))
+      expect(arg).toEqual({ name: 'due', json: JSON.stringify(due, null, 2), edited: true, added: true })
+      await setEdits({})
+      expect([await names(), await texts('time')]).toEqual([['title', 'note', 'tasks'], ['no date']])
+      // As it renders, too
+      await page.evaluate(
+        ([url, due]) => {
+          const iframe = document.createElement('iframe')
+          iframe.setAttribute('data-args', JSON.stringify({ due: { $date: due } }))
+          iframe.src = url!
+          document.body.append(iframe)
+        },
+        [page.url(), INSTANT],
+      )
+      const nested = page.frameLocator('iframe')
+      await eventually(async () => expect(await nested.locator('html').getAttribute('data-melzin-status')).toBe('ready'))
+      expect(await nested.locator('time').textContent()).toBe(INSTANT)
+    })
+
+    test('an edit set again brings its value back, after the view has changed the arg', async () => {
+      await openFrame(page, server, 'src/List.stories.js', 'Typical')
+      const done = page.getByRole('checkbox', { name: 'Done' })
+      const milk = () => page.locator('li').evaluateAll((items) => items.map(({ className }) => className.includes('checked')))
+      const edits = { done: true, items: [{ name: 'Milk', checked: true }] }
+      await setEdits(edits)
+      expect([await done.isChecked(), await milk()]).toEqual([true, [true]])
+      await done.uncheck()
+      await page.getByRole('button', { name: 'Milk' }).click()
+      expect([await done.isChecked(), await milk()]).toEqual([false, [false]])
+      await setEdits(edits)
+      expect([await done.isChecked(), await milk()]).toEqual([true, [true]])
+      // One set with another that's new leaves it as the view has it
+      await done.uncheck()
+      await setEdits({ ...edits, title: 'Weekend' })
+      expect(await done.isChecked()).toBe(false)
+    })
+
+    test("a story's play runs with what the story sets, and the edits show once it's done", async () => {
+      await openFrame(page, server, 'src/List.stories.js', 'Typical')
+      await page.evaluate((url) => {
+        const iframe = document.createElement('iframe')
+        iframe.setAttribute('data-args', JSON.stringify({ title: 'Weekend', items: [{ name: 'Bread', checked: false }] }))
+        iframe.src = url
+        document.body.append(iframe)
+      }, page.url().replace('Typical', 'Used'))
+      const nested = page.frameLocator('iframe')
+      const status = () => nested.locator('html').getAttribute('data-melzin-status')
+      const shown = async () => [await nested.getByRole('heading').textContent(), await nested.locator('li').evaluateAll((items) => items.map((item) => `${item.textContent} ${item.className.includes('checked')}`)), await nested.getByRole('checkbox').isChecked()]
+      await eventually(async () => expect([await status(), await shown()]).toEqual(['playing', ['Groceries', ['Milk true', 'Eggs true'], true]]))
+      // One that comes as it plays waits too
+      const setArgs = (args: object) => page.evaluate((args) => document.querySelector('iframe')!.setAttribute('data-args', args), JSON.stringify(args))
+      const items = [{ name: 'Bread', checked: false }]
+      await setArgs({ items, title: 'Weekend', done: false })
+      await Bun.sleep(200)
+      expect(await shown()).toEqual(['Groceries', ['Milk true', 'Eggs true'], true])
+      await nested.locator('html').evaluate(() => (window as unknown as { goOn(): void }).goOn())
+      await eventually(async () => expect(await status()).toBe('ready'))
+      expect(await shown()).toEqual(['Weekend', ['Bread false'], false])
+      // Without its edit, one is what the play made of it, but for what its view did in a list
+      await setArgs({ title: 'Weekend' })
+      await eventually(async () => expect(await shown()).toEqual(['Weekend', ['Milk false', 'Eggs true'], true]))
+      // As in one that only the story sets
+      await openFrame(page, server, 'src/List.stories.js', 'Checked')
+      const checked = () => page.locator('li.checked').allTextContents()
+      expect(await checked()).toEqual(['Milk'])
+      await setEdits({ items })
+      await setEdits({})
+      expect([await texts('li'), await checked()]).toEqual([['Milk'], []])
+    })
+
+    test('says what to try the view with, as edits', async () => {
+      await openFrame(page, server, 'src/Plan.stories.js', 'AsDesigned')
+      const tries = (await page.evaluate(() => window.__melzin.tries?.()))!
+      expect(tries.map((each) => each.label)).toEqual(['Long texts', 'Long words', 'No items', 'One item', 'Many items', 'Nothing optional'])
+      const shown: Record<string, string[]> = {}
+      for (const { label, edits } of tries) {
+        await setEdits(edits)
+        shown[label] = await texts('h1, p, li')
+      }
+      expect(shown['Long texts']).toEqual(['Lunch today Lunch today Lunch tod', 'Bring drinks Bring drinks Bring drin', 'Shop Shop Sh', 'cook cook co'])
+      expect(shown['No items']).toEqual(['Lunch today', 'Bring drinks'])
+      expect(shown['One item']).toEqual(['Lunch today', 'Bring drinks', 'Shop'])
+      expect(shown['Many items']!.slice(0, 6)).toEqual(['Lunch today', 'Bring drinks', 'Shop', 'cook', 'Shop 2', 'cook 2'])
+      expect(shown['Nothing optional']).toEqual(['Lunch today', 'No note'])
+      // The same with edits over the story, though the page shows less of it
+      expect(tries.map((each) => each.edits)).toEqual((await page.evaluate(() => window.__melzin.tries?.()))!.map((each) => each.edits))
+      expect((await readFrame(page)).status).toBe('ready')
+      // Neither a callback nor what JSON can't hold: that list with more items isn't there to try
+      await openFrame(page, server, 'src/Plan.stories.js', 'Called')
+      expect((await page.evaluate(() => window.__melzin.tries?.()))!.map(({ label, edits }) => [label, ...Object.keys(edits)])).toEqual([
+        ['Long texts', 'title', 'note'],
+        ['Long words', 'title', 'note'],
+        ['No items', 'tasks'],
+        ['Nothing optional', 'note', 'tasks'],
+      ])
+      // A story with nothing to try, and one that can't be shown
+      await openFrame(page, server, 'src/Links.stories.js', 'Typical')
+      expect(await page.evaluate(() => window.__melzin.tries?.())).toEqual([])
+      await openFrame(page, server, 'src/Menu.stories.js', 'Wrong')
+      expect(await page.evaluate(() => window.__melzin.tries?.())).toEqual([])
+    })
+
+    test("an edit the view can't show says why in the frame, and the next one brings the view back", async () => {
+      await openFrame(page, server, 'src/Plan.stories.js', 'AsDesigned')
+      const failure = page.locator('melzin-error')
+      await setEdits({ title: null })
+      expect(await failure.locator('strong').textContent()).toBe("This story couldn't render")
+      expect(await failure.locator('pre').textContent()).toContain('null')
+      expect(await texts('h1')).toEqual([])
+      // The same again has nothing to render
+      await setEdits({ title: null })
+      await setEdits({ title: 'Dinner' })
+      await eventually(async () => expect(await texts('h1, p')).toEqual(['Dinner', 'Bring drinks']))
+      await eventually(async () => expect((await readFrame(page)).status).toBe('ready'))
+      expect(await failure.count()).toBe(0)
+      const events = said((await readFrame(page)).events)
+      expect(events.map(({ type, edit }) => [type, edit])).toEqual([['error', undefined], ['render', true]])
+      // And in place again from then on
+      await page.getByRole('button', { name: /^Opened/ }).click()
+      await setEdits({ title: 'Supper' })
+      expect(await texts('h1, button')).toEqual(['Supper', 'Opened 1'])
+
+      // One that couldn't be shown as it is
+      expect((await openFrame(page, server, 'src/Plan.stories.js', 'Untitled')).status).toBe('error')
+      await setEdits({ title: 'Titled' })
+      await eventually(async () => expect((await readFrame(page)).status).toBe('ready'))
+      expect(await texts('h1')).toEqual(['Titled'])
+      // And one with a decorator that couldn't, before there was a view
+      expect((await openFrame(page, server, 'src/Plan.stories.js', 'Framed')).status).toBe('error')
+      await setEdits({ note: 'Bring drinks' })
+      await eventually(async () => expect((await readFrame(page)).status).toBe('ready'))
+      expect(await texts('h1, p')).toEqual(['Lunch today', 'BRING DRINKS'])
+    })
+
+    test('a save changes what the view takes, and the render after it is no edit’s', async () => {
+      await openFrame(page, server, 'src/Plan.stories.js', 'AsDesigned')
+      await setEdits({ title: null })
+      await setEdits({ title: 'Dinner' })
+      await eventually(async () => expect((await readFrame(page)).status).toBe('ready'))
+      const props = () => page.evaluate(async () => Object.keys((await window.__melzin.takes?.())?.props ?? {}))
+      expect(await props()).toEqual(['title', 'note', 'due', 'tasks', 'ondone'])
+      try {
+        await save(join(root, 'src/Plan.svelte'), PLAN.replace('due?: Date', 'due?: Date\n    place?: string'))
+        await eventually(async () => expect(await page.evaluate(() => window.__melzin.render)).toBe(3))
+        await eventually(async () => expect((await readFrame(page)).status).toBe('ready'))
+        expect(await props()).toEqual(['title', 'note', 'due', 'place', 'tasks', 'ondone'])
+        expect(said((await readFrame(page)).events).map(({ type, edit }) => [type, edit])).toEqual([['error', undefined], ['render', true], ['render', undefined]])
+        expect(await texts('h1')).toEqual(['Dinner'])
+      } finally {
+        await save(join(root, 'src/Plan.svelte'), PLAN)
+      }
+    })
+
+    test('so does a save of the types alone, which renders nothing', async () => {
+      await openFrame(page, server, 'src/Plan.stories.js', 'AsDesigned')
+      const states = () => page.evaluate(async () => JSON.stringify((await window.__melzin.takes?.())?.props?.tasks).match(/"of":(\[[^\]]*\])/)?.[1])
+      expect(await states()).toBe('["open","done"]')
+      const types = PROJECT['src/task.ts']
+      try {
+        await save(join(root, 'src/task.ts'), types.replace("'done'", "'done' | 'late'"))
+        await eventually(async () => expect(await states()).toBe('["open","done","late"]'))
+        expect(await page.evaluate(() => window.__melzin.render)).toBe(1)
+      } finally {
+        await save(join(root, 'src/task.ts'), types)
+      }
     })
   })
 

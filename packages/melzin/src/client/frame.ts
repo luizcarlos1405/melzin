@@ -4,7 +4,10 @@
 // reports where it is on `window.__melzin` and `<html data-melzin-status>`. `window.__melzin` also
 // says where an element is written (source.ts), for the canvas to name the element picked, logs the
 // callbacks the view calls and the errors (frame-log.ts logs the rest), and has the args, which a
-// panel edits while the view is shown, through the <iframe>'s `data-args` or `setEdits`.
+// panel edits while the view is shown, through the <iframe>'s `data-args` or `setEdits`. For the panel's
+// controls it says what the view's props can be by their types, which it asks the server when it's asked.
+// A story's `play` is written for what the story sets, like a button it clicks by its label, so it runs
+// with that, and the edits show once it's done.
 //
 // The args are deep state from the project's own Svelte, as a parent's `$state` is, and each prop is
 // passed as if bound (bound.ts): an edit changes them in place, so the view keeps its own state, and a
@@ -17,10 +20,11 @@
 // Vite config, reloads the frame instead: the story can't render again with it in place.
 
 import type { Component, mount as svelteMount, tick as svelteTick, unmount as svelteUnmount } from 'svelte'
-import { ARGS_ATTRIBUTE, STATUS_ATTRIBUTE, type FrameArg, type FrameState, type FrameStatus, type NewFrameEvent } from '../frame-state.ts'
+import { ARGS_ATTRIBUTE, STATUS_ATTRIBUTE, WITHOUT_ATTRIBUTE, type FrameArg, type FrameState, type FrameStatus, type FrameTakes, type FrameTry, type NewFrameEvent } from '../frame-state.ts'
 import type { Change } from '../hostile/change.ts'
 import type { StoryOutline } from '../hostile/outline.ts'
 import { isPlainObject } from '../plain.ts'
+import { TAKES_PATH } from '../routes/paths.ts'
 import type { Args, ContextEntries, PlayContext, StoryContext } from '../types.ts'
 import { asBound } from './bound.ts'
 import { CALLBACK_PROP, eventName, withCallbackLoggers, type CallbackLog } from './callbacks.ts'
@@ -93,25 +97,37 @@ let startTimeZone: string | undefined
 let lastTimeZone: string | undefined
 /** The story's export name, from the frame's address as it loaded: a view's `history.pushState` can change the address. */
 let storyName: string | undefined
-/** The edits to the story's args, by name, as JSON: the <iframe>'s `data-args`, or `setEdits`'. */
+/** The edits to the story's args, by name, as JSON, undefined for one left out: the <iframe>'s attributes', or `setEdits`'. */
 let edits: Record<string, unknown> = {}
+/** What the view takes, while the server is asked: for whoever else asks meanwhile. */
+let asked: Promise<FrameTakes> | null = null
+/** The page's own `fetch`, from before a story's files can put another in its place. */
+const request = window.fetch.bind(window)
 /** The args of the story rendered, once they're made. */
 let live: LiveArgs | null = null
 /** Whether the frame watches its <iframe>'s `data-args`. */
 let watching = false
-/** The story as it last rendered, and the modules it's composed from. */
-let shownStory: { story: ComposedStory; stories: Module; preview: Module } | null = null
+/** The story as it last rendered, the modules it's composed from, and what it rendered with. */
+let shownStory: { story: ComposedStory; stories: Module; preview: Module; options: FrameOptions } | null = null
+/** Whether an edit renders the story again, after one that its view couldn't show. */
+let byEdit = false
 /** What changes the args the story sets, while the check looks for what its view can't hold (hostile.ts). */
 let hostile: ((args: Args) => Args) | null = null
 
 /** The args a story's view has, and what changes them. */
 interface LiveArgs {
-  /** What the story sets. */
-  story: Args
+  /** What one is without its edit: what the story sets, and what its play made of that, once it's done. */
+  own: Args
   /** What the view gets: deep state, without the callback loggers. */
   args: Args
+  /** Whether they have the edits: not while the story's play runs. */
+  isEdited: boolean
+  /** The `on…` props that aren't there unless the story sets them (FrameOptions.leftOut). */
+  leftOut: readonly string[]
   /** Runs the decorators again with the args as they are, and shows what they make, once the story is mounted. */
   redecorate(): void
+  /** The view threw as it rendered or in an effect, and Svelte took it out of the page: only another render brings it back. */
+  gone: boolean
 }
 
 export async function renderFrame(options: FrameOptions): Promise<void> {
@@ -121,6 +137,8 @@ export async function renderFrame(options: FrameOptions): Promise<void> {
   window.__melzin.setEdits = setEdits
   window.__melzin.outline = (main) => outline(main, options.file)
   window.__melzin.renderWith = (changes) => renderWith(changes, options)
+  window.__melzin.takes = () => takes(options.file)
+  window.__melzin.tries = () => tries(options.file)
   watchEdits()
   // A module the story uses took its own update in this frame: it reloads. The frame module renders
   // the story again by running anew, and a stylesheet changes the page as it is.
@@ -169,6 +187,7 @@ async function renderStory(options: FrameOptions): Promise<void> {
     void Promise.resolve(options.svelte.unmount(before)).catch(() => {}) // it may have failed half-built
   }
   live = null
+  asked = null // a save can have changed them
   document.getElementById(ROOT_ID)?.replaceChildren()
   for (const shown of document.querySelectorAll('melzin-error')) shown.remove()
   frame.status = 'loading'
@@ -181,7 +200,8 @@ async function renderStory(options: FrameOptions): Promise<void> {
   frame.setTimeZone?.(startTimeZone)
   // The log goes on through a save, which it marks
   frame.render += 1
-  if (frame.render > 1) record({ type: 'render' })
+  if (frame.render > 1) record(byEdit ? { type: 'render', edit: true } : { type: 'render' })
+  byEdit = false
 
   const setStatus = (status: FrameStatus) => {
     if (signal.aborted || frame.status === 'error') return
@@ -248,18 +268,23 @@ async function renderStory(options: FrameOptions): Promise<void> {
     // fills its cell with `height: 100%` isn't as tall as the window.
     root.style.display = story.parameters.layout === 'fullscreen' ? 'contents' : ''
     edits = editsOfFrame() ?? edits
-    shownStory = { story, stories, preview }
+    shownStory = { story, stories, preview, options }
     const own = hostile?.(story.args) ?? story.args
-    const args = (options.stateOf ?? ((plain: Args) => plain))({ ...own, ...revived(edits, own) })
-    const context = storyContext(story, root, signal, args, options.leftOut, (prop, callArgs) => {
+    const { leftOut = [], stateOf = (plain: Args) => plain } = options
+    const isEdited = story.play === undefined
+    const args = stateOf(isEdited ? edited(own, leftOut) : { ...own })
+    const context = storyContext(story, root, signal, args, leftOut, (prop, callArgs) => {
       const name = eventName(prop)
       if (!signal.aborted) record({ type: 'call', name, prop, args: callArgs, shown: showArgs(callArgs) })
       console.info(`[melzin] ${name}`, ...callArgs)
     })
     let shown: FrameExports | null = null
-    live = {
-      story: own,
+    const now: LiveArgs = (live = {
+      own,
       args,
+      isEdited,
+      leftOut,
+      gone: false,
       redecorate: () => {
         if (shown === null || signal.aborted) return
         try {
@@ -268,6 +293,12 @@ async function renderStory(options: FrameOptions): Promise<void> {
           fail(error)
         }
       },
+    })
+    const lose = (error: unknown) => {
+      now.gone = true
+      fail(error)
+      // `fail` shows what stops a story. Its view can go later too, as an edit or a click changes it
+      if (!signal.aborted && frame.status === 'ready') showError(describeError(error))
     }
     const layer = decorateStory(context, story.decorators)
     const svelteContext = story.context === undefined ? undefined : contextMap(typeof story.context === 'function' ? story.context(context) : story.context)
@@ -275,7 +306,7 @@ async function renderStory(options: FrameOptions): Promise<void> {
     setStatus('rendering')
     shown = mounted = options.svelte.mount(options.Frame, {
       target: root,
-      props: { layer, onerror: fail },
+      props: { layer, onerror: lose },
       ...(svelteContext === undefined ? {} : { context: svelteContext }),
     })
     await options.svelte.tick()
@@ -286,8 +317,18 @@ async function renderStory(options: FrameOptions): Promise<void> {
 
     if (story.play !== undefined) {
       setStatus('playing')
-      await story.play(await playContext(context, live, options.svelte.tick))
+      const { play, updated } = await playContext(context, now, options.svelte.tick)
+      await story.play(play)
       if (stopped()) return
+      now.own = played(now, updated)
+      now.isEdited = true
+      if (Object.keys(edits).length > 0) {
+        setStatus('rendering')
+        for (const name of Object.keys(edits)) setArg(now, name)
+        now.redecorate()
+        await options.svelte.tick()
+        if (stopped()) return
+      }
     }
     setStatus('ready')
   } catch (error) {
@@ -316,6 +357,30 @@ async function renderWith(changes: readonly Change[], options: FrameOptions): Pr
   })
 }
 
+/** What the view takes, as the server reads its files now: a save can change its types and nothing that renders. */
+function takes(file: string): Promise<FrameTakes> {
+  if (asked !== null) return asked
+  const nothing: FrameTakes = { keys: [] }
+  const asking = request(`${TAKES_PATH}?file=${encodeURIComponent(file)}`)
+    .then(async (response) => (response.ok ? ((await response.json()) as FrameTakes) : nothing))
+    .catch(() => nothing) // the server is gone
+  asked = asking
+  void asking.then(() => {
+    if (asked === asking) asked = null
+  })
+  return asking
+}
+
+/** What to try the view with. */
+async function tries(file: string): Promise<FrameTry[]> {
+  const [{ outlineOf, triesWith }, known] = await Promise.all([import('./hostile.ts'), takes(file)])
+  if (shownStory === null) return []
+  const { story, stories, preview } = shownStory
+  // Each with all there is to try, as the check does with its file's main one
+  const outline = outlineOf(story, { file, stories, preview }, story.exportName, document)
+  return outline === null ? [] : triesWith(story, outline, known, live?.args ?? story.args)
+}
+
 /** A module as Vite names it, whatever the browser asked for: its path and query, but for the time Vite adds to the address after an update. */
 function moduleOf(url: string): string {
   try {
@@ -333,7 +398,7 @@ function loaded(module: string): boolean {
   return performance.getEntriesByType('resource').some((entry) => moduleOf(entry.name) === module)
 }
 
-function storyContext(story: ComposedStory, canvasElement: HTMLElement, abortSignal: AbortSignal, args: Args, leftOut: FrameOptions['leftOut'], log: CallbackLog): StoryContext {
+function storyContext(story: ComposedStory, canvasElement: HTMLElement, abortSignal: AbortSignal, args: Args, leftOut: readonly string[], log: CallbackLog): StoryContext {
   return {
     id: story.id,
     name: story.name,
@@ -350,8 +415,10 @@ function storyContext(story: ComposedStory, canvasElement: HTMLElement, abortSig
   }
 }
 
-async function playContext(context: StoryContext, args: LiveArgs, tick: () => Promise<void>): Promise<PlayContext> {
+/** What a play gets, and the args it updates as it runs. */
+async function playContext(context: StoryContext, { own, args, redecorate }: LiveArgs, tick: () => Promise<void>): Promise<{ play: PlayContext; updated: Args }> {
   const { within, userEvent } = await import('./testing.ts')
+  const updated: Args = {}
   const play = {
     ...context,
     canvas: within(context.canvasElement),
@@ -362,59 +429,90 @@ async function playContext(context: StoryContext, args: LiveArgs, tick: () => Pr
     },
     updateArgs: (changes: Args) => {
       if (!isPlainObject(changes)) throw new StoryError('updateArgs takes an object of args, by name: updateArgs({ question: "Lunch?" }).')
-      for (const [name, value] of Object.entries(changes)) args.args[name] = value
-      args.redecorate()
+      for (const [name, value] of Object.entries(changes)) args[name] = updated[name] = value
+      redecorate()
       return tick()
     },
-    resetArgs: (names?: string[]) => {
-      const all = new Set([...Object.keys(args.args), ...Object.keys(args.story), ...Object.keys(edits)])
-      for (const name of names ?? all) setArg(args, name)
-      args.redecorate()
+    resetArgs: (names: string[] = [...Object.keys(args), ...Object.keys(own)]) => {
+      for (const name of names) {
+        delete updated[name]
+        if (Object.hasOwn(own, name)) args[name] = own[name]
+        else delete args[name]
+      }
+      redecorate()
       return tick()
     },
   } as PlayContext
   play.context = play
-  return play
+  return { play, updated }
+}
+
+/**
+ * What a story's args are once its play has run, for an edit to go back to: what the play updated, and the texts,
+ * numbers and the like that its view set as the play used it. What's in a list or an object is the story's again.
+ */
+function played({ own, args }: LiveArgs, updated: Args): Args {
+  const isSimple = (value: unknown) => value === null || (typeof value !== 'object' && typeof value !== 'function')
+  return { ...own, ...Object.fromEntries(Object.entries(args).filter(([, value]) => isSimple(value))), ...updated }
 }
 
 /**
  * Whether an edit can't set an arg, as it's a callback, which JSON can't hold: an `on…` prop that the story
- * sets to a function, or doesn't set. One it sets to anything else, like `onlyStep: true`, is as any other.
+ * sets to a function, or doesn't set, but for one that isn't a callback by its type, like `online`.
  */
-function isCallback(name: string, story: Args): boolean {
-  return CALLBACK_PROP.test(name) && (story[name] === undefined || typeof story[name] === 'function')
+function isCallback(name: string, own: Args, leftOut: readonly string[]): boolean {
+  return CALLBACK_PROP.test(name) && (own[name] === undefined ? !leftOut.includes(name) : typeof own[name] === 'function')
 }
 
-/** Each edit as the view gets it: with Dates where the story had them, and no callbacks. */
-function revived(edits: Record<string, unknown>, story: Args): Args {
-  const args: Args = {}
-  for (const [name, edit] of Object.entries(edits)) if (!isCallback(name, story)) args[name] = revive(edit, story[name])
+/** The args as the view gets them: what the story sets, with the edits over it, but for those of callbacks. */
+function edited(own: Args, leftOut: readonly string[]): Args {
+  const args = { ...own }
+  for (const name of Object.keys(edits)) if (!isCallback(name, own, leftOut)) putEdit(args, name, own)
   return args
 }
 
-/** Puts an arg back as the frame started it: its edit, else what the story sets, else nothing. */
-function setArg(args: LiveArgs, name: string): void {
-  if (Object.hasOwn(edits, name) && !isCallback(name, args.story)) args.args[name] = revive(edits[name], args.story[name])
-  else if (Object.hasOwn(args.story, name)) args.args[name] = args.story[name]
-  else delete args.args[name]
+/** Sets an arg to its edit, else to what it is without one, else to nothing. */
+function setArg({ args, own, leftOut }: LiveArgs, name: string): void {
+  if (Object.hasOwn(edits, name) && !isCallback(name, own, leftOut)) putEdit(args, name, own)
+  else if (Object.hasOwn(own, name)) args[name] = own[name]
+  else delete args[name]
+}
+
+/** Sets an arg to its edit, or leaves it out. */
+function putEdit(args: Args, name: string, own: Args): void {
+  if (edits[name] === undefined) delete args[name]
+  else args[name] = revive(edits[name], own[name])
+}
+
+/** Whether an arg is as its edit sets it still, or it's a callback's, which sets nothing. */
+function isAsEdited({ args, own, leftOut }: LiveArgs, name: string): boolean {
+  if (isCallback(name, own, leftOut)) return true
+  if (edits[name] === undefined) return !Object.hasOwn(args, name)
+  const { json } = describeArg(name, args[name], true)
+  return json !== undefined && sameJson(JSON.parse(json), edits[name])
 }
 
 /**
  * Sets the edits to the story's args: those that changed take their new value, and those no longer
- * edited go back to the story's. The others stay as they are, with what the view did to them.
+ * edited go back to the story's. The others stay as they are, with what the view did to them, until
+ * the same edits are set again. While the story's play runs, they wait for it.
  */
 function setEdits(next: Record<string, unknown>): void {
   if (!isPlainObject(next)) throw new TypeError('setEdits takes an object of args, by name: setEdits({ question: "Lunch?" }).')
   const before = edits
   edits = { ...next }
-  if (live === null) return
-  let changed = false
-  for (const name of new Set([...Object.keys(before), ...Object.keys(edits)])) {
-    if (Object.hasOwn(before, name) && Object.hasOwn(edits, name) && sameJson(before[name], edits[name])) continue
-    setArg(live, name)
-    changed = true
+  const now = live
+  if (now === null || !now.isEdited) return
+  const names = [...new Set([...Object.keys(before), ...Object.keys(edits)])]
+  const others = names.filter((name) => !Object.hasOwn(before, name) || !Object.hasOwn(edits, name) || !sameJson(before[name], edits[name]))
+  const changed = others.length > 0 ? others : names.filter((name) => !isAsEdited(now, name))
+  if (changed.length === 0) return
+  for (const name of changed) setArg(now, name)
+  if (!now.gone && window.__melzin.status !== 'error') now.redecorate()
+  else if (shownStory !== null) {
+    byEdit = true
+    void render(shownStory.options)
   }
-  if (changed) live.redecorate()
 }
 
 function sameJson(one: unknown, other: unknown): boolean {
@@ -427,31 +525,45 @@ function sameJson(one: unknown, other: unknown): boolean {
 
 /** The story's args as they are now, for a panel: an edit, what the story sets, or what the view did to them. */
 function currentArgs(): FrameArg[] {
-  const args = live
-  if (args === null) return []
-  return Object.keys(args.args).map((name) => describeArg(name, args.args[name], Object.hasOwn(edits, name) && !isCallback(name, args.story)))
+  if (live === null) return []
+  const { args, own, leftOut } = live
+  return Object.keys(args).map((name) => {
+    const isEdited = Object.hasOwn(edits, name) && !isCallback(name, own, leftOut)
+    return describeArg(name, args[name], isEdited, isEdited && !Object.hasOwn(own, name))
+  })
 }
 
-/** The edits the frame's <iframe> sets with `data-args`, or undefined when it has none. */
+/** The edits the frame's <iframe> sets with `data-args` and `data-without`, or undefined when it has neither. */
 function editsOfFrame(): Record<string, unknown> | undefined {
-  const text = frameElement()?.getAttribute(ARGS_ATTRIBUTE)
+  const element = frameElement()
+  const set = attributeOf(element, ARGS_ATTRIBUTE, 'an object of args as JSON', isPlainObject)
+  const without = attributeOf(element, WITHOUT_ATTRIBUTE, 'a list of args by name as JSON', isNames)
+  if (set === undefined && without === undefined) return undefined
+  return { ...set, ...Object.fromEntries((without ?? []).map((name) => [name, undefined])) }
+}
+
+const isNames = (value: unknown): value is string[] => Array.isArray(value) && value.every((name) => typeof name === 'string')
+
+/** What an attribute of the frame's <iframe> says as JSON, when it's what it should be. */
+function attributeOf<T>(element: Element | null, name: string, what: string, is: (value: unknown) => value is T): T | undefined {
+  const text = element?.getAttribute(name)
   if (text === null || text === undefined) return undefined
   try {
     const parsed: unknown = JSON.parse(text)
-    if (isPlainObject(parsed)) return parsed
+    if (is(parsed)) return parsed
   } catch {
     // Said below
   }
-  console.warn(`[melzin] The frame's ${ARGS_ATTRIBUTE} isn't an object of args as JSON, so the story's args show as it sets them: ${text}`)
+  console.warn(`[melzin] The frame's ${name} isn't ${what}, so the story's args show as it sets them: ${text}`)
   return undefined
 }
 
-/** Edits the args as the frame's <iframe> changes its `data-args`, once. */
+/** Edits the args as the frame's <iframe> changes its `data-args` and `data-without`, once. */
 function watchEdits(): void {
   const element = frameElement()
   if (watching || element === null) return
   watching = true
-  new MutationObserver(() => setEdits(editsOfFrame() ?? {})).observe(element, { attributes: true, attributeFilter: [ARGS_ATTRIBUTE] })
+  new MutationObserver(() => setEdits(editsOfFrame() ?? {})).observe(element, { attributes: true, attributeFilter: [ARGS_ATTRIBUTE, WITHOUT_ATTRIBUTE] })
 }
 
 /** The <iframe> the frame is in, when the page around it is on this site. */

@@ -15,10 +15,7 @@ import type { StoryOutline } from '../hostile/outline.ts'
 import { brokenBoxes, limitProblem, nowhereProblem, stuckProblem, untriedProblem } from '../hostile/problems.ts'
 import { searchLimits, type Findings, type Outcome, type Render } from '../hostile/search.ts'
 import { hostileStates, type State } from '../hostile/states.ts'
-import { typeSources, viewFields } from '../shapes.ts'
 import type { StoryFile } from '../stories.ts'
-import { pathsFrom, storyComponent } from '../views.ts'
-import type { RoutesContext, Shared } from './index.ts'
 
 /** The longest it looks in one page. Most views take a fraction of a second. */
 const MOST_MS = 20_000
@@ -56,19 +53,10 @@ export function searchedDesigns(designs: readonly Design[], files: readonly Stor
   return searched
 }
 
-/** What the view that a stories file shows takes, by its types; undefined when they can't be read. */
-export async function takenBy(file: StoryFile, context: RoutesContext, shared: Shared): Promise<Fields | undefined> {
-  const vite = context.vite()
-  const paths = pathsFrom(context)
-  const view = (await storyComponent(vite, paths.root, file)).files.at(-1)
-  if (view === undefined) return undefined
-  return viewFields(view, typeSources(vite, (path) => shared.reads().read(path, paths.show(path))))
-}
-
 export interface LimitsOptions {
   /** The name of the file's story that shows the view as designed. */
   main: string
-  /** What the view takes (takenBy), read when there's a story to change. */
+  /** What the view takes (takes.ts), read when there's a story to change. */
   takes(): Promise<Fields | undefined>
   served: Served
   where: Where

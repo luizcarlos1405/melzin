@@ -9,13 +9,15 @@
 //   GET  /__melzin/rules.json     what breaks the isolation rules, by file; POSTed stories: in their views only
 //   GET  /__melzin/views.json     the views, each with its stories
 //   POST /__melzin/changed        the story files and HTML designs that files changed touch
+//   GET  /__melzin/takes.json     what a story file's view takes, and keys its lists by: its frames ask for it
 //
 // Each route is a module of its own, loaded the first time it's asked for, so the server loads none
 // it isn't asked for. They answer only this machine: a command always asks from it, and a server
 // listening on the network (--host 0.0.0.0) shouldn't let the network drive its browser or read
-// where the project is. A page of another site open in a browser here asks from this machine too,
-// so a POST must be JSON, which such a page can't send without asking first, and come from no page
-// (a command sends no Origin) or from one of this server's.
+// where the project is. A frame is open wherever the canvas is, so its own route answers there too: it
+// says less than the view's source, which the frame loads. A page of another site open in a browser here
+// asks from this machine too, so a POST must be JSON, which such a page can't send without asking first,
+// and come from no page (a command sends no Origin) or from one of this server's.
 
 import { readFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -30,7 +32,7 @@ import { sourceReads, type SourceReads } from '../rules/reads.ts'
 import type { Themes } from '../server.ts'
 import type { StoryIndex } from '../stories.ts'
 import { sendJson } from './http.ts'
-import { CATALOG_PATH, CHANGED_PATH, CHECK_PATH, HEALTH_PATH, INSPECT_PATH, RULES_PATH, SHOT_PATH, VIEWS_PATH } from './paths.ts'
+import { CATALOG_PATH, CHANGED_PATH, CHECK_PATH, HEALTH_PATH, INSPECT_PATH, RULES_PATH, SHOT_PATH, TAKES_PATH, VIEWS_PATH } from './paths.ts'
 import { throughReloads } from './reloads.ts'
 
 /** What the routes know of the server. */
@@ -88,7 +90,8 @@ export interface CommandRoutes {
   close(): Promise<void>
 }
 
-const ROUTES: Readonly<Record<string, { methods: readonly string[]; load(): Promise<RouteModule> }>> = {
+/** `anywhere`: it answers other machines too, which its frames can be open on. */
+const ROUTES: Readonly<Record<string, { methods: readonly string[]; anywhere?: true; load(): Promise<RouteModule> }>> = {
   [HEALTH_PATH]: { methods: ['GET', 'HEAD'], load: () => import('./health.ts') },
   [CHECK_PATH]: { methods: ['POST'], load: () => import('./check.ts') },
   [SHOT_PATH]: { methods: ['POST'], load: () => import('./shot.ts') },
@@ -97,6 +100,7 @@ const ROUTES: Readonly<Record<string, { methods: readonly string[]; load(): Prom
   [RULES_PATH]: { methods: ['GET', 'HEAD', 'POST'], load: () => import('./rules.ts') },
   [VIEWS_PATH]: { methods: ['GET', 'HEAD'], load: () => import('./views.ts') },
   [CHANGED_PATH]: { methods: ['POST'], load: () => import('./changed.ts') },
+  [TAKES_PATH]: { methods: ['GET', 'HEAD'], anywhere: true, load: () => import('./takes.ts') },
 }
 
 /** The page script that measures inside a page, built by build.ts. */
@@ -125,7 +129,7 @@ export function commandRoutes(context: RoutesContext): CommandRoutes {
       const { pathname } = new URL(request.url ?? '/', 'http://melzin.invalid')
       const route = Object.hasOwn(ROUTES, pathname) ? ROUTES[pathname] : undefined
       if (route === undefined) return false
-      if (!fromThisMachine(request)) {
+      if (route.anywhere !== true && !fromThisMachine(request)) {
         sendJson(response, 403, { error: "Melzin's commands answer only requests from this machine" })
         return true
       }

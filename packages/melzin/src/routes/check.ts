@@ -24,8 +24,9 @@ import type { StoryFile } from '../stories.ts'
 import { causesOf, withCauses } from './causes.ts'
 import { lines, readJson, sendJson } from './http.ts'
 import type { RoutesContext, Shared } from './index.ts'
-import { limitsIn, searchedDesigns, takenBy } from './limits.ts'
+import { limitsIn, searchedDesigns } from './limits.ts'
 import { servedOf, whereOf } from './served.ts'
+import { takenBy } from './takes.ts'
 
 /** The longest a page can be given to load. */
 const MOST_MS = 120_000

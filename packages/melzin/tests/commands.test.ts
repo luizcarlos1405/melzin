@@ -23,7 +23,7 @@ import { frameUrl, pageUrl } from '../src/html.ts'
 import { VERSION } from '../src/package.ts'
 import { lines, readJson, sendJson } from '../src/routes/http.ts'
 import { commandRoutes, fromItsPages, fromThisMachine, sendsJson, type RoutesContext } from '../src/routes/index.ts'
-import { CATALOG_PATH, CHECK_PATH, HEALTH_PATH, INSPECT_PATH, SHOT_PATH } from '../src/routes/paths.ts'
+import { CATALOG_PATH, CHECK_PATH, HEALTH_PATH, INSPECT_PATH, SHOT_PATH, TAKES_PATH } from '../src/routes/paths.ts'
 import { startServer, type MelzinServer } from '../src/server.ts'
 import { HOOK_TIMEOUT, TEST_TIMEOUT, eventually, makeProject, runCli } from './helpers.ts'
 
@@ -532,8 +532,8 @@ describe("the commands' routes", () => {
   const lan = Object.values(networkInterfaces())
     .flat()
     .find((each) => each?.family === 'IPv4' && !each.internal)?.address
-  test.skipIf(lan === undefined)('and refuse the network', async () => {
-    const routes = commandRoutes({ version: VERSION, root: '/app', configFile: () => undefined } as unknown as RoutesContext)
+  test.skipIf(lan === undefined)("and refuse the network, but for the frames' own", async () => {
+    const routes = commandRoutes({ version: VERSION, root: '/app', configFile: () => undefined, index: new Map() } as unknown as RoutesContext)
     const server = createServer((request, response) => {
       if (!routes.handle(request, response)) sendJson(response, 404, {})
     })
@@ -545,6 +545,8 @@ describe("the commands' routes", () => {
       const network = await fetch(`http://${lan}:${port}${HEALTH_PATH}`)
       expect(network.status).toBe(403)
       expect(await network.json()).toEqual({ error: "Melzin's commands answer only requests from this machine" })
+      const frame = await fetch(`http://${lan}:${port}${TAKES_PATH}?file=src/Note.stories.js`)
+      expect([frame.status, await frame.json()]).toEqual([404, { error: '"src/Note.stories.js" isn\'t a story file' }])
     } finally {
       await routes.close()
       await new Promise<void>((done) => server.close(() => done()))

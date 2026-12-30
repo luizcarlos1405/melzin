@@ -5,6 +5,7 @@
 // Svelte's compiler.
 
 import { parseSync } from 'vite'
+import { eachKeys, type ListKey } from './each-keys.ts'
 import { loadsOf, type SourceLoads } from './loads.ts'
 import { moduleImports, valueImports, type ValueImport } from './rules/script/imports.ts'
 import { exportedFunctions, type ModuleExports } from './rules/script/network.ts'
@@ -70,6 +71,8 @@ export interface SourceRead {
   types: TypeNames
   /** What a component takes, by its types. */
   takes?: TakenTypes
+  /** What a component tells its lists' items apart by (each-keys.ts). */
+  keys?: readonly ListKey[]
 }
 
 /**
@@ -90,6 +93,7 @@ export async function readSource(file: string, source: string, root: string): Pr
       loads: loadsOf(roots, view.reading.source),
       types: typeNames(view.body, view.reading.declared),
       takes: view.takes,
+      keys: eachKeys(view.ast.fragment, view.body),
     }
   }
   if (!/\.[cm]?[jt]sx?$/.test(file)) return undefined

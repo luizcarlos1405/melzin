@@ -3,6 +3,8 @@
 // (see determinism.ts), the next ones add its time zone (time-zone.ts) and its event log (frame-log.ts),
 // and the frame's runtime fills it in.
 
+import type { ListKey } from './analyzer/each-keys.ts'
+import type { Fields } from './analyzer/shape.ts'
 import type { Change } from './hostile/change.ts'
 import type { StoryOutline } from './hostile/outline.ts'
 
@@ -72,6 +74,8 @@ export interface ErrorEvent extends Logged {
 /** The story rendered again, in place, after a save. */
 export interface RenderEvent extends Logged {
   type: 'render'
+  /** An edit to its args did it, after one that its view couldn't show. */
+  edit?: true
 }
 
 /** What happened in a frame, in its log. */
@@ -83,16 +87,36 @@ export type NewFrameEvent = FrameEvent extends infer Event ? (Event extends Fram
 /** One of the story's args as it is now, as a panel shows and edits it. */
 export interface FrameArg {
   name: string
-  /** Its value as JSON, two spaces deep, when JSON can hold it, with a Date as its ISO text. */
+  /** Its value as JSON, two spaces deep, when JSON can hold it, with a Date as an object: { "$date": "2026-02-01T18:30:00.000Z" }. */
   json?: string
   /** What it is when JSON can't hold it, so it can't be edited: `a function`, `a Map`, `holds a function at options[0].icon`. */
   fixed?: string
   /** Whether an edit sets it, rather than the story. */
   edited: boolean
+  /** The story doesn't set it at all: without its edit it isn't there. */
+  added?: true
+}
+
+/** What a story's view takes, as its files say it. */
+export interface FrameTakes {
+  /** What each prop can be, by its types; left out when they can't be read. */
+  props?: Fields | undefined
+  /** What the view tells the items of its lists apart by, and the views it uses. */
+  keys: readonly ListKey[]
+}
+
+/** Something to try the story's view with, which it may not hold: long texts, no items, many. */
+export interface FrameTry {
+  /** What it is, as a button says it: `Long texts`. */
+  label: string
+  /** The edits that do it, for `setEdits`. */
+  edits: Record<string, unknown>
 }
 
 /** The attribute on a frame's <iframe> that edits its story's args, as JSON: the frame reads it as it renders, and as it changes. */
 export const ARGS_ATTRIBUTE = 'data-args'
+/** The one that leaves some of them out, by their names, as a JSON list: JSON has no word for what isn't there. */
+export const WITHOUT_ATTRIBUTE = 'data-without'
 
 /** The event the frame's window gets for each event logged, with the event as its `detail`. */
 export const EVENT_NAME = 'melzin:event'
@@ -127,9 +151,14 @@ export interface FrameState {
   args?(): FrameArg[]
   /**
    * Edits the story's args, as a panel does: each one named takes its value, JSON as the panel writes it, over what
-   * the story sets. One edited before and not named now goes back to the story's. The frame's `data-args` does the same.
+   * the story sets, and one named with `undefined` is left out. One edited before and not named now goes back to the
+   * story's. The frame's `data-args` does the same, and its `data-without` leaves some out.
    */
   setEdits?(edits: Record<string, unknown>): void
+  /** What the view takes, for a panel to edit an arg with a control of its own. As `args`, a story's frame has it. */
+  takes?(): Promise<FrameTakes>
+  /** What to try the view with, as edits to the story's args. As `args`, a story's frame has it. */
+  tries?(): Promise<FrameTry[]>
   /**
    * What the story has, as data, for the check that looks for what its view can't hold: null when it has nothing to try it
    * with. `main`: the name of its file's story that shows the view as designed. As `args`, a story's frame has it.

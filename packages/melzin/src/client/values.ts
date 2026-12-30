@@ -1,12 +1,13 @@
 // The story's values as a panel shows and edits them: a callback's arguments in one line, as
 // JavaScript would write them, and an arg as JSON, or why JSON can't hold it. An edit comes back as
-// JSON, so a Date the story had comes back as a Date.
+// JSON. A Date goes there and back as an object that says it's one (canvas/core/json.ts).
 //
 // It runs in the frame, on the view's own values, which can come from another window: it tells kinds
 // apart by their tag (`[object Date]`), not by `instanceof`.
 
+import { isDate, type DateJson } from '../canvas/core/json.ts'
 import type { FrameArg } from '../frame-state.ts'
-import { isPlainObject, tagOf } from '../plain.ts'
+import { isPlainObject, isValidDate, tagOf } from '../plain.ts'
 
 /** The arguments a callback got, in one line, cut short past `room` characters: `{ optionId: "pizza" }, 3`. */
 export function showArgs(args: readonly unknown[], room = 160): string {
@@ -78,16 +79,26 @@ function cut(text: string, room: number): string {
   return text.length > room ? `${text.slice(0, room - 1)}…` : text
 }
 
-/** An arg as a panel edits it: JSON, or why JSON can't hold it. */
-export function describeArg(name: string, value: unknown, edited: boolean): FrameArg {
+/** An arg as a panel edits it: JSON, or why JSON can't hold it. `added`: an edit sets it, and the story doesn't. */
+export function describeArg(name: string, value: unknown, edited: boolean, added = false): FrameArg {
   const problem = notJson(value, '', new Set())
-  if (problem !== undefined) return { name, fixed: problem, edited }
-  return { name, json: JSON.stringify(value, null, 2), edited }
+  const said = problem === undefined ? { json: jsonOf(value) } : { fixed: problem }
+  return { name, ...said, edited, ...(added ? { added } : {}) }
+}
+
+/** A value as JSON, with each Date in it as an object with its instant. */
+function jsonOf(value: unknown): string {
+  // What this is given for a Date is its text already: what holds it has the Date
+  function written(this: Readonly<Record<string, unknown>>, name: string, given: unknown): unknown {
+    const own = this[name]
+    return isValidDate(own) ? ({ $date: own.toISOString() } satisfies DateJson) : given
+  }
+  return JSON.stringify(value, written, 2)
 }
 
 /**
  * Why JSON can't hold a value, said for a panel, or undefined when it can. `undefined` in an object
- * counts as no key, as JSON has it, and a Date as its ISO text, which an edit turns back into a Date.
+ * counts as no key, as JSON has it, and a Date can be written (jsonOf).
  */
 function notJson(value: unknown, path: string, seen: Set<object>): string | undefined {
   const at = (what: string) => (path === '' ? what : `holds ${what} at ${path.replace(/^\./, '')}`)
@@ -136,25 +147,25 @@ function notJson(value: unknown, path: string, seen: Set<object>): string | unde
 }
 
 /**
- * An edit made from JSON, with Dates where the story's value had them: `like` is that value. A new
- * item in a list takes the shape of the list's last one.
+ * An edit made from JSON, for the view: what says it's a Date is one, and so is a day or an instant as text where the
+ * story has a Date, `like`, as whoever writes an edit by hand has it. A new item in a list takes after the list's last
+ * one. The story's own data can have a `$date`, which stays as it is.
  */
 export function revive(edit: unknown, like: unknown): unknown {
-  if (like === null || typeof like !== 'object') return edit
-  const kind = tagOf(like)
-  if (kind === 'Date') {
-    if (typeof edit !== 'string') return edit
-    const date = new Date(edit)
-    return Number.isNaN(date.getTime()) ? edit : date
+  if (isDate(edit)) return isPlainObject(like) && Object.hasOwn(like, '$date') ? edit : new Date(edit.$date)
+  if (typeof edit === 'string') return isValidDate(like) && isInstant(edit) ? new Date(edit) : edit
+  if (Array.isArray(edit)) {
+    const items = Array.isArray(like) ? like : []
+    return edit.map((item, index) => revive(item, items[Math.min(index, items.length - 1)]))
   }
-  if (Array.isArray(like)) {
-    if (!Array.isArray(edit)) return edit
-    return edit.map((item, index) => revive(item, like.length === 0 ? undefined : like[Math.min(index, like.length - 1)]))
-  }
-  if (!isPlainObject(like) || edit === null || typeof edit !== 'object' || Array.isArray(edit)) return edit
-  const revived: Record<string, unknown> = {}
-  for (const [key, item] of Object.entries(edit)) revived[key] = revive(item, (like as Record<string, unknown>)[key])
-  return revived
+  if (!isPlainObject(edit)) return edit
+  const own = isPlainObject(like) ? like : {}
+  return Object.fromEntries(Object.entries(edit).map(([key, item]) => [key, revive(item, own[key])]))
+}
+
+/** Whether a text is a day or an instant as ISO has it: '2026-02-01', '2026-02-01T18:30:00.000Z'. */
+function isInstant(text: string): boolean {
+  return /^\d{4}-\d\d-\d\d(?:T[\d:.]+(?:Z|[+-][\d:]+)?)?$/.test(text) && !Number.isNaN(Date.parse(text))
 }
 
 function constructorName(value: object): string | undefined {

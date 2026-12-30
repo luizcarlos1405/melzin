@@ -1,13 +1,19 @@
 // What a story's frame does for the check that looks for what its view can't hold (routes/limits.ts): it
-// says what the story has, as data, and renders the story again with changes to its args. The frame loads
-// this when it's asked, so one that someone looks at doesn't carry it.
+// says what the story has, as data, and renders the story again with changes to its args. And what it does
+// for someone who looks for that by hand: it says what there is to try, as edits to the args. The frame
+// loads this when it's asked, so one that's only looked at doesn't carry it.
 
+import type { FrameTakes, FrameTry } from '../frame-state.ts'
 import { changed, pathText, valueAt, type Change } from '../hostile/change.ts'
 import { namesOfKey } from '../hostile/copies.ts'
 import { heldTo, sayHowMuch } from '../hostile/held.ts'
+import { withFixed } from '../hostile/limits.ts'
 import { outlineOfArgs, type ArgsOutline, type StoryOutline } from '../hostile/outline.ts'
+import { triesOf, type Try } from '../hostile/tries.ts'
 import type { Args } from '../types.ts'
+import { CALLBACK_PROP } from './callbacks.ts'
 import { composeStory, type ComposedStory, type ComposeInput } from './compose.ts'
+import { describeArg } from './values.ts'
 
 /**
  * The story as data: its args, what the file's other stories set, the text the page shows, and what it's held to. Only the
@@ -29,6 +35,36 @@ export function outlineOf(story: ComposedStory, { file, stories, preview }: Omit
   }
   const others = Object.keys(stories).flatMap((name) => (name === main ? [] : argsOf(name)))
   return { args, others, shown: shownText(doc), ...heldTo({ args, others, ...story.limits }) }
+}
+
+/** What to try the story's view with, as edits to its args. `now`: the args its page shows, with the edits there are. */
+export function triesWith({ args }: Pick<ComposedStory, 'args'>, outline: StoryOutline, { props, keys: views }: FrameTakes, now: Args): FrameTry[] {
+  const shown = outlineOfArgs(now)
+  const keeping = (names: readonly string[]) => triesOf({ ...outline, limits: withFixed(outline.limits, names) }, props, views, shown)
+  return keeping([]).flatMap((each) => {
+    const { edits, stay } = editsOf(args, each)
+    if (stay.length === 0) return tryOf(each, edits)
+    // What JSON can't hold can't be edited, and what goes with it stays too then, like the open one of tabs that each have a component
+    const other = keeping(stay).find(({ of }) => of === each.of)
+    return other === undefined ? [] : tryOf(other, editsOf(args, other).edits)
+  })
+}
+
+const tryOf = ({ label }: Try, edits: FrameTry['edits']): FrameTry[] => (Object.keys(edits).length === 0 ? [] : [{ label, edits }])
+
+/** The edits that change a story's args so, and the args that can't have theirs, as JSON can't hold them. */
+function editsOf(args: Args, { changes, keys }: Try): { edits: Record<string, unknown>; stay: string[] } {
+  const next = changed(args, changes, keys, true)
+  const edits: Record<string, unknown> = {}
+  const stay: string[] = []
+  for (const [name, value] of Object.entries(args)) {
+    if (next[name] === value || (CALLBACK_PROP.test(name) && typeof value === 'function')) continue
+    const { json } = describeArg(name, next[name], true)
+    if (!Object.hasOwn(next, name)) edits[name] = undefined
+    else if (json !== undefined) edits[name] = JSON.parse(json)
+    else stay.push(name)
+  }
+  return { edits, stay }
 }
 
 /** Elements whose text the page doesn't show, or shows in a control that scrolls it or that the system draws. */
