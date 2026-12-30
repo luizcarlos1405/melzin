@@ -13,9 +13,6 @@ export interface TypeSources {
   resolve(specifier: string, importer: string): Promise<string | undefined>
 }
 
-/** The files a view's types lead through, one after another, at most: past it, what's further is unknown. */
-const MOST_ROUNDS = 24
-
 /** The shape of each prop that the view in this file takes, by name; undefined when the file can't be read as one. */
 export async function viewFields(view: string, sources: TypeSources): Promise<Fields | undefined> {
   const read = await sources.read(view)
@@ -28,9 +25,10 @@ export async function viewFields(view: string, sources: TypeSources): Promise<Fi
     const file = path === undefined ? undefined : await sources.read(path)
     return path === undefined || file === undefined ? null : { path, ...file.types }
   }
-  for (let round = 1; ; round++) {
+  // What it wants comes to an end, as it only follows a type so far
+  for (;;) {
     const { fields, wanted } = fieldsOf(takes, { path: view, ...types }, (specifier, from) => known.get(keyOf(specifier, from)))
-    if (wanted.length === 0 || round === MOST_ROUNDS) return fields
+    if (wanted.length === 0) return fields
     await Promise.all(wanted.map(async ({ specifier, from }) => known.set(keyOf(specifier, from), await load(specifier, from))))
   }
 }

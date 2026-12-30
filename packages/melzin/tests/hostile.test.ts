@@ -3,7 +3,7 @@
 // have tests of their own (hostile-change.test.ts), and limits.test.ts runs it all on real views.
 
 import { describe, expect, test } from 'bun:test'
-import type { Fields } from '../src/analyzer/shape.ts'
+import type { Field, Fields } from '../src/analyzer/shape.ts'
 import type { Problem } from '../src/canvas/core/checks.ts'
 import { changed, pathText, sizeOf, type Change } from '../src/hostile/change.ts'
 import { heldTo, sayHowMuch, type HeldInput } from '../src/hostile/held.ts'
@@ -23,8 +23,8 @@ const say = (change: Change) => `${pathText(change.at)} ${'without' in change ? 
 
 describe("a story's outline", () => {
   test('has its args as data, and says of the rest only that it is there', () => {
-    const args = { title: 'Lunch', at: new Date(), onvote() {}, note: undefined, tags: ['a', undefined], author: { name: 'Ana', born: undefined, pick() {} }, total: Number.NaN, map: new Map() }
-    expect(outlineOfArgs(args)).toEqual({ title: 'Lunch', at: {}, onvote: {}, tags: ['a', {}], author: { name: 'Ana', pick: {} }, total: {}, map: {} })
+    const args = { title: 'Lunch', at: new Date(0), never: new Date(Number.NaN), onvote() {}, note: undefined, tags: ['a', undefined], author: { name: 'Ana', born: undefined, pick() {} }, total: Number.NaN, map: new Map() }
+    expect(outlineOfArgs(args)).toEqual({ title: 'Lunch', at: { $date: '1970-01-01T00:00:00.000Z' }, never: {}, onvote: {}, tags: ['a', {}], author: { name: 'Ana', pick: {} }, total: {}, map: {} })
     class Poll {
       title = 'Lunch'
     }
@@ -157,11 +157,46 @@ describe('the hostile states', () => {
       [{ at: ['columns'], items: 1 }, { at: ['steps'], items: 1 }],
       [{ at: ['steps', 0, 'id'], is: 'three' }],
     ])
+    // As it is when its type names it among what else it can be
+    const price: Fields = { price: { shape: { is: 'either', of: [{ is: 'choice', of: ['Free'] }, { is: 'number' }, { is: 'either', of: [{ is: 'choice', of: ['Ask us'] }, { is: 'text' }] }] } } }
+    for (const named of ['Free', 'Ask us']) expect(madeOf({ price: named }, { takes: price })).toEqual([])
+    expect(madeOf({ price: 'Sold out' }, { takes: price })).toHaveLength(2)
     // One whose items only say one of a few things of themselves can have more
     const rows: Fields = { rows: { shape: { is: 'list', of: { is: 'object', has: { state: { shape: { is: 'choice', of: ['ok', 'late'] } } } } } } }
     expect(madeOf({ rows: [{ state: 'ok' }, { state: 'late' }] }, { takes: rows })[2]).toEqual([{ at: ['rows'], items: 12 }])
     // And a closed one, as many as its limit says
     expect(madeOf({ columns: ['left', 'right'] }, { takes: { columns: takes.columns! }, limits: { columns: [2, 4] } })).toEqual([[{ at: ['columns'], items: 4 }]])
+  })
+
+  test("leave an icon's paths alone", () => {
+    const paths = [{ d: 'M12 4.5v15m7.5-7.5h-15' }, { d: 'm2.25 12 8.954-8.955c.44-.439 1.152-.439 1.591 0L21.75 12z' }]
+    expect(madeOf({ icon: { box: '0 0 24 24', paths } })).toEqual([])
+    expect(madeOf({ lines: ['M 3,3 L 9,9'] })).toEqual([])
+    expect(madeOf({ icons: [{ d: 'M5 12h14' }] })).toEqual([])
+    // Though it's only one of what it's drawn with
+    expect(madeOf({ shapes: [{ cx: 4, r: 2 }, { fill: 'none', 'stroke-width': 2, d: 'M5 12h14' }] }, { shown: '' })).toEqual([])
+    expect(madeOf({ shapes: [{ tag: 'circle', cx: 4, r: 2 }, { tag: 'path', d: 'M5 12h14' }] }, { shown: '' })).toEqual([])
+    // Shapes with no path can be a chart's points
+    expect(madeOf({ points: [{ x: 4, y: 2 }, { x: 5, y: 3 }] })).toHaveLength(3)
+    // Three numbers don't make one
+    for (const list of [['2026-01-02', '2026-01-03'], [null, 3]]) expect(madeOf({ list }, { shown: '' })).toHaveLength(3)
+    // Nor is one of a list's texts that reads as one
+    expect(madeOf({ list: ['M5 12h14', 'Home'] }, { shown: '' })).toHaveLength(3)
+    // A unit and a size begin as one does, and the shortest line has three numbers
+    for (const unit of ['m2', 'M4', 'M 2.5', 'm3 2']) expect(madeOf({ units: [unit] }, { shown: '' })).toHaveLength(2)
+    // And so do words
+    expect(madeOf({ sizes: ['M', 'L'] }, { shown: '' })).toHaveLength(3)
+    expect(madeOf({ rows: [{ d: 'Monday 12' }] }, { shown: '' })).toHaveLength(2)
+  })
+
+  test("are of a list whose items have an icon's path beside their data, and of a drawing's when the limits say how much of it there is", () => {
+    const icon = 'M3 12l9-9 9 9M5 10v10h14V10'
+    const items = [{ label: 'Home', icon }, { label: 'Polls', icon }]
+    expect(madeOf({ items }, { shown: '' })).toEqual([[{ at: ['items'], items: 0 }], [{ at: ['items'], items: 1 }], [{ at: ['items'], items: 12 }]])
+    // A map's places, and a menu of the paths by their names
+    expect(madeOf({ places: [{ name: 'SP', d: icon }] }, { shown: '' })).toHaveLength(2)
+    expect(madeOf({ items: [{ label: 'Home', icon: { paths: [icon, icon] } }] }, { shown: '' })).toEqual([[{ at: ['items'], items: 0 }], [{ at: ['items'], items: 12 }]])
+    expect(madeOf({ strokes: [icon, icon] }, { limits: { strokes: [1, 6] } })).toEqual([[{ at: ['strokes'], items: 1 }], [{ at: ['strokes'], items: 6 }]])
   })
 
   test('make an email longer as the one word it is', () => {
@@ -192,6 +227,33 @@ describe('the hostile states', () => {
     expect(madeOf({ note: 'Bring it' }, { takes, limits: { note: 'fixed' } })).toEqual([])
   })
 
+  test("leave out what one of a union's objects can miss only where it can be missing", () => {
+    const at = { shape: { is: 'text' }, optional: true } as const
+    const kind = (name: string): Fields[string] => ({ shape: { is: 'choice', of: [name] } })
+    const takes = (note: Fields, meeting: Fields): Fields => ({ entries: { shape: { is: 'list', of: { is: 'either', of: [{ is: 'object', has: { kind: kind('note'), ...note } }, { is: 'object', has: { kind: kind('meeting'), ...meeting } }] } } } })
+    const [note, meeting] = [{ kind: 'note', at: '9:00' }, { kind: 'meeting', at: '10:00' }]
+    const missingOf = (entries: object[], ofNote: Fields = { at }, ofMeeting: Fields = { at: text }) => statesOf({ entries }, { takes: takes(ofNote, ofMeeting), limits: { entries: [entries.length, entries.length] } }).flatMap(({ trials }) => trials)
+    expect(missingOf([note, meeting])).toEqual([{ change: { at: ['entries', 0, 'at'], without: true } }])
+    expect(missingOf([note, meeting, note])).toEqual([{ change: { at: ['entries', 0, 'at'], without: true }, along: [['entries', 2, 'at']] }])
+    expect(missingOf([meeting])).toEqual([])
+    // Every one can, or has it left out already
+    expect(missingOf([note, note, { kind: 'note' }])).toEqual([{ change: { at: ['entries', null, 'at'], without: true } }])
+    // One that only can be null is
+    const canBeNull = { at: { ...text, null: true } } as const
+    expect(missingOf([note, meeting], canBeNull)).toEqual([{ change: { at: ['entries', 0, 'at'], is: null } }])
+    // And one that's null already stays there, when it can't be left out
+    const unknownYet = { kind: 'meeting', at: null }
+    expect(missingOf([note, unknownYet], { at }, canBeNull)).toEqual([{ change: { at: ['entries', 0, 'at'], without: true } }])
+    expect(missingOf([note, unknownYet], canBeNull, canBeNull)).toEqual([{ change: { at: ['entries', null, 'at'], is: null } }])
+    expect(missingOf([note, unknownYet], { at }, { at: { ...at, null: true } })).toEqual([{ change: { at: ['entries', null, 'at'], without: true } }])
+    // Each as its own kind can
+    const kinds: Field = { shape: { is: 'list', of: { is: 'either', of: [['a', at], ['b', canBeNull.at], ['c', text]].map(([name, own]) => ({ is: 'object', has: { kind: kind(name as string), at: own as Field } })) } } }
+    const each = ['a', 'b', 'c'].map((kind) => ({ kind, at: '9:00' }))
+    const missingEach = (entries: object[]) => statesOf({ entries }, { takes: { entries: kinds }, limits: { entries: [entries.length, entries.length] } }).flatMap(({ trials }) => trials.map(({ change }) => change))
+    expect(missingEach(each)).toEqual([{ at: ['entries', 0, 'at'], without: true }, { at: ['entries', 1, 'at'], is: null }])
+    expect(missingEach([each[0]!, each[1]!, { kind: 'b', at: null }])).toEqual([{ at: ['entries', 0, 'at'], without: true }, { at: ['entries', 1, 'at'], is: null }])
+  })
+
   test('are each value of a type that no story of the file shows, alone', () => {
     const takes: Fields = {
       kind: { shape: { is: 'choice', of: ['sale', 'refund', 'fee', 3] } },
@@ -211,6 +273,11 @@ describe('the hostile states', () => {
     expect(madeOf(args, { ...given, limits: 'fixed' })).toEqual([])
     expect(madeOf({ kind: 'sale' }, { takes: { kind: takes.kind! }, limits: { kind: 'fixed' } })).toEqual([])
     expect(madeOf({ size: 'small' }, { takes: { size: { shape: { is: 'choice', of: ['small'] } }, tone: { shape: { is: 'choice', of: ['quiet'] }, optional: true } } })).toEqual([[{ at: ['tone'], is: 'quiet' }]])
+    // One left out shows its default already, where the view's code says it
+    const defaults: Fields = { closable: { shape: { is: 'boolean' }, optional: true, default: true }, tone: { shape: { is: 'choice', of: ['quiet', 'loud'] }, optional: true, default: 'quiet' } }
+    expect(madeOf({}, { takes: defaults })).toEqual([[{ at: ['closable'], is: false }], [{ at: ['tone'], is: 'loud' }]])
+    // One that the story sets shows that
+    expect(madeOf({ closable: false }, { takes: { closable: defaults.closable! } })).toEqual([[{ at: ['closable'], without: true }], [{ at: ['closable'], is: true }]])
   })
 
   test("don't change a member that tells a union's objects apart by itself", () => {
@@ -385,6 +452,10 @@ describe('what points to the items that go', () => {
     // A list of what's chosen has the one
     expect(ways({ rows: tabs, chosen: ['home', 'plan'] }, ['rows'], 1)).toEqual([['chosen items 1', 'chosen[] is home']])
     expect(ways({ rows: tabs, chosen: ['home', 'plan'] }, ['rows'], 0)).toEqual([['chosen items 0']])
+    // By numbers too, where its name says that those are ids
+    const numbered = [{ id: 101 }, { id: 102 }]
+    expect(ways({ rows: numbered, selectedIds: [102] }, ['rows'], 1)).toEqual([['selectedIds items 1', 'selectedIds[] is 101']])
+    expect(ways({ rows: numbered, sizes: [102] }, ['rows'], 1)).toEqual([])
     // By their places, like a graph's links
     expect(ways({ nodes: tabs, links: [{ from: 0, to: 2 }] }, ['nodes'], 1)).toEqual([['links[].to is 0'], ['links[].to is 1']])
     expect(ways({ nodes: tabs, links: [{ from: 0, to: 2 }] }, ['nodes'], 0)).toEqual([['links items 0'], ['links[].to is 0']])
@@ -544,6 +615,13 @@ describe('the search for what breaks a view', () => {
     expect(search([lists(12)], sized((labels, values) => labels > 7 && values > 7)).found).toEqual(['labels items 8 + values items 8: it spills'])
   })
 
+  test('changes the same member of several items at once, which its path says nothing of', () => {
+    const states: State[] = [{ throws: 'limit', trials: [{ change: { at: ['rows', 0, 'at'], without: true }, along: [['rows', 2, 'at']] }] }]
+    const { found, renders } = search(states, (changes) => (changes.length === 0 ? {} : { threw: 'no time' }))
+    expect(found).toEqual(['rows[].at without + rows[].at without: no time'])
+    expect(renders.every((each) => each.startsWith('as it is') || each.startsWith('rows[].at without + rows[].at without'))).toBe(true)
+  })
+
   test("says nothing of a story whose play couldn't be done, and looks at the rest without what it looks for", () => {
     const states: State[] = [longTexts({ a: 60, b: 60 }), { throws: 'limit', trials: [{ change: { at: ['a'], without: true } }] }]
     const view = (changes: readonly Change[]): Answer => (changes.some(({ at }) => at[0] === 'a') ? { lost: 'no button' } : sizeAt(changes, 'b') > 7 ? { breaks: ['b spills'] } : {})
@@ -693,6 +771,10 @@ describe('a limit found, as a problem', () => {
     expect(of([{ change: { at: ['a'], items: 0 }, own: 3 }])).toEqual({ level: 'note', kind: 'limit', args: ['a'], change: 'items', items: 0 })
     expect(of([{ change: { at: ['note'], without: true } }])).toEqual({ level: 'note', kind: 'limit', args: ['note'], change: 'without' })
     expect(of([{ change: { at: ['kind'], is: 'refund' } }])).toEqual({ level: 'note', kind: 'limit', args: ['kind'], change: 'value', value: 'refund' })
+  })
+
+  test('says a member that several items miss once', () => {
+    expect(of([{ change: { at: ['rows', 0, 'at'], without: true }, along: [['rows', 2, 'at']] }])).toEqual({ level: 'note', kind: 'limit', args: ['rows[].at'], change: 'without' })
   })
 
   test('says of several only which they are', () => {

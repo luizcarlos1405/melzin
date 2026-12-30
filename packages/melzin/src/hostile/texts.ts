@@ -20,14 +20,6 @@ export function emailParts(text: string): [name: string, rest: string] {
   return name === undefined || rest === undefined ? [text, ''] : [name, rest]
 }
 
-/** Where a link or a picture leads: https://example.com/a.png, /polls on this site, ./ana.png or data: itself. */
-const ADDRESS = /^(?:(?:[a-z][\w+.-]*:\/\/|(?:data|blob):|\.{0,2}\/)\S*|\S+\.(?:avif|gif|jpe?g|png|svg|webp))$/i
-
-/** Whether a text is an address, which leads somewhere rather than being read. */
-export function isAddress(text: string): boolean {
-  return ADDRESS.test(text)
-}
-
 /** A text of this many characters: its own words over and over, or an email whose name is as long as that takes. */
 export function textOf(text: string, length: number): string {
   // Its line breaks stay, since a page can keep them: an address on three lines has more lines, not longer ones
@@ -44,13 +36,14 @@ export function textOf(text: string, length: number): string {
   return cut.join('') + rest
 }
 
-/** One word of this many letters, out of the text's own: 'Checkoutdesigncheckoutde'. */
-export function wordOf(text: string, length: number): string {
-  const own = Array.from(text).filter((each) => /\p{L}/u.test(each))
-  if (own.length === 0) return text
+/** One word of this many letters, out of the text's own and its digits: 'Checkoutdesigncheckoutde', 'Step1step1st'. `from`: how many are left out before it. */
+export function wordOf(text: string, length: number, from = 0): string {
+  if (!/\p{L}/u.test(text)) return text
+  const own = Array.from(text).filter((each) => /[\p{L}\p{N}]/u.test(each))
   const long = [...own]
-  while (long.length < length) long.push(...own.map((each) => each.toLowerCase()))
-  return long.slice(0, length).join('')
+  // A letter for each: a small İ is written as two
+  while (long.length < from + length) long.push(...own.map((each) => Array.from(each.toLowerCase())[0]!))
+  return long.slice(from, from + length).join('')
 }
 
 /** The letters in a text's longest word: what a box has to hold on one line. */

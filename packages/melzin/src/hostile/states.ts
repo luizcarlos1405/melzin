@@ -9,19 +9,22 @@
 //
 // Pure: a story's outline and its view's types come in, and the states go out.
 
-import type { Field, Fields, Literal } from '../analyzer/shape.ts'
-import { pathText, type Change, type Path, type Step } from './change.ts'
-import { isId } from './copies.ts'
+import type { Field, Fields, Literal, Shape } from '../analyzer/shape.ts'
+import { isAddress, isId } from '../canvas/core/another.ts'
+import { isInside, pathText, type Change, type Path, type Step } from './change.ts'
 import { limitAt, type Bounds, type Limits } from './limits.ts'
-import { isList, type ArgsOutline, type Outline, type StoryOutline } from './outline.ts'
+import { isList, isObject, type ArgsOutline, type Outline, type StoryOutline } from './outline.ts'
 import { placesIn, type Place } from './places.ts'
 import { pointing } from './pointers.ts'
-import { flat, isAddress, isEmail, longestWord } from './texts.ts'
+import { flat, isEmail, longestWord } from './texts.ts'
 
 /** A change to try. */
 export interface Trial {
   change: Change
-  /** The other lists as long as the one it changes, which it changes too: a chart's values go with its labels. */
+  /**
+   * What it changes too: the other lists as long as the one it changes, as a chart's values go with its labels, or the
+   * same member of the other items that can miss it.
+   */
   along?: readonly Path[]
   /** How far the story itself goes: the text's characters, its longest word's letters, the list's items. */
   own?: number
@@ -39,6 +42,11 @@ export interface State {
    * only shown, like a key the view looks something up by, and is to be left alone ('key').
    */
   throws: 'limit' | 'key'
+}
+
+/** A state of a story, with what it's of: longer texts, long words, no items, one, many, what can be missing left out, or a value its type names. */
+export interface HostileState extends State {
+  of: 'texts' | 'words' | 'none' | 'one' | 'many' | 'missing' | 'choice'
 }
 
 /** The changes a trial makes. */
@@ -61,48 +69,57 @@ const LONG_WORD = 24
 const LONG_EMAIL = 36
 
 /** `takes`: the props the view takes, by its types; undefined when they can't be read. */
-export function hostileStates({ args, others, shown, limits }: Pick<StoryOutline, 'args' | 'others' | 'shown' | 'limits'>, takes: Fields | undefined): State[] {
+export function hostileStates({ args, others, shown, limits }: Pick<StoryOutline, 'args' | 'others' | 'shown' | 'limits'>, takes: Fields | undefined): HostileState[] {
   const places = [...placesIn(args, takes)]
   const texts = shownTexts(places, shown, limits)
-  const lists = listsOf(places, limits)
-  // A list in another's item has some items, as a table's row has its cells, unless the file says how few it can have
-  const emptied = lists.filter(({ at, limit }) => limit?.least !== undefined || at.every((step) => typeof step === 'string'))
-  const states: State[] = [
-    { throws: 'key', trials: texts.flatMap(longer) },
-    { throws: 'key', trials: texts.flatMap(oneWord) },
-    { throws: 'limit', trials: withWays(sideBySide(emptied.flatMap((list) => fewer(list)[0] ?? [])), emptied, places) },
-    { throws: 'limit', trials: withWays(sideBySide(emptied.flatMap((list) => fewer(list)[1] ?? [])), emptied, places) },
-    { throws: 'key', trials: sideBySide(lists.flatMap(more)) },
-    { throws: 'limit', trials: missing(places, limits) },
-    ...choices(places, args, others, takes, limits).map((trial): State => ({ throws: 'limit', trials: [trial] })),
+  // The first one at each path, as the others are like it
+  const lists = [...Map.groupBy(places.flatMap((place) => dataList(place, limits) ?? []), ({ at }) => pathText(at)).values()].map(([first]) => first!)
+  const emptied = lists.filter(canEmpty)
+  const states: HostileState[] = [
+    { of: 'texts', throws: 'key', trials: texts.flatMap(longer) },
+    { of: 'words', throws: 'key', trials: texts.flatMap(oneWord) },
+    { of: 'none', throws: 'limit', trials: withWays(sideBySide(emptied.flatMap((list) => fewer(list)[0] ?? [])), emptied, places) },
+    { of: 'one', throws: 'limit', trials: withWays(sideBySide(emptied.flatMap((list) => fewer(list)[1] ?? [])), emptied, places) },
+    { of: 'many', throws: 'key', trials: sideBySide(lists.flatMap(more)) },
+    { of: 'missing', throws: 'limit', trials: missing(places, limits) },
+    ...choices(places, args, others, takes, limits).map((trial): HostileState => ({ of: 'choice', throws: 'limit', trials: [trial] })),
   ]
   // What the stories file says comes first, apart: whether a view holds that doesn't hang on what else is tried with it
   const isSaid = ({ declared }: Trial) => declared === true
-  const said = states.map((state): State => ({ ...state, trials: state.trials.filter(isSaid) }))
-  const rest = states.map((state): State => ({ ...state, trials: state.trials.filter((trial) => !isSaid(trial)) }))
+  const said = states.map((state) => ({ ...state, trials: state.trials.filter(isSaid) }))
+  const rest = states.map((state) => ({ ...state, trials: state.trials.filter((trial) => !isSaid(trial)) }))
   return [...said, ...rest].filter((state) => state.trials.length > 0)
 }
 
-/** A text that the page shows, or that has a limit. */
-interface ShownText {
+/** A text of an app's data. */
+export interface DataText {
   at: Path
   text: string
   limit?: Bounds
 }
 
-/** The texts to try longer: the first one shown at each path, as a list's items show the same way. */
-function shownTexts(places: readonly Place[], shown: string, limits: Limits): ShownText[] {
-  const found = new Map<string, ShownText>()
-  for (const { at, value, field } of places) {
-    const path = pathText(at)
-    if (typeof value !== 'string' || found.has(path)) continue
-    const limit = limitAt(limits, at)
-    if (limit === 'fixed') continue
-    // One of a few that the type names isn't data
-    const isData = field?.shape.is !== 'choice' && canGrow(value) && isIn(shown, value)
-    if (limit !== undefined ? flat(value) !== '' : isData) found.set(path, { at, text: value, ...(limit === undefined ? {} : { limit }) })
+/** The texts to try longer: the first one that the page shows, or that has a limit, at each path, as a list's items show the same way. */
+export function shownTexts(places: readonly Place[], shown: string, limits: Limits): DataText[] {
+  const found = new Map<string, DataText>()
+  for (const place of places) {
+    const text = found.has(pathText(place.at)) ? undefined : dataText(place, limits)
+    if (text !== undefined && (text.limit !== undefined || isIn(shown, text.text))) found.set(pathText(place.at), text)
   }
   return [...found.values()]
+}
+
+/** What's at a place, if it's a text that an app's data can have longer: one with a limit, or that no type names and whose form doesn't say how long it is. */
+export function dataText({ at, value, field }: Place, limits: Limits): DataText | undefined {
+  if (typeof value !== 'string') return undefined
+  const limit = limitAt(limits, at)
+  if (limit === 'fixed') return undefined
+  if (limit !== undefined) return flat(value) === '' ? undefined : { at, text: value, limit }
+  return canGrow(value) && !isNamed(value, field?.shape) ? { at, text: value } : undefined
+}
+
+/** Whether a text is one of a few that its type names, also among what else it can be: 'Free' of `'Free' | number`. */
+function isNamed(text: string, shape: Shape | undefined): boolean {
+  return shape?.is === 'choice' || (shape?.is === 'either' && shape.of.some((each) => (each.is === 'choice' ? each.of.includes(text) : isNamed(text, each))))
 }
 
 /**
@@ -121,8 +138,9 @@ function canGrow(value: string): boolean {
 }
 
 /** Whether the page shows this text, whole: on its own, or as words in another. */
-function isIn(shown: string, value: string): boolean {
+export function isIn(shown: string, value: string): boolean {
   const text = flat(value)
+  if (text === '') return false
   const isWord = (char: string | undefined) => char !== undefined && /[\p{L}\p{N}]/u.test(char)
   for (let at = shown.indexOf(text); at >= 0; at = shown.indexOf(text, at + 1)) {
     if (!isWord(shown[at - 1]) && !isWord(shown[at + text.length])) return true
@@ -130,12 +148,14 @@ function isIn(shown: string, value: string): boolean {
   return false
 }
 
-function longer({ at, text, limit }: ShownText): Trial[] {
+/** A text as long as real data goes, or up to its limit. */
+export function longer({ at, text, limit }: DataText): Trial[] {
   const own = Array.from(flat(text)).length
   return grown(own, limit?.most, (size) => ({ at, text: size }), isEmail(text) ? LONG_EMAIL : Math.max(LEAST, Math.min(TIMES * own, own + MORE_TEXT)))
 }
 
-function oneWord({ at, text, limit }: ShownText): Trial[] {
+/** A text as one long word. */
+export function oneWord({ at, text, limit }: DataText): Trial[] {
   // An email is one word already
   if (isEmail(text)) return []
   const own = longestWord(text)
@@ -151,8 +171,8 @@ function grown(own: number, declared: number | undefined, change: (size: number)
   return size <= own ? [] : [{ change: change(size), own, ...(declared === undefined ? {} : { declared: true }) }]
 }
 
-/** A list of the story's, with something in it. */
-interface OwnList {
+/** A list of an app's data, with something in it. */
+export interface DataList {
   at: Path
   count: number
   /** The fewest and the most it can have, by its type: as many as it has when the type names its items, or their ids. */
@@ -161,29 +181,28 @@ interface OwnList {
   limit?: Bounds
 }
 
-/** The lists to try with other items: the first one at each path. */
-function listsOf(places: readonly Place[], limits: Limits): OwnList[] {
-  const found = new Map<string, OwnList>()
-  for (const { at, value, field } of places) {
-    const path = pathText(at)
-    if (!isList(value) || value.length === 0 || found.has(path)) continue
-    const limit = limitAt(limits, at)
-    if (limit === 'fixed') continue
-    const { of: item, least = 0, most = Infinity } = field?.shape.is === 'list' ? field.shape : {}
-    const isClosed = item?.is === 'choice' || (item?.is === 'object' && Object.entries(item.has).some(([name, each]) => isId(name) && each.shape.is === 'choice'))
-    found.set(path, { at, count: value.length, least, most: isClosed ? value.length : most, ...(limit === undefined ? {} : { limit }) })
-  }
-  return [...found.values()]
+/** What's at a place, if it's a list to try with other items. A drawing isn't data, unless the stories file says how much of it there can be. */
+export function dataList({ at, value, field }: Place, limits: Limits): DataList | undefined {
+  const limit = limitAt(limits, at)
+  if (!isList(value) || value.length === 0 || limit === 'fixed' || (limit === undefined && isDrawing(value))) return undefined
+  const { of: item, least = 0, most = Infinity } = field?.shape.is === 'list' ? field.shape : {}
+  const isClosed = item?.is === 'choice' || (item?.is === 'object' && Object.entries(item.has).some(([name, each]) => isId(name) && each.shape.is === 'choice'))
+  return { at, count: value.length, least, most: isClosed ? value.length : most, ...(limit === undefined ? {} : { limit }) }
+}
+
+/** Whether to try a list with fewer items: one in another's item has some, as a table's row has its cells, unless the stories file says how few it can have. */
+export function canEmpty({ at, limit }: DataList): boolean {
+  return limit?.least !== undefined || at.every((step) => typeof step === 'string')
 }
 
 /** With no items, and with one; or with the fewest it can have, which stand for none. */
-function fewer({ at, count, least: ofType, limit }: OwnList): Trial[][] {
+export function fewer({ at, count, least: ofType, limit }: DataList): Trial[][] {
   const least = limit?.least ?? ofType
   const said = limit?.least === undefined ? {} : { declared: true as const }
   return (least === 0 ? [0, 1] : [least]).map((items) => (items < count ? [{ change: { at, items }, own: count, ...said }] : []))
 }
 
-function more({ at, count, most, limit }: OwnList): Trial[] {
+export function more({ at, count, most, limit }: DataList): Trial[] {
   return grown(count, limit?.most, (size) => ({ at, items: size }), Math.min(most, Math.max(LEAST, Math.min(TIMES * count, count + MORE_ITEMS))))
 }
 
@@ -194,7 +213,7 @@ function sideBySide(trials: readonly Trial[]): Trial[] {
 }
 
 /** What goes with fewer items: the lists as long that don't change with these, as they have limits of their own, and what points to the items that go. */
-function withWays(trials: readonly Trial[], lists: readonly OwnList[], places: readonly Place[]): Trial[] {
+function withWays(trials: readonly Trial[], lists: readonly DataList[], places: readonly Place[]): Trial[] {
   return trials.map((trial) => {
     const { change, along = [], own } = trial
     if (!('items' in change)) return trial
@@ -208,17 +227,38 @@ function withWays(trials: readonly Trial[], lists: readonly OwnList[], places: r
   })
 }
 
-/** Everything the types say can be missing, left out, or null when only that is what it can be: in every item of a list at once. */
-function missing(places: readonly Place[], limits: Limits): Trial[] {
-  const found = new Map<string, Trial>()
+/**
+ * Everything the types say can be missing, left out, or null when only that is what it can be: in every item of a list
+ * at once, but for those that always have it, being another of a union's objects.
+ */
+export function missing(places: readonly Place[], limits: Limits): Trial[] {
+  const byPath = new Map<string, { without: Path[]; none: Path[]; areNull: number; stay: number }>()
+  let gone: Path | undefined
   for (const { at, value, field } of places) {
-    if (value === null || (field?.optional !== true && field?.null !== true) || limitAt(limits, at) === 'fixed') continue
-    const everyItem = at.map((step): Step => (typeof step === 'number' ? null : step))
-    found.set(pathText(at), { change: field.optional === true ? { at: everyItem, without: true } : { at: everyItem, is: null } })
+    // What's in one that's left out goes with it, and comes right after it
+    if (limitAt(limits, at) === 'fixed' || (gone !== undefined && isInside(at, gone))) continue
+    const found = byPath.get(pathText(at)) ?? { without: [], none: [], areNull: 0, stay: 0 }
+    byPath.set(pathText(at), found)
+    if (value === null) found.areNull += field?.optional === true ? 0 : 1
+    else if (field?.optional !== true && field?.null !== true) found.stay++
+    else {
+      const paths = field.optional === true ? found.without : found.none
+      paths.push(at)
+      gone = at
+    }
   }
-  // What's in one that's left out goes with it
-  const isInside = (at: Path) => at.some((_, index) => index > 0 && found.has(pathText(at.slice(0, index))))
-  return [...found.values()].filter(({ change }) => !isInside(change.at))
+  return [...byPath.values()].flatMap(({ without, none, areNull, stay }) => {
+    // `others`: how many of the items have one that the change isn't for
+    const trial = ([first, ...along]: readonly Path[], others: number, change: (at: Path) => Change): Trial[] => {
+      if (first === undefined) return []
+      if (others === 0) return [{ change: change(first.map((step): Step => (typeof step === 'number' ? null : step))) }]
+      return [{ change: change(first), ...(along.length === 0 ? {} : { along }) }]
+    }
+    return [
+      ...trial(without, none.length + areNull + stay, (at) => ({ at, without: true })),
+      ...trial(none, without.length + stay, (at) => ({ at, is: null })),
+    ]
+  })
 }
 
 /**
@@ -231,6 +271,10 @@ function choices(places: readonly Place[], args: ArgsOutline, others: readonly A
   for (const { at, value } of places) note(at, value)
   for (const each of others) for (const { at, value } of placesIn(each, undefined)) note(at, value)
 
+  // A prop the story leaves out shows what the view takes it for: its default, or false for a true or false
+  const unset = Object.entries(takes ?? {}).filter(([name]) => !Object.hasOwn(args, name))
+  for (const [name, field] of unset) note([name], field.default ?? false)
+
   const trials: Trial[] = []
   const tried = new Set<string>()
   const tryEach = (at: Path, field: Field) => {
@@ -238,12 +282,24 @@ function choices(places: readonly Place[], args: ArgsOutline, others: readonly A
     const values: readonly Literal[] = field.shape.is === 'boolean' ? [true, false] : field.shape.is === 'choice' ? field.shape.of : []
     if (tried.has(path) || values.length > MOST_CHOICES || limitAt(limits, at) === 'fixed') return
     tried.add(path)
-    // A value left out is what the view takes it for: false, for a true or false
-    const seen = shows.get(path) ?? new Set([false])
-    trials.push(...values.filter((value) => !seen.has(value)).map((is): Trial => ({ change: { at, is } })))
+    trials.push(...values.filter((value) => shows.get(path)?.has(value) !== true).map((is): Trial => ({ change: { at, is } })))
   }
   for (const { at, field, inUnion } of places) if (field !== undefined && !inUnion) tryEach(at, field)
-  // A prop the story leaves out
-  for (const [name, field] of Object.entries(takes ?? {})) if (!Object.hasOwn(args, name)) tryEach([name], field)
+  for (const [name, field] of unset) tryEach([name], field)
   return trials
+}
+
+/** What an SVG's path is drawn with: `M12 4.5v15m7.5-7.5h-15`. The shortest line has three numbers, `M5 12h14`, and m2 and M4 are a unit and a size. */
+const DRAWN = /^\s*M[\s,]*[-+]?[\d.][-+\d\s.,MZLHVCSQTAE]*$/i
+const isPath = (text: string) => DRAWN.test(text) && (text.match(/\d*\.\d+|\d+/g)?.length ?? 0) >= 3
+
+/** What an SVG calls its shapes, and the names it has their numbers and their looks by. */
+const SHAPE = /^(?:path|circle|ellipse|rect|line|polyline|polygon|g)$/
+const OF_A_SHAPE = /^(?:d|path|points|[xy][12]?|c[xy]|r[xy]?|width|height|opacity|transform|(?:fill|stroke|clip)[\w-]*)$/
+
+/** Whether a list is a drawing, like an icon's: only shapes, one of them a path. A menu whose items each have an icon's path isn't. */
+function isDrawing(items: readonly Outline[]): boolean {
+  const isDrawn = (value: Outline | undefined) => typeof value === 'string' && isPath(value)
+  const isShape = (item: Outline) => isDrawn(item) || (isObject(item) && Object.entries(item).every(([name, value]) => OF_A_SHAPE.test(name) || (typeof value === 'string' && SHAPE.test(value))))
+  return items.every(isShape) && items.some((item) => isDrawn(item) || (isObject(item) && Object.values(item).some(isDrawn)))
 }

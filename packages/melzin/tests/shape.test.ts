@@ -4,28 +4,31 @@
 import { describe, expect, test } from 'bun:test'
 import { join, resolve } from 'node:path'
 import { readSource } from '../src/analyzer/index.ts'
-import { fieldsOf, type Fields, type Shape, type TypeFile, type WantedFile } from '../src/analyzer/shape.ts'
+import type { Fields, Shape } from '../src/analyzer/shape.ts'
+import { viewFields, type TypeSources } from '../src/shapes.ts'
 
 const ROOT = resolve(import.meta.dir, '..')
 
-/** What `src/View.svelte`, one of these files, takes, and every file it asked for on the way. */
-async function read(files: Record<string, string>): Promise<{ fields: Fields; wanted: WantedFile[] }> {
-  const known = new Map<string, TypeFile | null>()
-  const load = async (path: string) => {
-    const source = files[path]
-    const read = source === undefined ? undefined : await readSource(path, source, ROOT)
-    known.set(path, read === undefined ? null : { path, ...read.types })
-    return read
+/** A project of these files, which says what it was asked to resolve. */
+function project(files: Record<string, string>): TypeSources & { asked: string[] } {
+  const asked: string[] = []
+  return {
+    asked,
+    async read(path) {
+      const source = files[path]
+      return source === undefined ? undefined : readSource(path, source, ROOT)
+    },
+    async resolve(specifier, importer) {
+      asked.push(specifier)
+      return specifier.startsWith('.') ? join(importer, '..', specifier) : undefined
+    },
   }
-  const pathOf = (specifier: string, from: string) => (specifier.startsWith('.') ? join(from, '..', specifier) : specifier)
-  const view = (await load('src/View.svelte'))!
-  const wanted: WantedFile[] = []
-  for (;;) {
-    const read = fieldsOf(view.takes!, known.get('src/View.svelte')!, (specifier, from) => known.get(pathOf(specifier, from)))
-    if (read.wanted.length === 0) return { fields: read.fields, wanted }
-    wanted.push(...read.wanted)
-    for (const each of read.wanted) await load(pathOf(each.specifier, each.from))
-  }
+}
+
+/** What `src/View.svelte`, one of these files, takes, and the files it asked for on the way. */
+async function read(files: Record<string, string>): Promise<{ fields: Fields; asked: string[] }> {
+  const sources = project(files)
+  return { fields: (await viewFields('src/View.svelte', sources))!, asked: sources.asked }
 }
 
 /** What a view with these props takes; `types` go before them in its script. */
@@ -88,18 +91,43 @@ describe('the shape of a type', () => {
     const either = { is: 'either', of: [TEXT, NUMBER] }
     const lists: [string, object][] = [
       ['[number, number]', { of: NUMBER, least: 2, most: 2 }],
-      ['readonly [string, number]', { of: either, least: 2, most: 2 }],
       ['[from: string, to?: string]', { of: TEXT, least: 1, most: 2 }],
-      ['[string, number?]', { of: either, least: 1, most: 2 }],
       ['[string, ...string[]]', { of: TEXT, least: 1 }],
-      ['[first: string, ...rest: number[]]', { of: either, least: 1 }],
-      ['[string, ...[number, number]]', { of: either, least: 3, most: 3 }],
+      ['[string, ...[string, string]]', { of: TEXT, least: 3, most: 3 }],
       ['[string, ...Missing]', { of: UNKNOWN, least: 1 }],
       ['[]', { of: UNKNOWN, most: 0 }],
+      // Each can be either
+      ['[string | number, ...(string | number)[]]', { of: either, least: 1 }],
+      // Or its place says which it is
+      ['readonly [string, number]', { of: UNKNOWN, least: 2, most: 2 }],
+      ['[label: string, value?: number]', { of: UNKNOWN, least: 1, most: 2 }],
+      ["['a', 'b']", { of: UNKNOWN, least: 2, most: 2 }],
+      ['[first: string, ...rest: number[]]', { of: UNKNOWN, least: 1 }],
+      ['[string, ...[number, number]]', { of: UNKNOWN, least: 3, most: 3 }],
     ]
     for (const [type, says] of lists) expect([type, await shape(type)]).toEqual([type, { is: 'list', ...says }] as never)
     expect(await shape('NonEmpty<string>', 'type NonEmpty<T> = [T, ...T[]]')).toEqual({ is: 'list', of: TEXT, least: 1 })
-    expect(await shape('[string, number][1]')).toEqual(either as Shape)
+    expect(await shape('[number, number][1]')).toEqual(NUMBER)
+  })
+
+  test("is each of what a tuple's items are, or the one at a place", async () => {
+    const types = "type Sizes = ['small', 'medium', 'large']\n type Row = readonly [name: string, votes: number]\n type More = [...Sizes, 'huge']\n type Of<T extends readonly unknown[]> = T[number]"
+    const choice = (...of: string[]) => ({ is: 'choice', of }) as Shape
+    const shapes: [string, Shape][] = [
+      ['Sizes[number]', choice('small', 'medium', 'large')],
+      ['Of<Sizes>', choice('small', 'medium', 'large')],
+      ['More[number]', choice('small', 'medium', 'large', 'huge')],
+      ['Sizes[1]', choice('medium')],
+      ['More[3]', choice('huge')],
+      ['Row[number]', { is: 'either', of: [TEXT, NUMBER] }],
+      ['Row[1]', NUMBER],
+      // Past its end, and what a list has besides its items
+      ['Sizes[3]', UNKNOWN],
+      ["Row['length']", UNKNOWN],
+      ["string[]['length']", UNKNOWN],
+      ['string[][0]', TEXT],
+    ]
+    for (const [type, says] of shapes) expect([type, await shape(type, types)]).toEqual([type, says])
   })
 
   test('is unknown for a function, and what takes working out', async () => {
@@ -265,7 +293,7 @@ describe('a type of another file', () => {
       'src/money.ts': 'export default interface Money { cents: number }',
     }
     const types = "import type { Order as Sale, State } from './orders.ts'\n import type { Money } from './orders.ts'\n import * as All from './orders.ts'\n import type { Hidden } from './orders.ts'\n type Status = number"
-    const { fields, wanted } = await read({
+    const { fields, asked } = await read({
       ...files,
       'src/View.svelte': `<script lang="ts">\n${types}\n let { sale, state, money, all, far, hidden }: { sale: Sale; state?: State; money: Money; all: All.State; far: import('./status.ts').Kind; hidden: Hidden } = $props()\n</script>\n`,
     })
@@ -277,7 +305,27 @@ describe('a type of another file', () => {
       far: { shape: { is: 'choice', of: ['open', 'closed', 'late'] } },
       hidden: { shape: UNKNOWN },
     })
-    expect(new Set(wanted.map((each) => each.specifier))).toEqual(new Set(['./orders.ts', './other.ts', './status.ts', './money.ts']))
+    expect(new Set(asked)).toEqual(new Set(['./orders.ts', './other.ts', './status.ts', './money.ts']))
+  })
+
+  test('is found from file to file, but not without end, and each by the file that imports it', async () => {
+    // Each file has its type from the next, and the last one says it
+    const chain = (count: number) => Object.fromEntries(Array.from({ length: count }, (_, index) => [`src/${index}.ts`, index === count - 1 ? 'export type T = string' : `export type { T } from './${index + 1}.ts'`]))
+    expect(await shape('T', "import type { T } from './0.ts'", chain(10))).toEqual(TEXT)
+    expect(await shape('T', "import type { T } from './0.ts'", chain(40))).toEqual(UNKNOWN)
+    // Two that are written the same lead to two files
+    const files = {
+      'src/a/index.ts': "export type { Size } from './types.ts'",
+      'src/a/types.ts': "export type Size = 's' | 'm'",
+      'src/b/index.ts': "export type { Size } from './types.ts'",
+      'src/b/types.ts': 'export type Size = number',
+    }
+    expect(await props('a: A\n b: B', "import type { Size as A } from './a/index.ts'\n import type { Size as B } from './b/index.ts'", files)).toEqual({ a: { shape: { is: 'choice', of: ['s', 'm'] } }, b: { shape: NUMBER } })
+  })
+
+  test('is of a view alone: a file that is none, or that is not there, takes nothing', async () => {
+    const sources = project({ 'src/size.ts': 'export type Size = number' })
+    expect(await Promise.all(['src/size.ts', 'src/Gone.svelte'].map((path) => viewFields(path, sources)))).toEqual([undefined, undefined])
   })
 
   test("isn't known when it's a package's, or the file isn't there", async () => {
@@ -297,17 +345,27 @@ describe('a type of another file', () => {
       envelopes: { shape: { is: 'list', of: { is: 'object', has: { name: { shape: TEXT }, color: { shape: { is: 'choice', of: ['red', 'blue'] }, optional: true } } } } },
       title: { shape: TEXT, optional: true },
       extra: { shape: { is: 'boolean' } },
-      more: { shape: UNKNOWN, optional: true },
+      more: { shape: UNKNOWN, optional: true, default: 2 },
     })
   })
 })
 
 test("a view's own way of saying what it takes: a type in place, JSDoc, export let, or none", async () => {
   const fields = async (script: string, lang = ' lang="ts"') => (await read({ 'src/View.svelte': `<script${lang}>\n${script}\n</script>\n` })).fields
-  expect(await fields('let { a, b = 1 }: { a: string; b?: number } = $props()')).toEqual({ a: { shape: TEXT }, b: { shape: NUMBER, optional: true } })
+  expect(await fields('let { a, b = 1 }: { a: string; b?: number } = $props()')).toEqual({ a: { shape: TEXT }, b: { shape: NUMBER, optional: true, default: 1 } })
   expect(await fields('/** @type {{ a: string }} */\n let { a } = $props()', '')).toEqual({ a: { shape: TEXT } })
-  expect(await fields('/** @type {string} */\n export let a\n export let b = 2', '')).toEqual({ a: { shape: TEXT }, b: { shape: UNKNOWN, optional: true } })
+  expect(await fields('/** @type {string} */\n export let a\n export let b = 2', '')).toEqual({ a: { shape: TEXT }, b: { shape: UNKNOWN, optional: true, default: 2 } })
   expect(await fields('export let a: string | null = null')).toEqual({ a: { shape: TEXT, optional: true, null: true } })
-  expect(await fields('let { a, b = 1 } = $props()', '')).toEqual({ a: { shape: UNKNOWN }, b: { shape: UNKNOWN, optional: true } })
+  expect(await fields('let { a, b = 1 } = $props()', '')).toEqual({ a: { shape: UNKNOWN }, b: { shape: UNKNOWN, optional: true, default: 1 } })
   expect(await fields('const x = 1', '')).toEqual({})
+})
+
+test("what a prop is taken for when it's left out, where the view has it as it is", async () => {
+  const defaults = async (script: string) => {
+    const { fields } = await read({ 'src/View.svelte': `<script lang="ts">\n${script}\n</script>\n` })
+    return Object.fromEntries(Object.entries(fields).map(([name, field]) => [name, field.default]))
+  }
+  const type = '{ a?: boolean; b?: string; c?: number; d?: string; e?: string[]; f?: string; g?: string; h?: boolean; i?: string }'
+  expect(await defaults(`let { a = true, b = 'md', c = -1, d = \`x\`, e = [], f = other, g = \`x\${other}\`, h = $bindable(true), i }: ${type} = $props()`)).toEqual({ a: true, b: 'md', c: -1, d: 'x', e: undefined, f: undefined, g: undefined, h: true, i: undefined })
+  expect(await defaults("export let a: boolean = true\n export let b: string = 'md' as string\n export let c: string | null = null")).toEqual({ a: true, b: 'md', c: undefined })
 })

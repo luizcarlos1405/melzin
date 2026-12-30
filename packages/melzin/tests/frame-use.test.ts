@@ -420,18 +420,19 @@ describe.skipIf(BROWSER_PATH === undefined)('a frame in use', () => {
 
     test("says what the story has and shows, what the file's others have, and the limits", async () => {
       await openFrame(page, server, 'src/Menu.stories.js', 'AsDesigned')
+      const when = { $date: '2026-02-01T00:00:00.000Z' }
       const groups = [{ name: 'Mains', dishes: [{ title: 'Pizza', price: 3 }] }, { name: 'Sides', dishes: [] }]
       expect(await outline()).toEqual({
-        args: { title: 'Lunch', when: {}, groups },
+        args: { title: 'Lunch', when, groups },
         // Neither what isn't a story, nor one that can't be shown
-        others: [{ title: 'Dinner', when: {}, groups: [] }],
+        others: [{ title: 'Dinner', when, groups: [] }],
         // Neither what's hidden, nor what a field holds: it scrolls that, or the system draws it
         shown: 'Lunch\n2026-02-01T00:00:00.000Z\nMains\nPizza, 3\nSides\nSeen',
         limits: { title: 25, groups: [1, 9] },
         nowhere: [],
       })
       // As one that isn't the main one, it's held to its own limits alone
-      expect(await outline('Dinner')).toEqual({ args: { title: 'Lunch', when: {}, groups }, others: [], shown: '', limits: { groups: [1, 9] }, nowhere: [] })
+      expect(await outline('Dinner')).toEqual({ args: { title: 'Lunch', when, groups }, others: [], shown: '', limits: { groups: [1, 9] }, nowhere: [] })
     })
 
     test('has nothing to say of another story with nothing of its own to hold it to', async () => {

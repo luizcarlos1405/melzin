@@ -2,13 +2,17 @@
 // true/false as they are, what the file's other stories give, and what the page shows. The states to try
 // are made from it (states.ts). Pure: the frame gives it the values and the page's text.
 
-import { isPlainObject } from '../plain.ts'
+import { isObject, type DateJson, type Json } from '../canvas/core/json.ts'
+import { isPlainObject, isValidDate } from '../plain.ts'
 import { MOST_DEEP } from './copies.ts'
 import type { Nowhere } from './held.ts'
 import type { Limits } from './limits.ts'
 
-/** A value as data: {} for what JSON has no words for, like a Date, a function or a Map, which is there but isn't looked into. */
-export type Outline = string | number | boolean | null | readonly Outline[] | { readonly [name: string]: Outline }
+/**
+ * A value as data, a Date as the panel has it too: { "$date": "2026-02-01T18:30:00.000Z" }. {} for what JSON has no
+ * words for, like a function or a Map, which is there but isn't looked into.
+ */
+export type Outline = Json
 
 export type ArgsOutline = Readonly<Record<string, Outline>>
 
@@ -25,12 +29,10 @@ export interface StoryOutline {
   nowhere: readonly Nowhere[]
 }
 
+export { isObject }
+
 export function isList(value: Outline): value is readonly Outline[] {
   return Array.isArray(value)
-}
-
-export function isObject(value: Outline): value is { readonly [name: string]: Outline } {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
 /** The items of a list that are looked into: the first of them show what the others are like. */
@@ -51,6 +53,7 @@ export function outlineOfArgs(args: Readonly<Record<string, unknown>>): ArgsOutl
     if (value === undefined) return undefined
     if (value === null || typeof value === 'string' || typeof value === 'boolean') return value
     if (typeof value === 'number') return Number.isFinite(value) ? value : {}
+    if (isValidDate(value)) return { $date: value.toISOString() } satisfies DateJson
     if (typeof value !== 'object' || around.has(value)) return {}
     // A list has as many items as it has, however little is said of them
     const isLookedInto = around.size < MOST_DEEP && --left >= 0

@@ -32,6 +32,8 @@ export interface Field {
   optional?: true
   /** It can be null. */
   null?: true
+  /** What the view takes a prop for when it's left out, where its code has it as it is: `closable = true`. */
+  default?: Literal
 }
 
 export type Fields = Readonly<Record<string, Field>>
@@ -70,10 +72,10 @@ export interface TypeFile extends TypeNames {
   path: string
 }
 
-/** What a view says it takes: its props' type, and the props it names, with their own types when they have them. */
+/** What a view says it takes: its props' type, and the props it names, with their own types when they have them, and their defaults. */
 export interface TakenTypes {
   type?: { node: Node }
-  props: readonly TypedMember[]
+  props: readonly (TypedMember & { defaultNode?: Node })[]
 }
 
 /** The file that a file imports as `specifier`: null when it isn't the project's or can't be read, undefined when it wasn't asked for yet. */
@@ -99,8 +101,12 @@ export function fieldsOf(taken: TakenTypes, file: TypeFile, fileAt: FileAt): { f
   const scope: Scope = { file, given: new Map(), inside: [], depth: 0 }
   const shape = taken.type === undefined ? undefined : shapeOf(reader.read(taken.type.node, scope))
   const fields: Record<string, Field> = { ...(shape?.is === 'object' ? shape.has : {}) }
-  // Those its type names, then those only the view does: with a type of their own, as `export let` has, or none
-  for (const prop of taken.props) fields[prop.name] ??= reader.member(prop, scope)
+  for (const prop of taken.props) {
+    // Those its type names, then those only the view does: with a type of their own, as `export let` has, or none
+    const field = (fields[prop.name] ??= reader.member(prop, scope))
+    const byDefault = prop.defaultNode === undefined ? undefined : literalOf(bare(prop.defaultNode))
+    if (byDefault !== undefined) fields[prop.name] = { ...field, default: byDefault }
+  }
   return { fields, wanted: reader.wanted }
 }
 
@@ -122,6 +128,8 @@ interface Scope {
 class Reader {
   readonly wanted: WantedFile[] = []
   readonly #fileAt: FileAt
+  /** What each item of a tuple is, by its shape, which has no word for it: `Sizes[number]` of ['small', 'medium'] is any of them. */
+  readonly #tuples = new WeakMap<Shape, readonly Read[]>()
   #left = MOST_READ
 
   constructor(fileAt: FileAt) {
@@ -200,7 +208,10 @@ class Reader {
     return fields
   }
 
-  /** `[number, number]`, `[from: Date, to?: Date]`, `[Item, ...Item[]]`: a list of so many, each any of what they are. */
+  /**
+   * `[number, number]`, `[from: Date, to?: Date]`, `[Item, ...Item[]]`: a list of so many, each any of what they are.
+   * What one is of a list like [name: string, votes: number] hangs on its place, which a shape has no word for.
+   */
   #tuple(node: Node, scope: Scope): Shape {
     const items: Read[] = []
     let [least, most] = [0, 0]
@@ -213,11 +224,14 @@ class Reader {
       }
       const read = this.read(item, scope)
       const list = rest ? shapeOf(read) : undefined
-      items.push(list === undefined ? read : one(list.is === 'list' ? list.of : UNKNOWN))
+      items.push(...(list === undefined ? [read] : list.is === 'list' ? (this.#tuples.get(list) ?? [one(list.of)]) : [one(UNKNOWN)]))
       least += list === undefined ? (optional ? 0 : 1) : list.is === 'list' ? (list.least ?? 0) : 0
       most += list === undefined ? 1 : list.is === 'list' ? (list.most ?? Infinity) : Infinity
     }
-    return { is: 'list', of: shapeOf(any(items)), ...(least === 0 ? {} : { least }), ...(most === Infinity ? {} : { most }) }
+    const of = distinct(items.map(shapeOf)).length > 1 ? UNKNOWN : shapeOf(any(items))
+    const tuple: Shape = { is: 'list', of, ...(least === 0 ? {} : { least }), ...(most === Infinity ? {} : { most }) }
+    this.#tuples.set(tuple, items)
+    return tuple
   }
 
   /** `{ [K in 'light' | 'dark']?: string }`: a member for each of the keys, when they're known. */
@@ -232,11 +246,15 @@ class Reader {
     return { is: 'object', has: Object.fromEntries(keys.of.map((key) => [String(key), fieldOf(member(key), optional)])) }
   }
 
-  /** `Order['status']`, `Order['lines'][number]`, `(typeof KINDS)[number]`. */
+  /** `Order['status']`, `Order['lines'][number]`, `(typeof KINDS)[number]`, and `Row[0]` of a tuple. */
   #indexed(node: Node, scope: Scope): Read {
     const object = shapeOf(this.read(node.objectType, scope))
-    if (object.is === 'list') return one(object.of)
     const key = shapeOf(this.read(node.indexType, scope))
+    if (object.is === 'list') {
+      const items = this.#tuples.get(object)
+      const itemAt = (at: Literal) => (typeof at !== 'number' ? one(UNKNOWN) : items === undefined ? one(object.of) : (items[at] ?? one(UNKNOWN)))
+      return any(key.is === 'choice' ? key.of.map(itemAt) : (items ?? [one(object.of)]))
+    }
     if (object.is !== 'object' || key.is !== 'choice') return one(UNKNOWN)
     return any(key.of.map((each) => readOf(object.has[String(each)])))
   }

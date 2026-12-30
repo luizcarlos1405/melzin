@@ -70,7 +70,7 @@ function problemOf(trials: readonly Trial[], limits: Limits, problem: Problem, {
   return {
     level: declared.length === 0 ? 'note' : problem.level,
     kind: 'limit',
-    args: changes.map(({ at }) => pathText(at)),
+    args: [...new Set(changes.map(({ at }) => pathText(at)))],
     change: kind === 'is' ? 'value' : kind,
     ...(size === undefined ? {} : !isMore ? { items: size } : isLeast ? { holds: size - 1 } : {}),
     ...('is' in change ? { value: change.is } : {}),

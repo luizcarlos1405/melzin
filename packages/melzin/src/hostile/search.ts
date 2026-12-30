@@ -216,7 +216,8 @@ class Search<P> {
   /** Of a trial's lists, those that break the view the same way when they change alone; all of them when none does. */
   *#culprit(trial: Trial, wrong: ReadonlyMap<string, P>, canThrow: boolean): Steps<P, Trial> {
     const { along, ...rest } = trial
-    if (along === undefined) return trial
+    // The same member of several items is told by its path, which says nothing of which
+    if (along === undefined || along.every((at) => pathText(at) === pathText(trial.change.at))) return trial
     const same: Path[] = []
     for (const at of [trial.change.at, ...along]) {
       const alone = yield* this.#wrong([{ ...rest, change: { ...trial.change, at } }], { atRest: true, canThrow })
