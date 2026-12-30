@@ -76,15 +76,15 @@
   const fixedText = (fixed: string) => (fixed === 'a function' ? 'A function: what it’s called with shows in the events.' : `Not JSON, so it can’t be edited here: ${fixed}.`)
 
   /** The log, which follows what's added at its end while it's scrolled there. */
-  let log: HTMLElement | undefined = $state()
+  let log: HTMLElement | null | undefined = $state() // null once it's gone, with no design selected
   let atEnd = true
   $effect.pre(() => {
     void events.length
-    if (log !== undefined) atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 8
+    if (log != null) atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 8
   })
   $effect(() => {
     void events.length
-    if (log !== undefined && atEnd) log.scrollTop = log.scrollHeight
+    if (log != null && atEnd) log.scrollTop = log.scrollHeight
   })
 </script>
 

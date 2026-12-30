@@ -258,6 +258,27 @@ describe.skipIf(BROWSER_PATH === undefined)('the panel and the design in use', (
     await close(page)
   })
 
+  test('with no design selected it shows none, and the next one selected shows in it', async () => {
+    const page = await openCanvas(mobile)
+    const errors: string[] = []
+    page.on('pageerror', (error) => errors.push(error.message))
+    const panel = page.locator('#panel')
+    await panel.getByRole('heading', { name: 'Typical', exact: true }).waitFor()
+    await page.keyboard.press('Escape')
+    await panel.getByRole('heading', { name: 'No design selected' }).waitFor()
+    expect(await panel.getByRole('log').count()).toBe(0)
+    await clickOn(page, desktop)
+    await panel.getByLabel('title', { exact: true }).waitFor()
+    expect(await panel.innerText()).toContain('desktop')
+    // Its events too: the log is another one
+    await page.keyboard.press('u')
+    await eventually(async () => expect(await live(page)).toBe(1))
+    await frameOf(page, desktop).getByRole('button', { name: 'Send' }).click()
+    await eventually(async () => expect(await panel.getByRole('log').innerText()).toContain('onsend({ note: "" })'))
+    expect(errors).toEqual([])
+    await close(page)
+  })
+
   test('the log marks where the page loaded again, and Clear empties it; P shows or hides the panel, as on the next visit', async () => {
     const page = await openCanvas(mobile)
     const panel = page.locator('#panel')
