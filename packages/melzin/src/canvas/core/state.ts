@@ -30,16 +30,22 @@ import { linkedDesign } from './links.ts'
 import { foldedNow, hiddenOn } from './list.ts'
 import { keepPages, loadingPage, pageChanged, pageLoaded, pageRebuilding, pagesReloading, type Page } from './pages.ts'
 import {
+  argsEdited,
   cleared,
   logged,
+  NO_EDITS,
   NO_LOG,
   panelView,
   sameArgs,
-  withEdit,
+  withEditOver,
+  withoutArg,
   withoutEdits,
+  withTry,
+  type EditedArgs,
   type Edits,
   type FrameEvent,
   type FrameLog,
+  type Offers,
   type PanelView,
   type StoryArg,
 } from './panel.ts'
@@ -198,6 +204,8 @@ export interface CanvasState {
   logs: ReadonlyMap<string, FrameLog>
   /** Each design's story's args, as its frame said them last, by id: null when it has none, as a page. */
   args: ReadonlyMap<string, readonly StoryArg[] | null>
+  /** What each design's frame offers the panel beside them, as it said last, by id. */
+  offers: ReadonlyMap<string, Offers>
   /** The edits to the stories' args, by story (a design's ref): every frame of the story shows them. */
   edits: Edits
 }
@@ -279,8 +287,17 @@ export type CanvasEvent =
   | { type: 'clear-events'; id: string; now: number }
   /** What a design's frame says its story's args are now: null when it has none, as a page. */
   | { type: 'args'; id: string; args: readonly StoryArg[] | null; now: number }
-  /** Edits one of a story's args (`ref`: a design's): every frame of the story shows the value. */
-  | { type: 'edit'; ref: string; name: string; value: unknown; now: number }
+  /** What a design's frame says its view takes, and what to try it with. */
+  | { type: 'offers'; id: string; offers: Offers; now: number }
+  /**
+   * Edits one of a story's args (`ref`: a design's): every frame of the story shows the value. `args`: those that the
+   * frame of the design selected says as it's edited, as its view may have changed some since it said them last.
+   */
+  | { type: 'edit'; ref: string; name: string; value: unknown; args?: readonly StoryArg[] | null; now: number }
+  /** Leaves out one of the args of a design's story, in every frame of the story. */
+  | { type: 'leave-out'; id: string; name: string; now: number }
+  /** Tries a design's story with something its frame offers, by its name, in place of the story's edits; or no more, when its frames show it. */
+  | { type: 'try'; id: string; label: string; now: number }
   /** Puts a story's args back as it sets them: those named, or every one (null). */
   | { type: 'reset-args'; ref: string; names: readonly string[] | null; now: number }
   /** Moves the canvas by screen px at once, as the list comes or goes beside it: what's on screen stays put. */
@@ -385,6 +402,7 @@ export function initialState(
     using: null,
     logs: new Map(),
     args: new Map(),
+    offers: new Map(),
     edits,
   }
 }
@@ -543,9 +561,27 @@ function step(state: CanvasState, event: CanvasEvent): CanvasState {
     case 'args':
       if (!state.designs.has(event.id) || (state.args.has(event.id) && sameArgs(state.args.get(event.id), event.args))) return state
       return { ...state, args: new Map(state.args).set(event.id, event.args) }
+    case 'offers':
+      return state.designs.has(event.id) ? { ...state, offers: new Map(state.offers).set(event.id, event.offers) } : state
+    case 'leave-out': {
+      const ref = state.designs.get(event.id)?.ref
+      const arg = state.args.get(event.id)?.find(({ name }) => name === event.name)
+      return ref === undefined || arg === undefined ? state : edited(state, ref, withoutArg(state.edits, ref, arg), { [event.name]: undefined })
+    }
+    case 'try': {
+      const ref = state.designs.get(event.id)?.ref
+      const one = state.offers.get(event.id)?.tries.find(({ label }) => label === event.label)
+      if (ref === undefined || one === undefined) return state
+      const edits = withTry(state.edits, ref, one)
+      return edited(state, ref, edits, edits.get(ref)?.args ?? {})
+    }
     case 'edit': {
-      const edits = withEdit(state.edits, event.ref, event.name, event.value)
-      return edits === state.edits ? state : { ...state, edits }
+      const { ref, name } = event
+      const id = selectedOf(state, ref)
+      const was = id === null ? undefined : state.args.get(id)
+      const edits = withEditOver(state.edits, ref, name, event.value, was, event.args ?? was)
+      const said = id === null || event.args == null ? state : { ...state, args: new Map(state.args).set(id, event.args) }
+      return edited(said, ref, edits, { [name]: edits.get(ref)?.args[name] })
     }
     case 'reset-args': {
       const edits = withoutEdits(state.edits, event.ref, event.names)
@@ -731,10 +767,23 @@ export function liveOf(state: CanvasState): string | null {
   return state.using !== null && showsPage(state, state.using) ? state.using : null
 }
 
+/** The design selected, whose args the panel shows, when it's of this story. */
+function selectedOf(state: CanvasState, ref: string): string | null {
+  return state.selected !== null && state.designs.get(state.selected)?.ref === ref ? state.selected : null
+}
+
+/** The canvas with these edits, and the args of the design selected as `made` has them, when it's of this story. */
+function edited(state: CanvasState, ref: string, edits: Edits, made: EditedArgs): CanvasState {
+  if (edits === state.edits) return state
+  const id = selectedOf(state, ref)
+  const args = id === null ? null : state.args.get(id)
+  return { ...state, edits, ...(id === null || args == null ? {} : { args: new Map(state.args).set(id, argsEdited(args, made)) }) }
+}
+
 /** What the panel shows of the design selected; `timeText` says a time (ms since 1970) as the panel shows it. */
 export function panelOf(state: CanvasState, timeText: (time: number) => string): PanelView {
   const design = state.selected === null ? undefined : state.designs.get(state.selected)
-  if (design === undefined) return panelView({ design: null, section: '', using: false, log: NO_LOG, args: undefined, edits: {} }, timeText)
+  if (design === undefined) return panelView({ design: null, section: '', using: false, log: NO_LOG, args: undefined, edits: NO_EDITS }, timeText)
   return panelView(
     {
       design,
@@ -742,7 +791,8 @@ export function panelOf(state: CanvasState, timeText: (time: number) => string):
       using: state.using === design.id,
       log: state.logs.get(design.id) ?? NO_LOG,
       args: state.args.get(design.id),
-      edits: (design.ref === undefined ? undefined : state.edits.get(design.ref)) ?? {},
+      offers: state.offers.get(design.id),
+      edits: (design.ref === undefined ? undefined : state.edits.get(design.ref)) ?? NO_EDITS,
     },
     timeText,
   )
@@ -1185,6 +1235,7 @@ function withBoard(state: CanvasState, board: Board, now: number): CanvasState {
   // What a design's frame said goes with it; the edits stay with their story, which may come back
   const logs = state.logs.size === 0 ? state.logs : new Map([...state.logs].filter(([id]) => designs.has(id)))
   const args = state.args.size === 0 ? state.args : new Map([...state.args].filter(([id]) => designs.has(id)))
+  const offers = state.offers.size === 0 ? state.offers : new Map([...state.offers].filter(([id]) => designs.has(id)))
   return refit(
     {
       ...state,
@@ -1205,6 +1256,7 @@ function withBoard(state: CanvasState, board: Board, now: number): CanvasState {
       unpictured,
       logs,
       args,
+      offers,
       selected: keep(state.selected),
       hover: keep(state.hover),
     },

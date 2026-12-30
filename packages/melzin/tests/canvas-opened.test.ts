@@ -4,7 +4,7 @@
 
 import { describe, expect, test } from 'bun:test'
 import { openedState, openedUpdate, openedView, type OpenedEvent, type OpenedState } from '../src/canvas/core/opened.ts'
-import { NO_LOG, NO_PANEL, withEdit, type FrameEvent } from '../src/canvas/core/panel.ts'
+import { NO_LOG, NO_PANEL, withEdit, type FrameEvent, type Offers, type StoryEdits } from '../src/canvas/core/panel.ts'
 import type { Board, Design } from '../src/canvas/core/types.ts'
 
 const POLL = 'stories:src/Poll.stories.ts'
@@ -82,20 +82,57 @@ describe('the page a design opens on by itself', () => {
 
     const args = [{ name: 'question', json: '"Lunch?"' }]
     const said = run(opened, { type: 'args', args })
-    expect(openedView(said, CLOCK).panel.args).toEqual({ kind: 'shown', list: [{ name: 'question', json: '"Lunch?"', edited: false }], edited: false })
+    expect(openedView(said, CLOCK).panel.args).toMatchObject({ kind: 'shown', list: [{ name: 'question', value: 'Lunch?', edited: false }], tries: [], edited: false })
     expect(run(said, { type: 'args', args: [{ name: 'question', json: '"Lunch?"' }] })).toBe(said)
 
     // The story's edits, by its ref, as on the canvas, and the others' stay
     const other = withEdit(new Map(), 'src/Other.stories.ts:Typical', 'title', 'Hi')
     const edited = run(openedState(BOARD, LIGHT, other), { type: 'args', args }, { type: 'edit', name: 'question', value: 'Tea?' })
-    expect(edited.edits).toEqual(new Map<string, Record<string, unknown>>([['src/Other.stories.ts:Typical', { title: 'Hi' }], [REF, { question: 'Tea?' }]]))
+    expect(edited.edits).toEqual(new Map<string, StoryEdits>([['src/Other.stories.ts:Typical', { args: { title: 'Hi' } }], [REF, { args: { question: 'Tea?' } }]]))
     expect(openedView(edited, CLOCK).panel.args).toMatchObject({ kind: 'shown', edited: true })
     expect(run(edited, { type: 'edit', name: 'question', value: 'Tea?' })).toBe(edited)
+    // Over what its view has made of it since, as on the canvas, and once more when that is something else
+    const ticked = run(edited, { type: 'edit', name: 'question', value: 'Tea?', args })
+    expect(ticked.edits.get(REF)).toEqual(edited.edits.get(REF)!)
+    expect(ticked.edits.get(REF)).not.toBe(edited.edits.get(REF)!)
+    const timer = (left: number, name: string) => [{ name: 'timer', json: JSON.stringify({ left, name }) }]
+    const open = { name: 'open', json: 'true' }
+    const over = run(opened, { type: 'args', args: timer(5, 'Tea') }, { type: 'edit', name: 'timer', value: { left: 5, name: 'Rice' }, args: [...timer(2, 'Tea'), open] })
+    expect(over.edits.get(REF)).toEqual({ args: { timer: { left: 2, name: 'Rice' } } })
+    expect(over.args![1]).toEqual(open)
+    // As its frame said last, when nothing says it as it's made
+    const twice = run(edited, { type: 'args', args }, { type: 'edit', name: 'question', value: 'Tea?' })
+    expect(twice.edits.get(REF)).not.toBe(edited.edits.get(REF)!)
+    // Before its frame says its args, there are none to show the edit over
+    expect(openedView(run(opened, { type: 'edit', name: 'question', value: 'Tea?' }), CLOCK).panel.args).toEqual({ kind: 'waiting' })
     expect(run(edited, { type: 'reset-args', names: ['question'] }).edits).toEqual(other)
     expect(run(edited, { type: 'reset-args', names: null }).edits).toEqual(other)
     // With no design, nothing is heard or edited
     const none = openedState(BOARD, 'nowhere', new Map())
     expect(run(none, { type: 'frame-events', events: [vote(1)], fresh: true, time: 50 }, { type: 'args', args }, { type: 'edit', name: 'question', value: 'Tea?' })).toBe(none)
+  })
+
+  test('shows what its frame offers: controls by what its view takes, an arg to leave out, and what to try it with', () => {
+    const offers: Offers = { takes: { question: { shape: { is: 'text' }, optional: true }, note: { shape: { is: 'text' }, optional: true } }, keys: [], tries: [{ label: 'Long texts', edits: { question: 'Lunch? Lunch?' } }] }
+    const asked = run(openedState(BOARD, LIGHT, new Map()), { type: 'args', args: [{ name: 'question', json: '"Lunch?"' }] }, { type: 'offers', offers })
+    expect(openedView(asked, CLOCK).panel.args).toMatchObject({ list: [{ name: 'question', field: offers.takes!.question! }, { name: 'note', value: undefined }], tries: [{ label: 'Long texts', tried: false }] })
+    const tried = run(asked, { type: 'try', label: 'Long texts' })
+    expect(tried.edits).toEqual(new Map([[REF, { args: { question: 'Lunch? Lunch?' }, tried: 'Long texts' }]]))
+    // Shown at once, before its frame says so
+    expect(openedView(tried, CLOCK).panel.args).toMatchObject({ list: [{ name: 'question', value: 'Lunch? Lunch?', edited: true }, { name: 'note' }], tries: [{ tried: true }] })
+    expect(run(tried, { type: 'try', label: 'Long texts' }).edits.size).toBe(0)
+    expect(run(asked, { type: 'try', label: 'Many items' })).toBe(asked)
+    const without = run(asked, { type: 'leave-out', name: 'question' })
+    expect(without.edits).toEqual(new Map([[REF, { args: { question: undefined } }]]))
+    expect(run(without, { type: 'leave-out', name: 'question' })).toBe(without)
+    expect(run(asked, { type: 'leave-out', name: 'gone' })).toBe(asked)
+    // Its page loads again at another address: it says them again. With no design, nothing is offered or tried
+    const moved = run(asked, { type: 'board', board: { ...BOARD, designs: BOARD.designs.map((each) => (each.id === LIGHT ? { ...each, url: frame('Lunch', 'light') } : each)) } })
+    expect(moved.offers).toBeUndefined()
+    expect(run(asked, { type: 'board', board: { ...BOARD, title: 'Renamed' } }).offers).toBe(offers)
+    expect(run(asked, { type: 'board', board: { ...BOARD, designs: BOARD.designs.filter((each) => each.id !== LIGHT) } }).offers).toBeUndefined()
+    const none = openedState(BOARD, 'nowhere', new Map())
+    expect(run(none, { type: 'offers', offers }, { type: 'try', label: 'Long texts' }, { type: 'leave-out', name: 'question' })).toBe(none)
   })
 
   test('follows the board: the design as it is now, its log kept, and gone when it is', () => {

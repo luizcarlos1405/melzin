@@ -46,7 +46,7 @@ import { MAX_ZOOM, MIN_ZOOM, ZOOM_STEP } from '../core/camera.ts'
 import { keptFilters } from '../core/filters.ts'
 import { hashOf, linkFilters, linkOf } from '../core/links.ts'
 import { listOf, listShownAtStart } from '../core/list.ts'
-import { editsJson, editsKept, keptEdits, panelShownAtStart } from '../core/panel.ts'
+import { editsKept, keptEdits, panelShownAtStart, type StoryArg } from '../core/panel.ts'
 import { escapeOf, referenceOf, sourceSaid, stateReport, type PageElement, type Picking, type Source } from '../core/pick.ts'
 import { designKey, pictureAsk, pictureParams, sameAsk, type KeptPicture, type PictureAsk } from '../core/pictures.ts'
 import {
@@ -70,7 +70,7 @@ import { DESIGN_PATH } from '../paths.ts'
 import { mountCanvas, writeNow } from './chrome.svelte.ts'
 import { copyText } from './clipboard.ts'
 import { generatedPattern, selectorOf, textOf } from './elements.ts'
-import { argsOfFrame, listenToFrame } from './frames.ts'
+import { argsOfFrame, askingOffers, listenToFrame } from './frames.ts'
 import { copiesImages, copyPng, download, imageName, pngOf, saveFolder, savesInFolders, writePng, type Png } from './image.ts'
 import { wire } from './input.ts'
 import { keepKeyboard, listenKeys } from './keys.ts'
@@ -244,14 +244,25 @@ async function start(): Promise<void> {
     })
   }
 
-  /** Reads a design's args from its frame, once its page has loaded and built itself. */
-  function readArgs(id: string | null): void {
+  /** A design's args as its frame says them now; undefined until its page has loaded and built itself. */
+  function argsNow(id: string | null): StoryArg[] | null | undefined {
     const iframe = id === null ? null : stage.page(id)
-    if (id === null || iframe === null || !state.pages.get(id)?.loaded) return
+    if (id === null || iframe === null || !state.pages.get(id)?.loaded) return undefined
     const doc = iframe.contentDocument // null for another site's page, which says none
-    if (doc !== null && isBuilding(doc)) return // read once it's done
-    dispatch({ type: 'args', id, args: argsOfFrame(iframe), now: performance.now() })
+    return doc !== null && isBuilding(doc) ? undefined : argsOfFrame(iframe)
   }
+
+  /** Reads a design's args from its frame, once its page has loaded and built itself, and what else it offers the panel. */
+  function readArgs(id: string | null, again = false): void {
+    const args = argsNow(id)
+    const iframe = id === null ? null : stage.page(id)
+    if (id === null || iframe === null || args === undefined) return // read once it's done
+    dispatch({ type: 'args', id, args, now: performance.now() })
+    askOffers(iframe, (offers) => dispatch({ type: 'offers', id, offers, now: performance.now() }), again)
+  }
+
+  /** Asks a frame what its view takes and what to try it with, once for each time its story renders, or again. */
+  const askOffers = askingOffers()
 
   let argsFrame = 0
   /** Reads the args of the design selected on the next frame, once what may have changed them is shown: an edit, a click in its page. */
@@ -531,13 +542,13 @@ async function start(): Promise<void> {
       if (stopped !== null && after.using === null) queueMicrotask(() => findPicked(stopped))
     }
     if (after.edits !== before.edits || after.board !== before.board) {
-      stage.edits(editsJson(after.edits))
+      stage.edits(after.edits)
       // Each frame of the story takes them as it renders again: the panel reads them then
       if (after.edits !== before.edits) argsSoon()
     }
     if (after.edits !== before.edits) writeStore(editsKey, editsKept(after.edits), session)
     // After this render: the args of the design selected now, as its frame says them
-    if (after.selected !== before.selected && after.selected !== null) queueMicrotask(() => readArgs(state.selected))
+    if (after.selected !== before.selected && after.selected !== null) queueMicrotask(() => readArgs(state.selected, true))
     if (panelChanged(before, after)) chrome.panel = panelOf(after, timeText)
     if (after.picking !== before.picking && after.picking !== null) {
       // After this render: the element there, read from its page
@@ -710,8 +721,8 @@ async function start(): Promise<void> {
 
   /**
    * Files were saved (their addresses; null: any, as the server was gone): the pages that used one
-   * load again, but for those that take the change themselves, and the pictures out of date are
-   * made again.
+   * load again, but for those that take the change themselves, the pictures out of date are made
+   * again, and the design selected says what its view takes again, as no page uses a file of types.
    */
   function saved(files: readonly string[] | null): void {
     forgetFiles() // the pictures the canvas makes read them afresh
@@ -726,6 +737,7 @@ async function start(): Promise<void> {
       dispatch({ type: 'reload', ids, now: performance.now() })
       for (const id of ids) stage.reload(id)
     }
+    readArgs(state.selected, true)
     void askPictures()
   }
 
@@ -873,7 +885,8 @@ async function start(): Promise<void> {
   chrome.onClosePanel = () => showPanel(false)
   chrome.onEditArg = ({ name, value }) => {
     const ref = selectedRef()
-    if (ref !== null) dispatch({ type: 'edit', ref, name, value, now: performance.now() })
+    const args = argsNow(state.selected)
+    if (ref !== null) dispatch({ type: 'edit', ref, name, value, ...(args === undefined ? {} : { args }), now: performance.now() })
   }
   chrome.onResetArg = ({ name }) => {
     const ref = selectedRef()
@@ -930,7 +943,7 @@ async function start(): Promise<void> {
 function panelChanged(before: CanvasState, after: CanvasState): boolean {
   if (after.selected !== before.selected || after.using !== before.using || after.board !== before.board || after.edits !== before.edits) return true
   const id = after.selected
-  return id !== null && (after.logs.get(id) !== before.logs.get(id) || after.args.get(id) !== before.args.get(id))
+  return id !== null && (after.logs.get(id) !== before.logs.get(id) || after.args.get(id) !== before.args.get(id) || after.offers.get(id) !== before.offers.get(id))
 }
 
 /** px: the room this browser's scrollbars take from a page; none when it draws them over the page. */

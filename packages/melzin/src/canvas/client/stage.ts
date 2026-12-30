@@ -22,6 +22,7 @@
 import { buildHeightOf, builds, startHeightOf } from '../core/fit.ts'
 import type { Layout } from '../core/layout.ts'
 import type { Page } from '../core/pages.ts'
+import { editsWritten, type Edits } from '../core/panel.ts'
 import type { FrameLook, Overlay } from '../core/state.ts'
 import type { Board, Design, Rect } from '../core/types.ts'
 import { fitFrame, grownFrame, measureFrame } from './fit.ts'
@@ -121,8 +122,8 @@ export class Stage {
   /** The labels shown when it last painted. */
   #named = new Set<string>()
   #titled = new Set<string>()
-  /** The edits to each story's args, as JSON, by its ref. */
-  #edits: ReadonlyMap<string, string> = new Map()
+  /** The edits to each story's args, by its ref. */
+  #edits: Edits = new Map()
   /** The design whose page takes the pointer and the keyboard, or null. */
   #live: string | null = null
 
@@ -196,12 +197,17 @@ export class Stage {
   }
 
   /**
-   * Writes the edits to each story's args (as JSON, by its ref) on every frame of the story, which
-   * shows them; a frame of a story without any shows the story's own.
+   * Writes the edits to each story's args (by its ref) on every frame of the story, which shows them; a
+   * frame of a story without any shows the story's own. A story's edited since are written again, whatever
+   * they say, since a view can have changed an arg that's set to the same as before.
    */
-  edits(edits: ReadonlyMap<string, string>): void {
+  edits(edits: Edits): void {
+    const before = this.#edits
     this.#edits = edits
-    for (const frame of this.#frames.values()) if (frame.iframe !== null) this.#writeEdits(frame, frame.iframe)
+    for (const frame of this.#frames.values()) {
+      const { ref = '' } = frame.design
+      if (frame.iframe !== null) this.#writeEdits(frame, frame.iframe, edits.get(ref) !== before.get(ref))
+    }
   }
 
   /** A design's page, loaded in its frame, or null. */
@@ -333,8 +339,8 @@ export class Stage {
   }
 
   /** Writes the edits to its story's args on a frame's <iframe>, or takes them off. */
-  #writeEdits(frame: Frame, iframe: HTMLIFrameElement): void {
-    writeEdits(iframe, frame.design.ref === undefined ? undefined : this.#edits.get(frame.design.ref))
+  #writeEdits(frame: Frame, iframe: HTMLIFrameElement, again = false): void {
+    writeEdits(iframe, editsWritten(this.#edits.get(frame.design.ref ?? '')), again)
   }
 
   #hide(node: HTMLElement | undefined): void {

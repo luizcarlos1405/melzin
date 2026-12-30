@@ -13,9 +13,9 @@
 // view it had (canvas.ts).
 
 import { openedState, openedUpdate, openedView, type OpenedEvent, type OpenedState } from '../core/opened.ts'
-import { editsJson, editsKept, keptEdits, panelShownAtStart } from '../core/panel.ts'
+import { editsKept, editsWritten, keptEdits, panelShownAtStart, type StoryArg, type StoryEdits } from '../core/panel.ts'
 import { mountOpened, writeNow } from './chrome.svelte.ts'
-import { argsOfFrame, listenToFrame, writeEdits } from './frames.ts'
+import { argsOfFrame, askingOffers, listenToFrame, writeEdits } from './frames.ts'
 import { listenKeys } from './keys.ts'
 import { isBuilding, pageUses, STATUS } from './open.ts'
 import { fetchBoard, listen } from './server.ts'
@@ -43,6 +43,8 @@ async function start(): Promise<void> {
   let state: OpenedState = openedState(board, hashName(), keptEdits(readStore(editsKey, session)))
   /** The design's page, in the screen the view leaves for it; null with no design. */
   let frame: HTMLIFrameElement | null = null
+  /** The last one whose page has loaded: until then, a frame has an empty page, which says nothing of the design. */
+  let loadedFrame: HTMLIFrameElement | null = null
 
   /** Says a time (ms since 1970) as the panel's log shows it: 14:03:09. */
   const clock = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
@@ -64,10 +66,11 @@ async function start(): Promise<void> {
       chrome.notice = view.notice
       document.title = view.title
     }
-    if (after.design !== before?.design || after.log !== before.log || after.args !== before.args || after.edits !== before.edits) chrome.panel = view.panel
+    if (after.design !== before?.design || after.log !== before.log || after.args !== before.args || after.offers !== before.offers || after.edits !== before.edits) chrome.panel = view.panel
     if (after.edits !== before?.edits) {
       writeStore(editsKey, editsKept(after.edits), session)
-      if (frame !== null) writeEdits(frame, editsOf(after))
+      // Written again whatever they say, as on the canvas (stage.ts): its view can have changed an arg that's set to the same
+      if (frame !== null) writeEdits(frame, editsWritten(editsOf(after)), editsOf(after) !== (before === null ? undefined : editsOf(before)))
       // Its frame renders its story with them: the panel reads them then
       argsSoon()
     }
@@ -81,10 +84,9 @@ async function start(): Promise<void> {
     }
   }
 
-  /** The edits to the design's story, as its frame takes them: JSON, or none. */
-  function editsOf(shown: OpenedState): string | undefined {
-    const ref = shown.design?.ref
-    return ref === undefined ? undefined : editsJson(shown.edits).get(ref)
+  /** The edits to the design's story, if any. */
+  function editsOf({ edits, design }: OpenedState): StoryEdits | undefined {
+    return edits.get(design?.ref ?? '')
   }
 
   /** Loads the design's page in the screen the view leaves for it, in its system mode if it has one, with its story's edits. */
@@ -96,7 +98,7 @@ async function start(): Promise<void> {
     iframe.title = design.name
     if (design.scheme !== undefined) iframe.style.colorScheme = design.scheme
     // Before its page loads, which takes the edits as it renders
-    writeEdits(iframe, editsOf(state))
+    writeEdits(iframe, editsWritten(editsOf(state)))
     iframe.addEventListener('load', () => {
       if (frame === iframe) loaded(iframe)
     })
@@ -107,6 +109,7 @@ async function start(): Promise<void> {
 
   /** Listens to a page that has just loaded: what happens in its frame, and what's done in it, which may change its args. */
   function loaded(iframe: HTMLIFrameElement): void {
+    loadedFrame = iframe
     listenToFrame(iframe, (events, fresh) => {
       dispatch({ type: 'frame-events', events, fresh, time: Date.now() })
       // A callback called may have changed the args, as the view sets a bound prop and says so
@@ -127,18 +130,28 @@ async function start(): Promise<void> {
     readArgs()
   }
 
-  /** Reads the story's args from its frame, once its page has built itself. */
-  function readArgs(): void {
-    if (frame === null) return
+  /** The story's args as its frame says them now; undefined until its page has loaded and built itself. */
+  function argsNow(): StoryArg[] | null | undefined {
+    if (frame === null || frame !== loadedFrame) return undefined
     let doc: Document | null = null
     try {
       doc = frame.contentDocument // null for another site's page, which says none
     } catch {
       // another site's page
     }
-    if (doc !== null && isBuilding(doc)) return // read once it's done
-    dispatch({ type: 'args', args: argsOfFrame(frame) })
+    return doc !== null && isBuilding(doc) ? undefined : argsOfFrame(frame)
   }
+
+  /** Reads the story's args from its frame, once its page has loaded and built itself, and what else it offers the panel. */
+  function readArgs(again = false): void {
+    const args = argsNow()
+    if (frame === null || args === undefined) return // read once it's done
+    dispatch({ type: 'args', args })
+    askOffers(frame, (offers) => dispatch({ type: 'offers', offers }), again)
+  }
+
+  /** Asks the design's frame what its view takes and what to try it with, once for each time its story renders, or again. */
+  const askOffers = askingOffers()
 
   let argsFrame = 0
   /** Reads the args on the next frame, once what may have changed them is shown: an edit, a click in the page. */
@@ -185,10 +198,14 @@ async function start(): Promise<void> {
     }
   }
 
-  /** Files were saved (their addresses; null: any, as the server was gone): the page loads again if it used one and doesn't take a change itself. */
+  /**
+   * Files were saved (their addresses; null: any, as the server was gone): the page loads again if it used one and
+   * doesn't take a change itself, and says what its view takes again, as no page uses a file of types.
+   */
   function saved(files: readonly string[] | null): void {
-    if (frame === null || state.design === null || state.design.updatesItself) return
-    if (files === null || pageUses(frame, new Set(files))) reload()
+    if (frame === null || state.design === null) return
+    if (!state.design.updatesItself && (files === null || pageUses(frame, new Set(files)))) reload()
+    readArgs(true)
   }
 
   chrome.panelShown = panelShownAtStart(readStore(panelKey), innerWidth)
@@ -197,7 +214,10 @@ async function start(): Promise<void> {
   chrome.onReload = () => reload()
   chrome.onTogglePanel = () => showPanel(!chrome.panelShown)
   chrome.onClosePanel = () => showPanel(false)
-  chrome.onEditArg = ({ name, value }) => dispatch({ type: 'edit', name, value })
+  chrome.onEditArg = ({ name, value }) => {
+    const args = argsNow()
+    dispatch({ type: 'edit', name, value, ...(args === undefined ? {} : { args }) })
+  }
   chrome.onResetArg = ({ name }) => dispatch({ type: 'reset-args', names: [name] })
   chrome.onResetArgs = () => dispatch({ type: 'reset-args', names: null })
   chrome.onClearEvents = () => dispatch({ type: 'clear-events' })
