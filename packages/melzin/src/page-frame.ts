@@ -57,7 +57,11 @@ export function startPageFrame(global: any, options: PageFrameOptions): void {
   }
   // A script's errors, not a file's that didn't load: those don't reach the window, and the browser
   // says them to whatever drives the frame
-  global.addEventListener('error', (event: ErrorEvent) => fail(event.error ?? event.message))
+  global.addEventListener('error', (event: ErrorEvent) => {
+    // Nor the browser's notice that a ResizeObserver has more to tell in the next frame (client/errors.ts), which nothing threw
+    if (event.error == null && event.message.startsWith('ResizeObserver loop')) return
+    fail(event.error ?? event.message)
+  })
   global.addEventListener('unhandledrejection', (event: PromiseRejectionEvent) => fail(event.reason))
   global.addEventListener(
     'load',

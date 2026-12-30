@@ -23,6 +23,15 @@ export function describeError(error: unknown): string {
   }
 }
 
+/**
+ * Whether an error event is only the browser's notice that a ResizeObserver has more to tell, in the next frame, as
+ * its callback changed a box's size. Nothing threw: it's how a view fits itself to its box, like a menu that moves
+ * what doesn't fit under More.
+ */
+export function isResizeNotice({ error, message }: Pick<ErrorEvent, 'error' | 'message'>): boolean {
+  return error == null && message.startsWith('ResizeObserver loop')
+}
+
 /** How each browser says a module couldn't load: Chrome and Edge, Firefox, then Safari. */
 const IMPORT_FAILED = /Failed to fetch dynamically imported module|error loading dynamically imported module|Importing a module script failed/
 

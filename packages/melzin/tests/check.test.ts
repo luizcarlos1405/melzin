@@ -183,6 +183,34 @@ test.skipIf(BROWSER_PATH === undefined)(
   BIN_TIMEOUT + 10_000,
 )
 
+test.skipIf(BROWSER_PATH === undefined)(
+  'melzin check passes a view that fits itself to its box, whose browser says that a ResizeObserver has more to tell in the next frame',
+  async () => {
+    // It gets taller as it hears how tall it is: the browser says so as an error, which nothing threw
+    const fits = "new ResizeObserver(() => { box.style.height = '60px' }).observe(box); window.addEventListener('error', ({ message }) => { box.dataset.said = message })"
+    const root = await makeProject({
+      'melzin.config.js': "export default { sizes: { tablet: false, desktop: false }, views: ['src/*.svelte', 'pages/*.html'] }\n",
+      'src/Fits.svelte': `<script lang="ts">\n  let box: HTMLElement\n  $effect(() => { ${fits} })\n</script>\n\n<p bind:this={box}>Lunch</p>\n`,
+      'pages/fits.html': `<!doctype html>\n<p id="box">Lunch</p>\n<script>const box = document.getElementById('box'); ${fits}</script>\n`,
+    })
+    const server = await startServer({ root, port: 0, logLevel: 'silent', browser: chromium() })
+    try {
+      const { code, out } = await runCli(['check', '--json', '--port', new URL(server.url).port], { cwd: root })
+      const { stories } = JSON.parse(out) as CheckReport
+      expect(stories.map(({ story, frames, problems }) => [story, frames[0]!.status, problems])).toEqual([
+        ['pages/fits.html:AsDesigned', 'ready', []],
+        ['src/Fits.svelte:AsDesigned', 'ready', []],
+      ])
+      expect(code).toBe(0)
+      const said = await runCli(['inspect', 'src/Fits.svelte', '[data-said^="ResizeObserver loop"]', '--port', new URL(server.url).port], { cwd: root })
+      expect(said.code).toBe(0)
+    } finally {
+      await server.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)
+
 describe.skipIf(BROWSER_PATH === undefined)('melzin check on a running Melzin, with a view that breaks an isolation rule', () => {
   let root: string
   let server: MelzinServer

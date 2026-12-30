@@ -26,7 +26,7 @@ import { asBound } from './bound.ts'
 import { CALLBACK_PROP, eventName, withCallbackLoggers, type CallbackLog } from './callbacks.ts'
 import { composeStory, type ComposedStory } from './compose.ts'
 import { decorateStory, type Layer } from './decorate.ts'
-import { StoryError, describeError, describeLoadError } from './errors.ts'
+import { StoryError, describeError, describeLoadError, isResizeNotice } from './errors.ts'
 import { sourceOf } from './source.ts'
 import { describeArg, revive, showArgs } from './values.ts'
 
@@ -205,7 +205,10 @@ async function renderStory(options: FrameOptions): Promise<void> {
   }
   // Errors outside the boundary: in event handlers, timers, promises nobody awaited, and in modules
   // the story file loads. Before the story is ready they stop it; after, they're still recorded.
-  window.addEventListener('error', (event: ErrorEvent) => fail(event.error ?? event.message), { signal })
+  const onError = (event: ErrorEvent) => {
+    if (!isResizeNotice(event)) fail(event.error ?? event.message)
+  }
+  window.addEventListener('error', onError, { signal })
   window.addEventListener('unhandledrejection', (event: PromiseRejectionEvent) => fail(event.reason), { signal })
   // A function, so TypeScript doesn't take the status as fixed while `fail` can change it. A render
   // that's to be done again stops too.
