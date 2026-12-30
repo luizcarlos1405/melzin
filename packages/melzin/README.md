@@ -56,10 +56,25 @@ sizes and themes. A story's id after `#` opens on its first design, and an HTML 
 row above or below, to the same story's design there. Enter opens the design selected on its own, `/` searches, and
 `R` loads every design again.
 
-The panel at the right shows the design selected: its story's args, to edit as JSON, and what happened in its frame:
-the callbacks its view called, and the links, forms and pages it would have gone to, which the frame logs rather than
-follows. An edit shows in every frame of the story, at each size and theme, and what isn't JSON says why and changes
-nothing. Edits last until the tab reloads. `P` shows and hides the panel, which shows at first on a wide screen.
+The panel at the right shows the design selected: its story's args, to edit, and what happened in its frame: the
+callbacks its view called, and the links, forms and pages it would have gone to, which the frame logs rather than
+follows. `P` shows and hides the panel, which shows at first on a wide screen.
+
+Each arg has a control for what its type in the view says it can be: a text, a number, a switch, one of a few values, a
+date in the story's time zone, a list whose items open, move and go, an object with its members. The props that the
+story leaves out are there too, to be set. A cross leaves out what can be missing, or makes it null, and an arrow after
+the name of an arg you edited puts it back. What the types don't say, as with a package's, goes by the value the story
+has, and the JSON button shows every arg as JSON, with a date as `{ "$date": "2026-02-01T18:30:00.000Z" }`. An edit
+shows in every frame of the story, at each size and theme, and lasts until the tab reloads. The story's `play` runs on
+the args that the story sets, and the edits show once it's done.
+
+A list's new item is like its last one, with an id and a name of its own, and its own of whatever the view keys the list
+by. One that points to an item of another list, as a cart's line does to its product, points to another that's there.
+
+The buttons over the args try the view with data it may not hold, made from the story's own as `melzin check` makes it
+([Limits](#limits)): long texts, long words, no items, one, many, and nothing optional. What goes by a list's items,
+like the votes under each option's id, goes by the new ones too. Each shows in every frame of the story, in place of
+your edits, and pressed again it puts the story's args back.
 
 `U`, or the panel's Use button, uses the design selected, and the Use button over a design uses that one: its page
 takes the clicks and the keys, so you can fill its fields and press its buttons, while the wheel still moves the
@@ -107,16 +122,16 @@ design/landing.html
 
 With nothing selected, it copies nothing, and text you selected copies as anywhere.
 
-Zoomed in, only the pages on or near the screen load. Below 25%, each design shows a picture of its page instead, so
-a canvas of hundreds of designs moves smoothly and rests. Melzin makes the pictures out of sight, nearest the middle
-of the screen first, in a headless browser: Chrome, Chromium or Edge if it finds one, else Firefox. Chrome, Chromium
-and Edge lay each page out with your browser's scrollbars, so its text wraps in the picture as on the page; Firefox
-uses its own. Nothing is downloaded, and the browser quits a minute after the last picture. The pictures are kept in
-`node_modules/.cache/melzin/pictures`, so they show at once on the next visit, and a picture is made again only once
-a file its page used has changed. The stories open as tall as they were last time too, before their pictures and pages
-load, even in a system mode or on a screen with no pictures yet. `MELZIN_BROWSER` names another browser (a path or a
-command), or `MELZIN_BROWSER=none` turns this off: the canvas then makes the pictures itself. Firefox, and the canvas
-itself, draw each picture as the canvas draws an image, with the same limits.
+Zoomed in, only the pages on or near the screen load. Below 25%, each design shows a picture of its page instead, so a
+canvas of hundreds of designs moves smoothly and rests; a story you've edited still shows its pages. Melzin makes the
+pictures out of sight, nearest the middle of the screen first, in a headless browser: Chrome, Chromium or Edge if it
+finds one, else Firefox. Chrome, Chromium and Edge lay each page out with your browser's scrollbars, so its text wraps
+in the picture as on the page; Firefox uses its own. Nothing is downloaded, and the browser quits a minute after the
+last picture. The pictures are kept in `node_modules/.cache/melzin/pictures`, so they show at once on the next visit,
+and a picture is made again only once a file its page used has changed. The stories open as tall as they were last time
+too, before their pictures and pages load, even in a system mode or on a screen with no pictures yet. `MELZIN_BROWSER`
+names another browser (a path or a command), or `MELZIN_BROWSER=none` turns this off: the canvas then makes the pictures
+itself. Firefox, and the canvas itself, draw each picture as the canvas draws an image, with the same limits.
 
 A save shows on the canvas without reloading it. A story renders again in place, `play` and all, in the frames whose
 story uses a module that changed: a component, the story file or the preview file. A stylesheet changes in place,
@@ -580,9 +595,10 @@ file's, then the preview file's.
 
   `disabled={!onsave}` and `oncancel ?? close` ask too, and a default that does something runs in the callback's
   place. A guard around the call doesn't ask, like `if (onsave) onsave(draft)`, nor does handing the callback to a
-  component. Melzin reads the view's file alone: with a props type imported from another of your files, it can't tell
-  what's optional, so every callback logs. To leave one out yourself, set it to `undefined`:
-  `args: { ondelete: undefined }`. An `on…` prop that isn't a function, like `onlyStep?: boolean`, gets no logger.
+  component. For this, Melzin reads the view's file alone: with a props type imported from another of your files, it
+  can't tell what's optional, so every callback logs. To leave one out yourself, set it to `undefined`:
+  `args: { ondelete: undefined }`. An `on…` prop that isn't a function, like `onlyStep?: boolean`, gets no logger,
+  wherever in your files its type is.
 - **Links and forms are logged, not followed,** so a frame stays on its story: a link clicked, a form sent, and,
   in a browser with the Navigation API, such as Chromium, a script's `location.href = …`.
   `window.open(…)` opens nothing. What moves within the page still works: a link to a place on it,
@@ -614,14 +630,18 @@ file's, then the preview file's.
 - **Errors are reported, not hidden.** A story that throws, a failing `play`, or a story file Melzin can't read
   shows what went wrong in the frame.
 
-A frame says where it is for whatever drives it: `<html data-melzin-status>` is `loading`, `rendering`,
-`playing`, `ready` or `error`, and `window.__melzin` has the status, the error and the story. Its `events` are what
-happened in the frame, in order: the callbacks the view called, the links, forms and pages it would have gone to, its
-errors, and a mark where a save rendered the story again. Each one also comes to the window as a `melzin:event`.
-`args()` gives the story's args as they are now, as JSON where they can be, and `setEdits({ question: 'Lunch?' })`
-edits them while the view is shown, as a `data-args` attribute with the same JSON does on the frame's `<iframe>`.
-`/__melzin/index.json` lists every story with its frame's URL, the sizes and themes, and what's wrong in the story
-files and the preview file.
+A frame says where it is for whatever drives it: `<html data-melzin-status>` is `loading`, `rendering`, `playing`,
+`ready` or `error`, and `window.__melzin` has the status, the error and the story. Its `events` are what happened in the
+frame, in order: the callbacks the view called, the links, forms and pages it would have gone to, its errors, and a mark
+where the story rendered again, by a save, or by an edit after one that the view couldn't show. Each one also comes to
+the window as a `melzin:event`. `args()` gives the story's args as they are now, as JSON where they can be, and
+`setEdits({ question: 'Lunch?' })` edits them while the view is shown, as a `data-args` attribute with the same JSON
+does on the frame's `<iframe>`. A date is `{ "$date": "2026-02-01T18:30:00.000Z" }` in both, and where the story has a
+date, an edit can say it as text too. An arg edited to `undefined` is left out, as one named in a `data-without` list
+is. `takes()` says what the view takes: `props`, what each can be by its types, and `keys`, what its lists are keyed by,
+like `{ list: 'options', by: ['id'] }`. `tries()` says what there is to try the view with, each as edits. Both answer
+with a promise. `/__melzin/index.json` lists every story with its frame's URL, the sizes and themes, and what's wrong in
+the story files and the preview file.
 
 ## The preview file
 

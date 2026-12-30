@@ -81,7 +81,8 @@ page that `views` names already shows as it's written, at each size and in each 
 - **Props are shaped for the screen.** The host turns domain data into what the view shows, so the view doesn't dig
   through domain data.
 - **Stories are the AI's test suite.** Hostile states find a design's limits before users do: long text, no items,
-  many items and missing values. `melzin check` makes them from each view's story and its types.
+  many items and missing values. `melzin check` makes them from each view's story and its types, and the canvas's
+  panel shows them.
 
 ## Decisions
 

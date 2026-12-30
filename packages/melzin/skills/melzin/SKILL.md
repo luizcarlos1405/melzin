@@ -40,7 +40,8 @@ npx melzin        # or pnpm exec melzin, bunx --bun melzin, or the project's scr
 - The user can try a design there: `U` uses the design selected, so its page takes clicks and keys, and the panel
   at the right logs the callbacks its view calls and the links and forms it would follow. Enter opens the design on
   a page of its own, `/__melzin/design#<id>`, at its size, beside the same panel. The panel also edits the story's
-  args, in every frame of the story, until the tab reloads: an edit the user wants kept goes in the stories file.
+  args, each with a control for its type, and tries the view with long texts, no items or many, in every frame of the
+  story, until the tab reloads: an edit the user wants kept goes in the stories file.
 
 The commands below are written `npx melzin`; run them as the project runs its packages.
 
@@ -159,6 +160,9 @@ export const LongName: Story = {
 - **Props are shaped for the screen.** A prop holds what the view shows, ready to show: `votes: '1,284,031'`,
   `share: '36%'`, `when: '3 days ago'`. The host makes it from the app's data, so the view doesn't dig through
   domain objects, or format numbers and dates for itself.
+- **Types say what a prop can be.** Name its values, `priority: 'low' | 'high'` rather than `string`, and put a `?` only
+  on what can be missing. `melzin check` tries what the types allow, and the canvas's panel gives each prop a control
+  for it. Write them in the project: a package's types, or a Zod schema's `z.infer`, say neither.
 - **A default is what production shows** when a value is missing, like `following = false`. Sample content lives
   only in stories.
 - **AsDesigned** has the approved design's sample content. The other stories spread it and change what they're
