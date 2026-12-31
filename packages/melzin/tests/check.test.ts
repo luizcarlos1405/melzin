@@ -126,6 +126,8 @@ describe.skipIf(BROWSER_PATH === undefined)('melzin check', () => {
     test("a name it doesn't know, a size it doesn't know: it can't check as asked", async () => {
       expect(await check('src/Fne.stories.ts')).toEqual({ code: 2, out: '', err: "melzin check: there's no story file, view or folder src/Fne.stories.ts. Did you mean src/Fine.stories.ts?" })
       expect(await check('--size', 'tablet')).toEqual({ code: 2, out: '', err: 'melzin check: there\'s no size "tablet": the sizes are mobile and desktop' })
+      expect((await check('--size', 'tablet', '--size', 'mobile')).err).toStartWith('melzin check: there\'s no size "tablet"')
+      expect((await check('--theme', 'sepia', '--theme', 'dark')).err).toStartWith('melzin check: there\'s no theme "sepia"')
     })
 
     test("on a terminal, it says how far it's got on stderr", async () => {

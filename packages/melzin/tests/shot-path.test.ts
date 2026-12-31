@@ -3,7 +3,7 @@
 
 import { expect, test } from 'bun:test'
 import { join } from 'node:path'
-import { shotName, shotsFolder } from '../src/commands/shot-path.ts'
+import { shotName, shotNames, shotsFolder } from '../src/commands/shot-path.ts'
 
 test("the shots go in Melzin's cache in the project", () => {
   expect(shotsFolder('/home/someone/poll')).toBe(join('/home/someone/poll', 'node_modules', '.cache', 'melzin', 'shots'))
@@ -22,7 +22,36 @@ test("an element's shot adds its selector, and an HTML design's is named after i
   expect(shotName({ name: 'design/pages/about us.html' })).toBe('design-pages-about-us.png')
 })
 
+test("a name that loses part of itself ends in a few letters of its own, so no two stories' shots share a file", () => {
+  const long = `src-${'components-'.repeat(8)}card`
+  const names = [`${long}--as-designed`, `${long}--closed`, 'src-кнопка--default', 'src-форма--default'].map((name) => shotName({ name, size: 'mobile' }))
+  expect(new Set(names).size).toBe(4)
+  for (const name of names) {
+    expect(name).toMatch(/^src-[a-z0-9-]+\.mobile\.png$/)
+    expect(name.length).toBeLessThanOrEqual(80 + '.mobile.png'.length)
+  }
+  // The same story's is the same each time
+  expect(shotName({ name: `${long}--closed`, size: 'mobile' })).toBe(names[1]!)
+  // Sizes too
+  expect(shotName({ name: 'a--b', size: 'малый' })).not.toBe(shotName({ name: 'a--b', size: 'большой' }))
+})
+
 test('odd names make safe files', () => {
   expect(shotName({ name: 'Src/Café--Menu', theme: 'High contrast' })).toBe('src-cafe--menu.high-contrast.png')
   expect(shotName({ name: '' })).toBe('design.png')
+})
+
+test('the shots of one call each have a file: a name that another has gets a number, the same each time', () => {
+  const shots = [
+    { name: 'src-família--avó', size: 'mobile' },
+    { name: 'src-família--avó', size: 'desktop' },
+    { name: 'src-família--avô', size: 'mobile' },
+    { name: 'designs/a-b.html' },
+    { name: 'designs/a-b-2.html' },
+    { name: 'designs/a b.html' },
+    { name: 'designs/a/b.html' },
+  ]
+  const names = ['src-familia--avo.mobile.png', 'src-familia--avo.desktop.png', 'src-familia--avo-2.mobile.png', 'designs-a-b.png', 'designs-a-b-2.png', 'designs-a-b-3.png', 'designs-a-b-4.png']
+  expect(shotNames(shots)).toEqual(names)
+  expect(shotNames(shots)).toEqual(names)
 })

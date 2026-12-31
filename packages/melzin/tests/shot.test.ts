@@ -8,16 +8,25 @@
 //   the answer for a page that doesn't answer
 // - a story, an element, --scale, --max, a fullscreen story, --size, --theme, --json
 // - what it can't shoot, and the exit codes; where a shot goes without -o, and in a folder -o names
+// - several in one call: stories, sizes and themes, a file for each, one that fails among them, and how
+//   many at once
 // - a story that stopped with an error, a Melzin with no browser to drive, and one started out of sight
 
-import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
+import { afterAll, beforeAll, beforeEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync } from 'node:fs'
-import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { clipToFrame, pngSize, shotScale } from '../src/canvas/core/shot.ts'
+import { BOARD_PATH } from '../src/canvas/paths.ts'
 import { stoppedBy, storyNote, unfinished } from '../src/commands/said.ts'
-import { TimeUp } from '../src/canvas/server/pages.ts'
+import { PAGE_TABS, TimeUp } from '../src/canvas/server/pages.ts'
+import { frameUrl, INDEX_JSON_PATH } from '../src/html.ts'
+import { VERSION } from '../src/package.ts'
+import { readJson, sendJson } from '../src/routes/http.ts'
+import { HEALTH_PATH } from '../src/routes/paths.ts'
 import { route, shotRequest } from '../src/routes/shot.ts'
 import type { MelzinServer } from '../src/server.ts'
 import { BROWSER_PATH, FIXTURES, HOOK_TIMEOUT, TEST_TIMEOUT, askRoute, chromium, makeProject, runCli, serve } from './helpers.ts'
@@ -100,8 +109,12 @@ describe('the parts of a shot', () => {
 test("mistakes in the arguments are found before any Melzin is looked for", async () => {
   const mistakes: [string[], string][] = [
     [[], 'name a story to shoot, like src/Poll.stories.ts:AsDesigned'],
-    [[LIST, 'src/Spill.stories.ts:Default'], 'name one story, not 2'],
+    // As from a variable that isn't set: it isn't the whole project
+    [[''], 'name a story to shoot, like src/Poll.stories.ts:AsDesigned'],
+    [[LIST, ' '], 'name a story to shoot, like src/Poll.stories.ts:AsDesigned'],
     [[LIST, '-s', ' '], '--selector needs a CSS selector'],
+    [[LIST, '--size', ','], '--size takes names, like --size mobile,desktop'],
+    [[LIST, '--theme', ' '], '--theme takes names, like --theme dark'],
     [[LIST, '--scale', '5'], "--scale must be a number above 0 and at most 4, like 2, and '5' isn't one"],
     [[LIST, '--scale', 'big'], "--scale must be a number above 0 and at most 4, like 2, and 'big' isn't one"],
     [[LIST, '--max', '0'], "--max must be a whole number of px, like 1000, and '0' isn't one"],
@@ -216,6 +229,81 @@ describe.skipIf(BROWSER_PATH === undefined)('melzin shot', () => {
     expect(await shoot(LIST, '--size', 'phone')).toEqual({ code: 2, out: '', err: 'melzin shot: there\'s no size "phone": the sizes are mobile and desktop (melzin shot --help)' })
   })
 
+  describe('several in one call', () => {
+    const TALL = 'src/Tall.stories.ts:Default'
+    /** A line for each shot in `into`: its story, its frame, its file and its size. */
+    const line = (into: string, address: string, id: string, size: string, theme: string, width: number, height: number) =>
+      `${address} at ${size} · ${theme}: ${join(into, `${id}.${size}.${theme}.png`)} (${width} × ${height})`
+    /** The sizes of the PNGs in a folder, by name. */
+    const saved = async (into: string) => Object.fromEntries(await Promise.all((await readdir(into)).sort().map(async (name) => [name, await sizeOf(join(into, name))] as const)))
+
+    test("each story named, at each size named and in its first theme: a line and a file for each, in the canvas's order", async () => {
+      const into = join(folder, 'sizes')
+      const { code, out, err } = await shoot(TALL, LIST, '--size', 'desktop,mobile', '-o', `${into}/`)
+      expect({ code, err }).toEqual({ code: 0, err: '' })
+      expect(out.split('\n')).toEqual([
+        line(into, LIST, 'src-list--default', 'mobile', 'light', 390, 272),
+        line(into, LIST, 'src-list--default', 'desktop', 'light', 1280, 272),
+        line(into, TALL, 'src-tall--default', 'mobile', 'light', 390, 844),
+        line(into, TALL, 'src-tall--default', 'desktop', 'light', 1280, 800),
+      ])
+      expect(await saved(into)).toEqual({
+        'src-list--default.desktop.light.png': { width: 1280, height: 272 },
+        'src-list--default.mobile.light.png': { width: 390, height: 272 },
+        'src-tall--default.desktop.light.png': { width: 1280, height: 800 },
+        'src-tall--default.mobile.light.png': { width: 390, height: 844 },
+      })
+    })
+
+    test('in each theme named, and --json is a list of them', async () => {
+      const into = join(folder, 'themes')
+      const { code, out, err } = await shoot(LIST, '--theme', 'light', '--theme', 'dark', '--json', '-o', `${into}/`)
+      expect({ code, err }).toEqual({ code: 0, err: '' })
+      const shots = JSON.parse(out) as { path: string; design: string; theme: string; width: number }[]
+      expect(shots.map(({ path, design, theme, width }) => ({ path, design, theme, width }))).toEqual([
+        { path: join(into, 'src-list--default.mobile.light.png'), design: 'src-list--default:mobile:light', theme: 'light', width: 390 },
+        { path: join(into, 'src-list--default.mobile.dark.png'), design: 'src-list--default:mobile:dark', theme: 'dark', width: 390 },
+      ])
+      // The dark one shows the dark theme
+      const [light, dark] = await Promise.all(shots.map(({ path }) => readFile(path)))
+      expect(light!.equals(dark!)).toBe(false)
+    })
+
+    test('a stories file is each story in it', async () => {
+      const into = join(folder, 'file')
+      const { code, out } = await shoot('src/Meant.stories.ts', '--max', '200', '-o', `${into}/`)
+      expect(code).toBe(0)
+      expect(out.split('\n').map((each) => each.split(' at ')[0])).toEqual(['Badge', 'Dropdown', 'Tooltip', 'Carousel', 'Chips', 'Tucked'].map((name) => `src/Meant.stories.ts:${name}`))
+      expect(Object.keys(await saved(into))).toHaveLength(6)
+    })
+
+    test("one that can't be shot is a line that names it, and the others are saved", async () => {
+      const into = join(folder, 'some')
+      expect(await shoot(LIST, TALL, '-s', '.option', '-o', `${into}/`)).toEqual({
+        code: 1,
+        out: `${LIST} at mobile · light, .option (the first of 3 matches): ${join(into, 'src-list--default--option.mobile.light.png')} (358 × 56)`,
+        err: `melzin shot: ${TALL} at mobile · light: no element matches .option`,
+      })
+      expect(Object.keys(await saved(into))).toEqual(['src-list--default--option.mobile.light.png'])
+    })
+
+    test('a note names its story', async () => {
+      const { code, out, err } = await shoot(LIST, 'src/Broken.stories.ts:MissingItems', '-o', folder)
+      expect(code).toBe(0)
+      expect(out.split('\n')).toHaveLength(2)
+      expect(err).toBe("melzin shot: note: src/Broken.stories.ts:MissingItems at mobile · light: the story threw while rendering, and the shot shows its error: TypeError: Cannot read properties of undefined (reading 'length')")
+    })
+
+    test('-o has to be a folder, and nothing is shot when it is a file', async () => {
+      const path = join(folder, 'both.png')
+      expect(await shoot(LIST, TALL, '-o', path)).toEqual({ code: 2, out: '', err: `melzin shot: --output must be a folder for 2 shots, and '${path}' is a file (a new folder ends with /) (melzin shot --help)` })
+      expect(existsSync(path)).toBe(false)
+      // A stories file with one story is one shot
+      expect((await shoot('src/List.stories.ts', '-o', path)).code).toBe(0)
+      expect(await sizeOf(path)).toEqual({ width: 390, height: 272 })
+    })
+  })
+
   test("without -o: in Melzin's cache in the project, named after what it shows", async () => {
     // The fixture has no node_modules of its own: the shot makes it
     const made = join(LAYOUT, 'node_modules')
@@ -249,6 +337,122 @@ describe.skipIf(BROWSER_PATH === undefined)('melzin shot', () => {
     expect(out).toStartWith(`src/Broken.stories.ts:MissingItems at mobile · light: ${path} (390 × `)
     expect(err).toBe("melzin shot: note: the story threw while rendering, and the shot shows its error: TypeError: Cannot read properties of undefined (reading 'length')")
     expect((await sizeOf(path))?.width).toBe(390)
+  })
+})
+
+describe('several shots, from a server that stands in for Melzin', () => {
+  const STORIES = Array.from({ length: 20 }, (_, index) => `S${index}`)
+  /** What it answers for the shot of a story, or of a page, by its id, after `ms`. */
+  let answer: (story: string) => { status: number; body: unknown; ms?: number }
+  /** The stories it was asked for, and how many at once, at most. */
+  let asked: string[]
+  let most: number
+  let server: Server
+  let root: string
+  const shoot = (...argv: string[]) => runCli(['shot', ...argv, '--port', String((server.address() as AddressInfo).port)], { cwd: root })
+  const png = (height: number) => ({ status: 200, body: { png: Buffer.from(`png ${height}`).toString('base64'), width: 390, height, box: { x: 0, y: 0, width: 390, height }, scale: 1, matches: 1, said: { status: 'ready', errors: [] }, cause: null } })
+
+  beforeAll(async () => {
+    root = await makeProject({})
+    const stories = STORIES.map((story) => ({ id: `a--${story.toLowerCase()}`, file: 'A.stories.ts', story, name: story, title: 'A', url: frameUrl('A.stories.ts', story) }))
+    const designs = [
+      ...stories.map(({ id, file, story, name }) => ({ id: `${id}:mobile`, url: frameUrl(file, story), name, section: 'stories:A.stories.ts', column: id, size: 'mobile', width: 390 })),
+      // Two pages whose shots have the same name
+      ...['designs/a-b.html', 'designs/a/b.html'].map((file) => ({ id: file, url: `/${file}`, name: 'a b', section: 'html:designs', width: 390 })),
+    ]
+    let now = 0
+    server = createServer((request, response) => {
+      const path = request.url ?? '/'
+      if (path === HEALTH_PATH) sendJson(response, 200, { melzin: VERSION, root, config: null, pid: process.pid })
+      else if (path === INDEX_JSON_PATH) sendJson(response, 200, { stories, sizes: [{ name: 'mobile' }], themes: { values: [] } })
+      else if (path === BOARD_PATH) sendJson(response, 200, { title: '', sections: [], designs })
+      else
+        void readJson(request).then(async (body) => {
+          const story = STORIES.find((each) => body.design === `a--${each.toLowerCase()}:mobile`) ?? (body.design as string)
+          asked.push(story)
+          most = Math.max(most, ++now)
+          const { status, body: answered, ms = 20 } = answer(story)
+          await Bun.sleep(ms)
+          now--
+          sendJson(response, status, answered)
+        })
+    })
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+  })
+  beforeEach(() => {
+    most = 0
+    asked = []
+  })
+  afterAll(async () => {
+    server.closeAllConnections()
+    await new Promise<void>((done) => server.close(() => done()))
+    await rm(root, { recursive: true, force: true })
+  })
+
+  test('are asked for a few at once, as many as it opens pages, and come in order', async () => {
+    answer = (story) => png(Number(story.slice(1)) + 1)
+    const { code, out, err } = await shoot('A.stories.ts')
+    expect({ code, err }).toEqual({ code: 0, err: '' })
+    expect(out.split('\n')).toEqual(STORIES.map((story, index) => `A.stories.ts:${story} at mobile: node_modules/.cache/melzin/shots/a--${story.toLowerCase()}.mobile.png (390 × ${index + 1})`))
+    expect(most).toBe(Math.min(PAGE_TABS, STORIES.length))
+  })
+
+  test('two with one name are saved in a file each, which their lines say', async () => {
+    answer = (page) => png(page === 'designs/a-b.html' ? 10 : 20)
+    const { code, out, err } = await shoot('designs/a/b.html', 'designs/a-b.html', '-o', 'pages/')
+    expect({ code, err }).toEqual({ code: 0, err: '' })
+    expect(out.split('\n')).toEqual(['designs/a-b.html: pages/designs-a-b.png (390 × 10)', 'designs/a/b.html: pages/designs-a-b-2.png (390 × 20)'])
+    expect(await Promise.all(['designs-a-b.png', 'designs-a-b-2.png'].map((name) => readFile(join(root, 'pages', name), 'utf8')))).toEqual(['png 10', 'png 20'])
+  })
+
+  test("one whose page doesn't answer in time doesn't keep the others, and it exits with 2", async () => {
+    const late = "the page didn't answer in 15 s when asked for the box to shoot (is a script in it stuck in a loop?)"
+    answer = (story) => (story === 'S1' ? { status: 504, body: { error: late, reason: 'timeout' } } : story === 'S2' ? { status: 404, body: { error: 'no element matches h1', reason: 'selector' } } : png(10))
+    const { code, out, err } = await shoot('A.stories.ts:S1', 'A.stories.ts:S2', 'A.stories.ts:S3')
+    expect(code).toBe(2)
+    expect(out).toBe('A.stories.ts:S3 at mobile: node_modules/.cache/melzin/shots/a--s3.mobile.png (390 × 10)')
+    expect(err.split('\n')).toEqual([`melzin shot: A.stories.ts:S1 at mobile: ${late}`, 'melzin shot: A.stories.ts:S2 at mobile: no element matches h1'])
+  })
+
+  test("one that can't be saved doesn't keep the others, and it exits with 2", async () => {
+    answer = () => png(10)
+    // A folder where one of them goes
+    await mkdir(join(root, 'out', 'a--s1.mobile.png'), { recursive: true })
+    const { code, out, err } = await shoot('A.stories.ts:S0', 'A.stories.ts:S1', 'A.stories.ts:S2', '-o', 'out')
+    expect(code).toBe(2)
+    expect(out.split('\n')).toEqual(['A.stories.ts:S0 at mobile: out/a--s0.mobile.png (390 × 10)', 'A.stories.ts:S2 at mobile: out/a--s2.mobile.png (390 × 10)'])
+    expect(err).toStartWith("melzin shot: A.stories.ts:S1 at mobile: couldn't save out/a--s1.mobile.png: ")
+    expect(err).not.toContain('\n')
+  })
+
+  test("a folder that can't be made is all of theirs: it says so once, and asks for no more", async () => {
+    answer = () => png(10)
+    await writeFile(join(root, 'plain'), '')
+    const { code, out, err } = await shoot('A.stories.ts', '-o', 'plain/shots/')
+    expect({ code, out }).toEqual({ code: 2, out: '' })
+    expect(err).toMatch(/^melzin shot: couldn't save plain\/shots\/a--s\d+\.mobile\.png: .+ \(plain\/shots\)$/)
+    expect(asked.length).toBeLessThan(STORIES.length)
+  })
+
+  test("a name, a size or a theme that isn't there stops them all before any is taken", async () => {
+    answer = () => png(10)
+    for (const [argv, code, error] of [
+      [['A.stories.ts:S0', 'A.stories.ts:Nope'], 1, "there's no story A.stories.ts:Nope"],
+      [['A.stories.ts', '--size', 'phone', '--size', 'mobile'], 2, 'there\'s no size "phone"'],
+      [['A.stories.ts', '--theme', 'dark'], 2, 'there\'s no theme "dark"'],
+    ] as const) {
+      const shot = await shoot(...argv)
+      expect(shot.code).toBe(code)
+      expect(shot.err).toStartWith(`melzin shot: ${error}`)
+    }
+    expect(asked).toEqual([])
+  })
+
+  test('with no browser to drive any more, it says so once, and asks for no more', async () => {
+    answer = (story) => (story === 'S0' ? { status: 503, body: { error: 'needs Chrome, Chromium or Edge: none was found' }, ms: 0 } : { ...png(10), ms: 200 })
+    expect(await shoot('A.stories.ts')).toEqual({ code: 2, out: '', err: 'melzin shot: needs Chrome, Chromium or Edge: none was found' })
+    await Bun.sleep(400) // the ones on their way are done, and no other was asked for
+    expect(asked.length).toBe(Math.min(PAGE_TABS, STORIES.length))
   })
 })
 

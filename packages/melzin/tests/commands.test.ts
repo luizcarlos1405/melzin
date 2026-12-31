@@ -14,7 +14,7 @@ import type { Design } from '../src/canvas/core/types.ts'
 import { EVENTS_PATH, PICTURES_PATH, STATE_PATH } from '../src/canvas/paths.ts'
 import { COMMANDS } from '../src/cli.ts'
 import { addressOf, frameName, htmlFileOf, knownOf, resolveTargets, storyOf, suggestions, type IndexStory, type Known } from '../src/commands/addresses.ts'
-import { listOption, parseCommand, portOption, SHARED } from '../src/commands/args.ts'
+import { listOption, namesOption, parseCommand, portOption, SHARED } from '../src/commands/args.ts'
 import { getJson, HttpError, postJson, postLines, Unreachable } from '../src/commands/http.ts'
 import { chooseServers, findServers, projectRoot, readKnown, runningServers, withServer, type Health, type UsedServer } from '../src/commands/project.ts'
 import { count, cut, list, slug, wrap } from '../src/commands/text.ts'
@@ -89,6 +89,12 @@ describe('arguments', () => {
     }
     expect(listOption('mobile, desktop,,mobile ')).toEqual(['mobile', 'desktop'])
     expect(listOption(undefined)).toBeUndefined()
+  })
+
+  test('--size and --theme can be given more than once, and their names add up', () => {
+    expect(namesOption(['mobile', 'desktop, mobile'], '--size', 'mobile,desktop')).toEqual(['mobile', 'desktop'])
+    expect(namesOption(undefined, '--size', 'mobile,desktop')).toBeUndefined()
+    expect(() => namesOption([' ', ','], '--size', 'mobile,desktop')).toThrow(new UsageError('--size takes names, like --size mobile,desktop'))
   })
 })
 
@@ -242,7 +248,7 @@ describe('names of stories', () => {
     expect(resolveTargets([], bare, ROOT, { sizes: ['tablet'] })).toEqual({ error: 'there\'s no size "tablet": the sizes are mobile and desktop', exit: 2 })
   })
 
-  test('one story, for shot and inspect: its first frame, at the size and in the theme asked', () => {
+  test('one story, for inspect: its first frame, at the size and in the theme asked', () => {
     const one = { one: true }
     expect(ids(['src/Poll.stories.ts:AsDesigned'], one)).toEqual(['src-poll--as-designed:mobile:light'])
     expect(ids(['src/Poll.stories.ts:AsDesigned'], { one: true, sizes: ['desktop'], themes: ['dark'] })).toEqual(['src-poll--as-designed:desktop:dark'])
@@ -259,6 +265,44 @@ describe('names of stories', () => {
       error: "src/Poll.stories.ts:Small doesn't show at desktop: it shows at mobile, in light and dark",
       exit: 1,
     })
+  })
+
+  test('several, for shot: each story at each size and in each theme asked, and at its first of those not asked', () => {
+    const first = { first: true }
+    const poll = 'src-poll--as-designed'
+    expect(ids(['src/Poll.stories.ts:AsDesigned'], first)).toEqual([`${poll}:mobile:light`])
+    expect(ids(['src/Poll.stories.ts:AsDesigned'], { ...first, sizes: ['desktop', 'mobile'] })).toEqual([`${poll}:mobile:light`, `${poll}:desktop:light`])
+    expect(ids(['src/Poll.stories.ts:AsDesigned'], { ...first, themes: THEMES })).toEqual([`${poll}:mobile:light`, `${poll}:mobile:dark`])
+    expect(ids(['src/Poll.stories.ts:AsDesigned'], { ...first, sizes: SIZES, themes: ['dark'] })).toEqual([`${poll}:mobile:dark`, `${poll}:desktop:dark`])
+    // Each once, however many times it's named
+    expect(ids(['src/Poll.stories.ts:Closed', 'src/Poll.stories.ts:AsDesigned', 'src-poll--closed'], first)).toEqual([`${poll}:mobile:light`, 'src-poll--closed:mobile:light'])
+    // A stories file, a folder and an HTML design, as check takes them
+    const ofPoll = [`${poll}:mobile:light`, 'src-poll--closed:mobile:light', 'src-poll--small:mobile:light']
+    expect(ids(['src/Poll.stories.ts'], first)).toEqual(ofPoll)
+    expect(ids(['src', 'home'], first)).toEqual([...ofPoll, 'src-forms-form--empty:mobile:light', 'home'])
+    // A story that isn't at each size asked is at those it has, and named by its file or folder, one at none of them is left out
+    expect(ids(['src/Poll.stories.ts:Closed', 'src/Poll.stories.ts:Small'], { ...first, sizes: SIZES })).toEqual(['src-poll--closed:mobile:light', 'src-poll--closed:desktop:light', 'src-poll--small:mobile:light'])
+    for (const name of ['src/Poll.stories.ts', 'src']) expect(ids([name], { ...first, sizes: ['desktop'] }).slice(0, 2)).toEqual([`${poll}:desktop:light`, 'src-poll--closed:desktop:light'])
+  })
+
+  test("a design's id names its size and theme, beside its story's first", () => {
+    expect(ids(['src-poll--closed:desktop:dark'], { first: true })).toEqual(['src-poll--closed:desktop:dark'])
+    expect(ids(['src-poll--closed:desktop:dark', 'src/Poll.stories.ts:Closed'], { first: true })).toEqual(['src-poll--closed:mobile:light', 'src-poll--closed:desktop:dark'])
+  })
+
+  test("what shot can't take, for any of the names, is an error before it takes one", () => {
+    const first = { first: true }
+    const closed = 'src/Poll.stories.ts:Closed'
+    expect(error([], first)).toEqual({ error: 'name a story, like src/Poll.stories.ts:AsDesigned', exit: 2 })
+    expect(error([closed, 'src/Poll.stories.ts:AsDesign'], first)).toEqual({ error: "there's no story src/Poll.stories.ts:AsDesign. Did you mean src/Poll.stories.ts:AsDesigned?", exit: 1 })
+    expect(error([closed, 'src/form'], first)).toEqual({ error: "there's no story file or folder src/form. Did you mean src/forms or src/forms/Form.stories.ts?", exit: 1 })
+    expect(error([closed, 'src/Broken.stories.ts'], first)).toEqual({ error: 'src/Broken.stories.ts has no stories', exit: 1 })
+    expect(resolveTargets(['lib'], { ...known, storyFiles: ['lib/Broken.stories.ts'] }, ROOT, first)).toEqual({ error: 'lib has no stories', exit: 1 })
+    expect(error([closed, 'src/Poll.stories.ts:Small'], { ...first, sizes: ['desktop'] })).toEqual({ error: "src/Poll.stories.ts:Small doesn't show at desktop: it shows at mobile, in light and dark", exit: 1 })
+    // Nor a file with no story that is at the size
+    const small = { ...known, stories: [SMALL], designs: designsOf(SMALL, ['mobile']) }
+    expect(resolveTargets([SMALL.file], small, ROOT, { ...first, sizes: ['desktop'] })).toEqual({ error: "src/Poll.stories.ts doesn't show at desktop: it shows at mobile, in light and dark", exit: 1 })
+    expect(error([closed], { ...first, sizes: ['phone'] })).toEqual({ error: 'there\'s no size "phone": the sizes are mobile and desktop', exit: 2 })
   })
 
   test("a name it doesn't know: what's close", () => {

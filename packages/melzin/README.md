@@ -319,6 +319,11 @@ $ melzin shot src/Poll.stories.ts:AsDesigned
 src/Poll.stories.ts:AsDesigned at mobile: node_modules/.cache/melzin/shots/src-poll--as-designed.mobile.png (390 × 628)
 $ melzin shot src/Poll.stories.ts:AsDesigned -s .option --scale 2 -o option.png
 src/Poll.stories.ts:AsDesigned at mobile, .option (the first of 3 matches): option.png (716 × 204)
+$ melzin shot src/Poll.stories.ts:AsDesigned src/Poll.stories.ts:CloseRace --size mobile,desktop -o shots/
+src/Poll.stories.ts:AsDesigned at mobile: shots/src-poll--as-designed.mobile.png (390 × 628)
+src/Poll.stories.ts:AsDesigned at desktop: shots/src-poll--as-designed.desktop.png (1280 × 605)
+src/Poll.stories.ts:CloseRace at mobile: shots/src-poll--close-race.mobile.png (390 × 628)
+src/Poll.stories.ts:CloseRace at desktop: shots/src-poll--close-race.desktop.png (1280 × 605)
 ```
 
 A story is its file and its export, or a design's id from the canvas's address, and an HTML design is its file. The
@@ -331,6 +336,11 @@ for it to go in by that name: one that's there, or a new one that ends with `/`.
 gets its shot too, which shows the error, and a note says why: for a story that didn't load, Vite's reason, as check
 gives it. A story that isn't done in time, like one whose `play` never finishes, is shot as it was then, and a note
 says so. The shot exits with 1 when it can't shoot what was asked, like a selector that matches nothing.
+
+Several shots go in one call, which is faster than one at a time: each story named, at each size and in each theme that
+`--size` and `--theme` name. A stories file is each story in it, and a folder each one under it. `-o` is then a folder,
+and `--json` prints a list. One that can't be shot, like a story without the element, is a line on stderr, and the others
+are saved.
 
 ### melzin inspect
 

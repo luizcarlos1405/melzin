@@ -48,13 +48,15 @@ export interface Known {
 export interface Wanted {
   sizes?: readonly string[]
   themes?: readonly string[]
-  /** shot and inspect: exactly one frame (the story's first, narrowed by size and theme). */
+  /** inspect: exactly one frame (the story's first, narrowed by size and theme). */
   one?: boolean
+  /** shot: each story at its first size when none is wanted, and in its first theme when none is. */
+  first?: boolean
 }
 
 export type Resolution =
   | { designs: Design[]; files: string[] } // files: the story files named, and those of the views named, for their problems
-  | { error: string; exit: 1 | 2 } // check: 2 (it can't check as asked); shot and inspect: 1
+  | { error: string; exit: 1 | 2 } // a name it doesn't know, for check: 2 (it can't check as asked); for shot and inspect: 1
 
 /** What a target names: designs, and the story files whose problems go with them. */
 type Target = { designs: readonly Design[]; files: readonly string[] } | { error: string; exit: 1 | 2 }
@@ -87,19 +89,18 @@ export function knownOf(root: string, index: IndexJson, board: { designs: readon
  * HTML design has neither, and stays). Each arg is tried as, in order: `file:Export`, with the file
  * from the cwd or the root; a design's id; a Storybook id; a story file; a view's file, when the views
  * are known; a folder (not for one); an HTML design's file, with or without .html. No args: every
- * design. A name it doesn't know is an error that says what's close; a size or theme it doesn't know is
- * a usage error (2).
+ * design, for check. A name it doesn't know is an error that says what's close, and so is one with
+ * nothing to show as wanted, for shot and inspect; a size or theme it doesn't know is a usage error (2).
  */
 export function resolveTargets(args: readonly string[], known: Known, cwd: string, wanted: Wanted = {}): Resolution {
   const one = wanted.one === true
+  const shows = one || wanted.first === true
   const sizes = known.sizes ?? namesOf(known.designs, 'size')
   const themes = known.themes ?? namesOf(known.designs, 'theme')
   for (const size of wanted.sizes ?? []) if (!sizes.includes(size)) return { error: unknownName('size', size, sizes), exit: 2 }
   for (const theme of wanted.themes ?? []) if (!themes.includes(theme)) return { error: unknownName('theme', theme, themes), exit: 2 }
-  if (one && args.length !== 1) {
-    const example = known.stories[0] === undefined ? '' : `, like ${addressOf(known.stories[0])}`
-    return { error: args.length === 0 ? `name a story${example}` : `name one story, not ${args.length}`, exit: 2 }
-  }
+  if (shows && args.length === 0) return { error: `name a story${known.stories[0] === undefined ? '' : `, like ${addressOf(known.stories[0])}`}`, exit: 2 }
+  if (one && args.length > 1) return { error: `name one story, not ${args.length}`, exit: 2 }
 
   const ids = new Set<string>()
   const files = new Set<string>()
@@ -107,19 +108,26 @@ export function resolveTargets(args: readonly string[], known: Known, cwd: strin
     for (const design of known.designs) ids.add(design.id)
     for (const file of known.storyFiles) files.add(file)
   }
-  let named: readonly Design[] = []
   for (const arg of args) {
-    const target = resolveTarget(arg, known, cwd, one)
+    const target = resolveTarget(arg, known, cwd, { one, shows })
     if ('error' in target) return target
-    for (const design of target.designs) ids.add(design.id)
+    const narrowed = target.designs.filter((design) => shown(design, wanted))
+    if (shows && narrowed.length === 0) return { error: notShown(arg, target.designs, wanted), exit: 1 }
+    for (const design of one ? narrowed.slice(0, 1) : shows ? firstOf(narrowed, wanted) : narrowed) ids.add(design.id)
     for (const file of target.files) files.add(file)
-    named = target.designs
   }
-  const narrowed = known.designs.filter((design) => ids.has(design.id) && shown(design, wanted))
-  if (!one) return { designs: narrowed, files: [...files] }
-  const first = narrowed[0]
-  if (first === undefined) return { error: notShown(args[0]!, named, wanted), exit: 1 }
-  return { designs: [first], files: [...files] }
+  return { designs: known.designs.filter((design) => ids.has(design.id) && shown(design, wanted)), files: [...files] }
+}
+
+/** Each story's designs at its first size, unless some are wanted, and in its first theme, unless some are. */
+function firstOf(designs: readonly Design[], wanted: Wanted): Design[] {
+  const firsts = new Map<string, Design>()
+  return designs.filter((design) => {
+    const story = design.column ?? design.id
+    const first = firsts.get(story) ?? design
+    firsts.set(story, first)
+    return (wanted.sizes !== undefined || design.size === first.size) && (wanted.themes !== undefined || design.theme === first.theme)
+  })
 }
 
 /**
@@ -182,9 +190,9 @@ export function suggestions(asked: string, candidates: readonly string[], most =
   return closest([asked], candidates, most)
 }
 
-/** What one arg names, tried in resolveTargets' order. */
-function resolveTarget(arg: string, known: Known, cwd: string, one: boolean): Target {
-  const notFound = one ? 1 : 2
+/** What one arg names, tried in resolveTargets' order. `shows`: it's to be shown, so it has to have a story. */
+function resolveTarget(arg: string, known: Known, cwd: string, { one, shows }: { one: boolean; shows: boolean }): Target {
+  const notFound = shows ? 1 : 2
   const storyFiles = new Set([...known.storyFiles, ...known.stories.map((story) => story.file)])
 
   // 1. file:Export
@@ -212,12 +220,8 @@ function resolveTarget(arg: string, known: Known, cwd: string, one: boolean): Ta
   const file = paths.find((path) => storyFiles.has(path))
   if (file !== undefined) {
     const inFile = known.stories.filter((story) => story.file === file)
-    if (one && inFile.length !== 1) {
-      return {
-        error: inFile.length === 0 ? `${file} has no stories` : `${file} has ${inFile.length} stories: name one, like ${addressOf(inFile[0]!)}`,
-        exit: notFound,
-      }
-    }
+    if (shows && inFile.length === 0) return { error: `${file} has no stories`, exit: notFound }
+    if (one && inFile.length > 1) return { error: `${file} has ${inFile.length} stories: name one, like ${addressOf(inFile[0]!)}`, exit: notFound }
     return { designs: designsOf(inFile, known), files: [file] }
   }
   // 5. a view: its stories, wherever they are. The server names one outside the root by its whole path
@@ -241,6 +245,7 @@ function resolveTarget(arg: string, known: Known, cwd: string, one: boolean): Ta
       return { error: `${folder || '.'} is a folder: name one story in it${example === undefined ? '' : `, like ${addressOf(example)}`}`, exit: notFound }
     }
     const storiesIn = known.stories.filter((story) => inside(story.file))
+    if (shows && storiesIn.length + ofViews.length + htmlIn.length === 0) return { error: `${folder || '.'} has no stories`, exit: notFound }
     return { designs: [...designsOf([...storiesIn, ...ofViews], known), ...htmlIn], files: filesIn }
   }
   // 7. an HTML design's file, with or without .html, from the cwd or the root, or the end of its path

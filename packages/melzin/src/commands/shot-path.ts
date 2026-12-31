@@ -2,9 +2,9 @@
 // the project's own people write in, named after the story, the selector, the size and the theme. A
 // new shot of the same replaces it.
 
+import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { cacheFolder } from '../cache.ts'
-import { slug } from './text.ts'
 
 export interface ShotName {
   /** The story's id, or the HTML design's file. */
@@ -19,25 +19,48 @@ export function shotsFolder(root: string): string {
   return join(cacheFolder(root), 'shots')
 }
 
+/** The longest a part of a name can be: a file's name has 255 bytes at most. */
+const MOST = 80
+
 /** <story id or HTML file>[--<selector>].<size>[.<theme>].png */
 export function shotName({ name, selector, size, theme }: ShotName): string {
   const parts = [
-    fileName(name.replace(/\.html?$/i, '')) || 'design',
-    selector === undefined ? '' : `--${slug(selector) || 'element'}`,
-    size === undefined ? '' : `.${slug(size)}`,
-    theme === undefined ? '' : `.${slug(theme)}`,
+    partOf(name.replace(/\.html?$/i, '')) || 'design',
+    selector === undefined ? '' : `--${partOf(selector) || 'element'}`,
+    size === undefined ? '' : `.${partOf(size)}`,
+    theme === undefined ? '' : `.${partOf(theme)}`,
   ]
   return `${parts.join('')}.png`
 }
 
-/** A name for a file that keeps a story id's dashes: 'src-poll--as-designed' as it is, 'designs/Home' as 'designs-home'. */
-function fileName(text: string): string {
-  return text
+/**
+ * The names of the shots of one call, in order, a file for each. Two can come out the same, like those of
+ * designs/a-b.html and designs/a/b.html: the second gets -2, the next -3, and so on.
+ */
+export function shotNames(shots: readonly ShotName[]): string[] {
+  const taken = new Set<string>()
+  return shots.map((shot) => {
+    const name = shotName(shot)
+    let own = name
+    for (let n = 2; taken.has(own); n++) own = name.replace('.', `-${n}.`)
+    taken.add(own)
+    return own
+  })
+}
+
+/**
+ * Text as part of a file's name: lowercase letters, digits and dashes, a story id's own among them.
+ * 'src-poll--as-designed' stays as it is, and 'designs/Home' is 'designs-home'. One that's too long, or
+ * written in another alphabet, loses some of itself, so it ends in a few characters of its hash, which
+ * tell two such stories' shots apart.
+ */
+function partOf(text: string): string {
+  const plain = text
     .normalize('NFKD')
-    .replace(/[̀-ͯ]/g, '')
+    .replace(/[\u{300}-\u{36f}]/gu, '')
     .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 80)
-    .replace(/-+$/, '')
+  const safe = plain.replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '')
+  if (safe.length <= MOST && !/[\u{80}-\u{10ffff}]/u.test(plain)) return safe
+  const hash = createHash('sha1').update(text).digest('hex').slice(0, 8)
+  return [safe.slice(0, MOST - hash.length - 1).replace(/-+$/, ''), hash].filter((part) => part !== '').join('-')
 }

@@ -6,10 +6,11 @@
 import type { Inspection, PageSaid } from '../canvas/core/inspector.ts'
 import { INSPECT_PATH } from '../routes/paths.ts'
 import { addressOf, frameName, htmlFileOf, resolveTargets, storyOf } from './addresses.ts'
-import { listOption, parseCommand, portOption, SHARED, UsageError } from './args.ts'
+import { listOption, namesOption, parseCommand, portOption, SHARED, UsageError } from './args.ts'
 import { postJson } from './http.ts'
 import { CommandError, readKnown, withServer } from './project.ts'
 import { storyNote, type ModuleCause } from './said.ts'
+import { list } from './text.ts'
 import { EXIT, exitCode, type Command } from './types.ts'
 
 const HELP = `Usage: melzin inspect <story> [selector] [options]
@@ -43,8 +44,8 @@ const OPTIONS = {
   selector: { type: 'string', short: 's' },
   styles: { type: 'string' },
   depth: { type: 'string' },
-  size: { type: 'string' },
-  theme: { type: 'string' },
+  size: { type: 'string', multiple: true },
+  theme: { type: 'string', multiple: true },
 } as const
 
 /** What the server answers for an inspection (routes/inspect.ts). */
@@ -69,12 +70,14 @@ export const command: Command = {
       const styles = listOption(values.styles)
       if (styles !== undefined && styles.length === 0) throw new UsageError('--styles needs the names of styles, like --styles font-size,gap')
       const depth = depthOption(values.depth)
+      const sizes = oneName(values.size, '--size', 'mobile')
+      const themes = oneName(values.theme, '--theme', 'dark')
       const port = portOption(values.port)
       const where = { ...(values.config === undefined ? {} : { config: values.config }), ...(port === undefined ? {} : { port }) }
 
       return withServer(context, { ...where, start: true, browser: true }, async (server) => {
         const known = await readKnown(server, context.signal)
-        const wanted = { one: true, ...(values.size === undefined ? {} : { sizes: [values.size] }), ...(values.theme === undefined ? {} : { themes: [values.theme] }) }
+        const wanted = { one: true, ...(sizes === undefined ? {} : { sizes }), ...(themes === undefined ? {} : { themes }) }
         const resolution = resolveTargets(positionals.slice(0, 1), known, context.cwd, wanted)
         if ('error' in resolution) throw resolution.exit === 2 ? new UsageError(resolution.error) : new CommandError(resolution.error, 1)
         const design = resolution.designs[0]!
@@ -105,6 +108,13 @@ export const command: Command = {
         return EXIT.ok
       })
     }),
+}
+
+/** --size's or --theme's name, in a list: one, where shot takes several. */
+function oneName(values: readonly string[] | undefined, option: string, example: string): string[] | undefined {
+  const names = namesOption(values, option, example)
+  if (names !== undefined && names.length > 1) throw new UsageError(`${option} takes one name here, not ${list(names)}`)
+  return names
 }
 
 /**

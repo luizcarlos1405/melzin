@@ -20,7 +20,7 @@ import { CHANGED_PATH, CHECK_PATH, RULES_PATH, VIEWS_PATH } from '../routes/path
 import type { ViewsJson } from '../routes/views.ts'
 import type { RulesJson } from '../rules/types.ts'
 import { addressOf, knownOf, resolveTargets, storyOf, touchedOf, type IndexJson, type Known, type KnownView, type Wanted } from './addresses.ts'
-import { listOption, parseCommand, portOption, SHARED, UsageError } from './args.ts'
+import { namesOption, parseCommand, portOption, SHARED, UsageError } from './args.ts'
 import { buildReport, exitCodeOf, filesChanged, formatCheck, type ChangedReport, type FrameOutcome } from './check-report.ts'
 import { changedSince, stagedChanges, type Changed, type Staged, type Unstaged } from './git.ts'
 import { getJson, HttpError, postJson, postLines } from './http.ts'
@@ -99,8 +99,8 @@ const OPTIONS = {
   ...SHARED,
   changed: { type: 'string' },
   staged: { type: 'boolean' },
-  size: { type: 'string' },
-  theme: { type: 'string' },
+  size: { type: 'string', multiple: true },
+  theme: { type: 'string', multiple: true },
   quiet: { type: 'boolean' },
 } as const
 
@@ -406,13 +406,6 @@ function showFile(root: string, file: string): string {
 /** Why --changed checks nothing, though files changed: they touch nothing named. */
 function nothingTouched(args: readonly string[], changed: ChangedReport): string {
   return `Nothing to check: ${filesChanged(changed)} no story or HTML design${args.length === 0 ? '' : ` in ${list(args)}`}.`
-}
-
-/** --size's or --theme's names; a usage error when it names none. */
-function namesOption(value: string | undefined, option: string, example: string): string[] | undefined {
-  const names = listOption(value)
-  if (names !== undefined && names.length === 0) throw new UsageError(`${option} takes names, like ${option} ${example}`)
-  return names
 }
 
 /** Why there's nothing to check: no stories and no HTML designs, or none of those named at the sizes and themes asked. */

@@ -39,3 +39,13 @@ export function listOption(value: string | undefined): string[] | undefined {
   if (value === undefined) return undefined
   return [...new Set(value.split(',').map((name) => name.trim()).filter((name) => name !== ''))]
 }
+
+/**
+ * --size's or --theme's names, for a command that takes several, from each time it's given; a usage
+ * error when it names none.
+ */
+export function namesOption(values: readonly string[] | undefined, option: string, example: string): string[] | undefined {
+  const names = listOption(values?.join(','))
+  if (names !== undefined && names.length === 0) throw new UsageError(`${option} takes names, like ${option} ${example}`)
+  return names
+}

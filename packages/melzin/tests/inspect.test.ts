@@ -83,6 +83,9 @@ test('mistakes in the arguments are found before any Melzin is looked for', asyn
     [[LIST, '--styles', ' , '], '--styles needs the names of styles, like --styles font-size,gap'],
     [[LIST, '--depth', 'all'], "--depth must be a whole number of levels, like 3, and 'all' isn't one"],
     [[LIST, '--depth=-1'], "--depth must be a whole number of levels, like 3, and '-1' isn't one"],
+    [[LIST, '--size', 'mobile', '--size', 'desktop'], '--size takes one name here, not mobile and desktop'],
+    [[LIST, '--theme', 'light,dark'], '--theme takes one name here, not light and dark'],
+    [[LIST, '--size', ','], '--size takes names, like --size mobile'],
   ]
   for (const [argv, error] of mistakes) {
     expect(await runCli(['inspect', ...argv], { cwd: LAYOUT })).toEqual({ code: 2, out: '', err: `melzin inspect: ${error} (melzin inspect --help)` })

@@ -267,8 +267,9 @@ Before you report back:
 2. **Look at it,** the hostile stories too, and text you moved past its box with a negative margin, a relative offset
    or a translation, which check takes as meant where it crosses no edge and covers nothing:
    `npx melzin shot src/lib/MemberCard.stories.ts:LongName` saves a PNG and prints where. An image costs you by its
-   area: `-s .member` shoots one element, and `--max 1000` makes a smaller image. `--size desktop` and `--theme dark`
-   pick the frame.
+   area: `-s .member` shoots one element, and `--max 1000` makes a smaller image. `--size mobile,desktop` and
+   `--theme light,dark` pick the frames. Name every story you want to see in one call, which is faster than one at a
+   time, or a stories file for all of its stories.
 3. **Measure it** rather than look: `npx melzin inspect src/lib/MemberCard.stories.ts:AsDesigned .member --styles
    gap,font-size` prints a row per element, with the selector that finds it (for `shot -s`), its box, its text and
    those styles.
