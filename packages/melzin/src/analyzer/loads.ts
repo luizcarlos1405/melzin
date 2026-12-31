@@ -58,11 +58,35 @@ export function loadsOf(roots: unknown, source?: string): SourceLoads {
         else if (node.callee?.type === 'Identifier' && node.callee.name === 'require' && node.arguments?.length === 1) add(node.arguments[0], specifiers)
         break
       case 'NewExpression':
-        if (node.callee?.type === 'Identifier' && node.callee.name === 'URL' && isImportMeta(node.arguments?.[1], 'url')) add(node.arguments[0], urls)
+        if (isAddress(node)) add(node.arguments[0], urls)
         break
     }
   })
   return { specifiers: [...specifiers], urls: [...urls], globs: [...globs], styles: source === undefined ? [] : stylesIn(source) }
+}
+
+/** An address that a script's code has, and where it's written there. */
+export interface WrittenAddress {
+  address: string
+  start: number
+  end: number
+}
+
+/** The files that a module points to by their address from its own, where they're written out. */
+export function addressesIn(tree: unknown): WrittenAddress[] {
+  const found: WrittenAddress[] = []
+  walkTree(tree, (node) => {
+    if (!isAddress(node)) return
+    const [written] = node.arguments as [Node]
+    const address = textOf(written)
+    if (address !== undefined) found.push({ address, start: written.start, end: written.end })
+  })
+  return found
+}
+
+/** Whether a node is a file's address from the module's own: new URL(…, import.meta.url). */
+function isAddress(node: Node): boolean {
+  return node.type === 'NewExpression' && node.callee?.type === 'Identifier' && node.callee.name === 'URL' && isImportMeta(node.arguments?.[1], 'url')
 }
 
 /** The <style> blocks in a text, wherever they are: a component's own, or one in its <svelte:head>. */

@@ -4,6 +4,7 @@
 
 import { expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
@@ -52,6 +53,30 @@ test('a project whose stories are elsewhere names its views', async () => {
   const named = [...svelte.configs.recommended, melzin.views(svelte, ['src/routes/**'])]
   expect(await lint(PAGE, '<p>{Date.now()}</p>', named)).toEqual(['1:5 melzin/no-clock'])
   expect(await lint(VIEW, '<p>{Date.now()}</p>', named)).toEqual([])
+})
+
+test('a component in a direction is a view when the one it stands in for is', async () => {
+  const clock = '<p>{Date.now()}</p>'
+  const named = [...svelte.configs.recommended, melzin.views(svelte, ['src/routes/**'])]
+  const bold = (file: string) => `explore/bold/${file}`
+  expect(await lint(bold(VIEW), clock)).toEqual(['1:5 melzin/no-clock'])
+  expect(await lint(bold(PAGE), clock)).toEqual([])
+  expect(await lint(bold(PAGE), clock, named)).toEqual(['1:5 melzin/no-clock'])
+  expect(await lint(bold(VIEW), clock, named)).toEqual([])
+  // In a project that is itself in a folder named explore, with its config at its root
+  const project = await mkdtemp(join(tmpdir(), 'melzin-eslint-'))
+  try {
+    const root = join(project, 'explore', 'app')
+    await mkdir(join(root, 'src'), { recursive: true })
+    await symlink(join(import.meta.dir, '..', 'node_modules'), join(root, 'node_modules'))
+    for (const file of ['melzin.config.js', 'src/Poll.stories.js']) await writeFile(join(root, file), '')
+    const ofRoot = async (file: string) => said((await eslint(CONFIG, root).lintText(clock, { filePath: file }))[0]!.messages)
+    expect(await ofRoot(bold('src/Poll.svelte'))).toEqual(['1:5 melzin/no-clock'])
+    // A folder of the app's own that's named explore holds no directions, though it has the stories' name beside it
+    expect(await ofRoot(`src/${bold('Poll.svelte')}`)).toEqual([])
+  } finally {
+    await rm(project, { recursive: true, force: true })
+  }
 })
 
 test("a view's findings are in the text ESLint has, which an editor hasn't saved", async () => {

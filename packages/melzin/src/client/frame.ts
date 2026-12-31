@@ -20,7 +20,19 @@
 // Vite config, reloads the frame instead: the story can't render again with it in place.
 
 import type { Component, mount as svelteMount, tick as svelteTick, unmount as svelteUnmount } from 'svelte'
-import { ARGS_ATTRIBUTE, STATUS_ATTRIBUTE, WITHOUT_ATTRIBUTE, type FrameArg, type FrameState, type FrameStatus, type FrameTakes, type FrameTry, type NewFrameEvent } from '../frame-state.ts'
+import {
+  ARGS_ATTRIBUTE,
+  RELOAD_EVENT,
+  STATUS_ATTRIBUTE,
+  WITHOUT_ATTRIBUTE,
+  type FrameArg,
+  type FrameState,
+  type FrameStatus,
+  type FrameTakes,
+  type FrameTry,
+  type NewFrameEvent,
+  type ReloadEvent,
+} from '../frame-state.ts'
 import type { Change } from '../hostile/change.ts'
 import type { StoryOutline } from '../hostile/outline.ts'
 import { isPlainObject } from '../plain.ts'
@@ -33,6 +45,8 @@ import { decorateStory, type Layer } from './decorate.ts'
 import { StoryError, describeError, describeLoadError, isResizeNotice } from './errors.ts'
 import { sourceOf } from './source.ts'
 import { describeArg, revive, showArgs } from './values.ts'
+
+export { storiesFor } from './alternative.ts'
 
 type Module = Record<string, unknown>
 
@@ -66,6 +80,7 @@ export interface FrameExports {
 /** What the frame uses of Vite's `import.meta.hot`. */
 export interface Hot {
   on(event: 'vite:afterUpdate', listener: (payload: { updates: { type: string; path: string }[] }) => void): void
+  on(event: typeof RELOAD_EVENT, listener: (payload: ReloadEvent) => void): void
 }
 
 const ROOT_ID = 'melzin-root'
@@ -147,6 +162,9 @@ export async function renderFrame(options: FrameOptions): Promise<void> {
     options.hot.on('vite:afterUpdate', ({ updates }) => {
       const updated = updates.filter((update) => update.type === 'js-update' && !STYLESHEET.test(update.path)).map((update) => moduleOf(update.path))
       if (!updated.includes(self) && updated.some(loaded)) location.reload()
+    })
+    options.hot.on(RELOAD_EVENT, ({ files }) => {
+      if (files.includes(options.file)) location.reload()
     })
   }
   await render(options)

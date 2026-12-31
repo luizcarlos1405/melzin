@@ -3,25 +3,29 @@
 // `.svelte` file while it takes no props and no stories file names its component, and a page while
 // it's a whole page. They're read when the server starts and again as they change, as story files
 // are. What decides is `ownViews`, from what's been read; the class only finds and reads the files.
+// It finds those in directions too, whatever `views` names, for directions.ts to say which show.
 
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import picomatch from 'picomatch'
 import { glob } from 'tinyglobby'
-import { fromRoot, ownStories, type StoryFile } from './stories.ts'
+import { inDirections, pathIn, placeIn } from './explore.ts'
+import { fromRoot, IGNORED, ownStories, type StoryFile } from './stories.ts'
 
 /** The files `views` can name: Svelte components and HTML pages. */
 const VIEW_FILE = /\.(svelte|html?)$/i
 const PAGE_FILE = /\.html?$/i
+/** Every one of them in a direction. */
+const IN_DIRECTIONS = pathIn('*', '**/*.{svelte,html,htm}')
 
 /** What a view's file is, as far as showing it with no stories file goes. */
 export type ViewRead = { kind: 'component'; takesProps: boolean } | { kind: 'page'; whole: boolean }
 
-/** Reads a view's file from its path from the root and its text. */
-export type ReadView = (file: string, source: string) => Promise<ViewRead>
+/** Reads a view's file from its path from the root and its text. It leaves out whether a component takes props when it can't be told. */
+export type ReadView = (file: string, source: string) => Promise<ViewRead | { kind: 'component' }>
 
 export interface OwnViews {
-  /** The views that show as their own AsDesigned, by path. */
+  /** The views that show with no stories file, by path: as their own AsDesigned, and, in a direction, in the stories of another. */
   stories: StoryFile[]
   /** What keeps a view the config names off the canvas, by file. */
   problems: { file: string; message: string }[]
@@ -44,33 +48,45 @@ export function ownViews(read: ReadonlyMap<string, ViewRead>, storied: ReadonlyS
   return { stories, problems }
 }
 
-/** The files that `views` finds, each as it was last read. */
+/** The files that `views` finds, and the views in directions, each as it was last read. */
 export class ViewIndex {
   readonly root: string
   readonly #read: ReadView
-  readonly #patterns: readonly string[]
-  readonly #ignore: readonly string[]
+  /** The globs that find the files, those of `views` and the one of every view in a direction, each with those of what's no view. */
+  readonly #searches: readonly { globs: readonly string[]; ignore: readonly string[] }[]
   readonly #matches: (file: string) => boolean
+  /** Whether `views` names a file, or, for one in a direction, the one it stands in for. */
+  readonly isNamed: (file: string) => boolean
   readonly #files = new Map<string, ViewRead>()
 
+  /**
+   * `patterns` and `ignore`: the globs of the config's `views`, which name files in a direction as they do from the root. What a
+   * ! glob leaves out from the root, in one folder or in any, is read in a direction all the same, where it can stand in for a
+   * view that shows by its stories file. One that names it only there, as `!explore/old/**` does, leaves it out.
+   */
   constructor(root: string, patterns: readonly string[], ignore: readonly string[], read: ReadView) {
     this.root = root
     this.#read = read
-    this.#patterns = patterns
-    this.#ignore = ignore
-    const isMatch = patterns.length === 0 ? () => false : picomatch([...patterns], { ignore: [...ignore], dot: false })
-    this.#matches = (file) => VIEW_FILE.test(file) && isMatch(file)
+    this.#searches = [
+      { globs: patterns, ignore },
+      { globs: [IN_DIRECTIONS], ignore: IGNORED },
+    ]
+    const matcher = (globs: readonly string[], ignored: readonly string[]) => (globs.length === 0 ? () => false : picomatch([...globs], { ignore: [...ignored], dot: false }))
+    const searches = this.#searches.map(({ globs, ignore }) => matcher(globs, ignore))
+    const leaveOut = ignore.map((glob) => matcher([glob], []))
+    const isLeftOut = (file: string) => leaveOut.some((matches) => matches(file) && !matches(placeIn(file)?.path ?? ''))
+    this.#matches = (file) => VIEW_FILE.test(file) && searches.some((matches) => matches(file)) && !isLeftOut(file)
+    this.isNamed = matcher(inDirections(patterns), inDirections(ignore))
   }
 
   /** Finds and reads every view file. */
   async build(): Promise<void> {
     this.#files.clear()
-    if (this.#patterns.length === 0) return
-    const files = await glob([...this.#patterns], { cwd: this.root, ignore: [...this.#ignore], dot: false, onlyFiles: true, expandDirectories: false })
-    await Promise.all(files.filter((file) => this.#matches(file)).map((file) => this.#readFile(file)))
+    const found = await Promise.all(this.#searches.map(({ globs, ignore }) => glob([...globs], { cwd: this.root, ignore: [...ignore], dot: false, onlyFiles: true, expandDirectories: false })))
+    await Promise.all([...new Set(found.flat())].filter((file) => this.#matches(file)).map((file) => this.#readFile(file)))
   }
 
-  /** Reads a file again after it was added, changed or removed (an absolute path). True when `views` names it. */
+  /** Reads a file again after it was added, changed or removed (an absolute path). True when it's one of these. */
   async update(path: string, removed: boolean): Promise<boolean> {
     const file = fromRoot(this.root, path)
     if (file === undefined || !this.#matches(file)) return false
@@ -92,7 +108,10 @@ export class ViewIndex {
       this.#files.delete(file) // gone between the search and the read
       return
     }
-    this.#files.set(file, await this.#read(file, source))
+    const read = await this.#read(file, source)
+    const before = this.#files.get(file)
+    // One that doesn't parse, as while it's being written, takes props if it did, and shows where it was
+    this.#files.set(file, read.kind === 'page' || 'takesProps' in read ? read : { kind: 'component', takesProps: before?.kind === 'component' && before.takesProps })
   }
 }
 

@@ -5,9 +5,11 @@
 // a command reads what's known from the server (index.json and board.json, and rules.json for the
 // views) and from the disk, and asks here what a name stands for.
 
-import { isAbsolute, posix, relative, resolve, sep } from 'node:path'
+import { extname, isAbsolute, posix, relative, resolve, sep } from 'node:path'
 import type { Design } from '../canvas/core/types.ts'
+import { pathIn, placeIn } from '../explore.ts'
 import { storyAt } from '../html.ts'
+import { UNSEARCHED } from '../package.ts'
 import { list } from './text.ts'
 
 /** A story as GET /__melzin/index.json gives it. */
@@ -37,7 +39,7 @@ export interface Known {
   storyFiles: readonly string[]
   /** The views, for check; without them, a view's file names nothing. */
   views?: readonly KnownView[]
-  /** The args that are a file or folder on disk, for check. */
+  /** Those of the args' paths (pathsNamed) that are a file or folder on disk, for check. */
   onDisk?: readonly string[]
   /** The config's sizes, in order (index.json .sizes' names); without it, the designs'. */
   sizes?: readonly string[]
@@ -152,6 +154,23 @@ export function touchedOf(
   }
 }
 
+/**
+ * What's named, for check --staged, without the designs of a direction whose own file the commit doesn't have
+ * (`committed`, from the root). They load the project's files, its stories too, so a commit of those touches them, and
+ * a direction being tried, which git ignores or doesn't have yet, would stop it. Any other file the commit doesn't have
+ * stays, and stops the check, as it may have been forgotten: so does the stories file of a direction's view that the
+ * commit has.
+ */
+export function withoutDrafts(
+  named: { designs: readonly Design[]; files: readonly string[] },
+  committed: ReadonlySet<string>,
+  known: Pick<Known, 'stories' | 'views'>,
+): { designs: Design[]; files: string[] } {
+  const ofCommitted = new Set((known.views ?? []).flatMap(({ file, stories }) => (committed.has(file) ? stories.map((story) => story.slice(0, story.lastIndexOf(':'))) : [])))
+  const stays = (file: string | undefined) => file === undefined || placeIn(file) === undefined || committed.has(file) || ofCommitted.has(file)
+  return { designs: named.designs.filter((design) => stays(storyOf(design, known)?.file)), files: named.files.filter(stays) }
+}
+
 /** A story design's story, from its frame's address (sources/stories.ts); undefined for another design. */
 export function storyOf(design: Design, known: Pick<Known, 'stories'>): IndexStory | undefined {
   const frame = frameOf(design)
@@ -190,6 +209,15 @@ export function suggestions(asked: string, candidates: readonly string[], most =
   return closest([asked], candidates, most)
 }
 
+/**
+ * The paths that say what an arg names if they're on disk (Known.onDisk), from the root, or whole outside it: those it
+ * can be, and for one in a direction, that of the file it stands in for. Of a `file:Export`, its file's too.
+ */
+export function pathsNamed(args: readonly string[], root: string, cwd: string): string[] {
+  const paths = args.flatMap((arg) => [arg, arg.replace(/:[^:/\\]*$/, '')]).flatMap((arg) => pathsOf(arg, root, cwd))
+  return [...new Set([...paths, ...paths.flatMap((path) => placeIn(path)?.path ?? [])])]
+}
+
 /** What one arg names, tried in resolveTargets' order. `shows`: it's to be shown, so it has to have a story. */
 function resolveTarget(arg: string, known: Known, cwd: string, { one, shows }: { one: boolean; shows: boolean }): Target {
   const notFound = shows ? 1 : 2
@@ -226,8 +254,7 @@ function resolveTarget(arg: string, known: Known, cwd: string, { one, shows }: {
   }
   // 5. a view: its stories, wherever they are. The server names one outside the root by its whole path
   const views = known.views ?? []
-  const whole = resolve(cwd, arg).split(sep).join('/')
-  const [view] = [...paths, whole].flatMap((path) => views.filter((each) => each.file === path))
+  const [view] = pathsOf(arg, known.root, cwd).flatMap((path) => views.filter((each) => each.file === path))
   if (view !== undefined) {
     const ofView = storiesOf([view], known)
     return { designs: designsOf(ofView, known), files: ofView.map((story) => story.file) }
@@ -255,9 +282,15 @@ function resolveTarget(arg: string, known: Known, cwd: string, { one, shows }: {
   const html = exact.length > 0 ? exact : ending
   if (html.length > 0) return { designs: html.map((each) => each.design), files: [] }
 
-  // Nothing: no story shows it, or what's close
-  if (known.views !== undefined && known.onDisk?.includes(arg)) return { error: withoutStories(arg, paths, known.storyFiles), exit: notFound }
+  // Nothing: a file or folder that's there, and that no story shows, or what's close
+  const onDisk = (name: string) => (known.views === undefined ? undefined : pathsOf(name, known.root, cwd).find((path) => known.onDisk?.includes(path)))
+  const there = onDisk(arg)
+  if (there !== undefined) return { error: withoutStories(arg, there, known), exit: notFound }
   const story = colon > 0
+  if (story && onDisk(arg.slice(0, colon)) !== undefined) {
+    const named = resolveTarget(arg.slice(0, colon), known, cwd, { one: false, shows })
+    if ('error' in named) return named
+  }
   const asks = [arg, ...(story ? fromRoot(arg.slice(0, colon), known.root, cwd).map((path) => `${path}${arg.slice(colon)}`) : paths)]
   const pages = htmlFiles.flatMap((each) => (each.file === undefined ? [] : [each.file]))
   const files = [...storyFiles, ...views.map((each) => each.file), ...pages]
@@ -270,20 +303,77 @@ function resolveTarget(arg: string, known: Known, cwd: string, { one, shows }: {
   return { error: `there's no ${what} ${arg}${didYouMean(closest(asks, candidates))}`, exit: notFound }
 }
 
-/** The end of a component's path. A module's, like clock.ts, and a folder's don't match. */
-const COMPONENT = /(?<=[^/])\.(?![cm]?[jt]s$)\w+$/
+/** The end of a component's path, or a page's. A module's, like clock.ts, a stylesheet's and a folder's don't match. */
+const COMPONENT = /(?<=[^/])\.(?!(?:[cm]?[jt]s|\w*css|sass|less|styl\w*)$)[a-z]\w*$/i
+const PAGE = /\.html?$/i
+/** The end of the path of what a direction can show. A direction's own name can have a dot in it too. */
+const VIEW = /(?<=[^/])\.(?:svelte|html?)$/i
+const STORIES = /\.stories\.[jt]s$/
 
 /**
- * What to say of a file or folder that's there, and that no story shows. A component's stories go in a file beside it. When that
- * file is there, they can't be read, or not whose they are. One that takes no props needs none, when the config's views names it,
- * and a plain HTML page shows when views names it, or when it's in a folder that html names.
+ * What to say of a file or folder that's there, at this path, and that no story shows. A component's stories go in a file beside
+ * it. When that file is there, they can't be read, or not whose they are. One that takes no props needs none, when the config's
+ * views names it, and a plain HTML page shows when views names it, or when it's in a folder that html names.
  */
-function withoutStories(arg: string, paths: readonly string[], storyFiles: readonly string[]): string {
-  if (/\.html?$/i.test(arg)) return `${arg} isn't on the canvas: name it in the config's "views", or keep it in a folder that "html" names`
-  if (!COMPONENT.test(arg)) return `${arg} has no stories`
-  const beside = storyFiles.filter((file) => paths.some((path) => file.startsWith(path.replace(COMPONENT, '.stories.'))))
+function withoutStories(arg: string, path: string, known: Known): string {
+  const leftOut = whatIsLeftOut(path)
+  if (leftOut !== undefined) return leftOut
+  const isView = COMPONENT.test(path)
+  // Beside the one it stands in for too, when it's in a direction
+  const places = [path, placeIn(path)?.path ?? path]
+  const beside = isView ? known.storyFiles.filter((file) => places.some((place) => file.startsWith(place.replace(COMPONENT, '.stories.')))) : []
   if (beside.length > 0) return `${arg} has no stories${didYouMean(beside)}`
+  if (`${path}/`.startsWith('explore/')) return showsNothing(path, known)
+  if (PAGE.test(path)) return `${arg} isn't on the canvas: name it in the config's "views", or keep it in a folder that "html" names`
+  if (!isView) return `${arg} has no stories`
   return `${arg} has no stories. Write some in ${arg.replace(COMPONENT, '.stories.ts')}, or, if it takes no props, name it in the config's "views"`
+}
+
+/** Why a file or folder in explore/ isn't looked at, whatever is in it; undefined when it is. */
+function whatIsLeftOut(path: string): string | undefined {
+  const [top, direction = '', ...rest] = path.split('/')
+  if (top !== 'explore') return undefined
+  const folder = [direction, ...rest.slice(0, -1)].find((name) => name.startsWith('.') || UNSEARCHED.includes(name))
+  if (folder !== undefined) return `${path} shows nothing: Melzin looks in no folder named ${folder}, so give that one another name`
+  return placeIn(path) !== undefined && STORIES.test(path) ? `${path} shows nothing: the config's "stories" leaves it out` : undefined
+}
+
+/**
+ * The same of one in explore/. A direction's view shows in the stories of the one at its place, so one that shows nowhere is most
+ * often at a path that no view has. A new one needs what any view does, but it's its place that views names.
+ */
+function showsNothing(path: string, { views = [], storyFiles, onDisk = [] }: Known): string {
+  const shown = [...views.map((view) => view.file), ...storyFiles.filter((file) => PAGE.test(file))]
+  const current = shown.filter((file) => !isAbsolute(file) && !file.startsWith('explore/'))
+  if (!VIEW.test(path)) {
+    const like = current[0] === undefined ? '' : `, like ${pathIn('<direction>', current[0])} for ${current[0]}`
+    return `${path} shows nothing: a direction shows the views it has a file for${like}. One with other colors has its own copy of the stylesheet, and of each view to show in it`
+  }
+  const alike = current.filter((file) => extname(file) === extname(path))
+  const place = placeIn(path)
+  if (place === undefined || alike.some((file) => file.startsWith(`${place.direction}/`))) {
+    const file = path.slice('explore/'.length)
+    const meant = meantFor(file, alike)
+    return `${path} is in no direction${didYouMean((meant.length > 0 ? meant : [file]).map((each) => pathIn('<direction>', each)))}`
+  }
+  const isPage = PAGE.test(path)
+  const none = `${path} ${isPage ? "isn't on the canvas" : 'has no stories'}`
+  const needs = `${isPage ? '' : `write some in ${path.replace(COMPONENT, '.stories.ts')}, or, if it takes no props, `}name ${place.path} in the config's "views"`
+  if (onDisk.includes(place.path)) return `${none}${isPage ? '' : `, and takes none from ${place.path}, which it stands in for`}: ${needs}`
+  const meant = meantFor(place.path, alike).map((file) => pathIn(place.direction, file))
+  return `${none}, as there's no ${place.path} for it to stand in for${didYouMean(meant) || '.'} If it's new, ${needs}`
+}
+
+/** The files that a wrong path can be meant for: those with the same end, as much of it as any has, or else those close to it. */
+function meantFor(path: string, files: readonly string[]): string[] {
+  const parts = path.split('/')
+  for (const at of parts.keys()) {
+    const ending = files.filter((file) => `/${file}`.endsWith(`/${parts.slice(at).join('/')}`))
+    if (ending.length === 0) continue
+    const near = closest([path], ending)
+    return near.length > 0 ? near : ending.slice(0, 3)
+  }
+  return closest([path], files)
 }
 
 /** The stories of these views, wherever their files are. */
@@ -335,6 +425,11 @@ function namesOf(designs: readonly Design[], kind: 'size' | 'theme'): string[] {
 /** A story design's file and export, from its frame's address: a story's frame, or a page's that shows as a view. */
 function frameOf(design: Design): { file: string; story: string } | undefined {
   return storyAt(design.url)
+}
+
+/** What a path as given can be: from the cwd or the root, as fromRoot says, and whole, as the server names a file outside the root. */
+function pathsOf(path: string, root: string, cwd: string): string[] {
+  return [...fromRoot(path, root, cwd), resolve(cwd, path).split(sep).join('/')]
 }
 
 /** A path as given, from the cwd and from the root: both from the root, with forward slashes ('' for the root). */

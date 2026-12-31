@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DEFAULT_SIZES } from '../src/config.ts'
 import { storyDesigns } from '../src/sources/stories.ts'
-import { DEFAULT_STORIES, IGNORED, StoryIndex, indexPreview, indexStoryFile } from '../src/stories.ts'
+import { DEFAULT_STORIES, IGNORED, StoryIndex, indexPreview, indexStoryFile, ownStories, type StoryFile } from '../src/stories.ts'
 
 const names = (source: string, file = 'src/Poll.stories.ts') => indexStoryFile(file, source).stories.map((story) => story.story)
 
@@ -296,5 +296,46 @@ describe('StoryIndex', () => {
     const index = new StoryIndex(root, DEFAULT_STORIES, IGNORED)
     await index.build()
     expect(index.problems()).toEqual([{ file: 'a/b-c.stories.ts', message: 'A has the id a-b-c--a, like A in a-b/c.stories.ts: give one file a title of its own' }])
+  })
+
+  describe("in a direction, where a title doesn't change the ids", () => {
+    /** What's wrong with these stories files and views, each with an AsDesigned. */
+    const problems = async (files: string[], views: StoryFile[] = []) => {
+      const index = new StoryIndex(await project(Object.fromEntries(files.map((file) => [file, 'export default { component: X }\nexport const AsDesigned = {}\n']))), DEFAULT_STORIES, IGNORED)
+      await index.build()
+      index.setViews(views)
+      return index.problems()
+    }
+    const like = 'AsDesigned has the id explore-bold-src-poll--as-designed, like AsDesigned in'
+
+    test("a stories file that shows the project's view has to import the direction's", async () => {
+      const [stories, view] = ['explore/bold/src/Poll.stories.ts', 'explore/bold/src/Poll.svelte']
+      const advice = `have ${stories} import ${view} itself, as the project's files, like its index.js, lead to the project's view, or rename it if it's of another view`
+      const own = ownStories(view, 'component')
+      expect(await problems([stories], [own])).toEqual([{ file: view, message: `${like} ${stories}: ${advice}` }])
+      // Also when the view takes the project's stories, and whichever of the two comes first
+      const { view: _, ...borrowing } = { ...own, borrows: 'src/Poll.stories.ts' }
+      expect(await problems([stories], [borrowing])).toEqual([{ file: view, message: `${like} ${stories}: ${advice}` }])
+      const after = 'explore/bold/src/poll.stories.ts'
+      expect(await problems([after], [borrowing])).toEqual([{ file: after, message: `${like} ${view}: ${advice.replace(stories, after)}` }])
+    })
+
+    test('two directions, or two files of one, need other names', async () => {
+      const [one, two] = ['explore/bold 2/src/Poll.stories.ts', 'explore/bold-2/src/Poll.stories.ts']
+      expect(await problems([one!, two!])).toEqual([{ file: two!, message: `AsDesigned has the id explore-bold-2-src-poll--as-designed, like AsDesigned in ${one}: rename one of the two directions` }])
+      const [script, stories] = ['explore/bold/src/Poll.stories.js', 'explore/bold/src/Poll.stories.ts']
+      expect(await problems([script!, stories!])).toEqual([{ file: stories!, message: `${like} ${script}: rename one of the two` }])
+      // A page, which no stories file shows
+      const page = ownStories('explore/bold/src/Poll.html', 'page')
+      expect(await problems([stories!], [page])).toEqual([{ file: stories!, message: `${like} ${page.file}: rename one of the two` }])
+    })
+
+    test("one that's in none can have a title of its own", async () => {
+      const bold = 'explore/bold/src/Poll.stories.ts'
+      for (const other of ['explore-bold/src/Poll.stories.ts', 'explore_bold/src/Poll.stories.ts']) {
+        const [first, second] = [bold, other].sort()
+        expect(await problems([bold, other])).toEqual([{ file: second!, message: `${like} ${first}: give ${other} a title of its own` }])
+      }
+    })
   })
 })

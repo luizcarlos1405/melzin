@@ -13,7 +13,7 @@ import { KINDS, problemOrder } from '../src/canvas/core/checks.ts'
 import type { Design } from '../src/canvas/core/types.ts'
 import { EVENTS_PATH, PICTURES_PATH, STATE_PATH } from '../src/canvas/paths.ts'
 import { COMMANDS } from '../src/cli.ts'
-import { addressOf, frameName, htmlFileOf, knownOf, resolveTargets, storyOf, suggestions, type IndexStory, type Known } from '../src/commands/addresses.ts'
+import { addressOf, frameName, htmlFileOf, knownOf, pathsNamed, resolveTargets, storyOf, suggestions, type IndexStory, type Known } from '../src/commands/addresses.ts'
 import { listOption, namesOption, parseCommand, portOption, SHARED } from '../src/commands/args.ts'
 import { getJson, HttpError, postJson, postLines, Unreachable } from '../src/commands/http.ts'
 import { chooseServers, findServers, projectRoot, readKnown, runningServers, withServer, type Health, type UsedServer } from '../src/commands/project.ts'
@@ -358,15 +358,104 @@ describe('names of stories', () => {
     })
 
     test("a file or folder that's there, and that no story shows, has none: a component's go beside it", () => {
-      const there = (arg: string, cwd = ROOT, more = {}) => resolveTargets([arg], { ...known, views, onDisk: [arg], ...more }, cwd)
+      const there = (arg: string, cwd = ROOT, more = {}) => resolveTargets([arg], { ...known, views, onDisk: pathsNamed([arg.replace(/:.*/, '')], ROOT, cwd), ...more }, cwd)
       expect(there('src/Card.svelte')).toEqual({ error: `src/Card.svelte has no stories. Write some in src/Card.stories.ts, or, if it takes no props, name it in the config's "views"`, exit: 2 })
       // It doesn't parse, so nothing says whose its stories are
       expect(there('Broken.svelte', join(ROOT, 'src'))).toEqual({ error: 'Broken.svelte has no stories. Did you mean src/Broken.stories.ts?', exit: 2 })
-      for (const other of ['src/clock.ts', 'public', '.github']) expect(there(other)).toEqual({ error: `${other} has no stories`, exit: 2 })
+      for (const other of ['src/clock.ts', 'src/app.css', 'src/app.sass', 'src/app.less', 'src/app.styl', 'public', '.github']) expect(there(other)).toEqual({ error: `${other} has no stories`, exit: 2 })
+      // Of a story of it, what's said is the file's
+      expect(there('src/Card.svelte:AsDesigned')).toEqual(there('src/Card.svelte'))
+      expect(there('src/Poll.svelte:Nope')).toEqual({ error: "there's no story src/Poll.svelte:Nope", exit: 2 })
       // A plain HTML page shows when views names it, or in an html folder
       expect(there('design/draft.html')).toEqual({ error: `design/draft.html isn't on the canvas: name it in the config's "views", or keep it in a folder that "html" names`, exit: 2 })
       // With the views unknown, it can have some
       expect(there('src/Card.svelte', ROOT, { views: undefined })).toEqual({ error: "there's no story file or folder src/Card.svelte", exit: 2 })
+    })
+
+    describe("a file or folder in explore/ that's there, and that shows nothing", () => {
+      const LANDING: IndexStory = { id: 'pages-landing--as-designed', file: 'pages/landing.html', story: 'AsDesigned', name: 'As Designed', title: 'pages/landing', url: pageUrl('pages/landing.html', 'AsDesigned') }
+      // None of these can be what's meant: one is outside the root, and the other is in a direction
+      const others = [join(ROOT, '..', 'ui', 'Form.svelte'), 'explore/bold/src/Poll.svelte'].map((file) => ({ file, stories: [] }))
+      /** What's said of an arg that's there. `places`: of the files it can stand in for, those that are there too. */
+      const said = (arg: string, places: string[] = [], more = {}, cwd = ROOT) => {
+        const onDisk = [arg.replace(/:.*|\/$/, ''), ...places]
+        const shown = { stories: [...known.stories, LANDING], storyFiles: [...known.storyFiles, LANDING.file], views: [...others, ...views] }
+        const resolution = resolveTargets([arg], { ...known, ...shown, onDisk, ...more }, cwd)
+        return 'error' in resolution ? resolution.error : resolution
+      }
+      const own = (file: string, place: string) => `write some in ${file.replace('.svelte', '.stories.ts')}, or, if it takes no props, name ${place} in the config's "views"`
+
+      test('at a path that nothing has: where it goes, and what it needs if it\'s new', () => {
+        const path = (file: string, place: string, meant = '') => `${file} has no stories, as there's no ${place} for it to stand in for.${meant === '' ? '' : ` Did you mean ${meant}?`} If it's new, ${own(file, place)}`
+        expect(said('explore/bold/Poll.svelte')).toBe(path('explore/bold/Poll.svelte', 'Poll.svelte', 'explore/bold/src/Poll.svelte'))
+        expect(said('explore/bold/src/Form.svelte')).toBe(path('explore/bold/src/Form.svelte', 'src/Form.svelte', 'explore/bold/lib/ui/Form.svelte'))
+        expect(said('explore/bold/src/Pol.svelte')).toBe(path('explore/bold/src/Pol.svelte', 'src/Pol.svelte', 'explore/bold/src/Poll.svelte'))
+        expect(said('explore/bold/src/New.svelte')).toBe(path('explore/bold/src/New.svelte', 'src/New.svelte'))
+        // Of a story of it, and from a folder in the direction, it's the same
+        expect(said('explore/bold/src/New.svelte:AsDesigned')).toBe(path('explore/bold/src/New.svelte', 'src/New.svelte'))
+        expect(said('New.svelte', ['explore/bold/src/New.svelte'], {}, join(ROOT, 'explore', 'bold', 'src'))).toBe(path('explore/bold/src/New.svelte', 'src/New.svelte'))
+        expect(said('explore/bold/landing.html')).toBe(
+          `explore/bold/landing.html isn't on the canvas, as there's no landing.html for it to stand in for. Did you mean explore/bold/pages/landing.html? If it's new, name landing.html in the config's "views"`,
+        )
+        // A page isn't meant by a component's path, however close
+        expect(said('explore/bold/pages/landing.svelte')).toBe(path('explore/bold/pages/landing.svelte', 'pages/landing.svelte'))
+      })
+
+      test('of several views with the same name, the one meant has the most of the path, or is the closest to it', () => {
+        const meant = (file: string) => /Did you mean (.*)\?/.exec(String(said(file, [], { views: ['App', 'src/routes/+page', 'src/routes/about/+page', 'src/routes/poll/+page', 'src/routes/votes/+page'].map((name) => ({ file: `${name}.svelte`, stories: [] })) })))?.[1]
+        expect(meant('explore/bold/poll/+page.svelte')).toBe('explore/bold/src/routes/poll/+page.svelte')
+        expect(meant('explore/bold/src/routes/pol/+page.svelte')).toBe('explore/bold/src/routes/poll/+page.svelte')
+        expect(meant('explore/bold/+page.svelte')).toBe('explore/bold/src/routes/+page.svelte, explore/bold/src/routes/about/+page.svelte or explore/bold/src/routes/poll/+page.svelte')
+        // One in the root has its name alone
+        expect(meant('explore/bold/src/App.svelte')).toBe('explore/bold/App.svelte')
+      })
+
+      test('of a part, say, whose own has no stories to give: what it needs', () => {
+        // Its path is right, so another close to it isn't meant
+        expect(said('explore/bold/src/Polls.svelte', ['src/Polls.svelte'])).toBe(`explore/bold/src/Polls.svelte has no stories, and takes none from src/Polls.svelte, which it stands in for: ${own('explore/bold/src/Polls.svelte', 'src/Polls.svelte')}`)
+        expect(said('explore/bold/pages/old.html', ['pages/old.html'])).toBe(`explore/bold/pages/old.html isn't on the canvas: name pages/old.html in the config's "views"`)
+        // A stories file beside it can't be read, or shows another
+        expect(said('explore/bold/src/New.svelte', [], { storyFiles: ['explore/bold/src/New.stories.ts'] })).toBe('explore/bold/src/New.svelte has no stories. Did you mean explore/bold/src/New.stories.ts?')
+        // Or the one beside the view it stands in for does, which would lend it its stories
+        expect(said('explore/bold/src/New.svelte', ['src/New.svelte'], { storyFiles: ['src/New.stories.js', 'src/Newer.stories.js'] })).toBe('explore/bold/src/New.svelte has no stories. Did you mean src/New.stories.js?')
+      })
+
+      test("in no direction: explore/'s folders are directions, and not the project's own folders", () => {
+        for (const [file, meant] of [['src/Poll.svelte', 'src/Poll.svelte'], ['src/Pol.svelte', 'src/Poll.svelte'], ['Poll.svelte', 'src/Poll.svelte'], ['src/New.svelte', 'src/New.svelte'], ['New.svelte', 'New.svelte']]) {
+          expect(said(`explore/${file}`, [meant!])).toBe(`explore/${file} is in no direction. Did you mean explore/<direction>/${meant}?`)
+        }
+      })
+
+      test('with no view: what a direction shows', () => {
+        const nothing = (path: string, like = ', like explore/<direction>/lib/ui/Form.svelte for lib/ui/Form.svelte') =>
+          `${path} shows nothing: a direction shows the views it has a file for${like}. One with other colors has its own copy of the stylesheet, and of each view to show in it`
+        for (const path of ['explore/warm', 'explore', 'explore/v1.2', 'explore/warm.v2', 'explore/warm/src/app.css', 'explore/warm/src/clock.ts', 'explore/warm/README.md']) expect(said(path)).toBe(nothing(path))
+        expect(said('explore/warm/')).toBe(nothing('explore/warm'))
+        expect(said('explore/warm', [], { views: [] })).toBe(nothing('explore/warm', ', like explore/<direction>/pages/landing.html for pages/landing.html'))
+        // Another direction whose name starts the same isn't this one
+        expect(said('explore/warm', [], { stories: [], storyFiles: ['explore/warmer/src/Poll.stories.ts'], views: [] })).toBe(nothing('explore/warm', ''))
+      })
+
+      test('in a folder that Melzin never looks in, or a stories file that the config\'s "stories" looks for nowhere', () => {
+        const unnamed = (path: string, folder: string) => `${path} shows nothing: Melzin looks in no folder named ${folder}, so give that one another name`
+        for (const path of ['explore/dist', 'explore/dist/src', 'explore/dist/src/Poll.svelte', 'explore/dist/pages/landing.html', 'explore/dist/src/Poll.stories.ts']) expect(said(path, [path.replace('explore/dist/', '')])).toBe(unnamed(path, 'dist'))
+        expect(said('explore/.bold/src/Poll.svelte', ['src/Poll.svelte'])).toBe(unnamed('explore/.bold/src/Poll.svelte', '.bold'))
+        expect(said('explore/bold/src/build/Poll.svelte')).toBe(unnamed('explore/bold/src/build/Poll.svelte', 'build'))
+        expect(said('explore/bold/src/Poll.stories.js', ['src/Poll.stories.js'])).toBe(`explore/bold/src/Poll.stories.js shows nothing: the config's "stories" leaves it out`)
+        // Not for a file of that name, nor for a folder of the project's
+        for (const name of ['build', '.env']) expect(said(`explore/bold/${name}`)).toStartWith(`explore/bold/${name} shows nothing: a direction shows the views it has a file for`)
+        expect(said('src/dist/Poll.svelte')).toStartWith('src/dist/Poll.svelte has no stories. Write some in src/dist/Poll.stories.ts')
+      })
+
+      test('one in an explore/ below the root is as any other', () => {
+        expect(said('explore/Map.svelte', ['src/explore/Map.svelte'], { onDisk: ['src/explore/Map.svelte'] }, join(ROOT, 'src'))).toBe(`explore/Map.svelte has no stories. Write some in explore/Map.stories.ts, or, if it takes no props, name it in the config's "views"`)
+      })
+    })
+
+    test('the paths to look for on disk: those an arg can name, and that of what one in a direction stands in for', () => {
+      expect(pathsNamed(['src/Card.svelte:Nope', 'explore/bold/Poll.svelte'], ROOT, ROOT)).toEqual(expect.arrayContaining(['src/Card.svelte', 'explore/bold/Poll.svelte', 'Poll.svelte']))
+      expect(pathsNamed(['Card.svelte'], ROOT, join(ROOT, 'src'))).toEqual(expect.arrayContaining(['src/Card.svelte', 'Card.svelte']))
+      expect(pathsNamed(['../ui/Badge.svelte'], ROOT, ROOT)).toEqual([resolve(ROOT, '..', 'ui', 'Badge.svelte').split(sep).join('/')])
     })
 
     test("what's close to a name it doesn't know can be a view or its folder", () => {

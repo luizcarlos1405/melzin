@@ -18,7 +18,8 @@ export interface MelzinConfig {
    * Views that need no stories file: globs from the project's root of `.svelte` files and HTML pages,
    * and `!`-prefixed globs to leave some out. A `.svelte` file among them that takes no props shows on
    * the canvas as its `AsDesigned` story until a stories file names it, and so does each HTML page among
-   * them, so a stage-1 design needs no stories file. Default: none, so only files with stories count.
+   * them, so a stage-1 design needs no stories file. Default: none, so only files with stories count,
+   * and the directions of the views those show, in `explore/`.
    */
   views?: string | string[]
   /**
@@ -70,7 +71,7 @@ export interface ResolvedConfig {
   stories: string[]
   /** Globs never searched: dependencies, build output, and the config's `!` globs. */
   ignore: string[]
-  /** Globs for views that need no stories file. None: only files with stories count. */
+  /** Globs for views that need no stories file. None: only files with stories count, and the directions of their views. */
   views: string[]
   /** Globs never searched for those: dependencies, build output, and the `!` globs of `views`. */
   viewsIgnore: string[]
@@ -242,7 +243,9 @@ function globsOf(globs: unknown, option: string, example: string, fail: (message
   const clean = (glob: string) => glob.trim().replace(/^\.\//, '')
   const found = (list as string[]).filter((glob) => !glob.startsWith('!')).map(clean)
   const excluded = (list as string[]).filter((glob) => glob.startsWith('!')).map((glob) => clean(glob.slice(1)))
-  if (found.length === 0) fail(`"${option}" has only ! globs, which leave files out: add one that finds them, like "${example}"`)
+  if (list.length === 0) fail(`"${option}" has no globs: add one that finds files, like "${example}"`)
+  // Views in directions show whatever `views` names, so it can have only those that leave some out
+  if (found.length === 0 && option !== 'views') fail(`"${option}" has only ! globs, which leave files out: add one that finds them, like "${example}"`)
   return { found, excluded }
 }
 

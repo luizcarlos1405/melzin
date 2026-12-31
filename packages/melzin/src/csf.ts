@@ -1,6 +1,8 @@
 // Component Story Format rules that the story index (in Node) and the frames (in the browser) share,
 // so both agree on which exports are stories and what they're called. They follow Storybook's.
 
+import { placeIn } from './explore.ts'
+
 /** `includeStories` or `excludeStories` in a default export: export names, or a pattern. */
 export type StoryFilter = readonly string[] | RegExp
 
@@ -51,6 +53,15 @@ export function sanitize(text: string): string {
 /** A story's id, as Storybook makes it: `components/Poll` and `AsDesigned` → `components-poll--as-designed`. */
 export function toId(title: string, exportName: string): string {
   return `${sanitize(title)}--${sanitize(storyNameFromExport(exportName))}`
+}
+
+/**
+ * What the ids of a story file's stories start from: its own `id`, else its title. A file in a direction is often a
+ * copy of the one it stands in for, and has its `id` and `title` for when it's in its place: until then its
+ * path tells its stories from that one's.
+ */
+export function idBaseOf(file: string, id: string | undefined, title: string): string {
+  return placeIn(file) === undefined ? (id ?? title) : autoTitle(file)
 }
 
 /**

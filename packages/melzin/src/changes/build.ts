@@ -15,11 +15,14 @@ import { glob } from 'tinyglobby'
 import { isCSSRequest, normalizePath, type ViteDevServer } from 'vite'
 import { isView, readSource } from '../analyzer/index.ts'
 import type { SourceLoads } from '../analyzer/loads.ts'
+import { asIfIn, importerIn } from '../direction-imports.ts'
+import { pathIn, placeIn } from '../explore.ts'
 import { storyAt } from '../html.ts'
 import type { RoutesContext } from '../routes/index.ts'
 import { isMissing, isProjects } from '../rules/build.ts'
 import type { Target } from '../rules/graph.ts'
 import type { SourceReads } from '../rules/reads.ts'
+import { fromRoot } from '../stories.ts'
 import { pathsFrom, type Paths } from '../views.ts'
 import { cssFiles, cssRefs, fileAt, pageRefs, parseJsonc, placeOf, type CssRef, type Places } from './refs.ts'
 import type { Loads, Page, Reach, SharedRoot } from './touched.ts'
@@ -30,8 +33,16 @@ const BUILD_CONFIGS = ['vite', 'svelte', 'postcss', 'tailwind'].flatMap((name) =
 const MODULE = /\.[cm]?[jt]sx?$/
 const PAGE = /\.html?$/i
 
+/** The file that a direction has at the place of one of the project's, or that the project's answers for (standInFor); any other as it is. */
+function ownIn(direction: string, file: string, root: string): string {
+  const own = fromRoot(root, file)
+  return own === undefined || placeIn(own) !== undefined ? file : `${root}/${pathIn(direction, own)}`
+}
+
 /** What a file names, one step: the files (absolute, gone ones too), where its imports that lead nowhere would lead, and its patterns. */
 interface Names {
+  /** The project's file that was read, for one that a direction hasn't (standInFor). */
+  readFrom?: string
   files: string[]
   wanted: string[]
   globs: string[]
@@ -54,17 +65,19 @@ export async function buildLoads(context: RoutesContext, reads: SourceReads): Pr
   }
   const reachOf = async (start: readonly string[]): Promise<Reach> => {
     const files = new Set(start) // it grows while it's gone through
+    const readFrom = new Set<string>()
     const wanted = new Set<string>()
     const globs = new Set<string>()
     for (const file of files) {
       const names = await namesOf(file)
       if (names === undefined) continue
+      if (names.readFrom !== undefined) readFrom.add(names.readFrom)
       for (const each of names.files) files.add(each)
       for (const each of names.wanted) wanted.add(each)
       for (const each of names.globs) globs.add(each)
     }
-    const show = (set: Set<string>) => new Set([...set].map((each) => paths.show(each)))
-    return { files: show(files), wanted: show(wanted), globs: [...show(globs)] }
+    const show = (set: Set<string>) => new Set([...set].map((each) => paths.show(fileOf(each))))
+    return { files: show(files.union(readFrom)), wanted: show(wanted), globs: [...show(globs)] }
   }
 
   const shared: SharedRoot[] = []
@@ -75,7 +88,12 @@ export async function buildLoads(context: RoutesContext, reads: SourceReads): Pr
     shared.push({ file: [...files][0]!, why: 'it says how every module builds', loads: `${[...files][0]} extends it`, reach: { files, wanted: new Set(), globs: [] } })
   }
   const stories = new Map<string, Reach>()
-  for (const { file } of context.index.files()) stories.set(file, await reachOf([join(paths.root, file)]))
+  for (const { file, borrows } of context.index.files()) {
+    const direction = placeIn(file)?.direction
+    // In a direction, the preview file and the stories file that lends its stories import what they would in it
+    const lent = direction === undefined ? [] : [context.preview(), borrows].flatMap((each) => (each === undefined ? [] : [asIfIn(direction, resolve(paths.root, each))]))
+    stories.set(file, await reachOf([join(paths.root, file), ...lent]))
+  }
   const pages: Page[] = []
   for (const page of pagesOf(context, paths)) pages.push({ ...page, reach: await reachOf([join(paths.root, page.file)]) })
 
@@ -112,32 +130,62 @@ interface Reading {
   places: Places
 }
 
-/** What a file names, read as what it is: a stylesheet, an HTML page, a view or a module. Undefined for one that names none, like an image. */
-async function readNames(file: string, reading: Reading): Promise<Names | undefined> {
+/** A module's file, without the query of one loaded as if it were in a direction (direction-imports.ts). */
+function fileOf(module: string): string {
+  return module.replace(/\?.*$/, '')
+}
+
+/**
+ * The project's file that answers for one that a direction hasn't, at its address there (served.ts); undefined for
+ * any other file. What a stylesheet or a page names is then found from that address, and what a module imports from
+ * the file's own place.
+ */
+function standInFor(file: string, root: string): string | undefined {
+  return existsSync(file) ? undefined : inPlace(file, root)
+}
+
+/** The project's file at the place of a direction's; undefined for any other file. */
+function inPlace(file: string, root: string): string | undefined {
+  const place = placeIn(fromRoot(root, file) ?? '')
+  return place === undefined ? undefined : `${root}/${place.path}`
+}
+
+/** What a module's file names, read as what it is: a stylesheet, an HTML page, a view or a module. Undefined for one that names none, like an image. */
+async function readNames(module: string, reading: Reading): Promise<Names | undefined> {
+  const file = fileOf(module)
+  const standIn = standInFor(file, reading.places.root)
+  const readFrom = standIn === undefined ? {} : { readFrom: standIn }
   if (isCSSRequest(file)) {
-    const text = await readFile(file, 'utf8').catch(() => undefined)
-    return text === undefined ? undefined : { files: await cssNames(cssRefs(text), file, file.slice(file.lastIndexOf('.') + 1), reading), wanted: [], globs: [] }
+    const text = await readFile(standIn ?? file, 'utf8').catch(() => undefined)
+    return text === undefined ? undefined : { ...readFrom, files: await cssNames(cssRefs(text), file, file.slice(file.lastIndexOf('.') + 1), reading), wanted: [], globs: [] }
   }
   if (PAGE.test(file)) {
-    const text = await readFile(file, 'utf8').catch(() => undefined)
+    const text = await readFile(standIn ?? file, 'utf8').catch(() => undefined)
     if (text === undefined) return undefined
     const { addresses, scripts, css } = pageRefs(text)
-    const names: Names = { files: [...addresses.flatMap((address) => fileAt(address, file, reading.places) ?? []), ...(await cssNames(css, file, 'css', reading))], wanted: [], globs: [] }
+    const names: Names = { ...readFrom, files: [...addresses.flatMap((address) => fileAt(address, file, reading.places) ?? []), ...(await cssNames(css, file, 'css', reading))], wanted: [], globs: [] }
     for (const code of scripts) {
       const read = await readSource(`${reading.paths.show(file)}.js`, code, reading.paths.root)
-      if (read !== undefined) add(names, await loadNames(read.loads, file, reading))
+      if (read === undefined) continue
+      // The browser asks for what it imports: one from the root is the project's, in a direction too
+      const isFromRoot = (specifier: string) => specifier.startsWith('/')
+      const { specifiers } = read.loads
+      add(names, await loadNames({ ...read.loads, specifiers: specifiers.filter((each) => !isFromRoot(each)) }, file, reading))
+      add(names, await loadNames({ specifiers: specifiers.filter(isFromRoot), urls: [], globs: [], styles: [] }, inPlace(file, reading.places.root) ?? file, reading))
     }
     return names
   }
+  if (standIn !== undefined) return { files: [standIn], wanted: [], globs: [] }
   if (!isView(file) && !MODULE.test(file)) return undefined
   const read = await reading.reads.read(file, reading.paths.show(file))
-  return read === undefined ? undefined : loadNames(read.loads, file, reading)
+  return read === undefined ? undefined : loadNames(read.loads, module, reading)
 }
 
 /** What a view or a module loads, as files. */
-async function loadNames({ specifiers, urls, globs, styles }: SourceLoads, file: string, reading: Reading): Promise<Names> {
+async function loadNames({ specifiers, urls, globs, styles }: SourceLoads, module: string, reading: Reading): Promise<Names> {
+  const file = fileOf(module)
   const names: Names = { files: [], wanted: [], globs: [] }
-  for (const { target, wanted } of await Promise.all(specifiers.map((specifier) => leadsTo(reading.vite, specifier, file)))) {
+  for (const { target, wanted } of await Promise.all(specifiers.map((specifier) => leadsTo(reading.vite, specifier, module)))) {
     if (typeof target === 'object') names.files.push(target.file)
     if (wanted !== undefined) names.wanted.push(wanted)
   }
@@ -146,10 +194,13 @@ async function loadNames({ specifiers, urls, globs, styles }: SourceLoads, file:
     const found = workspacePackage(specifier, file, reading.vite.config.cacheDir)
     if (found !== undefined) names.files.push(found)
   }
+  const direction = importerIn(module, [reading.places.root])?.direction
   for (const url of urls) {
-    // A folder's address, as htmlboard's components.js has: any file in it
     const path = fileAt(url, file, reading.places)
-    if (path !== undefined) (url.endsWith('/') ? names.globs : names.files).push(url.endsWith('/') ? `${path}/**` : path)
+    if (path === undefined) continue
+    // A folder's address, as htmlboard's components.js has: any file in it
+    if (url.endsWith('/')) names.globs.push(`${path}/**`)
+    else names.files.push(direction === undefined || url.startsWith('/') ? path : ownIn(direction, path, reading.places.root))
   }
   for (const pattern of globs) {
     const path = await globPlace(pattern, file, reading)
@@ -168,10 +219,19 @@ async function loadNames({ specifiers, urls, globs, styles }: SourceLoads, file:
 
 /**
  * The files a stylesheet's names can be. One that isn't a path, like `@import 'some-package/theme.css'`, is
- * also resolved as an import is, for a package of the same workspace.
+ * also resolved as an import is, for a package of the same workspace. In a direction, one named from the root or
+ * through an alias can be the direction's own too (direction-imports.ts), and one that the direction hasn't is the
+ * project's, which names others from its own place in a view's styles, and from the direction in a page's.
  */
 async function cssNames(refs: readonly CssRef[], file: string, lang: string, reading: Reading): Promise<string[]> {
   const files = refs.flatMap((ref) => cssFiles(ref, file, lang, reading.places))
+  const { root } = reading.places
+  const direction = placeIn(fromRoot(root, file) ?? '')?.direction
+  if (direction !== undefined) {
+    const places = files.flatMap((each) => fromRoot(root, each) ?? []).filter((each) => placeIn(each) === undefined)
+    files.push(...places.map((each) => `${root}/${pathIn(direction, each)}`))
+    files.push(...files.flatMap((each) => standInFor(each, root) ?? []))
+  }
   for (const { specifier, kind } of refs) {
     if (kind === 'file' || /^[./]/.test(specifier)) continue
     const { target } = await leadsTo(reading.vite, specifier, file)
@@ -258,7 +318,7 @@ function extendedFile(specifier: string, from: string): string | undefined {
   return undefined
 }
 
-/** The HTML designs and the pages that are views, each with its own file and the folder it can load files from. */
+/** The HTML designs and the pages that are views, each with its own file and the folders it can load files from. */
 function pagesOf(context: RoutesContext, paths: Paths): Omit<Page, 'reach'>[] {
   // A folder by the way its files are named: from the root ('' for the root itself), or whole outside it
   const folders = context.html.map((folder) => paths.show(join(folder, '-')).replace(/\/?-$/, ''))
@@ -270,9 +330,13 @@ function pagesOf(context: RoutesContext, paths: Paths): Omit<Page, 'reach'>[] {
   for (const design of context.board().designs) {
     if (storyAt(design.url) !== undefined || design.ref === undefined) continue
     const file = design.ref.replace(/[?#].*$/, '') // a variant is its page with a query
-    pages.push({ id: design.id, kind: 'design', file, folder: folderOf(file) })
+    pages.push({ id: design.id, kind: 'design', file, folders: [folderOf(file)] })
   }
-  for (const { file, view } of context.index.files()) if (view === 'page') pages.push({ id: file, kind: 'view', file, folder: folderOf(file) })
+  for (const { file, view } of context.index.files()) {
+    if (view !== 'page') continue
+    const place = placeIn(file)
+    pages.push({ id: file, kind: 'view', file, folders: [file, ...(place === undefined ? [] : [place.path])].map(folderOf) })
+  }
   return pages
 }
 

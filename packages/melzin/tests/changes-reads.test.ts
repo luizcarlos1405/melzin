@@ -11,6 +11,12 @@ import { cssFiles, cssRefs, fileAt, pageRefs, parseJsonc, placeOf, type Places }
 const PACKAGE = resolve(import.meta.dir, '..')
 
 const sorted = (values: readonly string[]) => [...values].sort()
+/** What styles name, each found where they say it's written. */
+const named = (styles: string) =>
+  cssRefs(styles).map(({ specifier, kind, at }) => {
+    expect(styles.slice(at, at + specifier.length)).toBe(specifier)
+    return `${kind} ${specifier}`
+  })
 
 describe('what a module or a view loads', () => {
   test('every import that stays when the code runs, used or not, and what a config requires', async () => {
@@ -97,20 +103,35 @@ describe('what a stylesheet names', () => {
       '.y { background-image: image-set("a.avif" type("image/avif"), url(b.png) 2x); }',
       '.z { mask: url($icon); src: url(#{$path}/x.woff2); content: url(@{folder}/y.png); color: url(var(--x)); }',
       "@font-face { src: url('../fonts/brand.woff2') format('woff2'); }",
+      '.w { background: url($lib/logo.svg); }',
     ].join('\n')
-    expect(cssRefs(css)).toEqual([
-      { specifier: './tokens', kind: 'style' },
-      { specifier: 'src/list', kind: 'style' },
-      { specifier: 'a', kind: 'style' },
-      { specifier: 'b.css', kind: 'style' },
-      { specifier: './tailwind.config.js', kind: 'script' },
-      { specifier: './plugins/forms', kind: 'script' },
-      { specifier: './c.css', kind: 'file' },
-      { specifier: 'img/bg.png', kind: 'file' },
-      { specifier: 'b.png', kind: 'file' },
-      { specifier: '../fonts/brand.woff2', kind: 'file' },
-      { specifier: 'a.avif', kind: 'file' },
+    expect(named(css)).toEqual([
+      'style ./tokens',
+      'style src/list',
+      'style a',
+      'style b.css',
+      'style ./c.css',
+      'script ./tailwind.config.js',
+      'script ./plugins/forms',
+      'file img/bg.png',
+      'file a.avif',
+      'file b.png',
+      'file ../fonts/brand.woff2',
+      'file $lib/logo.svg',
     ])
+  })
+
+  test('only what a rule names: not a value in it, nor in the styles that follow one with no ; to end it', () => {
+    const rules = {
+      "@use 'dark' with ($tone: 'soft', $sizes: 'a', 'b');": ['style dark'],
+      "@use 'dark'\n[data-theme='dark']\n  font-family: a, 'b'\n@import './c'": ['style dark', 'style ./c'],
+      "@import 'tailwindcss' source('../src') layer(base);": ['style tailwindcss'],
+      '@import (reference, optional) "theme", "more" screen,\n  url(./last.css);': ['style theme', 'style more', 'style ./last.css'],
+      '@import/* ours */"./a.css" supports(display: grid), "./b.css";': ['style ./a.css'],
+      '@import url( "./a (1).css" ) screen, print;': ['style ./a (1).css'],
+      '.a { background: image-set(url("./a.png") 1x, "./b.avif" type("image/avif") 2x, "./c.png" 3x); content: "./a.png" }': ['file ./a.png', 'file ./b.avif', 'file ./c.png'],
+    }
+    for (const [rule, names] of Object.entries(rules)) expect([rule, named(rule)]).toEqual([rule, names])
   })
 
   test("a CSS module's composes and @value, which take another module's classes and values", () => {
@@ -119,11 +140,7 @@ describe('what a stylesheet names', () => {
       "@value brand, accent from './colors.module.css';",
       '@value small: (max-width: 600px);',
     ].join('\n')
-    expect(cssRefs(css)).toEqual([
-      { specifier: './base.module.css', kind: 'style' },
-      { specifier: '../layout.module.css', kind: 'style' },
-      { specifier: './colors.module.css', kind: 'style' },
-    ])
+    expect(named(css)).toEqual(['style ./base.module.css', 'style ../layout.module.css', 'style ./colors.module.css'])
   })
 
   const places: Places = { root: '/app', aliases: [{ find: '$lib', replacement: '/app/src/lib' }, { find: /^\/imports\//, replacement: '/app/imports/' }] }
@@ -172,7 +189,7 @@ describe('what an HTML page names', () => {
       '<video poster=poster.jpg><source src="clip.mp4"></video>',
       '</body></html>',
     ].join('\n')
-    expect(pageRefs(html)).toEqual({
+    expect(pageRefs(html)).toMatchObject({
       addresses: ['../site.css', '/favicon.ico', './app.js', './legacy.js', 'logo.svg', 'logo@2x.png', 'logo@3x.png', 'poster.jpg', 'clip.mp4'],
       scripts: ["import { greet } from '/src/lib/greet.ts'; greet()"],
       css: [

@@ -177,12 +177,9 @@ export function formatState(result: StateResult): string {
   return lines.join('\n')
 }
 
-/** A section hidden from the canvas, by what names it: a story file's path, else its name on the board. */
+/** A section hidden from the canvas, by what names it: where its stories are, as said under its title, else its name there. */
 function sectionName(id: string, known: Known, board: Pick<Board, 'sections'>): string {
-  for (const design of known.designs) {
-    if (design.section !== id) continue
-    const story = storyOf(design, known)
-    if (story !== undefined) return story.file
-  }
-  return board.sections.find((section) => section.id === id)?.name || id
+  const section = board.sections.find((section) => section.id === id)
+  const hasStories = known.designs.some((design) => design.section === id && storyOf(design, known) !== undefined)
+  return (hasStories ? section?.description : section?.name) || id
 }

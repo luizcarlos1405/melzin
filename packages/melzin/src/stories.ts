@@ -11,22 +11,15 @@ import { isAbsolute, relative, resolve, sep } from 'node:path'
 import picomatch from 'picomatch'
 import { glob } from 'tinyglobby'
 import { parseSync } from 'vite'
-import { autoTitle, isExportStory, storyNameFromExport, toId, type StoryFilters } from './csf.ts'
+import { autoTitle, idBaseOf, isExportStory, storyNameFromExport, toId, type StoryFilters } from './csf.ts'
+import { placeIn } from './explore.ts'
+import { UNSEARCHED } from './package.ts'
 
 /** Where stories are, by default: every `.stories.ts` and `.stories.js` file. */
 export const DEFAULT_STORIES = ['**/*.stories.{ts,js}']
 
 /** Never searched for stories: dependencies and build output, Meteor's included. */
-export const IGNORED = [
-  '**/node_modules/**',
-  '**/.git/**',
-  '**/.meteor/local/**',
-  '**/.svelte-kit/**',
-  '**/dist/**',
-  '**/build/**',
-  '**/coverage/**',
-  '**/storybook-static/**',
-]
+export const IGNORED = [...UNSEARCHED, '.git', '.meteor/local', '.svelte-kit'].map((folder) => `**/${folder}/**`)
 
 export interface StoryEntry {
   /** Storybook's id for it, like `src-poll--as-designed`. */
@@ -73,6 +66,11 @@ export interface StoryFile {
    * (view-index.ts): a `.svelte` file that takes no props, or a plain HTML page.
    */
   view?: 'component' | 'page'
+  /**
+   * The stories file whose stories it shows in, for a view in a direction that stands in for the one they show
+   * (directions.ts). With `view` too, it takes no props, and shows as it's written.
+   */
+  borrows?: string
   /**
    * The component its default export names, when it's imported in the file: the name it's imported
    * as, the import's specifier as written, and the name the module exports it by, like
@@ -139,7 +137,7 @@ export function indexStoryFile(file: string, source: string): StoryFile {
   if (!hasDefault) problems.push('it has no default export: export default { component: YourComponent }')
   const metaObject = meta === undefined ? undefined : objectProperties(meta, declarations)
   const title = stringProperty(metaObject, 'title') ?? fallbackTitle
-  const idBase = stringProperty(metaObject, 'id') ?? title
+  const idBase = idBaseOf(file, stringProperty(metaObject, 'id'), title)
   const filters: StoryFilters = {}
   for (const key of ['includeStories', 'excludeStories'] as const) {
     const value = metaObject?.get(key)
@@ -188,6 +186,11 @@ export function ownStories(file: string, view: NonNullable<StoryFile['view']>): 
   return { file, title, view, stories: [story], problems: [] }
 }
 
+/** Whether a file that shows is itself the view, and no stories file names it. */
+export function isItsView({ view, borrows }: StoryFile): boolean {
+  return view !== undefined || borrows !== undefined
+}
+
 /** What the preview file says for the canvas and the frames, from its source: its parameters.layout and its time zone. Never throws. */
 export function indexPreview(file: string, source: string): PreviewEntry {
   let program: Program
@@ -213,7 +216,8 @@ export function indexPreview(file: string, source: string): PreviewEntry {
 
 /**
  * The project's story files and their stories, kept up to date as files change, with the views that
- * show as their own `AsDesigned` (ownStories), which the server keeps up to date (view-index.ts).
+ * show with no stories file, as their own `AsDesigned` (ownStories) or, in a direction, in the stories
+ * of another (directions.ts), which the server keeps up to date (view-index.ts).
  */
 export class StoryIndex {
   readonly root: string
@@ -261,12 +265,12 @@ export class StoryIndex {
     return true
   }
 
-  /** A story file, or a view that shows as its own AsDesigned, by its path from the root. */
+  /** A story file, or a view that shows with no stories file, by its path from the root. */
   get(file: string): StoryFile | undefined {
     return this.#files.get(file) ?? this.#views.get(file)
   }
 
-  /** Every story file, and every view that shows as its own AsDesigned, by path. */
+  /** Every story file, and every view that shows with no stories file, by path. */
   files(): StoryFile[] {
     return [...this.#files.values(), ...this.#views.values()].sort(byFile)
   }
@@ -276,7 +280,7 @@ export class StoryIndex {
     return [...this.#files.values()].sort(byFile)
   }
 
-  /** The views that show as their own AsDesigned, as they are now (ownStories): they replace those before. */
+  /** The views that show with no stories file, as they are now: they replace those before. */
   setViews(views: readonly StoryFile[]): void {
     this.#views = new Map(views.filter((view) => !this.#files.has(view.file)).map((view) => [view.file, view]))
   }
@@ -292,7 +296,7 @@ export class StoryIndex {
     for (const story of this.stories()) {
       const first = seen.get(story.id)
       if (first === undefined) seen.set(story.id, story)
-      else found.push({ file: story.file, message: `${story.story} has the id ${story.id}, like ${first.story} in ${first.file}: give one file a title of its own` })
+      else found.push({ file: story.file, message: `${story.story} has the id ${story.id}, like ${first.story} in ${first.file}: ${apart(this.get(first.file)!, this.get(story.file)!)}` })
     }
     return found
   }
@@ -307,6 +311,22 @@ export class StoryIndex {
     }
     this.#files.set(file, indexStoryFile(file, source))
   }
+}
+
+/**
+ * What to change for the stories of two files to have ids of their own: a title, but not in a direction, where
+ * the ids come from the paths (idBaseOf). A view there has the ids of a stories file beside it only when that
+ * one shows another view.
+ */
+function apart(first: StoryFile, second: StoryFile): string {
+  const files = [first, second]
+  const titled = files.filter(({ file }) => placeIn(file) === undefined)
+  if (titled.length > 0) return `give ${titled.length > 1 ? 'one file' : titled[0]!.file} a title of its own`
+  if (placeIn(first.file)?.direction !== placeIn(second.file)?.direction) return 'rename one of the two directions'
+  const view = files.find((file) => isItsView(file) && file.view !== 'page')
+  const stories = files.find((file) => !isItsView(file))
+  if (view === undefined || stories === undefined) return 'rename one of the two'
+  return `have ${stories.file} import ${view.file} itself, as the project's files, like its index.js, lead to the project's view, or rename it if it's of another view`
 }
 
 /** A path from the root, with forward slashes, or undefined when it's outside the root (or the root itself). */

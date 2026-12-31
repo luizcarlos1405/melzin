@@ -183,5 +183,12 @@ export interface SourceLocation {
   column: number
 }
 
+/** What the server tells the pages open, through Vite, for the frames of these files to load again. */
+export const RELOAD_EVENT = 'melzin:reload'
+export interface ReloadEvent {
+  /** The story files, from the project's root. */
+  files: string[]
+}
+
 /** The attribute on `<html>` that mirrors `status`, for CSS and selectors: `html[data-melzin-status="ready"]`. */
 export const STATUS_ATTRIBUTE = 'data-melzin-status'

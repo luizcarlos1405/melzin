@@ -13,6 +13,11 @@ export interface CssRef {
   kind: 'style' | 'script' | 'file'
 }
 
+/** One, and where its name stands in the text, between its quotes when it has some. */
+export interface WrittenRef extends CssRef {
+  at: number
+}
+
 /** Vite's import aliases: `$lib` for src/lib, and Meteor's /imports/. */
 export type Aliases = readonly { find: string | RegExp; replacement: string }[]
 
@@ -22,29 +27,44 @@ export interface Places {
   aliases: Aliases
 }
 
-/** The rules that load other files: Sass's @use and @forward, Stylus's @require, Tailwind's @reference, @config and @plugin. */
-const AT_RULE = /@(import|use|forward|require|reference|config|plugin)\b([^;{}]*)/g
-const QUOTED = /"([^"]*)"|'([^']*)'/g
+/** What can stand before a name in a rule: spaces, comments, and options in parentheses, as Less's @import (reference) has. */
+const GAP = String.raw`(?:\s|/\*(?:[^*]|\*(?!/))*\*/|\([^()]*\))*`
+const NAME = String.raw`(?:"[^"]*"|'[^']*'|url\(\s*(?:"[^"]*"|'[^']*'|[^"')\s]+)\s*\))`
+/**
+ * The rules that load other files, and the names they start with: one, or the several of an @import in Sass and Less.
+ * Sass's @use and @forward, Stylus's @require, Tailwind's @reference, @config and @plugin. Another string in a rule is a
+ * value of its own, and in the indented syntaxes, where no ; ends it, one of the styles that follow.
+ */
+const AT_RULE = new RegExp(String.raw`@(import|use|forward|require|reference|config|plugin)\b(${GAP}${NAME}(?:[^\n;{}()"',]*,${GAP}${NAME})*)`, 'dg')
+/** The names there, in quotes or a url() without them. */
+const RULE_NAME = /"([^"]*)"|'([^']*)'|\burl\(\s*([^"')\s]+)/dg
 /** A CSS module's classes and values from another: `composes: base from './base.module.css'`, `@value brand from './colors.module.css'`. */
-const MODULE_FROM = /(?:\bcomposes\s*:|@value\b)[^;{}]*?\bfrom\s+(?:"([^"]*)"|'([^']*)')/g
-const URL_FUNCTION = /\burl\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))\s*\)/g
+const MODULE_FROM = /(?:\bcomposes\s*:|@value\b)[^;{}]*?\bfrom\s+(?:"([^"]*)"|'([^']*)')/dg
+const URL_FUNCTION = /\burl\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))\s*\)/dg
 /** The strings in image-set(), which are files as url()'s are. */
-const IMAGE_SET = /image-set\(([^;{}]*)\)/g
+const IMAGE_SET = /image-set\(([^;{}]*)\)/dg
+const QUOTED = /"([^"]*)"|'([^']*)'/dg
 
-/** The files a stylesheet names, in its order. */
-export function cssRefs(text: string): CssRef[] {
-  const found: CssRef[] = []
-  for (const [, rule, params = ''] of text.matchAll(AT_RULE)) {
-    const kind = rule === 'config' || rule === 'plugin' ? 'script' : 'style'
-    for (const [, double, single] of params.matchAll(QUOTED)) found.push({ specifier: double ?? single ?? '', kind })
+/** The files a stylesheet names, in its order, each once for each place it's named in. */
+export function cssRefs(text: string): WrittenRef[] {
+  const found = new Map<number, WrittenRef>()
+  /** Adds the names that a pattern finds, each the one group of its match that has something, in the text or a part of it. */
+  const add = (kind: CssRef['kind'], pattern: RegExp, part = text, start = 0) => {
+    for (const match of part.matchAll(pattern)) {
+      const group = match.findIndex((each, index) => index > 0 && each !== undefined)
+      const at = start + match.indices![group]![0]
+      if (!found.has(at)) found.set(at, { specifier: match[group]!, kind, at })
+    }
   }
-  for (const [, double, single] of text.matchAll(MODULE_FROM)) found.push({ specifier: double ?? single ?? '', kind: 'style' })
-  for (const [, double, single, bare] of text.matchAll(URL_FUNCTION)) found.push({ specifier: double ?? single ?? bare ?? '', kind: 'file' })
-  for (const [, inside = ''] of text.matchAll(IMAGE_SET)) {
+  // First, as the url() of an @import is a stylesheet
+  for (const { 1: rule, 2: names, indices } of text.matchAll(AT_RULE)) add(rule === 'config' || rule === 'plugin' ? 'script' : 'style', RULE_NAME, names, indices![2]![0])
+  add('style', MODULE_FROM)
+  add('file', URL_FUNCTION)
+  for (const { 1: images, indices } of text.matchAll(IMAGE_SET)) {
     // Not an image's type("image/avif")
-    for (const [, double, single] of inside.replace(/\btype\([^)]*\)/g, '').matchAll(QUOTED)) found.push({ specifier: double ?? single ?? '', kind: 'file' })
+    add('file', QUOTED, images!.replace(/\btype\([^)]*\)/g, (type) => ' '.repeat(type.length)), indices![1]![0])
   }
-  return found.filter((ref) => isFileName(ref.specifier))
+  return [...found.values()].filter(({ specifier }) => isFileName(specifier)).sort((a, b) => a.at - b.at)
 }
 
 /** The extensions a stylesheet's @import can leave out, by its language. */
@@ -136,9 +156,9 @@ export function fileAt(specifier: string, from: string, places: Places): string 
   return name === '' || name.startsWith('~') ? undefined : placeOf(name, from, places)
 }
 
-/** Whether a name in a stylesheet or a page can be a file of the project's: not a URL elsewhere, an element's #id, data, or what's worked out when it runs. */
+/** Whether a name in a stylesheet or a page can be a file of the project's: not a URL elsewhere, an element's #id, data, or what's worked out when it runs. `$lib/…` can, by its alias. */
 function isFileName(name: string): boolean {
-  return name.trim() !== '' && !/^(?:[a-zA-Z][\w+.-]*:|\/\/|#)/.test(name) && !/[$@#]\{|var\(|^\$|^@[\w-]+$/.test(name)
+  return name.trim() !== '' && !/^(?:[a-zA-Z][\w+.-]*:|\/\/|#)/.test(name) && !/[$@#]\{|var\(|^[$@][\w-]+$/.test(name)
 }
 
 /** JSON with comments and trailing commas, as tsconfig.json is written. Throws when it isn't JSON even so. */

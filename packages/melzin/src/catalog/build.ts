@@ -9,6 +9,7 @@ import { glob } from 'tinyglobby'
 import { normalizePath, type ViteDevServer } from 'vite'
 import { analyzeView, VIEW_EXTENSIONS } from '../analyzer/index.ts'
 import { STAGES } from '../analyzer/types.ts'
+import { placeIn } from '../explore.ts'
 import { VERSION } from '../package.ts'
 import type { RoutesContext } from '../routes/index.ts'
 import { stylesheetsOf } from '../themes.ts'
@@ -25,17 +26,20 @@ const ICON_FILES = [...new Set([...VIEW_EXTENSIONS.map((extension) => extension.
 export async function buildCatalog(context: RoutesContext): Promise<Catalog> {
   const vite = context.vite()
   const paths = pathsFrom(context)
-  const problems = [...context.problems()]
+  // What's in a direction isn't the project's until it's moved into place
+  const isProjects = ({ file }: { file: string }) => placeIn(file) === undefined
+  const problems = context.problems().filter(isProjects)
   const board = context.board()
   const themes = context.themes()
   const preview = context.preview()
 
-  const found = await findViews(context, vite, paths, problems)
+  const found = await findViews(context.index.files().filter(isProjects), vite, paths, problems)
   const views: CatalogView[] = []
   const imports: ViewImports[] = []
   const folders = new Map<string, string[]>()
   for (const [path, stories] of found) {
     const file = paths.show(path)
+    if (!isProjects({ file })) continue // a stories file of the project's shows it
     let read: Awaited<ReturnType<typeof analyzeView>>
     try {
       read = await analyzeView(file, await readFile(path, 'utf8'), context.root)
@@ -58,7 +62,7 @@ export async function buildCatalog(context: RoutesContext): Promise<Catalog> {
     version: VERSION,
     project: board.title,
     root: context.root,
-    stories: context.index.stories().length,
+    stories: context.index.stories().filter(isProjects).length,
     sizes: (board.sizes ?? []).map(({ name, width, height }) => ({ name, width, height })),
     themes: { attribute: themes.attribute, values: themes.values, from: themes.from, sources: themes.sources, ...(themes.problem === undefined ? {} : { problem: themes.problem }) },
     preview: preview === undefined ? null : paths.show(preview),

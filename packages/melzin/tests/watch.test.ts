@@ -5,13 +5,13 @@
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { writeFileSync } from 'node:fs'
-import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import type { Browser, Page } from 'playwright-core'
 import type { MelzinServer } from '../src/server.ts'
 import { frameUrl, startServer } from '../src/server.ts'
-import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, eventually, launchBrowser, makeProject, openFrame, readFrame, serve, styleOf } from './helpers.ts'
+import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, addFolder, eventually, launchBrowser, linkPackages, makeProject, openFrame, readFrame, serve, styleOf } from './helpers.ts'
 
 setDefaultTimeout(TEST_TIMEOUT)
 
@@ -620,31 +620,9 @@ function stylesheetUpdates(page: Page): Promise<number> {
   return page.evaluate(() => performance.getEntriesByType('resource').filter((entry) => entry.name.includes('/client/main.css?t=')).length)
 }
 
-/** Links packages of Melzin's own node_modules into a project's. */
-async function linkPackages(root: string, names: string[]): Promise<void> {
-  for (const name of names) {
-    await mkdir(dirname(join(root, 'node_modules', name)), { recursive: true })
-    await symlink(await realpath(join(import.meta.dir, '..', 'node_modules', name)), join(root, 'node_modules', name))
-  }
-}
-
 /** Writes files, by their paths from the root, at once. */
 async function writeAll(root: string, files: Record<string, string>): Promise<void> {
   await Promise.all(Object.entries(files).map(([path, content]) => writeFile(join(root, path), content)))
-}
-
-/**
- * Adds a folder with its files, by their paths from it, all at once. On a busy machine Bun's fs.watch
- * misses about one in thirty of the files written in a folder just made, and nothing that listens
- * there hears of them.
- */
-async function addFolder(path: string, files: Record<string, string>): Promise<void> {
-  const made = await mkdtemp(join(tmpdir(), 'melzin-folder-'))
-  for (const [file, content] of Object.entries(files)) {
-    await mkdir(dirname(join(made, file)), { recursive: true })
-    await writeFile(join(made, file), content)
-  }
-  await rename(made, path)
 }
 
 /** A style an element with these classes gets in a page, as the browser computes it. */

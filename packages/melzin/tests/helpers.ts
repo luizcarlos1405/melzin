@@ -2,11 +2,11 @@
 // the commands run in this process.
 
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 import { chromium as playwrightChromium, type Browser, type Page } from 'playwright-core'
 import { designKey, type PictureAsk } from '../src/canvas/core/pictures.ts'
 import type { Board, Design } from '../src/canvas/core/types.ts'
@@ -126,6 +126,29 @@ export async function eventually<T>(check: () => Promise<T>, timeout = 10_000): 
   }
 }
 
+/**
+ * Adds a folder with its files, by their paths from it, all at once. On a busy machine Bun's fs.watch
+ * misses about one in thirty of the files written in a folder just made, and nothing that listens
+ * there hears of them.
+ */
+export async function addFolder(path: string, files: Record<string, string>): Promise<void> {
+  const made = await mkdtemp(join(tmpdir(), 'melzin-folder-'))
+  for (const [file, content] of Object.entries(files)) {
+    await mkdir(dirname(join(made, file)), { recursive: true })
+    await writeFile(join(made, file), content)
+  }
+  await rename(made, path)
+}
+
+/** Writes a file of a project that Melzin serves, by its path from a folder, with the folders it's in when they aren't there (addFolder). */
+export async function writeIn(root: string, file: string, content: string): Promise<void> {
+  const path = join(root, file)
+  let folder = dirname(path)
+  if (existsSync(folder)) return writeFile(path, content)
+  while (!existsSync(dirname(folder))) folder = dirname(folder)
+  await addFolder(folder, { [relative(folder, path)]: content })
+}
+
 /** A project in a folder of its own, with these files (by their paths from its root) and Melzin's Svelte. */
 export async function makeProject(files: Record<string, string>): Promise<string> {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'melzin-project-')))
@@ -137,6 +160,37 @@ export async function makeProject(files: Record<string, string>): Promise<string
     await writeFile(join(root, path), content)
   }
   return root
+}
+
+/** Links packages of Melzin's own node_modules into a project's. */
+export async function linkPackages(root: string, names: readonly string[]): Promise<void> {
+  for (const name of names) {
+    await mkdir(dirname(join(root, 'node_modules', name)), { recursive: true })
+    await symlink(await realpath(join(import.meta.dir, '..', 'node_modules', name)), join(root, 'node_modules', name))
+  }
+}
+
+const SVELTE_PLUGIN = '@sveltejs/vite-plugin-svelte'
+const PREPROCESSED = { 'svelte.config.js': `import { vitePreprocess } from '${SVELTE_PLUGIN}'\nexport default { preprocess: vitePreprocess() }\n` }
+const TAILWIND_IN_VITE = { 'melzin.config.js': "import tailwind from '@tailwindcss/vite'\nexport default { vite: { plugins: [tailwind()] } }\n" }
+const TAILWIND_IN_POSTCSS = { 'postcss.config.js': "import tailwind from '@tailwindcss/postcss'\nexport default { plugins: [tailwind({ base: import.meta.dirname })] }\n" }
+
+/** How a project compiles its styles: what its config files say, and the packages they take (linkPackages). */
+export interface StyleSetup {
+  files: Record<string, string>
+  packages: string[]
+  /** It misses each save of a stylesheet that a component's styles import: Tailwind's plugin has no word of it then. */
+  missesSaves?: true
+}
+
+/** Each way there is, by how the styles are "compiled". */
+export const STYLE_SETUPS: Record<string, StyleSetup> = {
+  'by Vite': { files: {}, packages: [] },
+  'by Vite, as the Svelte plugin preprocesses them': { files: PREPROCESSED, packages: [SVELTE_PLUGIN] },
+  "by Tailwind's Vite plugin": { files: TAILWIND_IN_VITE, packages: ['tailwindcss', '@tailwindcss/vite'] },
+  "by Tailwind's Vite plugin, once the Svelte plugin has preprocessed them": { files: { ...TAILWIND_IN_VITE, ...PREPROCESSED }, packages: ['tailwindcss', '@tailwindcss/vite', SVELTE_PLUGIN], missesSaves: true },
+  "by Tailwind's PostCSS plugin": { files: TAILWIND_IN_POSTCSS, packages: ['tailwindcss', '@tailwindcss/postcss'] },
+  "by Tailwind's PostCSS plugin, as the Svelte plugin preprocesses them": { files: { ...TAILWIND_IN_POSTCSS, ...PREPROCESSED }, packages: ['tailwindcss', '@tailwindcss/postcss', SVELTE_PLUGIN] },
 }
 
 // A PNG of 1 × 1 px, as a browser would make one

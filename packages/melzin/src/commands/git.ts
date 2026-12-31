@@ -10,10 +10,11 @@
 // And for `melzin check --staged`, what a commit made now changes: the files staged, which differ
 // between HEAD and the index, and the files on disk that aren't as staged. In a pre-commit hook, the
 // index is the one git names (GIT_INDEX_FILE), which `git commit -a` and `git commit <file>` make of
-// their own.
+// their own. And which files of a folder that commit has, as those of explore/, where a direction is most
+// often tried before git has it, if it ever does.
 
 import { spawn } from 'node:child_process'
-import { join } from 'node:path'
+import { isAbsolute, join, relative, sep } from 'node:path'
 import { CommandError } from './types.ts'
 
 /**
@@ -97,10 +98,7 @@ export async function stagedChanges(cwd: string, env: Readonly<Record<string, st
   const top = await git(['rev-parse', '--show-toplevel'], cwd, env, signal, {}, '--staged')
   if (top.code !== 0) throw new CommandError(`--staged needs a git repository, and ${cwd} isn't in one`, 2)
   const root = top.out.trim()
-  // A hook's index, which git names from the top folder, where it runs the hook, and where git runs here
-  const index = env.GIT_INDEX_FILE
-  const own: Record<string, string> = index === undefined || index === '' ? {} : { GIT_INDEX_FILE: index }
-  const run = (args: string[]) => git(args, root, env, signal, own, '--staged')
+  const run = (args: string[]) => git(args, root, env, signal, commitIndex(env), '--staged')
   const head = await run(['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'])
   // Before the first commit, every file staged is new
   const base = head.code === 0 && head.out.trim() !== '' ? head.out.trim() : (await run(['hash-object', '-t', 'tree', '--stdin'])).out.trim()
@@ -120,6 +118,26 @@ export async function stagedChanges(cwd: string, env: Readonly<Record<string, st
     files: [...new Set(names(staged.out))].map((file) => join(root, file)),
     unstaged: [...unstaged].map(([file, how]) => ({ file: join(root, file), how })),
   }
+}
+
+/**
+ * The files in `folder` that a commit made now, with these changes `staged`, has, by their whole paths: those
+ * git tracks, and not those it ignores, those not added yet, or those only said to be added one day
+ * (--intent-to-add). None when the folder isn't in the repository.
+ */
+export async function committedIn(folder: string, { top, unstaged }: Staged, env: Readonly<Record<string, string | undefined>>, signal: AbortSignal): Promise<string[]> {
+  const path = relative(top, folder)
+  if (path === '..' || path.startsWith(`..${sep}`) || isAbsolute(path)) return []
+  const { code, out, err } = await git(['ls-files', '--cached', '-z', '--', path], top, env, signal, commitIndex(env), '--staged')
+  if (code !== 0) throw new CommandError(`git couldn't say what the commit has in ${folder}: ${err.trim()}`, 2)
+  const left = new Set(unstaged.filter(({ how }) => how === 'new').map(({ file }) => file))
+  return names(out).map((file) => join(top, file)).filter((file) => !left.has(file))
+}
+
+/** A hook's index, which git names from the top folder, where it runs the hook, and where git runs here; outside a hook, the repository's own. */
+function commitIndex(env: Readonly<Record<string, string | undefined>>): Record<string, string> {
+  const index = env.GIT_INDEX_FILE
+  return index === undefined || index === '' ? {} : { GIT_INDEX_FILE: index }
 }
 
 /** The paths of git's -z output, from the repository's top. */

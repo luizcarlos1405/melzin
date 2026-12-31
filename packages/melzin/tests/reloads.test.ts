@@ -133,6 +133,12 @@ const SHARING = (name: string) => PACKAGE(name, `import { common } from 'common'
 const PACKAGE_STORY = (name: string) =>
   `import Note from './Note.svelte'\nimport { text } from '${name}'\nexport default { component: Note, args: { text } }\nexport const Typical = {}\nexport const Twice = { args: { text: text + ' ' + text } }\n`
 
+/** A story file whose story plays for a while. */
+const SLOW_STORY = "import Note from './Note.svelte'\nexport default { component: Note, args: { text: 'slow' } }\nexport const Typical = { play: () => new Promise((resolve) => setTimeout(resolve, 1500)) }\n"
+
+/** What the one in a direction imports as well, each the project's until the direction has its own. */
+const PARTS = ['one.js', 'two.js', 'three.js', 'four.js', 'five.js']
+
 /** The story files there are when the server starts, each importing alpha: enough frames that a check runs a few seconds. */
 const STORY_FILES = Array.from({ length: 6 }, (_, file) => `src/Story${file}.stories.js`)
 
@@ -151,8 +157,10 @@ describe.skipIf(BROWSER_PATH === undefined)('while it runs, with stories that im
       'melzin.config.js': 'export default { sizes: { tablet: false } }\n',
       'src/Note.svelte': '<script>\n  /** @type {{ text: string }} */\n  let { text } = $props()\n</script>\n<p>{text}</p>\n',
       ...Object.fromEntries(STORY_FILES.map((file) => [file, PACKAGE_STORY('alpha')])),
-      // A story that plays for a while before it's ready, so its page takes as long to settle
-      'src/Slow.stories.js': "import Note from './Note.svelte'\nexport default { component: Note, args: { text: 'slow' } }\nexport const Typical = { play: () => new Promise((resolve) => setTimeout(resolve, 1500)) }\n",
+      // A story that plays for a while before it's ready, so its page takes as long to settle, and the same in a direction
+      'src/Slow.stories.js': SLOW_STORY,
+      'explore/bold/src/Slow.stories.js': PARTS.map((part) => `import './${part}'\n`).join('') + SLOW_STORY,
+      ...Object.fromEntries(PARTS.map((part) => [`src/${part}`, 'export {}\n'])),
       ...PACKAGE('common', "export const common = 'common'\n"),
       ...SHARING('alpha'),
       ...SHARING('beta'),
@@ -227,11 +235,14 @@ describe.skipIf(BROWSER_PATH === undefined)('while it runs, with stories that im
     await added.close()
   })
 
-  test('a check whose page Vite loads again twice as it settles uses it again, and finds nothing wrong', async () => {
-    // Vite's reloads, sent as the page plays: a page that loads again more than once as it settles is
-    // checked as it is, still loading
+  /**
+   * Runs a command on a story that plays for a while, and has its page load again meanwhile, each time a while after
+   * it asked for its story file. One that does so more than three times as it settles (MOST_AGAIN in
+   * canvas/server/pages.ts) is taken as it is, still playing.
+   */
+  const asItReloads = async <T>(file: string, reloads: (() => unknown)[], command: () => Promise<T>): Promise<T> => {
     const graph = server.vite.environments.client.moduleGraph
-    const story = join(root, 'src', 'Slow.stories.js')
+    const story = join(root, file)
     const asked = async () => {
       for (const until = Date.now() + 20_000; !graph.getModuleById(story)?.transformResult; await Bun.sleep(10)) {
         if (Date.now() > until) throw new Error('no page asked for the story file')
@@ -239,14 +250,30 @@ describe.skipIf(BROWSER_PATH === undefined)('while it runs, with stories that im
     }
     const before = graph.getModuleById(story)
     if (before !== undefined) graph.invalidateModule(before)
-    const running = check(['src/Slow.stories.js'])
-    for (let reload = 0; reload < 2; reload++) {
+    const running = command()
+    for (const reload of reloads) {
       await asked()
       await Bun.sleep(300)
-      graph.invalidateAll()
+      await reload()
+    }
+    return running
+  }
+
+  test('a check whose page Vite loads again and again as it settles uses it again, and finds nothing wrong', async () => {
+    const reload = () => {
+      server.vite.environments.client.moduleGraph.invalidateAll()
       server.vite.environments.client.hot.send({ type: 'full-reload', path: '*' })
     }
-    expect(await running).toEqual({ code: 0, err: '', problems: [] })
+    const file = 'src/Slow.stories.js'
+    expect(await asItReloads(file, [reload, reload, reload, reload, reload], () => check([file]))).toEqual({ code: 0, err: '', problems: [] })
+  })
+
+  test("so does a command whose page loads again each time a file of its direction takes the place of the project's", async () => {
+    const file = 'explore/bold/src/Slow.stories.js'
+    const comes = PARTS.map((part) => () => writeFile(join(root, 'explore', 'bold', 'src', part), 'export {}\n'))
+    // Not a check, which looks again by itself at a story that it found wrong
+    const inspect = () => runCli(['inspect', file, 'p', '--port', new URL(server.url).port], { cwd: root })
+    expect(await asItReloads(file, comes, inspect)).toEqual({ code: 0, err: '', out: expect.stringContaining('"slow"') })
   })
 })
 

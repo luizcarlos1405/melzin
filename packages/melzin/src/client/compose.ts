@@ -3,7 +3,7 @@
 // (innermost) to the preview file's (outermost). Mistakes come back as StoryErrors that say what to
 // write instead.
 
-import { autoTitle, isExportStory, storyNameFromExport, toId, type StoryFilters } from '../csf.ts'
+import { autoTitle, idBaseOf, isExportStory, storyNameFromExport, toId, type StoryFilters } from '../csf.ts'
 import { limitsProblem, type Limits } from '../hostile/limits.ts'
 import type { AnyComponent, Args, Decorator, Parameters, PlayFunction, Preview } from '../types.ts'
 import type { LabeledDecorator } from './decorate.ts'
@@ -112,7 +112,7 @@ export function composeStory({ file, exportName, stories, preview }: ComposeInpu
   }
   const context = project.context as Preview['context']
   const title = typeof meta.title === 'string' && meta.title.trim() !== '' ? meta.title : autoTitle(file)
-  const idBase = typeof meta.id === 'string' && meta.id.trim() !== '' ? meta.id : title
+  const idBase = idBaseOf(file, typeof meta.id === 'string' && meta.id.trim() !== '' ? meta.id : undefined, title)
   const composed: ComposedStory = {
     id: toId(idBase, exportName),
     file,

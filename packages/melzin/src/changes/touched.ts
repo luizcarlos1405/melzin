@@ -57,8 +57,11 @@ export interface Page {
   kind: 'design' | 'view'
   /** Its own file. */
   file: string
-  /** The folder whose files it may load: the `html` folder it's in, else its own. '' for the root. */
-  folder: string
+  /**
+   * The folders whose files it may load: the `html` folder it's in, else its own, and for a page in a direction the
+   * one at its place too, whose files stand in for those the direction hasn't. '' for the root.
+   */
+  folders: readonly string[]
   reach: Reach
 }
 
@@ -126,11 +129,11 @@ export function touched(changed: readonly string[], loads: Loads, { gone = new S
       storyFiles.add(storyFile)
     }
   }
-  // A page's own file touches it alone; any other file in its folder can be one it loads
+  // A page's own file touches it alone; any other file in its folders can be one it loads
   const own = new Set(loads.pages.map((page) => page.file))
   for (const page of loads.pages) {
     for (const file of changed) {
-      if (!(reaches(page.reach, file) || (!own.has(file) && isIn(file, page.folder)))) continue
+      if (!(reaches(page.reach, file) || (!own.has(file) && page.folders.some((folder) => isIn(file, folder))))) continue
       placed.add(file)
       touch(page)
     }

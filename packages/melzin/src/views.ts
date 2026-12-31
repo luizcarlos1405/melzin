@@ -4,11 +4,11 @@
 // catalog and for the rules. A plain HTML page has neither yet: the analyzer reads Svelte only.
 
 import { readFile } from 'node:fs/promises'
-import { isAbsolute, join, relative, sep } from 'node:path'
+import { basename, isAbsolute, join, relative, sep } from 'node:path'
 import { normalizePath, type ViteDevServer } from 'vite'
 import { isView, readSource, VIEW_EXTENSIONS } from './analyzer/index.ts'
 import type { RoutesContext } from './routes/index.ts'
-import type { StoryFile } from './stories.ts'
+import { isItsView, type StoryFile } from './stories.ts'
 
 /** The modules a component's import is followed through at most, to the file it's written in. */
 const MOST_HOPS = 4
@@ -33,14 +33,14 @@ export function pathsFrom(context: RoutesContext): Paths {
   }
 }
 
-/** The views the story files show, and those with no stories file, by file (absolute), each with its stories as `file:Export`. */
-export async function findViews(context: RoutesContext, vite: ViteDevServer, paths: Paths, problems: { file: string; message: string }[]): Promise<Map<string, string[]>> {
+/** The views these files show, story files or views that no stories file names, by file (absolute), each with its stories as `file:Export`. */
+export async function findViews(files: readonly StoryFile[], vite: ViteDevServer, paths: Paths, problems: { file: string; message: string }[]): Promise<Map<string, string[]>> {
   const views = new Map<string, string[]>()
-  for (const storyFile of context.index.files()) {
+  for (const storyFile of files) {
     if (storyFile.stories.length === 0) continue // the index says what's wrong with it
     if (storyFile.view === 'page') continue // the analyzer reads Svelte only (#20)
     const stories = storyFile.stories.map((story) => `${story.file}:${story.story}`)
-    if (storyFile.view === 'component') {
+    if (isItsView(storyFile)) {
       const path = join(paths.root, storyFile.file)
       views.set(path, [...(views.get(path) ?? []), ...stories])
       continue
@@ -76,9 +76,11 @@ export interface ComponentFiles {
   missing?: string
 }
 
-/** The component a story file shows, resolved as its frames resolve it: in no file when it names none. */
+/** The component a story file shows, resolved as its frames resolve it: in no file when it names none, and in its own when that's the view. */
 export async function storyComponent(vite: ViteDevServer, root: string, storyFile: StoryFile): Promise<ComponentFiles> {
-  return storyFile.component === undefined ? { files: [] } : componentFiles(vite, storyFile.component, join(root, storyFile.file))
+  const path = join(root, storyFile.file)
+  if (isItsView(storyFile)) return { files: storyFile.view === 'page' ? [] : [normalizePath(path)] }
+  return storyFile.component === undefined ? { files: [] } : componentFiles(vite, storyFile.component, path)
 }
 
 async function componentFiles(vite: ViteDevServer, component: NonNullable<StoryFile['component']>, importer: string): Promise<ComponentFiles> {
@@ -98,6 +100,12 @@ async function componentFiles(vite: ViteDevServer, component: NonNullable<StoryF
     name = exported.name
   }
   return { files }
+}
+
+/** Whether a file can be the one a specifier leads to, by its name: './Card', '$lib/Card.svelte', or a folder's index. */
+export function canLeadTo(specifier: string, file: string): boolean {
+  const nameOf = (path: string) => basename(path).split('.')[0]
+  return ['index', nameOf(specifier)].includes(nameOf(file))
 }
 
 /** Resolves as Vite does when it looks through a project's imports, before it bundles the packages they name. */

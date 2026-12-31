@@ -1,20 +1,23 @@
 // `melzin check --staged`: who surely loads the files on disk that aren't as staged (changes/touched.ts:
 // loadersOf); what a commit made now changes, as git says in a pre-commit hook (commands/git.ts); what
-// the server answers for those files (routes/changed.ts); and the command on a project in a git
-// repository, on a running Melzin and as a pre-commit hook runs it.
+// the server answers for those files (routes/changed.ts); what's left without the designs in explore/
+// that the commit doesn't have (commands/addresses.ts: withoutDrafts); and the command on a project in
+// a git repository, on a running Melzin and as a pre-commit hook runs it.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, realpath, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
+import type { Design } from '../src/canvas/core/types.ts'
 import { loadersOf, type Loads, type Reach } from '../src/changes/touched.ts'
+import { withoutDrafts, type IndexStory } from '../src/commands/addresses.ts'
 import type { CheckReport } from '../src/commands/check-report.ts'
-import { stagedChanges, type Staged } from '../src/commands/git.ts'
+import { committedIn, stagedChanges, type Staged } from '../src/commands/git.ts'
 import type { ChangedJson } from '../src/routes/changed.ts'
 import { CHANGED_PATH } from '../src/routes/paths.ts'
 import { startServer, type MelzinServer } from '../src/server.ts'
-import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, chromium, makeProject, runCli } from './helpers.ts'
+import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, chromium, makeProject, runCli, writeIn } from './helpers.ts'
 
 setDefaultTimeout(TEST_TIMEOUT)
 
@@ -47,8 +50,8 @@ describe('who surely loads a file', () => {
       [ABOUT, reach([ABOUT, 'designs/about.css'])],
     ]),
     pages: [
-      { id: 'home', kind: 'design', file: 'designs/home.html', folder: 'designs', reach: reach(['designs/home.html', 'src/shared/site.css']) },
-      { id: ABOUT, kind: 'view', file: ABOUT, folder: 'designs', reach: reach([ABOUT, 'designs/about.css']) },
+      { id: 'home', kind: 'design', file: 'designs/home.html', folders: ['designs'], reach: reach(['designs/home.html', 'src/shared/site.css']) },
+      { id: ABOUT, kind: 'view', file: ABOUT, folders: ['designs'], reach: reach([ABOUT, 'designs/about.css']) },
     ],
   }
   const loaders = (...files: string[]) => loadersOf(files, LOADS)
@@ -205,6 +208,30 @@ describe('what a commit made now changes', () => {
     }
   })
 
+  test("what it has of a folder: the files git tracks and those staged, not those new, ignored or only meant to be added", async () => {
+    const has = async (folder: string, more: Record<string, string> = {}) => {
+      const own = { ...process.env, ...env, ...more }
+      return (await committedIn(folder, await stagedChanges(repo, own, signal), own, signal)).map((file) => relative(repo, file)).sort()
+    }
+    // A hook's index, as git commit <file> makes: what HEAD has, whatever is staged
+    const index = join(home, 'index')
+    git({ ...env, GIT_INDEX_FILE: index }, repo, 'read-tree', 'HEAD')
+    await write(repo, { 'sub/staged.ts': 's\n', 'sub/later.ts': 'l\n', 'sub/new.ts': 'n\n', 'sub/dist/out.js': 'o\n', 'sub/dist/kept.js': 'k\n' })
+    git(env, repo, 'add', '--force', 'sub/staged.ts', 'sub/dist/kept.js')
+    git(env, repo, 'add', '--intent-to-add', 'sub/later.ts')
+    try {
+      expect(await has(join(repo, 'sub'))).toEqual(['sub/dist/kept.js', 'sub/e.ts', 'sub/staged.ts'])
+      expect(await has(join(repo, 'sub'), { GIT_INDEX_FILE: index })).toEqual(['sub/e.ts'])
+      expect(await has(join(repo, 'elsewhere'))).toEqual([])
+      expect(await has(join(home, 'outside'))).toEqual([])
+    } finally {
+      git(env, repo, 'rm', '-q', '--cached', 'sub/staged.ts', 'sub/later.ts', 'sub/dist/kept.js')
+      for (const file of ['sub/staged.ts', 'sub/later.ts', 'sub/new.ts']) await unlink(join(repo, file))
+      await rm(join(repo, 'sub', 'dist'), { recursive: true })
+      await rm(index)
+    }
+  })
+
   test('before the first commit, every file staged is new', async () => {
     const fresh = join(home, 'fresh')
     await write(fresh, { 'src/a.ts': 'a\n', 'b.ts': 'b\n' })
@@ -220,6 +247,21 @@ describe('what a commit made now changes', () => {
     await expect(stagedChanges(outside, { ...process.env, ...env }, signal)).rejects.toThrow(`--staged needs a git repository, and ${outside} isn't in one`)
     await expect(stagedChanges(repo, { ...process.env, ...env, PATH: join(home, 'no-bin') }, signal)).rejects.toThrow("--staged needs git, and there's none on the PATH")
   })
+})
+
+test("the designs in explore/ whose own file the commit doesn't have are left out, and no others: not those of a stories file of a view that it has", () => {
+  const story = (file: string): IndexStory => ({ id: file, file, story: 'Default', name: 'Default', title: file, url: `/__melzin/frame?file=${encodeURIComponent(file)}&story=Default` })
+  const design = ({ id, url }: IndexStory): Design => ({ id: `${id}:mobile`, url, name: 'Default', section: id, width: 390, column: id })
+  const files = ['src/Card.stories.ts', 'explore/bold/src/Card.svelte', 'explore/calm/src/Card.svelte', 'explore/Card.stories.ts', 'explore/bold/src/Row.stories.ts', 'explore/calm/src/Row.stories.ts']
+  const views = ['bold', 'calm'].map((direction) => ({ file: `explore/${direction}/src/Row.svelte`, stories: [`explore/${direction}/src/Row.stories.ts:Default`] }))
+  const known = { stories: files.map(story), views }
+  const page: Design = { id: 'home', url: '/designs/home.html', name: 'home', section: 'designs', width: 1280 }
+  const [card, , calm, unplaced, , row] = known.stories.map(design)
+  // The commit has one direction of the two. The project's own file stays though the commit doesn't have it, and so does one in explore/ that's in no direction
+  expect(withoutDrafts({ designs: [...known.stories.map(design), page], files }, new Set(['explore/calm/src/Card.svelte', 'explore/calm/src/Row.svelte']), known)).toEqual({
+    designs: [card, calm, unplaced, row, page],
+    files: ['src/Card.stories.ts', 'explore/calm/src/Card.svelte', 'explore/Card.stories.ts', 'explore/calm/src/Row.stories.ts'],
+  } as { designs: Design[]; files: string[] })
 })
 
 /** A project of two stories and a view, whose preview file loads a stylesheet, and a module two of them load. */
@@ -386,6 +428,44 @@ describe.skipIf(BROWSER_PATH === undefined)('melzin check --staged, in a git rep
       expect(code).toBe(2)
       expect(err).toContain("\n  src/ui/Badge.svelte has changes that aren't staged, and its stories would be checked\n")
     } finally {
+      await restore()
+    }
+  })
+
+  test("a direction that the commit doesn't have, new or ignored, is left out with what it breaks, and one it has is checked", async () => {
+    const ignored = join(root, '.git', 'info', 'exclude')
+    const before = await readFile(ignored, 'utf8')
+    // It would fail the check, as it throws
+    await writeIn(root, 'explore/bold/src/ui/Title.svelte', "<script lang=\"ts\">\n  const words: string[] = undefined as never\n</script>\n\n<h1>{words.join(' ')}</h1>\n")
+    await write(root, { 'stories/Title.stories.ts': `${PROJECT['stories/Title.stories.ts']}\n// Staged\n` })
+    git(env, root, 'add', 'stories')
+    await Bun.sleep(300)
+    try {
+      const changed = { since: 'HEAD', staged: true as const, files: 1 }
+      const own = { code: 0, stories: ['stories/Title.stories.ts:Default'], changed }
+      expect(await json()).toEqual(own)
+      await writeFile(ignored, `${before}\nexplore/\n`)
+      expect(await json()).toEqual(own)
+      expect(await onServer('explore/bold')).toEqual({ code: 0, out: 'Nothing to check: the one file staged touches no story or HTML design in explore/bold.', err: '' })
+      // When every design is touched too
+      await write(root, { 'melzin.preview.js': `${PROJECT['melzin.preview.js']}\n// Staged\n` })
+      git(env, root, 'add', 'melzin.preview.js')
+      await Bun.sleep(300)
+      const { code, stories } = await json()
+      expect({ code, stories: stories.sort() }).toEqual({ code: 0, stories: ['src/ui/Badge.svelte:AsDesigned', 'stories/Card.stories.ts:Default', 'stories/Title.stories.ts:Default'] })
+      git(env, root, 'reset', '-q', 'melzin.preview.js')
+      git(env, root, 'checkout', '-q', 'melzin.preview.js')
+      // Added, it's the commit's, and the check finds what's wrong in it
+      await writeFile(ignored, before)
+      git(env, root, 'add', 'explore')
+      await Bun.sleep(300)
+      expect(await json()).toEqual({ code: 1, stories: ['stories/Title.stories.ts:Default', 'explore/bold/src/ui/Title.svelte:Default'], changed: { ...changed, files: 2 } })
+      // And one whose own stories file was forgotten stops it
+      await write(root, { 'explore/bold/stories/Title.stories.ts': PROJECT['stories/Title.stories.ts'] })
+      await Bun.sleep(300)
+      expect(await onServer()).toEqual({ code: 2, out: '', err: expect.stringContaining("explore/bold/stories/Title.stories.ts isn't in the commit") })
+    } finally {
+      await writeFile(ignored, before)
       await restore()
     }
   })

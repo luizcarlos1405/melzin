@@ -42,7 +42,7 @@ describe('what the frames of a story file leave out', () => {
   beforeAll(async () => {
     root = await makeProject(PROJECT)
     server = await startServer({ root, port: 0, logLevel: 'silent', cacheDir: join(root, 'node_modules', '.cache', 'melzin'), browser: null })
-    callbacks = frameCallbacks(root, () => server.vite)
+    callbacks = frameCallbacks([root], () => server.vite)
   }, HOOK_TIMEOUT)
   afterAll(async () => {
     await server?.close()
@@ -171,6 +171,28 @@ export interface CardProps {
     await write('typed.ts', 'export type Status = () => string\n')
     expect(await outdated('update', 'typed.ts')).toEqual(['Typed.stories.js'])
     expect(await outdated('update', 'props.ts')).toEqual([])
+  })
+
+  test("is outdated in a direction by a file that comes in place of the project's, its view or a type's", async () => {
+    const inBold = (file: string, content: string) => mkdir(join(root, 'explore/bold/src'), { recursive: true }).then(() => writeFile(join(root, 'explore/bold/src', file), content))
+    const bolds = (file: string) => callbacks.leftOut(`bold ${file}`, { ...server.index.get('src/Card.stories.js')!, file: `explore/bold/src/${file}` })
+    await write('Near.svelte', ASKING('ondelete'))
+    await write('near.ts', 'export interface NearProps { online?: boolean }\n')
+    await write('Near.stories.js', STORIES('default as Card', './Near.svelte'))
+    await inBold('Near.stories.js', STORIES('default as Card', './Near.svelte'))
+    expect(await bolds('Near.stories.js')).toEqual(['ondelete'])
+    await callbacks.leftOut('Near.stories.js', { ...server.index.get('src/Card.stories.js')!, file: 'src/Near.stories.js' })
+
+    await inBold('Near.svelte', `<script lang="ts">\n  import type { NearProps } from './near.ts'\n  let { online }: NearProps = $props()\n</script>\n\n{online}\n`)
+    const comes = (file: string) => callbacks.outdated({ type: 'create', file: join(root, 'explore/bold/src', file), read: () => '' })
+    await eventually(async () => expect(await comes('Near.svelte')).toEqual(['bold Near.stories.js']))
+    expect(await bolds('Near.stories.js')).toEqual(['online'])
+    await inBold('near.ts', 'export interface NearProps { online?: () => void }\n')
+    await eventually(async () => expect(await comes('near.ts')).toEqual(['bold Near.stories.js']))
+    expect(await bolds('Near.stories.js')).toEqual([])
+    // One that says the same, or that another direction has, is no news to it
+    expect(await comes('near.ts')).toEqual([])
+    expect(await callbacks.outdated({ type: 'create', file: join(root, 'explore/calm/src/near.ts'), read: () => '' })).toEqual([])
   })
 
   test('waits for a file that its editor empties before it writes it', async () => {

@@ -13,13 +13,13 @@
 // checkout's too.
 
 import { existsSync, realpathSync } from 'node:fs'
-import { dirname, join, posix, resolve, win32 } from 'node:path'
+import { dirname, posix, resolve, win32 } from 'node:path'
 import { BOARD_PATH } from '../canvas/paths.ts'
 import { findBrowser } from '../canvas/server/browser.ts'
 import type { Board } from '../canvas/core/types.ts'
 import { MelzinError } from '../errors.ts'
 import { INDEX_JSON_PATH } from '../html.ts'
-import { CONFIG_FILES, DEFAULT_PORT, VERSION } from '../package.ts'
+import { DEFAULT_PORT, isProjectRoot, VERSION } from '../package.ts'
 import type { Health } from '../routes/health.ts'
 import { HEALTH_PATH } from '../routes/paths.ts'
 import { knownOf, type IndexJson, type Known } from './addresses.ts'
@@ -99,7 +99,7 @@ export interface UsedServer {
 export function projectRoot(cwd: string): string {
   const start = realPath(cwd)
   for (let folder = start; ; folder = dirname(folder)) {
-    if ([...CONFIG_FILES, 'package.json'].some((name) => existsSync(join(folder, name)))) return folder
+    if (isProjectRoot(folder)) return folder
     if (dirname(folder) === folder) return start
   }
 }

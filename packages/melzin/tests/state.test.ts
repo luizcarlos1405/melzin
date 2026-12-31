@@ -30,22 +30,26 @@ describe('what it says', () => {
   const AT = 'http://127.0.0.1:4321/'
   const POLL = '/__melzin/frame?file=src%2FPoll.stories.ts&story=LongQuestion'
   const CLOCK = '/__melzin/frame?file=src%2FClock.stories.ts&story=Typical'
+  const NEW = '/__melzin/frame?file=explore%2Fbold%2Fsrc%2FNew.svelte&story=AsDesigned'
   const INDEX: IndexJson = {
     stories: [
       { id: 'src-poll--long-question', file: 'src/Poll.stories.ts', story: 'LongQuestion', name: 'Long Question', title: 'src/Poll', url: POLL },
       { id: 'src-clock--typical', file: 'src/Clock.stories.ts', story: 'Typical', name: 'Typical', title: 'src/Clock', url: CLOCK },
+      { id: 'explore-bold-src-new--as-designed', file: 'explore/bold/src/New.svelte', story: 'AsDesigned', name: 'As Designed', title: 'explore/bold/src/New', url: NEW },
     ],
   }
   const BOARD: Board = {
     title: 'app',
     sections: [
-      { id: 'stories:src/Poll.stories.ts', name: 'src/Poll' },
-      { id: 'stories:src/Clock.stories.ts', name: 'src/Clock' },
-      { id: 'html:design:screens', name: 'screens' },
+      { id: 'stories:src/Poll.stories.ts', name: 'src/Poll', description: 'src/Poll.stories.ts' },
+      { id: 'stories:src/Clock.stories.ts', name: 'src/Clock', description: 'src/Clock.stories.ts' },
+      { id: 'stories:src/New.svelte', name: 'src/New', description: 'explore/*/src/New.svelte' },
+      { id: 'html:design:screens', name: 'screens', description: 'design/screens/' },
     ],
     designs: [
       { id: 'src-poll--long-question:mobile', url: POLL, name: 'Long Question · mobile', section: 'stories:src/Poll.stories.ts', width: 390, column: 'src-poll--long-question', size: 'mobile' },
       { id: 'src-clock--typical:mobile', url: CLOCK, name: 'Typical · mobile', section: 'stories:src/Clock.stories.ts', width: 390, column: 'src-clock--typical', size: 'mobile' },
+      { id: 'explore-bold-src-new--as-designed:mobile', url: NEW, name: 'As Designed · mobile', section: 'stories:src/New.svelte', width: 390, column: 'explore-bold-src-new--as-designed', size: 'mobile' },
       { id: 'design/screens/home', url: '/design/01-screens/home.html', name: 'Home', section: 'html:design:screens', width: 1280, height: 820 },
     ],
   }
@@ -86,10 +90,10 @@ describe('what it says', () => {
   })
 
   test('nothing selected, files hidden by their names, and the tabs open', () => {
-    const report = { ...NOTHING, hidden: { sizes: [], themes: ['dark'], sections: ['stories:src/Clock.stories.ts', 'html:design:screens', 'gone'] } }
+    const report = { ...NOTHING, hidden: { sizes: [], themes: ['dark'], sections: ['stories:src/Clock.stories.ts', 'stories:src/New.svelte', 'html:design:screens', 'gone'] } }
     const result = stateResult(AT, 2, report, KNOWN, BOARD)
-    expect(result).toEqual({ url: AT, open: 2, selected: null, element: null, search: '', hidden: { sizes: [], themes: ['dark'], sections: ['src/Clock.stories.ts', 'screens', 'gone'] } })
-    expect(formatState(result)).toBe('selected: nothing\nhidden: dark, src/Clock.stories.ts, screens and gone\n(2 tabs have the canvas open: this is the one used last)')
+    expect(result).toEqual({ url: AT, open: 2, selected: null, element: null, search: '', hidden: { sizes: [], themes: ['dark'], sections: ['src/Clock.stories.ts', 'explore/*/src/New.svelte', 'screens', 'gone'] } })
+    expect(formatState(result)).toBe('selected: nothing\nhidden: dark, src/Clock.stories.ts, explore/*/src/New.svelte, screens and gone\n(2 tabs have the canvas open: this is the one used last)')
     expect(formatState(stateResult(AT, 1, NOTHING, KNOWN, BOARD))).toBe('selected: nothing')
   })
 

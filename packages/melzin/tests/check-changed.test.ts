@@ -56,10 +56,10 @@ describe('what a change touches', () => {
       [ABOUT, reach([ABOUT, 'designs/about.css'])],
     ]),
     pages: [
-      { id: 'home', kind: 'design', file: 'designs/home.html', folder: 'designs', reach: reach(['designs/home.html', 'src/shared/site.css']) },
-      { id: 'home-dark', kind: 'design', file: 'designs/home.html', folder: 'designs', reach: reach(['designs/home.html', 'src/shared/site.css']) },
-      { id: ABOUT, kind: 'view', file: ABOUT, folder: 'designs', reach: reach([ABOUT, 'designs/about.css']) },
-      { id: 'checkout', kind: 'design', file: 'mockups/checkout.html', folder: 'mockups', reach: reach(['mockups/checkout.html']) },
+      { id: 'home', kind: 'design', file: 'designs/home.html', folders: ['designs'], reach: reach(['designs/home.html', 'src/shared/site.css']) },
+      { id: 'home-dark', kind: 'design', file: 'designs/home.html', folders: ['designs'], reach: reach(['designs/home.html', 'src/shared/site.css']) },
+      { id: ABOUT, kind: 'view', file: ABOUT, folders: ['designs'], reach: reach([ABOUT, 'designs/about.css']) },
+      { id: 'checkout', kind: 'design', file: 'mockups/checkout.html', folders: ['mockups'], reach: reach(['mockups/checkout.html']) },
     ],
   }
   const touches = (...changed: string[]) => touched(changed, LOADS)
@@ -202,7 +202,7 @@ describe('what a change touches', () => {
     const reversed: Loads = { ...LOADS, stories: new Map([...LOADS.stories].reverse()) }
     expect(touched(['designs/style.css', 'src/lib/format.ts'], reversed).storyFiles).toEqual([ABOUT, CARD, POLL])
     // A page in the root can load any file in it, but none outside
-    const root: Loads = { ...LOADS, pages: [{ id: 'landing', kind: 'design', file: 'index.html', folder: '', reach: reach(['index.html']) }] }
+    const root: Loads = { ...LOADS, pages: [{ id: 'landing', kind: 'design', file: 'index.html', folders: [''], reach: reach(['index.html']) }] }
     expect(touched(['src/Poll.svelte'], root)).toEqual({ storyFiles: [POLL], designs: ['landing'] })
     expect(touched(['/home/someone/shared/Button.svelte'], root)).toEqual({ storyFiles: [CARD], designs: [] })
   })

@@ -28,7 +28,7 @@ export async function buildRules(context: RoutesContext, reads: SourceReads, sto
 /** The project's views, by file (absolute), each with its stories as `file:Export`: a package's aren't the project's to fix. */
 export async function projectViews(context: RoutesContext, vite: ViteDevServer, paths: Paths): Promise<Map<string, string[]>> {
   // The story files whose view can't be found: the catalog says them, and their stories fail the check
-  const views = await findViews(context, vite, paths, [])
+  const views = await findViews(context.index.files(), vite, paths, [])
   for (const file of views.keys()) if (packageOf(file) !== undefined) views.delete(file)
   return views
 }

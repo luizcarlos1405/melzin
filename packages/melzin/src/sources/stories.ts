@@ -5,14 +5,18 @@
 // A section has a row for each size and theme, grouped by size, so a story's frame in one theme sits
 // right above the same frame in the next. Its stories go left to right in every row, each in a column
 // of its own, so a story that skips a size or a theme leaves its place empty and the columns line up.
+// The alternatives to its view, in explore/, show in the same section (directions.ts): each has a story in
+// the column right after the current version's, or after the direction's before it.
+//
 // A story with parameters.layout 'fullscreen' fills each size's height; any other is as tall as it
 // renders at that width. A plain HTML page starts as tall as its size and grows with what it shows:
 // the preview file's settings are a component's, and a page loads its own styles.
 
 import type { Design, Row, Section } from '../canvas/core/types.ts'
 import type { NamedSize } from '../config.ts'
+import { sectionsOf, type Components, type Version, type VersionedSection } from '../directions.ts'
 import { frameUrl, pageUrl } from '../html.ts'
-import type { StoryFile } from '../stories.ts'
+import type { StoryEntry, StoryFile } from '../stories.ts'
 import { SCHEMES } from '../themes.ts'
 import { unique } from './html.ts'
 
@@ -26,6 +30,8 @@ export interface StorySettings {
   themes: readonly string[]
   /** The preview file's parameters.layout. */
   layout?: string | undefined
+  /** The component each story file shows, for its alternatives to go beside it. */
+  components?: Components
 }
 
 export interface StoryDesigns {
@@ -48,16 +54,17 @@ export function storyDesigns(files: readonly StoryFile[], settings: StorySetting
   // Sizes and themes go in a design's name only when stories show in more than one
   const named = { size: settings.sizes.length > 1, theme: settings.themes.length > 1 }
 
-  for (const file of files) {
-    if (file.stories.length === 0) continue
-    const section = `stories:${file.file}`
+  for (const each of sectionsOf(files, settings.components ?? new Map())) {
+    if (each.versions.every(({ file }) => file.stories.length === 0)) continue
+    const section = `stories:${each.file}`
     const placed: Design[] = []
     const told = new Set<string>()
-    const tell = (message: string) => {
-      if (!told.has(message)) problems.push({ file: file.file, message })
-      told.add(message)
-    }
-    for (const story of file.stories) {
+    for (const { story, file, direction } of columnsOf(each)) {
+      const tell = (message: string) => {
+        // One in another file's stories leaves that file to tell it
+        if (file.borrows === undefined && !told.has(`${file.file}: ${message}`)) problems.push({ file: file.file, message })
+        told.add(`${file.file}: ${message}`)
+      }
       const sizes = narrowed(story.sizes, sizeNames, (name) => tell(`there's no size "${name}": the sizes are ${sizeNames.join(', ')}`))
       const themes = narrowed(story.themes, settings.themes, (name) =>
         tell(`there's no theme "${name}": ${themed ? `the themes are ${settings.themes.join(', ')}` : "stories have none, as the preview's CSS has none and the config names none"}`),
@@ -69,7 +76,7 @@ export function storyDesigns(files: readonly StoryFile[], settings: StorySetting
           const design: Design = {
             id: unique([story.id, size.name, ...(theme === undefined ? [] : [theme])].join(':'), taken),
             url: page ? pageUrl(story.file, story.story, theme) : frameUrl(story.file, story.story, theme),
-            name: [story.name, ...(named.size ? [size.name] : []), ...(named.theme && theme !== undefined ? [theme] : [])].join(' · '),
+            name: [story.name, ...(direction === undefined ? [] : [direction]), ...(named.size ? [size.name] : []), ...(named.theme && theme !== undefined ? [theme] : [])].join(' · '),
             ref: `${story.file}:${story.story}`,
             section,
             width: size.width,
@@ -102,7 +109,7 @@ export function storyDesigns(files: readonly StoryFile[], settings: StorySetting
         if (used.has(id)) rows.push({ id, name: theme === undefined ? size.name : `${size.name} · ${theme}` })
       }
     }
-    sections.push({ id: section, name: file.title, description: file.file, rows })
+    sections.push({ id: section, name: each.title, description: each.where, rows })
     designs.push(...placed)
   }
   const sizes = new Set(designs.map((design) => design.size))
@@ -114,6 +121,15 @@ export function storyDesigns(files: readonly StoryFile[], settings: StorySetting
     themes: settings.themes.filter((theme) => themes.has(theme)),
     problems,
   }
+}
+
+/**
+ * A section's stories, in the order of its columns: each of the current version's with the same one of every
+ * direction after it, then the stories that only directions have, side by side too.
+ */
+function columnsOf({ versions }: VersionedSection): (Version & { story: StoryEntry })[] {
+  const names = new Set(versions.flatMap(({ file }) => file.stories.map(({ story }) => story)))
+  return [...names].flatMap((name) => versions.flatMap((version) => version.file.stories.filter(({ story }) => story === name).map((story) => ({ ...version, story }))))
 }
 
 /** A size and theme's row in a section. */

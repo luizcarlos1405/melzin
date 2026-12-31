@@ -14,7 +14,8 @@ import { dirname } from 'node:path'
 import { viewFindings } from './analyzer/rules/svelte/index.ts'
 import { readView, requireCompiler, type ReadView } from './analyzer/svelte.ts'
 import { RULES, type Finding, type RuleName } from './analyzer/types.ts'
-import { VERSION } from './package.ts'
+import { inDirections } from './explore.ts'
+import { isProjectRoot, VERSION } from './package.ts'
 
 export interface Plugin {
   /** ESLint's cache goes by them, so a newer Melzin lints every file again. */
@@ -24,6 +25,7 @@ export interface Plugin {
    * The config for a project's views, to put after all of eslint-plugin-svelte's: `melzin.views(svelte)`.
    * `svelte` is eslint-plugin-svelte, whose processor this config's builds on. The views are the components
    * with their stories beside them. When the stories are elsewhere, `files` says which components are views.
+   * Either way, those that stand in for them in a direction are too.
    */
   views<P extends Processor>(svelte: { processors: { svelte: P } }, files?: string[]): ViewsConfig<P>
 }
@@ -66,7 +68,7 @@ const plugin: Plugin = {
   rules: Object.fromEntries(RULES.map((name) => [name, rule(name)])),
   views: (svelte, files) => ({
     name: 'melzin/views',
-    files: files === undefined ? [COMPONENTS] : files.map((pattern) => [COMPONENTS, pattern]),
+    files: files === undefined ? [COMPONENTS] : inDirections(files).map((pattern) => [COMPONENTS, pattern]),
     plugins: { melzin: plugin },
     processor: viewsProcessor(svelte.processors.svelte, files === undefined ? hasStories : () => true),
     rules: Object.fromEntries(RULES.map((name) => [`melzin/${name}`, 'error' as const])),
@@ -75,9 +77,22 @@ const plugin: Plugin = {
 
 export default plugin
 
-/** Whether a component has its stories beside it: Poll.svelte, with Poll.stories.ts or Poll.stories.js. */
+/**
+ * Whether a component has its stories beside it: Poll.svelte, with Poll.stories.ts or Poll.stories.js. One in a
+ * direction has those of the one it stands in for.
+ */
 function hasStories(component: string): boolean {
-  return ['ts', 'js'].some((extension) => existsSync(component.replace(/svelte$/, `stories.${extension}`)))
+  const places = [component, ...inPlace(component)]
+  return places.some((file) => ['ts', 'js'].some((extension) => existsSync(file.replace(/svelte$/, `stories.${extension}`))))
+}
+
+/**
+ * Where a file that is in a direction goes: without the direction's folder, which is in an explore/ at a project's root. ESLint
+ * doesn't say the project's, and an app can have an explore/ of its own further down, so it's any that has a project's files.
+ */
+function inPlace(file: string): string[] {
+  const folders = [...file.matchAll(/(?<=[\\/])(?=(explore[\\/][^\\/]+[\\/]))/g)].filter(({ index }) => isProjectRoot(file.slice(0, index)))
+  return folders.map(({ index, 1: folder = '' }) => file.slice(0, index) + file.slice(index + folder.length))
 }
 
 const UNFIT_FOR_VIEWS = new Set<string | null>([

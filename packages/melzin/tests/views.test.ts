@@ -281,6 +281,12 @@ describe('while it runs', () => {
   test('a stories file that shows a view takes its place, and gives it back when it goes', async () => {
     await save('src/Hello.stories.js', "import Hello from './Hello.svelte'\nexport default { component: Hello }\nexport const Waving = {}\n")
     await eventually(async () => expect(await listed()).toEqual(['src/Hello.stories.js:Waving']))
+    // And as it comes to show another
+    await save('src/Other.svelte', '<p>Other</p>\n')
+    await eventually(async () => expect(await listed()).toEqual(['src/Hello.stories.js:Waving', 'src/Other.svelte:AsDesigned']))
+    await save('src/Hello.stories.js', "import Other from './Other.svelte'\nexport default { component: Other }\nexport const Waving = {}\n")
+    await eventually(async () => expect(await listed()).toEqual(['src/Hello.stories.js:Waving', 'src/Hello.svelte:AsDesigned']))
+    await rm(join(root, 'src', 'Other.svelte'))
     await rm(join(root, 'src', 'Hello.stories.js'))
     await eventually(async () => expect(await listed()).toEqual(['src/Hello.svelte:AsDesigned']))
   })
