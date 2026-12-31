@@ -25,6 +25,8 @@ packages/melzin/
     ui/                    its page and controls, as Svelte views with stories: Melzin designs its own canvas
   melzin.config.ts         the config that shows those views on Melzin's own canvas
   src/sources/             turn stories and htmlboard's HTML folders into the canvas's designs
+  src/directions.ts        what shows of the directions in explore/, and beside what; explore.ts has their paths,
+                           direction-imports.ts what their files import, and served.ts what's at an address in one
   src/analyzer/            reads a view's file: its props, its callbacks, its types and the isolation rules
   src/hostile/             what a view can't hold: the states to try from its story, and the search for what breaks it
   src/commands/, routes/   melzin check, shot, inspect, state, catalog and skills, and what they ask the server
@@ -121,7 +123,7 @@ CI runs everything in the table on every push and pull request, on Bun 1.4.2 and
 - Don't write a record for something the maintainer hasn't settled: propose one instead.
 - When a step lands, bring the root README, docs/README.md, packages/melzin/README.md and the skill up to date. The
   skill ships in the package, so a change to what an agent writes or runs goes in it too.
-- Write plain, short English, and use the terms docs/README.md defines: view, story, host, canvas, stage,
+- Write plain, short English, and use the terms docs/README.md defines: view, story, host, canvas, stage, direction,
   alternative, baseline. Say what something does.
 
 ## Issues

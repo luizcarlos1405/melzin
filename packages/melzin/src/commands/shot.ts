@@ -38,6 +38,8 @@ costs less.
 
 A story is its file and export: src/Poll.stories.ts:AsDesigned. Its id works too, and so does a
 design's id from the canvas's address, which names the size and theme. An HTML design is its file.
+To compare a direction with the current design, name both, the direction's by its view's file:
+melzin shot src/Poll.stories.ts:AsDesigned explore/bold/src/Poll.svelte:AsDesigned.
 
 Exits with 1 when it can't take a shot as asked (no such story, no element matches), 2 when it can't
 reach Melzin, a browser or a story's page, or can't save a PNG: for several, with the worst of them.

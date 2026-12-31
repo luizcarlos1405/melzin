@@ -31,6 +31,9 @@ export const HELP = `Usage: melzin [options]
 Starts Melzin's own Vite server, whose canvas shows every story of the project in a frame of its
 own, rendered with the project's Svelte and its preview file. Run it from the project's root.
 
+To try another design, write it in explore/<direction>/, at the path of the one it stands in for:
+explore/bold/src/Poll.svelte shows beside src/Poll.svelte, in the same stories.
+
 Options:
   --port <n>       the port to listen on (default ${DEFAULT_PORT}, or the next free one)
   --host <host>    the address to listen on (default localhost; 0.0.0.0 for every one)

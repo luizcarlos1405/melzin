@@ -138,10 +138,10 @@ story uses a module that changed: a component, the story file or the preview fil
 without rendering the stories again, and so does one that builds the classes it finds in the project's files, as
 Tailwind's does, when a file it would scan is added: in the project, or in a folder outside it that its last compile
 read files in, as with `@source '../../packages/ui'` in a monorepo. Files added less than 300 ms apart build it once,
-after the last. An HTML design's page loads again when a file it used is saved. Story files and HTML designs added,
-renamed or removed show as they are, and the pictures of what changed are made again. Vite optimizes a package the
-first time a frame imports it, and when that changes the packages it optimized before, the stories' frames open load
-again.
+after the last. An HTML design's page loads again when a file it used is saved, or when one that its script imports, and
+that was missing, comes. Story files and HTML designs added, renamed or removed show as they are, and the pictures of
+what changed are made again. Vite optimizes a package the first time a frame imports it, and when that changes the
+packages it optimized before, the stories' frames open load again.
 
 ## The agent skill
 
@@ -300,7 +300,8 @@ and the files named for `git commit <file>`. Since it renders the files on disk,
 stories and HTML designs it would check load a file whose changes aren't all staged, or one the commit doesn't have,
 like a new file not added yet. It names each, with what loads it, and says how to set them aside while you commit:
 `git stash push --keep-index --include-untracked`, then `git stash pop`. A change on disk that nothing it checks loads
-is no problem. It only reads git, and never changes your files.
+is no problem, and neither is a [direction](#directions) that the commit doesn't have, which it leaves out. It only
+reads git, and never changes your files.
 
 In a project that's a folder of a bigger repository, the hook goes to it first: `cd web && exec npx melzin check
 --staged`. A project with a hook manager, such as husky or lefthook, adds the command there instead. With Melzin
@@ -359,9 +360,9 @@ li.option:nth-child(1)  16,235 358×102  "🍕 Pizza Votes: 12 48% Vote for Pizz
 
 With a selector, after the story or with `-s`, it prints the first element the selector matches and what's in it, 3
 levels deep or as deep as `--depth` says. Without one, it prints the story's outline: its landmarks, headings, lists,
-tables, forms and buttons, a dialog it adds to the page's body too. It prints at most 60 rows, then says how many
-more. It takes `--size` and `--theme` as shot does, and `--json` gives the rows as JSON. As shot does, it notes a
-story that stopped with an error or isn't done in time.
+tables, forms and buttons, a dialog it adds to the page's body too. It prints at most 60 rows, then says how many more.
+`--json` gives the rows as JSON. As shot does, it notes a story that stopped with an error or isn't done in time. It
+takes one story, at one `--size` and in one `--theme`.
 
 ### melzin state
 
@@ -524,6 +525,67 @@ Types are read as they're written, in the project's own files
 `(typeof KINDS)[number]` and the like. One that takes working out, like a package's or a Zod schema's `z.infer`, says
 nothing, so the check knows only what the stories give. A story that fails as it is isn't looked into, nor is a change
 that keeps its `play` from finding what it looks for. `--quiet` looks only at the `limits`.
+
+## Directions
+
+To try another design without touching the current one, write it in `explore/<direction>/`, at the path it would have
+from the project's root: `explore/bold/src/Poll.svelte` is another `src/Poll.svelte`, and
+`explore/bold/pages/landing.html` another landing page. The canvas shows each direction beside the current version, in
+the same section and after the same story, by its name: `As Designed · bold`. To ship one, move its files into place,
+and delete the others.
+
+A direction is what the project will be with its files in place
+([decision 21](../../docs/decisions/021-a-direction-shows-beside-what-it-changes.md)):
+
+- **Its views need no stories.** One with props shows in the stories of the view it stands in for: all those of the
+  stories file beside that view, or else of the first that shows it. One without props, a static design, shows beside
+  `AsDesigned`, or the first story when there's none. When its props differ, a stories file in the direction, like
+  `explore/bold/src/Poll.stories.ts`, gives it stories of its own, which show beside the current ones of the same names.
+  It goes at a path where the config's `stories` would find one in the project, and can keep the `title` and `id` of the
+  one it stands in for, as the ids of a direction's stories come from its files' paths.
+- **A file in it imports the direction's file when there is one, else the project's,** by whatever name:
+  `./Option.svelte`, `$lib/dates.ts`. It's the same for what its styles name, as with `@import` or `url()`, and for what
+  the preview file loads in its frames. So a direction with other colors has another `src/app.css`, and a copy of each
+  view to show in them, as it shows only the views it has a file for.
+- **A file of the project's imports the project's.** A direction that changes a button in a screen has the button, the
+  screen, and any file between them, like an `index.ts`.
+- **A page's relative addresses,** like `css/landing.css`, lead to the direction's file when there is one, else to the
+  project's, and so do the addresses in its stylesheets, even in one of the project's. A script of the project's
+  imports the project's files. An address from the root, like `/logo.svg`, leads to the project's, in a page or a view:
+  a direction has no public folder of its own.
+- **A design of something new** shows as it would in its place: when `views` names that place, or with a stories file.
+  Two directions of it show side by side. A page in a folder that `html` names has directions once `views` names it.
+
+The preview file, the config and the themes are the project's, for every direction: to see a theme that only a direction
+has, name it in the config's `themes`, with the others. `melzin check explore/bold` checks a direction, and
+`melzin check` every one. The other commands take a design in one by its file:
+`melzin shot src/Poll.svelte explore/bold/src/Poll.svelte` saves both versions of each story. Name a file there that
+shows nowhere, as one at a path that no view has, and they say where it goes. The catalog leaves directions out, since
+what's in them isn't the project's to share yet, and `melzin check --staged` those that the commit doesn't have.
+
+Some names find only the direction's own files, so it needs a copy of what they lead to:
+
+- a `url()` in a stylesheet that another one imports, or one made with a Sass variable,
+- the patterns of an `import.meta.glob()`, and an `import()` or a `new URL()` with a variable in its path,
+- what a stylesheet of the direction's names, when Tailwind is a PostCSS plugin and a view has a `@reference` to it.
+
+Others find only the project's: a pattern from the root, like `/src/icons/*.svg`, and a name that Sass finds by its
+`loadPaths`. And one that goes by a tsconfig.json's `paths` or a package.json's `imports` can't find a file that the
+project hasn't.
+
+Tailwind finds the classes of a direction only where it looks. When git ignores `explore/`, or the project's stylesheet
+says where to look, with `source()` or `@source`, add `@source '../explore';` to it while there are directions, by the
+path from its folder. In a direction's own stylesheet, both name the same places in the project too, but not in one that
+it imports. A Tailwind config with a `content`, as Tailwind 3's has, needs `'./explore/**/*.svelte'` in it too.
+
+Vite compiles a direction's TypeScript by the tsconfig.json's options only when its `include` has `explore`: one that
+names the app's folders, like SvelteKit's, [needs it added](#type-checking-views). So does a Vite plugin that takes the
+files of some folders only: one with `include: 'src/**'` needs `'explore/*/src/**'` too.
+
+Every folder in `explore/`, at the project's root, is a direction, but not a link to one elsewhere. Its name can have no
+`%`, `#` or `?`, which mean something in an address, nor start with a dot or be `dist`, `build`, `coverage` or another
+that Melzin never looks in. When the app has an `explore/` of its own there, `'!explore/**'` in both `stories` and
+`views` leaves it out.
 
 ## Sizes and themes
 
@@ -755,6 +817,12 @@ svelte-check type-checks the views, their stories and the app around them, as th
 - Pass `--fail-on-warnings`, so a warning fails CI too.
 - Add `melzin/client` for the stylesheets the views import: `"types": ["melzin/client"]` in tsconfig.json, or
   `/// <reference types="melzin/client" />` in a `.d.ts` file.
+- To check [directions](#directions) too, add `explore` to `include`, beside the app's folders, as in
+  `["src", "explore"]`: an `include` takes the place of the one in the tsconfig.json it extends, like the one that
+  SvelteKit writes. Then add each direction to `rootDirs`, after the root: `"rootDirs": [".", "explore/bold"]`.
+  SvelteKit's sets that too: keep what it has, as in `[".", ".svelte-kit/types", "explore/bold"]`. A relative import
+  that the direction has no file for then finds the project's, but one through an alias, like `$lib/Badge.svelte`,
+  always does, so svelte-check can be wrong about a file that the direction has too.
 
 `melzin check` doesn't type-check, so CI runs svelte-check beside it. svelte-check takes a prop with no type for `any`,
 so [`melzin/typed-props`](#the-isolation-rules) asks for one.
@@ -825,9 +893,11 @@ export default defineConfig(
 )
 ```
 
-- **The views** are the components with a story file of the same name beside them. When the stories live elsewhere, name
-  the views: `melzin.views(svelte, ['src/ui/**'])`. ESLint can't read Melzin's config, so with `views` there, give it the
-  same globs: `melzin.views(svelte, ['src/**/*.svelte'])`.
+- **The views** are the components with a story file of the same name beside them, and those in a
+  [direction](#directions) that stand in for one. When the stories live elsewhere, name the views:
+  `melzin.views(svelte, ['src/ui/**'])`. ESLint can't read Melzin's config, so with `views` there, give it the same
+  globs: `melzin.views(svelte, ['src/**/*.svelte'])`. That finds the directions in an `explore/` beside ESLint's config.
+  When the project is a folder below it, name theirs too: `['web/src/**/*.svelte', 'web/explore/*/src/**/*.svelte']`.
 - **With `eslint --cache`,** a component that gets its first story is linted as a view from its next change on, since the
   cache only looks at the component's own file.
 - **ESLint reads one file at a time,** so only `melzin check` follows a view's imports, to a function that calls the

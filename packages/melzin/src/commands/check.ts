@@ -59,6 +59,7 @@ It checks every story and every HTML design, or only those you name:
   src/Poll.stories.ts             a story file: the stories in it
   src/Poll.svelte                 a view, a component with stories: its stories, wherever they are
   src/forms                       a folder: its stories, its views' stories and its HTML designs
+  explore/bold                    a direction: its versions of the project's views
   designs/home.html               an HTML design, which has no isolation rules
 
 With --changed <ref>, it checks only what the files changed since a git ref touch, committed or

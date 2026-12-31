@@ -62,7 +62,9 @@ export default defineConfig({
   `alias: { $lib: 'src/lib' }`. When a story says "Failed to load tsconfig", run `npx svelte-kit sync`.
 - **Meteor** needs no config: `/imports/…` and `public/` work as in the app, without Meteor running.
 - **Tailwind**, or another Vite plugin the styles need: `vite: { plugins: [tailwindcss()] }`, with the stylesheet
-  imported in the preview file.
+  imported in the preview file. It finds the classes of a direction in `explore/` only where it looks: when git ignores
+  that folder, or the stylesheet has a `source()` or an `@source`, add `@source '../explore';` to the stylesheet, as
+  from `src/app.css`, while there are directions. A Tailwind config's `content` needs `'./explore/**/*.svelte'` too.
 - **Themes** are found in the CSS the preview file loads: each `[data-theme="…"]`, and light and dark when the CSS
   follows the system's mode. Themes in a class on `<html>`: `themes: { attribute: 'class' }`. Named:
   `themes: ['dark', 'high-contrast']`. None: `themes: false`.
@@ -104,7 +106,8 @@ finds by scanning files, or files git ignores, so CI still runs the whole `melzi
 
 It renders the files on disk, so it stops when what it would check loads a file whose changes aren't all staged, or one
 the commit doesn't have, and names them. Tell the user what it says then: stage them, or set them aside while they
-commit with `git stash push --keep-index --include-untracked`, and `git stash pop` after. Don't stash for them.
+commit with `git stash push --keep-index --include-untracked`, and `git stash pop` after. Don't stash for them. It
+leaves out the directions in `explore/` that the commit doesn't have.
 
 ```sh
 #!/bin/sh
@@ -127,6 +130,13 @@ svelte-check checks the types of the views, their stories and their hosts:
 - Set `allowJs` and `checkJs`, since svelte-check reads a `.svelte` file without `<script lang="ts">`, like a static
   design, as JavaScript.
 - Pass `--fail-on-warnings`, so its accessibility warnings fail it too: `svelte-check --fail-on-warnings`.
+- While there are directions, add `explore` to `include`, beside the app's folders: `["src", "explore"]`. Then it checks
+  them, and Vite compiles them with the same options. An `include` takes the place of the one in the tsconfig.json it
+  extends, like SvelteKit's. Add each direction to `rootDirs` too, after the root:
+  `"rootDirs": [".", "explore/compact"]`. SvelteKit's sets that already: keep what it has,
+  `[".", ".svelte-kit/types", "explore/compact"]`. A relative import that the direction has no file for then finds the
+  project's. One through an alias, like `$lib/Badge.svelte`, always does, so svelte-check can be wrong about a file that
+  the direction has too.
 
 ## ESLint
 
@@ -147,10 +157,10 @@ export default defineConfig(
 )
 ```
 
-The views are the components with a stories file of the same name beside them. When the stories live elsewhere,
-name the views: `melzin.views(svelte, ['src/ui/**'])`. ESLint can't read Melzin's config, so with `views` there, give
-it the same globs: `melzin.views(svelte, ['src/**/*.svelte'])`. ESLint reads one file at a time, so only
-`melzin check` follows what a view imports: run both in CI.
+The views are the components with a stories file of the same name beside them, and those in `explore/<direction>/` that
+stand in for one. When the stories live elsewhere, name the views: `melzin.views(svelte, ['src/ui/**'])`. ESLint can't
+read Melzin's config, so with `views` there, give it the same globs: `melzin.views(svelte, ['src/**/*.svelte'])`. ESLint
+reads one file at a time, so only `melzin check` follows what a view imports: run both in CI.
 
 ## The skill
 

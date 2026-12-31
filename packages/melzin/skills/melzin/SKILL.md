@@ -109,11 +109,26 @@ export const AsDesigned: Story = {}
 - A page that needs no framework, like a landing page, can be a plain HTML file instead: a whole page, from
   `<!doctype html>`, with its own stylesheets and scripts. Once `views` names it (`'pages/**/*.html'`), the canvas
   shows it as written, at each size and in each theme, and the commands take it by its file.
-- To compare directions, write each one as a static view of its own, with its `AsDesigned` story (or none, when
-  `views` names `explore/**/*.svelte` too), in `explore/<direction>/` at the path it would have
-  (`explore/compact/src/lib/MemberCard.svelte`). The canvas shows
-  each as a section of its own. Once the user picks one, move it into place and delete `explore/`. Don't overwrite
-  a design to try another.
+- To compare directions, don't overwrite a design to try another. Give each direction a folder, `explore/<direction>/`,
+  where a file stands in for the one at the same path from the project's root:
+  `explore/compact/src/lib/MemberCard.svelte` is another `src/lib/MemberCard.svelte`, and
+  `explore/compact/pages/landing.html` another landing page. The canvas shows each beside the current design, in the
+  same stories, as `As Designed · compact`.
+  - Write each file as it will be in its place, with no import that climbs out of the direction. What it imports, like
+    `./Avatar.svelte` or `$lib/dates.ts`, what its styles name and what the preview file loads are the direction's own
+    when it has them, else the project's. A page's `css/site.css` goes the same way. An address from the root, like
+    `/logo.svg`, is always the project's.
+  - A direction shows only the views it has files for. One with other colors or fonts has a `src/app.css` of its own,
+    and a copy of each view to show in them.
+  - The project's files still import the project's. To change a button in a screen, a direction has the button, the
+    screen, and any file between them, like an `index.ts`.
+  - A static design shows beside `AsDesigned`, and one that takes the current design's props in all of its stories. When
+    its props differ, write a stories file for it in the direction, at the path that the current design's has.
+  - The commands take a direction by its folder, `npx melzin check explore/compact`, and a design by its file:
+    `npx melzin shot src/lib/MemberCard.svelte explore/compact/src/lib/MemberCard.svelte` saves both, to compare. Name a
+    file that shows nowhere, as one at a path that no view has, and they say where it goes.
+  - Once the user picks one, give it the props, the callbacks and the states that the current design has and it left
+    out. Then move its files into place, and delete the directions it won over.
 
 ### 2. States: typed props, and a story for each state
 
@@ -264,12 +279,12 @@ Before you report back:
    changes touch while they aren't committed. Once you commit them, name the commit or branch your work started from:
    `npx melzin check --changed main`. It can't see what a script fetches or imports by a name only known as it runs, or
    the classes Tailwind finds by scanning files no story loads: check everything when you changed those.
-2. **Look at it,** the hostile stories too, and text you moved past its box with a negative margin, a relative offset
-   or a translation, which check takes as meant where it crosses no edge and covers nothing:
+2. **Look at it,** the hostile stories too, and text you moved past its box with a negative margin, a relative offset or
+   a translation, which check takes as meant where it crosses no edge and covers nothing:
    `npx melzin shot src/lib/MemberCard.stories.ts:LongName` saves a PNG and prints where. An image costs you by its
    area: `-s .member` shoots one element, and `--max 1000` makes a smaller image. `--size mobile,desktop` and
    `--theme light,dark` pick the frames. Name every story you want to see in one call, which is faster than one at a
-   time, or a stories file for all of its stories.
+   time, or the view's file, `src/lib/MemberCard.svelte`, for all of its stories.
 3. **Measure it** rather than look: `npx melzin inspect src/lib/MemberCard.stories.ts:AsDesigned .member --styles
    gap,font-size` prints a row per element, with the selector that finds it (for `shot -s`), its box, its text and
    those styles.
@@ -300,8 +315,9 @@ npx melzin shot src/Poll.stories.ts:LongQuestion --size mobile --theme light -s 
 
 A design alone is `src/Poll.stories.ts:LongQuestion at mobile · light`, and an HTML design is its file.
 
-A command exits with 0 when all is well, 1 when it found problems, and 2 when it couldn't run, and says why: a story
-it doesn't know, say, or no Chrome, Chromium or Edge to drive (`MELZIN_BROWSER` names one).
+A command exits with 0 when all is well, 1 when `check` found problems or there's nothing by that name to shoot or
+inspect, and 2 when it couldn't run, and says why: a name that `check` doesn't know, say, or no Chrome, Chromium or Edge
+to drive (`MELZIN_BROWSER` names one).
 
 ## The isolation rules
 

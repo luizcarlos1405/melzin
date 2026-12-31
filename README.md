@@ -101,12 +101,13 @@ texts, no items or many, and see the callbacks its view calls, on the canvas or 
 `shot`, `inspect`, `state` and `catalog` take a picture of a story, measure its elements, say what's selected on the
 canvas and sum up the project. ESLint can check the same rules. And `melzin skills install` gives a project's agents a
 skill that teaches them the stages, the stories, the rules and the commands. A pre-commit hook can run
-`melzin check --staged`, which checks only the designs that the staged changes touch. Alternatives in `explore/` and
-the pictures of approved designs aren't built yet.
+`melzin check --staged`, which checks only the designs that the staged changes touch. The pictures of approved designs
+aren't built yet.
 
-1. **Explore.** Write designs as static `.svelte` files, with alternatives in `explore/`. The canvas shows them side
-   by side, with no story file once the config's `views` names them
-   ([decision 16](docs/decisions/016-a-view-with-no-props-needs-no-stories-file.md)).
+1. **Explore.** Write designs as static `.svelte` files, which need no story file once the config's `views` names them
+   ([decision 16](docs/decisions/016-a-view-with-no-props-needs-no-stories-file.md)). Other directions go in
+   `explore/`, and the canvas shows each beside the current design
+   ([decision 21](docs/decisions/021-a-direction-shows-beside-what-it-changes.md)).
 2. **States.** Add typed props and a story for each state. Approving the design saves pictures of it, and the
    component has to keep matching them.
 3. **Contracts.** Add the callbacks, and render the view from the app.
