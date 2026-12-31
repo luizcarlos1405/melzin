@@ -51,7 +51,7 @@
   </div>
 
   {#if args.kind === 'waiting'}
-    <p class="empty">They show once its page has loaded.</p>
+    <p class="args-empty">They show once its page has loaded.</p>
   {:else if args.kind === 'shown'}
     {#if args.tries.length > 0}
       <div class="tries" role="group" aria-label="Try the view with">
@@ -62,7 +62,7 @@
     {/if}
 
     {#if args.list.length === 0 && args.callbacks.length === 0}
-      <p class="empty">The story sets none.</p>
+      <p class="args-empty">The story sets none.</p>
     {:else}
       <div class="fields">
         {#key story}
@@ -107,7 +107,7 @@
   .fields { display: flex; flex-direction: column; gap: 6px; min-height: 0; overflow-y: auto; padding: 0 12px 12px 16px; scrollbar-width: thin; scrollbar-color: var(--m-line) transparent; }
   .callbacks { flex: none; margin: 6px 0 0; font-size: 12px; line-height: 1.5; color: var(--m-text-faint); overflow-wrap: anywhere; }
   .callbacks code { font: 12px/1.5 var(--mono); color: var(--m-text-soft); }
-  .empty { margin: 0; padding: 0 16px 12px; font-size: 12px; line-height: 1.5; color: var(--m-text-faint); }
+  .args-empty { margin: 0; padding: 0 16px 12px; font-size: 12px; line-height: 1.5; color: var(--m-text-faint); }
 
   /* A phone's sheet scrolls as a whole */
   @media (max-width: 600px) {

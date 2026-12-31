@@ -132,6 +132,18 @@ describe('the canvas', () => {
   })
 })
 
+test("a view's own classes aren't the canvas's stylesheet's, whose rules would reach them too", () => {
+  /** The classes that CSS names in its selectors. */
+  const classesIn = (css: string) => new Set([...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]*)\{/g)].flatMap(([, selector]) => [...selector!.matchAll(/\.([a-z][\w-]*)/gi)].map(([, name]) => name!)))
+  const shared = classesIn(readFileSync(join(CANVAS, 'client', 'canvas.css'), 'utf8'))
+  const both = files(join(CANVAS, 'ui')).flatMap((file) => {
+    const styles = /<style>([\s\S]*)<\/style>/.exec(readFileSync(file, 'utf8'))?.[1] ?? ''
+    return [...classesIn(styles)].filter((name) => shared.has(name)).map((name) => `${relative(CANVAS, file).split(sep).join('/')}: .${name}`)
+  })
+  // A page's own toolbar, which is the canvas's in another place; and the stylesheet's .name is a list item's alone
+  expect(both.toSorted()).toEqual(['ui/ArgRow.svelte: .name', 'ui/Opened.svelte: .tool', 'ui/Opened.svelte: .toolbar'])
+})
+
 test("the routes tell the inspector what the canvas doesn't know: the class names the board's build makes up, and Vite's overlay", async () => {
   const design: Design = { id: 'd', url: '/d', name: 'D', section: 's', width: 390 }
   const asked: unknown[] = []

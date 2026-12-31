@@ -453,6 +453,26 @@ describe.skipIf(BROWSER_PATH === undefined)("the controls of a story's args", ()
   })
 })
 
+test.skipIf(BROWSER_PATH === undefined)('a view that takes nothing has none, which the panel says in its own place, not over the designs', async () => {
+  const root = await makeProject({ 'melzin.config.js': "export default { views: 'src/*.svelte', sizes: { tablet: false, desktop: false } }\n", 'src/Sign.svelte': '<h1>Open</h1>\n' })
+  const server = await startServer({ root, port: 0, logLevel: 'silent', cacheDir: join(root, 'node_modules', '.cache', 'melzin'), browser: null })
+  const browser = await launchBrowser()
+  try {
+    const page = await browser.newPage({ viewport: VIEWPORT })
+    await page.goto(server.url)
+    await page.waitForFunction(READY, 1)
+    await select(page, 'src-sign--as-designed:mobile')
+    const text = page.getByText('The story sets none.')
+    await text.waitFor()
+    const [said, args, panel] = await Promise.all([text, page.locator('#panel .args-head'), page.locator('#panel')].map(async (each) => (await each.boundingBox())!))
+    expect([said!.x >= panel!.x, said!.x + said!.width <= panel!.x + panel!.width, said!.y >= args!.y + args!.height, said!.height < 40]).toEqual([true, true, true, true])
+  } finally {
+    await browser.close()
+    await server.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 describe.skipIf(BROWSER_PATH === undefined)("the controls of a union, of what's keyed by one of a few, and of a default", () => {
   let root: string
   let server: MelzinServer

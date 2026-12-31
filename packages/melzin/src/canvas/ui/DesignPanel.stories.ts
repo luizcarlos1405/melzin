@@ -57,6 +57,14 @@ export const ItsPageLoading: Story = {
   args: panelAfter(POLL, [{ type: 'select', id: DESIGN.id, fit: false, now: 0 }]),
 }
 
+/** A view that takes nothing, once its frame has said so. */
+export const NoArgs: Story = {
+  args: panelAfter(POLL, [
+    { type: 'select', id: DESIGN.id, fit: false, now: 0 },
+    { type: 'args', id: DESIGN.id, args: [], now: 0 },
+  ]),
+}
+
 /** The poll tried with long texts, in all its frames: the button stays pressed while they show. */
 export const Tried: Story = {
   args: panelAfter(POLL, [...USED.slice(0, 3), { type: 'try', id: DESIGN.id, label: 'Long texts', now: 0 }]),
