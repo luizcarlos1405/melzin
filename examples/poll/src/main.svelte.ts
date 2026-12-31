@@ -3,12 +3,13 @@
 // vote the view sends to the API, marking it as the reader's once it has counted. A .svelte.ts module,
 // so it can use $state.
 
+// Before the views, so that of two rules alike theirs wins, as in their stories' frames
+import './app.css'
 import { mount } from 'svelte'
 import type { PollData, PollProps, Vote } from './contract.ts'
 import Header from './Header.svelte'
 import Poll from './Poll.svelte'
 import { isAtLeastAsNew, readRevision, REVISION_HEADER, type Revision } from './revision.ts'
-import './app.css'
 
 /** How often to pick up other people's votes. */
 const REFRESH_MS = 3000

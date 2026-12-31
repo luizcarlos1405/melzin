@@ -359,6 +359,32 @@ export const Changed = {
     })
   })
 
+  describe("the preview file's styles, and a stylesheet that a view loads", () => {
+    let root: string
+    let server: MelzinServer
+    beforeAll(async () => {
+      root = await makeProject({
+        'melzin.preview.js': "import './app.css'\n",
+        'app.css': 'h1 { color: rgb(1, 1, 1) }\n',
+        'src/card.css': 'h1 { color: rgb(2, 2, 2) }\n',
+        'src/Card.svelte': "<script>\n  import './card.css'\n</script>\n\n<h1>Card</h1>\n",
+        'src/Card.stories.js': "import Card from './Card.svelte'\nexport default { component: Card }\nexport const AsDesigned = {}\n",
+      })
+      // As one that Tailwind compiles is the first time, which looking for the themes would have done before
+      const slow = { name: 'slow', transform: { filter: { id: /app\.css/ }, handler: () => Bun.sleep(500).then(() => undefined) } }
+      server = await serve('.', { root, config: { themes: false, vite: { plugins: [slow] } } })
+    }, HOOK_TIMEOUT)
+    afterAll(async () => {
+      await server?.close()
+      if (root !== undefined) await rm(root, { recursive: true, force: true })
+    }, HOOK_TIMEOUT)
+
+    test("the view's comes last, however long the project's take to compile", async () => {
+      expect((await openFrame(page, server, 'src/Card.stories.js', 'AsDesigned')).status).toBe('ready')
+      expect(await styleOf(page, 'h1', 'color')).toBe('rgb(2, 2, 2)')
+    })
+  })
+
   describe('a view that fills the window with height: 100%', () => {
     let root: string
     let server: MelzinServer

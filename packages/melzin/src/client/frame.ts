@@ -238,7 +238,10 @@ async function renderStory(options: FrameOptions): Promise<void> {
     let stories: Module
     let preview: Module
     try {
-      ;[stories, preview] = await Promise.all([options.stories(), options.preview?.() ?? Promise.resolve({})])
+      // The preview's first: its styles come before those of the view, as an app loads its own before its views', so
+      // of two rules alike the view's wins, whichever takes longer to load
+      preview = (await options.preview?.()) ?? {}
+      stories = await options.stories()
     } catch (error) {
       fail(new LoadError(describeLoadError(error)))
       return

@@ -2,10 +2,11 @@
 // posts what the view sends to the API, and shows the chores each answer has. A .svelte.ts module, so
 // it can use $state.
 
+// Before the views, so that of two rules alike theirs wins, as in their stories' frames
+import './app.css'
 import { mount } from 'svelte'
 import Chores from './Chores.svelte'
 import type { ChoresData, ChoresProps } from './contract.ts'
-import './app.css'
 
 async function request(url: string, init?: RequestInit): Promise<ChoresData> {
   // After 10 seconds without an answer it fails, so the view can say so rather than wait for good.

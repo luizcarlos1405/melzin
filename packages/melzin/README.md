@@ -667,7 +667,8 @@ the story files and the preview file.
 ## The preview file
 
 `melzin.preview.ts` (or `.js`) at the root is like Storybook's `preview.ts`. It imports the app's global styles and
-fonts, and its default export sets what every story gets:
+fonts. Each frame has them before the view's own, so load them before the views in the app too: of two rules alike, the
+one loaded last wins. Its default export sets what every story gets:
 
 ```ts
 // melzin.preview.ts

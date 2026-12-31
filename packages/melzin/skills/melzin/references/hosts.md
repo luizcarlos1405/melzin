@@ -54,10 +54,10 @@ props object. Changing the object updates the view in place. The script is a `.s
 
 ```ts
 // src/main.svelte.ts
+import './app.css'
 import { mount } from 'svelte'
 import Chores from './Chores.svelte'
 import type { ChoresData, ChoresProps } from './contract.ts'
-import './app.css'
 
 async function request(url: string, init?: RequestInit): Promise<ChoresData> {
   const response = await fetch(url, { ...init, signal: AbortSignal.timeout(10_000) })
@@ -86,7 +86,8 @@ mount(Chores, { target: document.querySelector('#chores')!, props })
 - A callback that rejects tells the view it failed, so the view can say so.
 - When answers can arrive out of order, send one change at a time, or keep only the newest answer, so a late one
   doesn't put back what a newer one changed.
-- The page loads the same global styles as `melzin.preview.ts`, so the view looks as it does on the canvas.
+- The page loads the same global styles as `melzin.preview.ts`, and before the view, so the view looks as it does on the
+  canvas: of two rules alike, the one loaded last wins.
 
 ## A SvelteKit page
 
