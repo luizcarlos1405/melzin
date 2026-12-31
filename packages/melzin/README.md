@@ -459,11 +459,12 @@ A story shows its view with the data someone thought of, and an app sends others
 view can't hold: it renders a story of each stories file again, `AsDesigned` or else the first, at each size, with its
 args changed as real data may change them.
 
-- **Texts** get three times as long, out of their own words, and then one word of up to 24 letters. Only the texts that
-  the page shows do, and not ids, codes, dates, links or amounts, whose form says how long they are. An email gets 36
-  characters.
-- **Lists** get no items, one, and three times as many. A copy of an item gets an id of its own, as long as the item's.
-  With fewer items, what points to one that's gone points to one that's left, like `active: 'members'` to one of `tabs`.
+- **Texts** get three times as long, out of their own words, and 12 characters at least, and then one word of up to 24
+  letters. Only the texts that the page shows do, and not ids, codes, dates, links or amounts, whose form says how long
+  they are. An email gets 36 characters.
+- **Lists** get no items, one, and three times as many, 12 at least. A copy of an item gets an id of its own, as long as
+  the item's. With fewer items, what points to one that's gone points to one that's left, like `active: 'members'` to
+  one of `tabs`.
 - **What can be missing,** by the view's types, is left out, or null.
 - **Values a type names** and no story of the file shows are tried one at a time: `'refund'` for a `kind`, or `true` for
   an `open`.
