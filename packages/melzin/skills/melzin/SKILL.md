@@ -36,7 +36,12 @@ npx melzin        # or pnpm exec melzin, bunx --bun melzin, or the project's scr
 - Story files show up by themselves, and a save shows without a reload.
 - A link with a story's id after `#` opens on it: `http://localhost:4321/#src-lib-membercard--as-designed` for the
   `AsDesigned` story in `src/lib/MemberCard.stories.ts`.
-- The commands don't need it: each one uses the Melzin running for the project, or starts one out of sight.
+- The commands don't need it: each one uses the Melzin running for the project, or starts one out of sight. Run them
+  from the project's root too: in a folder with a `package.json` of its own, they work on that folder alone.
+- In a git worktree, the commands work on the worktree's files. The canvas the user has open on the project doesn't
+  show those: to show them, start one in the worktree, and give the user its URL. When the worktree is inside the
+  project's folder, `melzin state` reads the canvas used last, whichever of the two it is, and says when it's the
+  project's.
 - The user can try a design there: `U` uses the design selected, so its page takes clicks and keys, and the panel
   at the right logs the callbacks its view calls and the links and forms it would follow. Enter opens the design on
   a page of its own, `/__melzin/design#<id>`, at its size, beside the same panel. The panel also edits the story's

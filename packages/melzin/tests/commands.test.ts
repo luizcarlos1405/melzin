@@ -8,7 +8,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { networkInterfaces, tmpdir } from 'node:os'
-import { join, resolve, sep } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 import { KINDS, problemOrder } from '../src/canvas/core/checks.ts'
 import type { Design } from '../src/canvas/core/types.ts'
 import { EVENTS_PATH, PICTURES_PATH, STATE_PATH } from '../src/canvas/paths.ts'
@@ -16,7 +16,7 @@ import { COMMANDS } from '../src/cli.ts'
 import { addressOf, frameName, htmlFileOf, knownOf, resolveTargets, storyOf, suggestions, type IndexStory, type Known } from '../src/commands/addresses.ts'
 import { listOption, parseCommand, portOption, SHARED } from '../src/commands/args.ts'
 import { getJson, HttpError, postJson, postLines, Unreachable } from '../src/commands/http.ts'
-import { chooseServers, findServers, projectRoot, readKnown, withServer, type Health } from '../src/commands/project.ts'
+import { chooseServers, findServers, projectRoot, readKnown, runningServers, withServer, type Health, type UsedServer } from '../src/commands/project.ts'
 import { count, cut, list, slug, wrap } from '../src/commands/text.ts'
 import { CommandError, exitCode, UsageError, type CommandContext } from '../src/commands/types.ts'
 import { frameUrl, pageUrl } from '../src/html.ts'
@@ -369,19 +369,24 @@ describe('choosing a server', () => {
   const at = (port: number, answer: Health) => ({ url: `http://127.0.0.1:${port}/`, health: answer })
   const want = { cwd: '/home/someone/app/src', version: VERSION }
 
-  test('its root holds the cwd, and the deepest wins', () => {
+  test("every one whose root holds the cwd, when it's for no project, as melzin state asks", () => {
+    const [app, above] = [at(4322, health('/home/someone/app')), at(4321, health('/home/someone'))]
     expect(chooseServers([], want)).toEqual({ none: true })
-    expect(chooseServers([at(4321, health('/home/someone')), at(4322, health('/home/someone/app'))], want)).toEqual({ found: [at(4322, health('/home/someone/app'))] })
+    expect(chooseServers([above, app], want)).toEqual({ found: [above, app] })
     expect(chooseServers([at(4321, health('/home/someone/app/src'))], want)).toEqual({ found: [at(4321, health('/home/someone/app/src'))] })
     expect(chooseServers([at(4321, health('/'))], want)).toEqual({ found: [at(4321, health('/'))] })
     expect(chooseServers([at(4321, health('/home/someone/app/src/forms')), at(4322, health('/home/someone/ap'))], want)).toEqual({ none: true })
+    // One of another version is left out, and says so only when there's no other: the deepest
+    const old = [at(4323, health('/home/someone', { melzin: '0.1.0' })), at(4324, health('/home/someone/app', { melzin: '0.1.0' }))]
+    expect(chooseServers([...old, above], want)).toEqual({ found: [above] })
+    expect(chooseServers(old, want)).toEqual({ mismatch: old[1]! })
   })
 
-  test('every one for the project, each once, in their order: one can answer on 127.0.0.1 and ::1', () => {
+  test('each once, in their order: one can answer on 127.0.0.1 and ::1', () => {
     const app = health('/home/someone/app')
     const again = { url: 'http://[::1]:4321/', health: app }
     const other = health('/home/someone/app', { pid: 2 })
-    expect(chooseServers([at(4321, app), again, at(4322, other), at(4323, health('/home/someone'))], want)).toEqual({ found: [at(4321, app), at(4322, other)] })
+    expect(chooseServers([at(4321, app), again, at(4322, other), at(4323, health('/home/someone/shop'))], want)).toEqual({ found: [at(4321, app), at(4322, other)] })
     // One process can run two, each on its port
     expect(chooseServers([at(4321, app), at(4322, app)], want)).toEqual({ found: [at(4321, app), at(4322, app)] })
     // Not one of another version
@@ -394,8 +399,25 @@ describe('choosing a server', () => {
     expect(chooseServers([at(4321, health('/home/someone/app'))], { ...want, config })).toEqual({ none: true })
     expect(chooseServers([at(4321, health('/home/someone/app', { melzin: '0.1.0' }))], want)).toEqual({ mismatch: at(4321, health('/home/someone/app', { melzin: '0.1.0' })) })
     expect(chooseServers([at(4321, health('/home/someone/app', { melzin: '0.1.0' })), at(4322, health('/home/someone/app'))], want)).toEqual({ found: [at(4322, health('/home/someone/app'))] })
-    // Another version at a shallower root doesn't count against the one for the cwd
-    expect(chooseServers([at(4321, health('/home/someone', { melzin: '0.1.0' })), at(4322, health('/home/someone/app'))], want)).toEqual({ found: [at(4322, health('/home/someone/app'))] })
+  })
+
+  test("for a project, none above it: it shows another's files, like the checkout that a worktree is in", () => {
+    const app = at(4321, health('/home/someone/app'))
+    const project = '/home/someone/app/.claude/worktrees/task'
+    const own = at(4322, health(project))
+    const task = { ...want, cwd: `${project}/src`, project }
+    // It's named, for a command told to use it to say why it can't
+    expect(chooseServers([app], task)).toEqual({ none: true, above: app })
+    expect(chooseServers([app, own], task)).toEqual({ found: [own] })
+    // Another version above doesn't count against it either
+    const old = at(4321, health('/home/someone/app', { melzin: '0.1.0' }))
+    expect(chooseServers([old], task)).toEqual({ none: true, above: old })
+    // One started in a folder of the project's shows its files, and the deepest wins
+    const inside = at(4323, health(`${project}/src`))
+    expect(chooseServers([inside], task)).toEqual({ found: [inside] })
+    expect(chooseServers([own, inside], task)).toEqual({ found: [inside] })
+    // For none, as melzin state asks: the canvas in use can be the checkout's, even with one of the worktree's
+    expect(chooseServers([app, own], { ...want, cwd: `${project}/src` })).toEqual({ found: [app, own] })
   })
 
   test('on Windows, whose paths ignore letter case, without it', () => {
@@ -404,6 +426,8 @@ describe('choosing a server', () => {
     expect(chooseServers([shop], windows, 'win32')).toEqual({ found: [shop] })
     expect(chooseServers([shop], { ...windows, config: 'C:\\Users\\Ana\\Shop\\melzin.config.ts' }, 'win32')).toEqual({ found: [shop] })
     expect(chooseServers([at(4321, health('C:\\Users\\Ana\\Shopping')), at(4322, health('D:\\Users\\Ana\\Shop'))], windows, 'win32')).toEqual({ none: true })
+    expect(chooseServers([shop], { ...windows, project: 'C:\\Users\\Ana\\Shop' }, 'win32')).toEqual({ found: [shop] })
+    expect(chooseServers([shop], { ...windows, project: 'C:\\Users\\Ana\\Shop\\src' }, 'win32')).toEqual({ none: true, above: shop })
     // Elsewhere, it counts
     expect(chooseServers([at(4321, health('/home/someone/App'))], want, 'linux')).toEqual({ none: true })
   })
@@ -658,6 +682,34 @@ describe('a Melzin for the commands', () => {
     expect(known.designs.map((design) => design.size)).toEqual(['mobile', 'tablet', 'desktop'])
     expect(known.sizes).toEqual(['mobile', 'tablet', 'desktop'])
     expect(designIds(resolveTargets(['Note.stories.js:Typical'], known, join(root, 'src'), { one: true }))).toEqual(['src-note--typical:mobile'])
+  })
+
+  test('a project inside its root, as a worktree can be, gets one of its own, though what the canvas shows is still found from there', async () => {
+    const worktree = join(root, '.claude', 'worktrees', 'task')
+    for (const [path, content] of Object.entries({ ...PROJECT, 'package.json': '{ "name": "project" }\n', 'src/Note.stories.js': PROJECT['src/Note.stories.js'].replace('Typical', 'InTheWorktree') })) {
+      await mkdir(dirname(join(worktree, path)), { recursive: true })
+      await writeFile(join(worktree, path), content)
+    }
+    const { context, printed } = contextFor(join(worktree, 'src'))
+    const stories = (used: UsedServer) => readKnown(used, context.signal).then((known) => known.stories.map(addressOf))
+    await expect(withServer(context, { port, start: true, browser: false }, stories)).rejects.toThrow(
+      new CommandError(`the Melzin on port ${port} runs for ${root}, and this project is ${worktree}`, 2),
+    )
+    const work = () => withServer(context, { start: true, browser: false }, async (used) => [used.root, used.own, await stories(used)])
+    expect(await work()).toEqual([worktree, true, ['src/Note.stories.js:InTheWorktree']])
+    expect((await runningServers(context, { port })).map((used) => used.root)).toEqual([root])
+    expect(printed.err).toEqual([])
+    // It says so when it finds the one above, on a port a canvas lands on
+    const canvas = await startServer({ root, logLevel: 'silent', cacheDir: join(root, 'node_modules', '.cache', 'canvas'), browser: null })
+    try {
+      expect(await work()).toEqual([worktree, true, ['src/Note.stories.js:InTheWorktree']])
+      const [note = '', ...others] = printed.err
+      expect(others).toEqual([])
+      expect(note).toMatch(new RegExp(`^melzin: note: the Melzin at http://(127\\.0\\.0\\.1|\\[::1\\]):${new URL(canvas.url).port}/ runs for `))
+      expect(note).toEndWith(` runs for ${root}, and this project is ${worktree}, so one starts for it`)
+    } finally {
+      await canvas.close()
+    }
   })
 
   test("says why it can't use one", async () => {

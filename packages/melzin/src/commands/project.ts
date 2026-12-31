@@ -4,8 +4,13 @@
 // deepest), with the config asked for, of its own version. When none runs, check, shot, inspect and
 // catalog start one in this process, on 127.0.0.1 and a free port, silent, and stop it after, so an
 // agent or CI never has to start anything. While it runs, what the project's code prints on stdout
-// goes to stderr (stdout.ts). state never starts one, and asks every one running for the project, as
-// the canvas used last can be any one's.
+// goes to stderr (stdout.ts).
+//
+// Those four never use a server above the project they would start one for: it shows another project's
+// files, like the checkout's for a git worktree inside it. They say so on stderr, as it may be the one
+// that was meant: in a package's folder, that of the config at the monorepo's root. state never starts
+// one, and asks every one whose root holds the cwd, as the canvas used last can be any one's, the
+// checkout's too.
 
 import { existsSync, realpathSync } from 'node:fs'
 import { dirname, join, posix, resolve, win32 } from 'node:path'
@@ -38,6 +43,8 @@ export interface Want {
   /** The config file asked for: absolute, a real path. */
   config?: string
   version: string
+  /** The project the cwd is in (projectRoot), for a command that works with its files: no server above it will do. */
+  project?: string
 }
 
 /** A Melzin that answered: where, and which. */
@@ -46,13 +53,14 @@ export interface Answer {
   health: Health
 }
 
-export type Choice = { found: Answer[] } | { mismatch: Answer } | { none: true }
+/** `above`: one that runs for a folder above the project, whose files aren't the project's. */
+export type Choice = { found: Answer[] } | { mismatch: Answer } | { none: true; above?: Answer }
 
 /**
- * The servers for the project, of those that answered, in their order: those whose root holds the
- * cwd, the deepest root, with the config asked for, of the same version, each once (one can answer on
- * 127.0.0.1 and ::1). A server of another version for the project is a mismatch. On Windows, paths
- * are compared without their letter case, as its files are found.
+ * The servers whose root holds the cwd, of those that answered, in their order: with the config asked
+ * for, of the same version, each once (one can answer on 127.0.0.1 and ::1). For a project, those at
+ * the deepest root, and none above it. When they're all of another version, it's a mismatch. On
+ * Windows, paths are compared without their letter case, as its files are found.
  */
 export function chooseServers(answers: readonly Answer[], want: Want, platform: NodeJS.Platform = process.platform): Choice {
   const paths = platform === 'win32' ? win32 : posix
@@ -61,11 +69,17 @@ export function chooseServers(answers: readonly Answer[], want: Want, platform: 
     return from === '' || (from !== '..' && !from.startsWith(`..${paths.sep}`) && !paths.isAbsolute(from))
   }
   const isConfig = (config: string | null) => config !== null && paths.relative(config, want.config!) === ''
-  const candidates = answers.filter(({ health }) => holds(health.root) && (want.config === undefined || isConfig(health.config)))
-  if (candidates.length === 0) return { none: true }
+  // Both hold the cwd, so the shorter path is the one above
+  const isAbove = (root: string) => want.project !== undefined && root.length < want.project.length
+  const holding = answers.filter(({ health }) => holds(health.root))
+  const candidates = holding.filter(({ health }) => !isAbove(health.root) && (want.config === undefined || isConfig(health.config)))
+  if (candidates.length === 0) {
+    const above = holding.find(({ health }) => isAbove(health.root))
+    return above === undefined ? { none: true } : { none: true, above }
+  }
   const deepest = Math.max(...candidates.map(({ health }) => health.root.length))
   const atDeepest = candidates.filter(({ health }) => health.root.length === deepest)
-  const same = atDeepest.filter(({ health }) => health.melzin === want.version)
+  const same = (want.project === undefined ? candidates : atDeepest).filter(({ health }) => health.melzin === want.version)
   if (same.length === 0) return { mismatch: atDeepest[0]! }
   // A server is its process and its port, whichever address it answered on
   const server = ({ url, health }: Answer) => `${health.pid}:${new URL(url).port}`
@@ -115,12 +129,13 @@ export async function withServer<T>(
   use: (server: UsedServer) => Promise<T>,
 ): Promise<T> {
   const want = wantOf(context, options.config)
-  const [running] = await runningFor(want, options.port, context.signal)
+  const root = projectRoot(want.cwd)
+  const { found: [running], above } = await runningFor({ ...want, project: root }, options.port, context.signal)
   if (running !== undefined) return use(running)
   if (!options.start) throw new CommandError(NONE_RUNNING, 2)
+  if (above !== undefined) context.err(`melzin: note: the Melzin at ${above.url} runs for ${above.root}, and this project is ${root}, so one starts for it`)
 
-  const { cwd, config } = want
-  const root = projectRoot(cwd)
+  const { config } = want
   const { startServer } = await import('../server.ts')
   // The project's code runs in this process now, from its config on, and what it prints on stdout
   // would land before the command's result
@@ -151,13 +166,13 @@ export async function withServer<T>(
 }
 
 /**
- * Every Melzin running for the project, each once, in the order found; a CommandError (exit 2) when
- * none runs, or as withServer says.
+ * Every Melzin running for the project, or for a folder above it, each once, in the order found; a
+ * CommandError (exit 2) when none runs, or as withServer says.
  */
 export async function runningServers(context: CommandContext, options: { port?: number }): Promise<UsedServer[]> {
-  const running = await runningFor(wantOf(context), options.port, context.signal)
-  if (running.length === 0) throw new CommandError(NONE_RUNNING, 2)
-  return running
+  const { found } = await runningFor(wantOf(context), options.port, context.signal)
+  if (found.length === 0) throw new CommandError(NONE_RUNNING, 2)
+  return found
 }
 
 /** What the server knows: its stories (index.json) and designs (board.json). */
@@ -179,18 +194,23 @@ function wantOf(context: CommandContext, config?: string): Want {
 }
 
 /**
- * The Melzins running for the project, none when none runs; a CommandError (exit 2) when one of
- * another version runs for it, or nothing answers for it on the port asked for.
+ * The Melzins running for what's wanted, or, when none runs, one above the project if there is one; a
+ * CommandError (exit 2) when one of another version runs for it, or nothing answers for it on the port
+ * asked for.
  */
-async function runningFor(want: Want, port: number | undefined, signal: AbortSignal): Promise<UsedServer[]> {
+async function runningFor(want: Want, port: number | undefined, signal: AbortSignal): Promise<{ found: UsedServer[]; above?: UsedServer }> {
   const choice = await findServers({ ...want, ...(port === undefined ? {} : { port }), signal })
-  if ('found' in choice) return choice.found.map(({ url, health }) => ({ url, root: health.root, own: false }))
+  const used = ({ url, health }: Answer): UsedServer => ({ url, root: health.root, own: false })
+  if ('found' in choice) return { found: choice.found.map(used) }
   if ('mismatch' in choice) {
     const { url, health } = choice.mismatch
     throw new CommandError(`the Melzin running for this project at ${url} is ${health.melzin}, and this is ${VERSION}: restart it`, 2)
   }
-  if (port !== undefined) throw new CommandError(`nothing answers as Melzin for this project on port ${port}`, 2)
-  return []
+  if (port !== undefined) {
+    const why = choice.above === undefined ? `nothing answers as Melzin for this project on port ${port}` : `the Melzin on port ${port} runs for ${choice.above.health.root}, and this project is ${want.project}`
+    throw new CommandError(why, 2)
+  }
+  return { found: [], ...(choice.above === undefined ? {} : { above: used(choice.above) }) }
 }
 
 async function askHealth(url: string, signal: AbortSignal): Promise<Answer | null> {

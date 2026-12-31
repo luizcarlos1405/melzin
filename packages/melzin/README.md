@@ -180,6 +180,13 @@ well, 1 for problems found, 2 when it couldn't run. Its result is all that goes 
 prints there in a Melzin started for the command, like a Vite plugin's banner, goes to stderr. `melzin <command>
 --help` says what it takes. The last command, `melzin skills`, installs [the agent skill](#the-agent-skill).
 
+The project is the nearest folder, from where the command runs up, with a `melzin.config.*` or a `package.json`. With
+one config at the root of a monorepo, run the commands there: in a package's folder, they work on the package alone.
+And in a git worktree inside the project's folder, like Claude Code's in `.claude/worktrees/`, check, shot, inspect and
+catalog work on the worktree's files. The canvas open on the project doesn't show those: `npx melzin` in the worktree
+opens one that does. When a command starts a Melzin though one runs for a folder above, a line on stderr says so. state
+reads the canvas used last, whichever of the two it is.
+
 ### melzin check
 
 Renders every story out of sight and says what's wrong: script errors, missing files, broken layout, and views that
@@ -360,8 +367,8 @@ A click inside the design selected picks the element under the pointer. Its sele
 it goes straight into `melzin shot -s`. After it comes the file, line and column the element is written at. An
 element of a component from a package gives the place in the project's files that uses that component, and an
 element of a plain HTML page has none. With several tabs open, the one used last answers, even when two Melzins run
-for the project. It never starts a Melzin: it exits with 2 when none runs for the project, or no canvas is open in a
-browser.
+for the project, or one runs for a folder above it, which a line on stderr then says. It never starts a Melzin: it
+exits with 2 when none runs, or no canvas is open in a browser.
 
 ### melzin catalog
 

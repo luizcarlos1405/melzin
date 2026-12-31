@@ -7,7 +7,7 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { rm } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
@@ -173,6 +173,30 @@ describe('with two Melzins running for the project', () => {
     await eventually(async () =>
       expect(await state()).toEqual({ code: 2, out: '', err: `melzin state: Melzin runs at ${first.url}, but the canvas open hasn't said what it shows yet: try again in a moment` }),
     )
+  })
+
+  test("from a worktree inside it, with a Melzin of its own, the one used last can be the project's", async () => {
+    const worktree = join(root, '.claude', 'worktrees', 'task')
+    await mkdir(worktree, { recursive: true })
+    await writeFile(join(worktree, 'package.json'), '{ "name": "project" }\n')
+    const own = await startServer({ root: worktree, port: DEFAULT_PORT, host: '127.0.0.1', logLevel: 'silent', browser: null })
+    servers.push(own)
+    const shown = async (cwd: string) => {
+      const { out, err } = await runCli(['state', '--json'], { cwd })
+      return { ...JSON.parse(out), err }
+    }
+    // It says when the canvas is of another project than the one it's asked in
+    const above = { url: servers[0]!.url, search: "on the project's", err: `melzin: note: this is the canvas of ${root}, which its paths are from, and this project is ${worktree}` }
+    const onProject = await open(servers[0]!, 'on-project')
+    await onProject.tell("on the project's", true)
+    expect(await shown(worktree)).toMatchObject(above)
+    const onWorktree = await open(own, 'on-worktree')
+    await onWorktree.tell("on the worktree's", true)
+    expect(await shown(worktree)).toMatchObject({ url: own.url, search: "on the worktree's", err: '' })
+    // The project's own folder isn't in the worktree
+    expect(await shown(root)).toMatchObject({ url: servers[0]!.url, search: "on the project's", err: '' })
+    await onProject.tell("on the project's", true)
+    expect(await shown(worktree)).toMatchObject(above)
   })
 })
 

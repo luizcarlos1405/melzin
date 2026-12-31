@@ -1,9 +1,9 @@
 // `melzin state`: says what the canvas open in a browser shows, for an AI agent to know what the
 // person means by "this": the story selected, at its size and theme, the element picked in it and
 // where it's written, the search, and the sizes, themes and files hidden. Each canvas tells its server what it shows (see
-// canvas/server/tabs.ts), and with several open, the one used last answers, whichever of the
-// Melzins running for the project it's on. It never starts a server: only a canvas the person has
-// open can say what they're looking at.
+// canvas/server/tabs.ts), and with several open, the one used last answers, whichever Melzin it's on,
+// of those running for the project or for a folder above it. It never starts a server: only a canvas the
+// person has open can say what they're looking at.
 
 import type { StateReport } from '../canvas/core/pick.ts'
 import type { Board, Design } from '../canvas/core/types.ts'
@@ -13,7 +13,7 @@ import { INDEX_JSON_PATH } from '../html.ts'
 import { addressOf, htmlFileOf, knownOf, storyOf, type IndexJson, type Known } from './addresses.ts'
 import { parseCommand, portOption, SHARED, UsageError } from './args.ts'
 import { getJson } from './http.ts'
-import { runningServers, type UsedServer } from './project.ts'
+import { projectRoot, runningServers, type UsedServer } from './project.ts'
 import { list } from './text.ts'
 import { CommandError, EXIT, exitCode, type Command } from './types.ts'
 
@@ -23,9 +23,9 @@ Prints what the canvas shows in the browser: the story selected, with its size a
 element picked in it (a click inside the selected design picks the element under the pointer), and
 the line it's written on; the search; and the sizes, themes and files hidden. It's for an AI agent to know what the person means
 by "this" or "the selected one". With several tabs open, it reads the one used last, on any of the
-Melzins running for the project.
+Melzins running for the project, or for a folder above it.
 
-Exits with 2 when no Melzin is running for the project, or no canvas is open in a browser.
+Exits with 2 when no Melzin is running there, or no canvas is open in a browser.
 
 Options:
       --port <n>  the running Melzin's port (default: all found on 4321 to 4340)
@@ -81,17 +81,21 @@ export const command: Command = {
       if (positionals.length > 0) throw new UsageError(`it takes no arguments, and got '${positionals[0]}'`)
       const port = portOption(values.port)
       const servers = await runningServers(context, port === undefined ? {} : { port })
-      const result = await readState(servers, context.signal)
+      const { root, result } = await readState(servers, context.signal)
       context.out(values.json ? JSON.stringify(result, null, 2) : formatState(result))
+      // Both hold the cwd, so the shorter path is the one above
+      const project = projectRoot(context.cwd)
+      if (root.length < project.length) context.err(`melzin: note: this is the canvas of ${root}, which its paths are from, and this project is ${project}`)
       return EXIT.ok
     }),
 }
 
 /**
  * What the canvas used last shows, of those open on the Melzins running for the project, with its
- * story named: an error (exit 2) when no canvas is open, or none has said yet.
+ * story named, and the root of the project it's of: an error (exit 2) when no canvas is open, or none
+ * has said yet.
  */
-async function readState(servers: readonly UsedServer[], signal: AbortSignal): Promise<StateResult> {
+async function readState(servers: readonly UsedServer[], signal: AbortSignal): Promise<{ root: string; result: StateResult }> {
   const answers = await Promise.all(servers.map((server) => askState(server, signal)))
   const open = answers.reduce((sum, { shown }) => sum + shown.open, 0)
   if (open === 0) throw new CommandError(`Melzin runs at ${list(servers.map((server) => server.url))}, but no canvas is open: open it in a browser`, 2)
@@ -109,7 +113,7 @@ async function readState(servers: readonly UsedServer[], signal: AbortSignal): P
   for (const answer of [index, board]) {
     if (answer.status !== 200) throw new CommandError(`${server.url} answered ${answer.status} when asked what the canvas shows`, 2)
   }
-  return stateResult(server.url, open, state, knownOf(server.root, index.body, board.body), board.body)
+  return { root: server.root, result: stateResult(server.url, open, state, knownOf(server.root, index.body, board.body), board.body) }
 }
 
 /** What a Melzin's canvases show: the tabs open, and the report of the one used last, with when it was used. */
