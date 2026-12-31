@@ -293,6 +293,19 @@ describe('pictures kept', () => {
     expect(existsSync(store.imageFile(image)!)).toBe(false)
   })
 
+  test('those of a Melzin that made them another way go, to be made again', () => {
+    const own = join(dir, 'older')
+    const store = openPictures(own, dir)
+    const { image } = store.put(key, { height: 844, files: [], since: Date.now() + 1000 }, PNG, 'image/png')
+    store.flush()
+    expect(openPictures(own, dir).find([key]).get(key)?.fresh).toBe(true)
+    // 0.8.0's, which could have a component's styles as they were in the save before
+    const list = join(own, 'index.json')
+    writeFileSync(list, JSON.stringify({ ...JSON.parse(readFileSync(list, 'utf8')), format: 3 }))
+    expect(openPictures(own, dir).find([key]).size).toBe(0)
+    expect(existsSync(store.imageFile(image)!)).toBe(false)
+  })
+
   test('how tall a design was last time: as its newest picture says, in whatever mode, scale and scrollbars', async () => {
     const own = join(dir, 'heights')
     const store = openPictures(own, dir)
@@ -323,7 +336,7 @@ describe('pictures kept', () => {
     const again = openPictures(own, dir)
     expect([...again.heights([designKey(MENU), designKey({ ...LIST, width: 768 })])]).toEqual([[designKey(MENU), 740]])
     // A list cut short says nothing, and stops nothing
-    writeFileSync(join(own, 'index.json'), '{ "format": 3, "pictures": {')
+    writeFileSync(join(own, 'index.json'), '{ "format": 4, "pictures": {')
     expect(openPictures(own, dir).heights([designKey(MENU)]).size).toBe(0)
   })
 

@@ -9,7 +9,7 @@ import type { Browser, Page } from 'playwright-core'
 import type { Board } from '../src/canvas/core/types.ts'
 import { BOARD_PATH, EVENTS_PATH } from '../src/canvas/paths.ts'
 import { startServer, type MelzinServer } from '../src/server.ts'
-import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, eventually, launchBrowser, makeProject, openFrame, readFrame } from './helpers.ts'
+import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, eventually, launchBrowser, makeProject, openFrame, readFrame, styleOf } from './helpers.ts'
 
 setDefaultTimeout(TEST_TIMEOUT)
 
@@ -69,6 +69,45 @@ async function savesOfCard(root: string, server: MelzinServer, browser: Browser)
   await page.close()
 }
 
+/** A sign whose colour is its own `<style>`'s, or that has none, in a frame that shows it inside another view. */
+const SIGN = (text: string, color?: string) => `<p class="sign">${text}</p>\n${color === undefined ? '' : `<style>.sign { color: ${color} }</style>\n`}`
+const SIGNS = {
+  'src/Sign.svelte': SIGN('Open', 'rgb(1, 0, 0)'),
+  'src/Door.svelte': "<script>import Sign from './Sign.svelte'</script>\n<h1>Door</h1>\n<Sign />\n<style>h1 { color: rgb(0, 1, 0) }</style>\n",
+  'src/Door.stories.js': "import Door from './Door.svelte'\nexport default { component: Door }\nexport const Plain = {}\n",
+}
+
+/** Saves the sign's styles, alone and with its text, and takes them away and back, and sees each save in a frame open on it. */
+async function savesOfSign(root: string, server: MelzinServer, browser: Browser): Promise<void> {
+  const page = await browser.newPage()
+  await openFrame(page, server, 'src/Door.stories.js', 'Plain')
+  const saved = async (text: string, color?: string) => {
+    await writeFile(join(root, 'src', 'Sign.svelte'), SIGN(text, color))
+    await eventually(async () => expect([(await readFrame(page)).text, await styleOf(page, '.sign', 'color')]).toEqual([`Door ${text}`, color ?? 'rgb(0, 0, 0)']), 5000)
+  }
+  expect(await styleOf(page, '.sign', 'color')).toBe('rgb(1, 0, 0)')
+  for (const red of [2, 3, 4]) await saved('Open', `rgb(${red}, 0, 0)`)
+  await saved('Closed', 'rgb(5, 0, 0)')
+  await saved('Closed')
+  // One frame can ask for them after another had the sign compiled without: what's `:global` in them would stay
+  const styles = await fetch(new URL('/src/Sign.svelte?svelte&type=style&lang.css', server.url), { headers: { 'Sec-Fetch-Dest': 'script' } })
+  expect([styles.status, (await styles.text()).includes('.sign')]).toEqual([200, false])
+  await saved('Closed', 'rgb(6, 0, 0)')
+  await saved('Open')
+  await saved('Open', 'rgb(7, 0, 0)')
+  // Those of the view around it are as they were
+  expect(await styleOf(page, 'h1', 'color')).toBe('rgb(0, 1, 0)')
+  await page.close()
+}
+
+/** A view that compiles at once, but whose props' types take the server a while to read: each file's are in the next one. */
+const SLOW = (text: string) => `<script lang="ts">import type { Props } from './slow/0.ts'\n  let { online }: Props = $props()</script>\n<p>${text}</p>\n`
+const SLOWS = {
+  'src/Slow.svelte': SLOW('One'),
+  'src/Slow.stories.js': "import Slow from './Slow.svelte'\nexport default { component: Slow }\nexport const Plain = {}\n",
+  ...Object.fromEntries(Array.from({ length: 300 }, (_, index) => [`src/slow/${index}.ts`, index === 299 ? 'export interface Props { online?: boolean }\n' : `export type { Props } from './${index + 1}.ts'\n`])),
+}
+
 const serveProject = (root: string) => startServer({ root, port: 0, logLevel: 'silent', cacheDir: join(root, 'node_modules', '.cache', 'melzin'), browser: null })
 
 describe.skipIf(BROWSER_PATH === undefined)('a story, as its files are saved', () => {
@@ -79,7 +118,7 @@ describe.skipIf(BROWSER_PATH === undefined)('a story, as its files are saved', (
   const pages: Record<'typical' | 'clicked' | 'other', Page> = {} as never
 
   beforeAll(async () => {
-    root = await makeProject({ ...PROJECT, ...CARDS })
+    root = await makeProject({ ...PROJECT, ...CARDS, ...SIGNS })
     server = await serveProject(root)
     browser = await launchBrowser()
     for (const [name, file, story] of [
@@ -141,6 +180,8 @@ describe.skipIf(BROWSER_PATH === undefined)('a story, as its files are saved', (
 
   test('a view saved that starts to ask about a callback its story leaves out, or stops, shows so in place', () => savesOfCard(root, server, browser))
 
+  test("a component's own styles show as saved, not as in the save before", () => savesOfSign(root, server, browser))
+
   test('a stylesheet saved changes the frames in place, without rendering their stories again', async () => {
     const status = () => pages.clicked.evaluate(() => Object.assign(window, { statuses: [] as string[] }))
     await status()
@@ -169,6 +210,8 @@ describe.skipIf(BROWSER_PATH === undefined)("a story, with the app's own Vite co
       'src/Note.svelte': NOTE('{text} {clicks}'),
       'src/Note.stories.js': NOTE_STORIES('First'),
       ...CARDS,
+      ...SIGNS,
+      ...SLOWS,
     })
     await mkdir(join(root, 'node_modules', '@sveltejs'))
     const plugin = join('node_modules', '@sveltejs', 'vite-plugin-svelte')
@@ -192,6 +235,21 @@ describe.skipIf(BROWSER_PATH === undefined)("a story, with the app's own Vite co
   })
 
   test('a view saved that starts to ask about a callback its story leaves out, or stops, shows so in place', () => savesOfCard(root, server, browser))
+
+  test("a component's own styles show as saved, not as in the save before", () => savesOfSign(root, server, browser))
+
+  test('a save reaches a page open on the component when something else asks for the component first', async () => {
+    const page = await browser.newPage()
+    await openFrame(page, server, 'src/Slow.stories.js', 'Plain')
+    for (const text of ['Two', 'Three', 'Four']) {
+      await writeFile(join(root, 'src', 'Slow.svelte'), SLOW(text))
+      // As another canvas would, or a command: from before the server hears of the save until it's told the pages
+      const until = Date.now() + 1000
+      while (Date.now() < until) await (await fetch(new URL('/src/Slow.svelte', server.url), { headers: { 'Sec-Fetch-Dest': 'script' } })).text()
+      await eventually(async () => expect((await readFrame(page)).text).toBe(text), 5000)
+    }
+    await page.close()
+  })
 })
 
 describe.skipIf(BROWSER_PATH === undefined)('the canvas, as files are saved', () => {

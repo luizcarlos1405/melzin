@@ -13,9 +13,10 @@ import type { Design } from '../core/types.ts'
 const INDEX_FILE = 'index.json'
 /**
  * Pictures kept by a Melzin that made them another way are made again: 2 lays pages out with the
- * canvas's scrollbars, and 3 leaves out what's beside a page (core/pictures.ts's pictureClip).
+ * canvas's scrollbars, 3 leaves out what's beside a page (core/pictures.ts's pictureClip), and 4 has
+ * each page's styles as saved, where 3 could keep a page with those of the save before.
  */
-const FORMAT = 3
+const FORMAT = 4
 const GITIGNORE = '# Melzin keeps pictures of the designs here, to show them at once. Nothing in it is to be committed.\n*\n'
 export const IMAGE_TYPES: Readonly<Record<string, string>> = { 'image/webp': '.webp', 'image/png': '.png', 'image/jpeg': '.jpg' }
 const IMAGE_NAME = /^[0-9a-f]{16}-[0-9a-z]+\.(webp|png|jpg)$/

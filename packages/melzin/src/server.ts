@@ -44,6 +44,7 @@ import {
   mergeConfig,
   normalizePath,
   searchForWorkspaceRoot,
+  type Environment,
   type EnvironmentModuleNode,
   type InlineConfig,
   type LogLevel,
@@ -95,6 +96,8 @@ const FRAME_MODULE = '/@melzin/frame.js'
  * so the board names it, and the selectors of the canvas, check and inspect leave it out.
  */
 export const SCOPING_CLASS = '^svelte-[a-z0-9]+$'
+/** The module with a component's own styles, as the Svelte plugin names it after the component's path. */
+const STYLES = /[?&]svelte&type=style&lang\.css$/
 /** The queues that aren't a file's own (State's queues): the preview file's changes, whichever name it has, and the looks for the themes. */
 const PREVIEW = 'preview'
 const THEMES = 'themes'
@@ -417,7 +420,7 @@ async function viteConfigFor(state: State, options: ServerOptions, cacheDir: str
     },
     // Vite finds the dependencies to prebundle from the stories, rather than from HTML pages.
     optimizeDeps: { entries },
-    plugins: [melzinPlugin(state, canvas, commands)],
+    plugins: melzinPlugins(state, canvas, commands),
   }
 
   // Svelte swaps a saved component in place, but its swap doesn't reach a story file loaded again:
@@ -449,7 +452,7 @@ async function flatPlugins(option: PluginOption): Promise<Plugin[]> {
   return [value as Plugin]
 }
 
-function melzinPlugin(state: State, canvas: CanvasRoutes, commands: CommandRoutes): Plugin {
+function melzinPlugins(state: State, canvas: CanvasRoutes, commands: CommandRoutes): Plugin[] {
   let vite: ViteDevServer
   let themesTimer: ReturnType<typeof setTimeout> | undefined
   let scanned: ReturnType<typeof scannedStylesheets> | undefined
@@ -475,24 +478,17 @@ function melzinPlugin(state: State, canvas: CanvasRoutes, commands: CommandRoute
       THEMES_MS,
     )
   }
-  return {
+  const main: Plugin = {
     name: 'melzin',
     enforce: 'pre',
     resolveId(id) {
       return id.startsWith(`${FRAME_MODULE}?`) ? `\0${id}` : undefined
     },
     async load(id) {
+      if (STYLES.test(id)) return stylesAsSaved(this.environment, id)
       if (!id.startsWith(`\0${FRAME_MODULE}?`)) return undefined
       const file = new URLSearchParams(id.slice(id.indexOf('?') + 1)).get('file') ?? ''
       return frameModule(state, file, await callbacks.leftOut(id, state.index.get(file)))
-    },
-    // A save that changes which callbacks the frames leave out sends them their module, written anew. Vite
-    // awaits this before it tells the frames, and might tell them nothing of a view whose types alone changed
-    async hotUpdate(change) {
-      const { name, moduleGraph } = this.environment
-      if (name !== 'client') return undefined // where the frames are
-      const outdated = (await callbacks.outdated(change)).flatMap((id) => moduleGraph.getModuleById(id) ?? [])
-      return outdated.length === 0 ? undefined : [...change.modules, ...outdated]
     },
     // After Vite's own hook has put what a stylesheet's compile read in the module graph
     transform: {
@@ -532,6 +528,41 @@ function melzinPlugin(state: State, canvas: CanvasRoutes, commands: CommandRoute
       server.watcher.on('unlink', changed(true))
     },
   }
+  // A save that changes which callbacks the frames leave out sends them their module, written anew. Vite
+  // awaits this before it tells the frames, and might tell them nothing of a view whose types alone changed.
+  // It comes after the Svelte plugin of the app's own Vite config, which tells them only what changed since
+  // the component was last compiled: a page that asked for it while this ran first would have had it compiled
+  // as saved, and the other pages would then hear of no change
+  const saves: Plugin = {
+    name: 'melzin:saves',
+    enforce: 'post',
+    hotUpdate: {
+      order: 'post',
+      async handler(change) {
+        const { name, moduleGraph } = this.environment
+        if (name !== 'client') return undefined // where the frames are
+        const outdated = (await callbacks.outdated(change)).flatMap((id) => moduleGraph.getModuleById(id) ?? [])
+        return outdated.length === 0 ? undefined : [...change.modules, ...outdated]
+      },
+    },
+  }
+  return [main, saves]
+}
+
+/**
+ * Has a component compiled as it is now before the Svelte plugin writes the module with its styles, which it
+ * takes from the component's last compile. A save tells the frames of both at once, and one can ask for the
+ * styles first: they'd be the save before's, and stay so until the next save. For a component whose styles
+ * were taken away, which no longer imports them, it resolves to none: the plugin would write the last it had.
+ */
+async function stylesAsSaved(environment: Environment, id: string): Promise<string | undefined> {
+  if (environment.mode !== 'dev') return undefined
+  const file = id.slice(0, id.indexOf('?'))
+  const component = environment.moduleGraph.getModuleById(file)
+  if (component === undefined) return undefined
+  await environment.transformRequest(component.url).catch(() => {}) // the frame hears why as it asks for the component
+  // Whatever else this address asks for: the look for the themes has `direct` in it too (themes.ts)
+  return [...component.importedModules].some((imported) => imported.id !== null && imported.id.startsWith(`${file}?`) && STYLES.test(imported.id)) ? undefined : ''
 }
 
 /**

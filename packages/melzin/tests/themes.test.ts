@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { startServer } from '../src/server.ts'
 import { inOrder, themesInCss } from '../src/themes.ts'
-import { serve } from './helpers.ts'
+import { eventually, serve } from './helpers.ts'
 
 describe('themesInCss', () => {
   test("finds the values its rules give the attribute, and light and dark when it follows the system's mode", () => {
@@ -85,6 +85,26 @@ describe('the server', () => {
       expect(sepia.scheme).toBeUndefined() // the system's
       const html = await (await fetch(new URL(sepia.url, server.url))).text()
       expect(html).toContain('<html lang="en" class="sepia" data-melzin-status="loading">')
+    } finally {
+      await server.close()
+    }
+  })
+
+  test('finds those of a component that the preview file loads in its own styles, as they are saved', async () => {
+    const root = await project('', '{}')
+    const frame = (dark: string) => `<script>\n  let { children } = $props()\n</script>\n\n<main>{@render children()}</main>\n${dark}`
+    const styles = (theme: string) => `\n<style>\n  :global(:root) { --paper: white }\n  :global([data-theme='${theme}']) { --paper: black }\n</style>\n`
+    await writeFile(join(root, 'src', 'Page.svelte'), frame(styles('dark')))
+    await writeFile(join(root, 'melzin.preview.js'), "import Page from './src/Page.svelte'\nexport default { decorators: [() => ({ Component: Page })] }\n")
+    const server = await startServer({ root, port: 0, logLevel: 'silent', cacheDir: join(root, '.cache'), browser: null })
+    try {
+      expect(server.themes()).toMatchObject({ values: ['light', 'dark'], sources: ['src/Page.svelte'] })
+      const catalog = await (await fetch(new URL('/__melzin/catalog.json', server.url))).json()
+      expect(catalog.stylesheets).toMatchObject([{ file: 'src/Page.svelte', variables: [{ where: ':root', value: 'white' }, { where: "[data-theme='dark']", value: 'black' }] }])
+      await writeFile(join(root, 'src', 'Page.svelte'), frame(styles('sepia')))
+      await eventually(async () => expect(server.themes().values).toEqual(['sepia']))
+      await writeFile(join(root, 'src', 'Page.svelte'), frame(''))
+      await eventually(async () => expect(server.themes().values).toEqual([]))
     } finally {
       await server.close()
     }
