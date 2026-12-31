@@ -69,6 +69,7 @@ import { servePageViews } from './page-views.ts'
 import { Queues } from './queues.ts'
 import { commandRoutes, type CommandRoutes } from './routes/index.ts'
 import { isInside, scanOf, scansFile, type Scan } from './scans.ts'
+import { filesBehind } from './served.ts'
 import { htmlDesigns, serveHtmlFolders } from './sources/html.ts'
 import { isPage } from './sources/htmlboard.ts'
 import { storyDesigns } from './sources/stories.ts'
@@ -232,6 +233,7 @@ export async function startServer(options: ServerOptions = {}): Promise<MelzinSe
     clientDir: CANVAS_DIR,
     root: config.root,
     picturesDir: join(cacheDir, 'pictures'),
+    filesBehind: (path) => filesBehind(path, config),
     ...(options.browser === undefined ? {} : { browser: options.browser }),
     ...(options.browserIdleMs === undefined ? {} : { idleMs: options.browserIdleMs }),
     origin,

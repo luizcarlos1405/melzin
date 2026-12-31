@@ -49,6 +49,11 @@ export interface MakersOptions {
   designs(): readonly Design[]
   /** The project's root: the files the pages use are kept by their path from it. */
   root: string
+  /**
+   * The files that decide what's at the address a page loaded, by their paths from the root: one that isn't there too,
+   * as it would be served in the other's place. `path`: the address's, from the root. Default: the file at that path.
+   */
+  filesBehind?(path: string): readonly string[]
   /** The folder the pictures are kept in. */
   folder: string
   /** The browser to make them in out of sight; null for none. Default: found (MELZIN_BROWSER, else the PATH). */
@@ -319,7 +324,8 @@ export function pictureMakers(options: MakersOptions): PictureMakers {
 
   /**
    * The files a page used (`urls`, as it loaded them), by their path from the root: the ones it
-   * loaded from the project, with its own. Melzin's own requests and Vite's are left out.
+   * loaded from the project, with its own, and those that would be loaded in their place. Melzin's
+   * own requests and Vite's are left out.
    */
   function filesOf(urls: unknown, design: Design): string[] {
     const files = new Set<string>()
@@ -334,7 +340,7 @@ export function pictureMakers(options: MakersOptions): PictureMakers {
       if (file === '' || /^(__melzin\/|@)/.test(file)) continue
       const from = relative(root, join(root, file))
       if (from === '' || from.startsWith('..') || isAbsolute(from)) continue
-      files.add(file)
+      for (const each of options.filesBehind?.(file) ?? [file]) files.add(each)
     }
     return [...files]
   }

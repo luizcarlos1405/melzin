@@ -14,7 +14,8 @@ const INDEX_FILE = 'index.json'
 /**
  * Pictures kept by a Melzin that made them another way are made again: 2 lays pages out with the
  * canvas's scrollbars, 3 leaves out what's beside a page (core/pictures.ts's pictureClip), and 4 has
- * each page's styles as saved, where 3 could keep a page with those of the save before.
+ * each page's styles as saved, where 3 could keep a page with those of the save before, and counts the
+ * files of the public folder among those a page used.
  */
 const FORMAT = 4
 const GITIGNORE = '# Melzin keeps pictures of the designs here, to show them at once. Nothing in it is to be committed.\n*\n'

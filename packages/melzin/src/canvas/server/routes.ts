@@ -19,7 +19,7 @@ import type { Board } from '../core/types.ts'
 import { ASSETS_PATH, BOARD_PATH, DESIGN_PATH, EVENTS_PATH, MAKER_PATH, PICTURES_PATH, STATE_PATH } from '../paths.ts'
 import type { FoundBrowser } from './browser.ts'
 import { eventStream } from './events.ts'
-import { pictureMakers } from './makers.ts'
+import { pictureMakers, type MakersOptions } from './makers.ts'
 import { canvasHtml, makerHtml, openedHtml } from './page.ts'
 import { reportOf, tabOf, tabs } from './tabs.ts'
 
@@ -32,6 +32,8 @@ export interface CanvasOptions {
   root: string
   /** The folder the pictures are kept in. */
   picturesDir: string
+  /** The files that decide what's at an address that a design's page loaded (makers.ts). Default: the one at its path. */
+  filesBehind?: MakersOptions['filesBehind']
   /** The browser to make pictures in out of sight; null for none. Default: found. */
   browser?: FoundBrowser | null
   /** Where the server listens: like `http://localhost:4321/`. */
@@ -107,6 +109,7 @@ export function canvasRoutes(options: CanvasOptions): CanvasRoutes {
     designs: () => board().designs,
     root: options.root,
     folder: options.picturesDir,
+    ...(options.filesBehind === undefined ? {} : { filesBehind: options.filesBehind }),
     ...(options.browser === undefined ? {} : { browser: options.browser }),
     origin: options.origin,
     events,
