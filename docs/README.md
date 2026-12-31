@@ -58,7 +58,8 @@ page that `views` names already shows as it's written, at each size and in each 
 - **Alternative:** a design direction in `explore/`, whose files stand in for the components at the same path
   ([9](decisions/009-alternatives-live-in-explore.md)).
 - **Limit:** how much of its data a view holds, like the characters of a title or the items of a list. `melzin check`
-  finds it with hostile states, and a stories file's `limits` say how much the app sends.
+  finds it with hostile states, and a stories file's `limits` say how much the app sends
+  ([20](decisions/020-what-a-views-data-can-be.md)).
 - **Baseline:** the pictures of an approved design, which its component has to keep matching
   ([10](decisions/010-baselines-and-a-ci-gate.md)).
 - **Renderer and analyzer:** the only parts of Melzin that know what a view is written in. The renderer shows a
@@ -107,6 +108,7 @@ page that `views` names already shows as it's written, at each size and in each 
 | [17](decisions/017-melzin-designs-its-own-canvas.md) | Melzin designs its own canvas | accepted |
 | [18](decisions/018-a-story-builds-at-its-sizes-height.md) | A story builds itself in a window as tall as its size, then its frame fits what it shows | accepted |
 | [19](decisions/019-plain-html-pages-test-the-line-around-svelte.md) | Plain HTML pages test the line around Svelte's code, not a React renderer | accepted |
+| [20](decisions/020-what-a-views-data-can-be.md) | What a view's data can be comes from its story, its types as written, and `limits` | accepted |
 
 A decision gets a record when it's hard to reverse, or when someone would otherwise argue it again. Smaller choices
 live in the code and the issues. An accepted record isn't rewritten: a change gets a new record, and the old one

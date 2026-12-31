@@ -89,6 +89,9 @@ CI runs everything in the table on every push and pull request, on Bun 1.4.2 and
   in `src/analyzer/rules/`. `melzin check` and `melzin/eslint` run the same rules, with the same names, messages
   and silencing comments. An AI agent mostly reads the messages, so a false alarm is worse than a miss, and a
   suggested fix that breaks the view is the worst outcome.
+- **Types are read as they're written** ([20](docs/decisions/020-what-a-views-data-can-be.md)), by
+  `src/analyzer/shape.ts`, with no TypeScript compiler. What it can't read is `unknown`, never a guess, and the story's
+  args then say what the data is like.
 - **The canvas's speed-ups stay.** Each of htmlboard's has a rule in the core with a unit test, or a number in the
   benchmark ([#6](https://github.com/luizcarlos1405/melzin/issues/6) lists them).
 - **TypeScript is strict,** with `noUncheckedIndexedAccess`. Imports name their `.ts` extension, type imports use

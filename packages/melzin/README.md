@@ -499,7 +499,8 @@ no story can be tried with, as when its path is wrong. It notes one it couldn't 
 made-up data, or because the story's `play` no longer found what it looks for. So a `play` that finds a button by a text
 with a limit takes that text from the `args` it gets: `canvas.getByRole('button', { name: args.action })`.
 
-Types are read as they're written, in the project's own files: interfaces, unions, lists, `Partial`, `Pick`,
+Types are read as they're written, in the project's own files
+([decision 20](../../docs/decisions/020-what-a-views-data-can-be.md)): interfaces, unions, lists, `Partial`, `Pick`,
 `(typeof KINDS)[number]` and the like. One that takes working out, like a package's or a Zod schema's `z.infer`, says
 nothing, so the check knows only what the stories give. A story that fails as it is isn't looked into, nor is a change
 that keeps its `play` from finding what it looks for. `--quiet` looks only at the `limits`.
