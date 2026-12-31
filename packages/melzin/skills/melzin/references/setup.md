@@ -122,7 +122,8 @@ HEAD`, as the docs of Melzin 0.5.0 said to, checks the files on disk rather than
 
 svelte-check checks the types of the views, their stories and their hosts:
 
-- Run it on TypeScript 6: svelte-check doesn't run on TypeScript 7 yet.
+- Run it on TypeScript 6. From 4.8, svelte-check runs on TypeScript 7.1 too, as an experiment, and says what to add to
+  tsconfig.json for it. typescript-eslint still needs 6.
 - Set `allowJs` and `checkJs`, since svelte-check reads a `.svelte` file without `<script lang="ts">`, like a static
   design, as JavaScript.
 - Pass `--fail-on-warnings`, so its accessibility warnings fail it too: `svelte-check --fail-on-warnings`.

@@ -100,7 +100,7 @@ tests/                  contract.test.ts, contract-types.ts, api.test.ts and pag
   that Melzin lists each one and renders it in its frame with no error.
 - **Type checking with svelte-check.** Plain `tsc` types every `.svelte` import as taking any props, so it passes
   any story and any host. The example's `typecheck` runs svelte-check instead, with TypeScript 6 in its own
-  devDependencies, since svelte-check doesn't run on 7 yet. `allowJs` and `checkJs` give a view without
+  devDependencies, since its svelte-check, 4.7, doesn't run on 7. `allowJs` and `checkJs` give a view without
   `<script lang="ts">`, like Header, a type, and check its markup as they check the others'. Warnings fail it as
   errors do, since svelte-check's accessibility warnings are design checks. `tests/contract-types.ts` has errors it
   expects, which plain `tsc` would report as unused.

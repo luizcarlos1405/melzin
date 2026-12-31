@@ -728,7 +728,8 @@ again instead. `vite` adds what the stories need, such as Tailwind's plugin: `vi
 svelte-check type-checks the views, their stories and the app around them, as the poll example's
 [package.json](../../examples/poll/package.json) and [tsconfig.json](../../examples/poll/tsconfig.json) set it up:
 
-- Run it on TypeScript 6: svelte-check crashes on TypeScript 7 until it supports the new compiler.
+- Run it on TypeScript 6. From 4.8, svelte-check runs on TypeScript 7.1 too, as an experiment, and says what to add to
+  tsconfig.json for it. typescript-eslint still needs 6.
 - Set `allowJs` and `checkJs`, since svelte-check reads a `.svelte` file without `<script lang="ts">` as JavaScript.
 - Pass `--fail-on-warnings`, so a warning fails CI too.
 - Add `melzin/client` for the stylesheets the views import: `"types": ["melzin/client"]` in tsconfig.json, or

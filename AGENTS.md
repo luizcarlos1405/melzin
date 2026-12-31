@@ -56,8 +56,8 @@ In packages/melzin, `bun run benchmark` opens the same designs in htmlboard's ca
 them. Run it after a change that could slow the canvas down. To see the canvas, build, then run `bun run canvas` in
 an example; `bun run canvas` at the root builds and shows the canvas's own views.
 
-svelte-check doesn't run on TypeScript 7, which packages/melzin uses, so the workspace's root has TypeScript 6 for it:
-`bun run typecheck` runs it from there on the canvas's views (packages/melzin/tsconfig.svelte.json).
+The workspace's svelte-check, 4.7, doesn't run on TypeScript 7, which packages/melzin uses, so its root has
+TypeScript 6: `bun run typecheck` runs it from there on the canvas's views (packages/melzin/tsconfig.svelte.json).
 
 The browser tests drive Chrome or Chromium: `MELZIN_TEST_BROWSER`, else the first one on the `PATH`. Without one they
 are skipped, except in CI, where they fail. `melzin check`, `shot` and `inspect` find theirs through
