@@ -1,6 +1,6 @@
 # 9. Alternatives live in `explore/`
 
-- **Status:** accepted
+- **Status:** accepted, partly superseded by [21](021-a-direction-shows-beside-what-it-changes.md)
 - **Date:** 2026-11-29
 - **From the directive version:** D31 and D32 in its [SPEC.md][spec], kept with Svelte files and import resolution
 

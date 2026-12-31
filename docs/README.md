@@ -17,13 +17,13 @@ isolation rules in their views, looks for what each view can't hold and says wha
 the same rules. An agent learns all of it from [Melzin's skill](../packages/melzin/skills/melzin/SKILL.md), which
 `melzin skills install` puts in a project, and which takes the place of the directive version's authoring guide.
 [A poll](../examples/poll/README.md) and [a list of chores](../examples/chores/README.md) each go through the three
-stages into a small app, and CI checks their stories and their views. Alternatives in `explore/` and baselines aren't
-built yet.
+stages into a small app, and CI checks their stories and their views. Baselines aren't built yet.
 
 1. **Explore.** A design starts as a `.svelte` file with only HTML and `<style>`. It needs no stories file: once the
    config's `views` names it, the canvas shows it as it's written
-   ([16](decisions/016-a-view-with-no-props-needs-no-stories-file.md)). Alternatives live in `explore/`, and the
-   canvas shows them side by side.
+   ([16](decisions/016-a-view-with-no-props-needs-no-stories-file.md)). Other directions live in `explore/`, and the
+   canvas shows each beside the current design, in the same stories
+   ([21](decisions/021-a-direction-shows-beside-what-it-changes.md)).
 2. **States.** Once a design is approved, the same file gets typed props, and its states become stories in a file
    next to it: typical, empty, long text, many items. The canvas shows every story at each size and theme. Pictures
    of the approved design become a baseline that the component has to keep matching.
@@ -55,8 +55,10 @@ page that `views` names already shows as it's written, at each size and in each 
   ([6](decisions/006-melzin-has-its-own-canvas.md)).
 - **Stage:** exploration, states or contracts, the three passes a design goes through
   ([3](decisions/003-design-in-three-stages.md)).
-- **Alternative:** a design direction in `explore/`, whose files stand in for the components at the same path
-  ([9](decisions/009-alternatives-live-in-explore.md)).
+- **Direction:** a folder, `explore/<direction>/`, whose files each stand in for the project's file at the same path
+  ([9](decisions/009-alternatives-live-in-explore.md)). It's what the project would be with them in place.
+- **Alternative:** a view in a direction, which the canvas shows beside the current one
+  ([21](decisions/021-a-direction-shows-beside-what-it-changes.md)).
 - **Limit:** how much of its data a view holds, like the characters of a title or the items of a list. `melzin check`
   finds it with hostile states, and a stories file's `limits` say how much the app sends
   ([20](decisions/020-what-a-views-data-can-be.md)).
@@ -97,7 +99,7 @@ page that `views` names already shows as it's written, at each size and in each 
 | [6](decisions/006-melzin-has-its-own-canvas.md) | Melzin has its own canvas, built from htmlboard's code | accepted |
 | [7](decisions/007-plain-svelte-and-its-own-vite-server.md) | Plain Svelte, on Melzin's own Vite server | accepted |
 | [8](decisions/008-styling-is-the-projects-choice.md) | Styling is the project's choice | accepted |
-| [9](decisions/009-alternatives-live-in-explore.md) | Alternatives live in `explore/` | accepted |
+| [9](decisions/009-alternatives-live-in-explore.md) | Alternatives live in `explore/` | accepted, partly superseded by [21](decisions/021-a-direction-shows-beside-what-it-changes.md) |
 | [10](decisions/010-baselines-and-a-ci-gate.md) | Approved designs are baselines, and CI renders every story | accepted |
 | [11](decisions/011-svelte-only-for-now.md) | Svelte only for now, with other frameworks kept possible | accepted, partly superseded by [17](decisions/017-melzin-designs-its-own-canvas.md) and [19](decisions/019-plain-html-pages-test-the-line-around-svelte.md) |
 | [12](decisions/012-functional-core-imperative-shell.md) | A functional core with an imperative shell | accepted |
@@ -109,6 +111,7 @@ page that `views` names already shows as it's written, at each size and in each 
 | [18](decisions/018-a-story-builds-at-its-sizes-height.md) | A story builds itself in a window as tall as its size, then its frame fits what it shows | accepted |
 | [19](decisions/019-plain-html-pages-test-the-line-around-svelte.md) | Plain HTML pages test the line around Svelte's code, not a React renderer | accepted |
 | [20](decisions/020-what-a-views-data-can-be.md) | What a view's data can be comes from its story, its types as written, and `limits` | accepted |
+| [21](decisions/021-a-direction-shows-beside-what-it-changes.md) | A direction shows beside what it changes, and the rest of it is the project's | accepted |
 
 A decision gets a record when it's hard to reverse, or when someone would otherwise argue it again. Smaller choices
 live in the code and the issues. An accepted record isn't rewritten: a change gets a new record, and the old one
