@@ -1,8 +1,9 @@
 // Where `melzin shot` saves a PNG when it isn't told: in Melzin's cache in the project, a folder only
 // the project's own people write in, named after the story, the selector, the size and the theme. A
-// new shot of the same replaces it. Pure.
+// new shot of the same replaces it.
 
 import { join } from 'node:path'
+import { cacheFolder } from '../cache.ts'
 import { slug } from './text.ts'
 
 export interface ShotName {
@@ -15,7 +16,7 @@ export interface ShotName {
 
 /** The shots' folder in a project: <root>/node_modules/.cache/melzin/shots, by Melzin's other caches. */
 export function shotsFolder(root: string): string {
-  return join(root, 'node_modules', '.cache', 'melzin', 'shots')
+  return join(cacheFolder(root), 'shots')
 }
 
 /** <story id or HTML file>[--<selector>].<size>[.<theme>].png */

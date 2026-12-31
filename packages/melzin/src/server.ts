@@ -53,6 +53,7 @@ import {
   type ViteDevServer,
 } from 'vite'
 import { analyzeView } from './analyzer/index.ts'
+import { cacheFolder } from './cache.ts'
 import type { Board } from './canvas/core/types.ts'
 import { probeScript } from './canvas/probe.ts'
 import type { FoundBrowser } from './canvas/server/browser.ts'
@@ -222,7 +223,7 @@ export async function startServer(options: ServerOptions = {}): Promise<MelzinSe
     queues: new Queues(),
   }
   showViews(state) // the pages: the components wait for Vite
-  const cacheDir = options.cacheDir ?? join(root, 'node_modules', '.cache', 'melzin')
+  const cacheDir = options.cacheDir ?? cacheFolder(root)
 
   let vite: ViteDevServer | undefined
   const origin = () => vite?.resolvedUrls?.local[0] ?? vite?.resolvedUrls?.network[0] ?? 'http://localhost/'

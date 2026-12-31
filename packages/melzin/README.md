@@ -185,7 +185,9 @@ one config at the root of a monorepo, run the commands there: in a package's fol
 And in a git worktree inside the project's folder, like Claude Code's in `.claude/worktrees/`, check, shot, inspect and
 catalog work on the worktree's files. The canvas open on the project doesn't show those: `npx melzin` in the worktree
 opens one that does. When a command starts a Melzin though one runs for a folder above, a line on stderr says so. state
-reads the canvas used last, whichever of the two it is.
+reads the canvas used last, whichever of the two it is. The worktree can link to the project's `node_modules`: what
+Melzin keeps for it there, like its pictures and shots, goes in a folder of its own, in
+`node_modules/.cache/melzin/roots/`.
 
 ### melzin check
 
