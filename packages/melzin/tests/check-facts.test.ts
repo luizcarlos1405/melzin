@@ -5,15 +5,17 @@
 
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { rm } from 'node:fs/promises'
+import { join, relative } from 'node:path'
 import { factsProblems, queryWithout, shownUrl, sourceOf, trimMessage, type PageFacts, type Problem } from '../src/canvas/core/checks.ts'
 import { INSPECTOR_GLOBAL, type Inspector, type PageSaid } from '../src/canvas/core/inspector.ts'
 import type { FrameState } from '../src/frame-state.ts'
 import { TimeUp } from '../src/canvas/server/pages.ts'
 import { moduleProblem, withCauses } from '../src/routes/causes.ts'
 import { route, type CheckLine } from '../src/routes/check.ts'
-import { NAMING } from '../src/routes/served.ts'
-import { askRoute } from './helpers.ts'
+import type { RoutesContext } from '../src/routes/index.ts'
+import { NAMING, whereOf } from '../src/routes/served.ts'
+import { askRoute, makeProject } from './helpers.ts'
 
 const ORIGIN = 'http://127.0.0.1:4321/'
 const ROOT = '/home/someone/app'
@@ -171,6 +173,22 @@ describe('sourceOf', () => {
     expect(sourceOf(stack('https://cdn.example/src/a.js'), WHERE)).toBeUndefined()
     // A file served from outside the root's addresses, inside the root
     expect(sourceOf(stack('http://127.0.0.1:4321/@fs/home/someone/app/lib/a.ts'), WHERE)).toBe('lib/a.ts')
+  })
+
+  test("at the place of a file that a direction hasn't, the project's, which answers there", async () => {
+    const root = await makeProject({ 'explore/bold/pages/landing.html': '', 'pages/js/100% b.js': '', 'public/plain.js': '' })
+    try {
+      const where = (publicDir: string) => whereOf({ root, origin: () => ORIGIN, vite: () => ({ config: { publicDir } }) } as unknown as RoutesContext)
+      const named = (path: string, publicDir = join(root, 'public')) => sourceOf(`Error: x\n    at ${ORIGIN}${path}:1:1`, where(publicDir))
+      expect(named('explore/bold/pages/js/100%25%20b.js')).toBe('pages/js/100% b.js')
+      expect(named('explore/bold/pages/landing.html')).toBe('explore/bold/pages/landing.html')
+      expect(named('explore/bold/plain.js')).toBe('plain.js')
+      // No public folder, as Vite says it, which isn't the folder the process runs in
+      const here = `explore/bold/${relative(process.cwd(), import.meta.path)}`
+      for (const path of ['explore/bold/plain.js', here]) expect(named(path, '')).toBe(path)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
   })
 
   test('only the lines of a stack, not addresses in the message', () => {

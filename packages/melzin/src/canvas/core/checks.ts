@@ -181,6 +181,8 @@ export interface Where {
   addedQuery?: readonly string[]
   /** How the console lines that aren't about the page start, like those Vite's client says in every page. */
   ownLines?: readonly string[]
+  /** The path whose file it answers a path with: a direction's page gets the project's where the direction has none. */
+  answeredBy?: (path: string) => string
 }
 
 /** A line of a stack: V8's "    at fn (url:1:2)", Firefox's and Safari's "fn@url:1:2". */
@@ -268,7 +270,8 @@ export function factsProblems(facts: PageFacts, said: PageSaid | null, where: Wh
  * The first file of the project in a stack, from the root: 'src/List.svelte'. Only the file: the
  * lines in a stack are the compiled code's. A project's file is on the server's origin, and not one
  * of its dependencies (node_modules) or of the server's own modules (where.ownPaths); one the server
- * serves by its absolute path (where.filePaths) counts when it's inside the root.
+ * serves by its absolute path (where.filePaths) counts when it's inside the root, and one it answers with
+ * another file (where.answeredBy) is that file.
  */
 export function sourceOf(stack: string, where: Where): string | undefined {
   const origin = originOf(where.origin)
@@ -285,7 +288,7 @@ export function sourceOf(stack: string, where: Where): string | undefined {
       continue
     }
     if (url.origin !== origin) continue
-    const path = decoded(url.pathname)
+    const path = decoded(where.answeredBy?.(url.pathname) ?? url.pathname)
     if (path.includes('/node_modules/') || ownPaths.some((prefix) => path.startsWith(prefix))) continue
     if (filePaths === undefined || !path.startsWith(filePaths)) return path.replace(/^\/+/, '')
     // Served by its absolute path: a file of the project only when it's inside the root

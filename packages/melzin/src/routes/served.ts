@@ -6,10 +6,11 @@
 import type { Where } from '../canvas/core/checks.ts'
 import type { Served } from '../canvas/core/inspector.ts'
 import type { Board } from '../canvas/core/types.ts'
+import { answeredBy } from '../served.ts'
 import type { RoutesContext } from './index.ts'
 
 /** How the server names what it serves, for the problems (canvas/core/checks.ts). */
-export const NAMING: Required<Omit<Where, 'origin' | 'root'>> = {
+export const NAMING: Required<Omit<Where, 'origin' | 'root' | 'answeredBy'>> = {
   // Vite's client and the modules it serves by id, and Melzin's frame module and routes
   ownPaths: ['/@vite/', '/@id/', '/@melzin/', '/__melzin/'],
   // Where Vite serves a file by its absolute path: one outside the root's addresses
@@ -25,7 +26,8 @@ const OVERLAYS = ['vite-error-overlay']
 
 /** Where a design's page came from, and how the server names what it serves. */
 export function whereOf(context: RoutesContext): Where {
-  return { origin: context.origin(), root: context.root, ...NAMING }
+  const { root } = context
+  return { origin: context.origin(), root, ...NAMING, answeredBy: (path) => answeredBy(path, { root, publicDir: context.vite().config.publicDir || false }) }
 }
 
 /** What the inspector is told of the board's pages: the class names their build makes up, and Vite's overlay. */

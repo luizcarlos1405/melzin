@@ -13,6 +13,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { extname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { withProbe } from '../canvas/probe.ts'
 import type { Design, Section } from '../canvas/core/types.ts'
+import { placeIn } from '../explore.ts'
+import { fromRoot } from '../stories.ts'
 import { componentPreview, loadManifest } from './htmlboard.ts'
 
 /** A design without a height of its own starts this tall, until its page is measured. */
@@ -99,7 +101,10 @@ export function serveHtmlFolders(root: string, folders: readonly string[], reque
   const type = TYPES[extension]
   if (type === undefined) return false
   const file = resolve(root, `.${pathname}`)
-  const folder = folders.find((candidate) => inside(candidate, file))
+  const folderOf = (path: string) => folders.find((folder) => inside(folder, path))
+  // A direction's file is served as it will be in its place
+  const place = placeIn(fromRoot(root, file) ?? '')
+  const folder = folderOf(file) ?? (place === undefined ? undefined : folderOf(resolve(root, place.path)))
   if (folder === undefined) return false
   const page = type.startsWith('text/html')
   const framed = page && request.headers['sec-fetch-dest'] === 'iframe'

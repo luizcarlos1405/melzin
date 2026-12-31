@@ -69,13 +69,13 @@ import { installEventLog } from './frame-log.ts'
 import { FRAME_MODULE, frameFile, framesAbove } from './frame-modules.ts'
 import { RELOAD_EVENT, type ReloadEvent } from './frame-state.ts'
 import { MelzinError } from './errors.ts'
-import { FRAME_PATH, INDEX_JSON_PATH, frameErrorHtml, frameHtml, frameUrl, pageUrl, scriptJson } from './html.ts'
+import { FRAME_PATH, INDEX_JSON_PATH, frameErrorHtml, frameHtml, frameUrl, pageUrl, scriptJson, storyAt } from './html.ts'
 import { DEFAULT_PORT, PACKAGE_ROOT, VERSION } from './package.ts'
 import { servePageViews } from './page-views.ts'
 import { Queues } from './queues.ts'
 import { commandRoutes, type CommandRoutes } from './routes/index.ts'
 import { isInside, scanOf, scansFile, type Scan } from './scans.ts'
-import { filesBehind } from './served.ts'
+import { addressesOf, answeredBy, fileAddress, filesBehind } from './served.ts'
 import { htmlDesigns, serveHtmlFolders } from './sources/html.ts'
 import { isPage } from './sources/htmlboard.ts'
 import { storyDesigns } from './sources/stories.ts'
@@ -237,7 +237,7 @@ export async function startServer(options: ServerOptions = {}): Promise<MelzinSe
     clientDir: CANVAS_DIR,
     root: config.root,
     picturesDir: join(cacheDir, 'pictures'),
-    filesBehind: (path) => filesBehind(path, config),
+    filesBehind: (path, design) => filesBehind(path, config, placeIn(storyAt(design.url)?.file ?? '')?.direction),
     ...(options.browser === undefined ? {} : { browser: options.browser }),
     ...(options.browserIdleMs === undefined ? {} : { idleMs: options.browserIdleMs }),
     origin,
@@ -324,7 +324,7 @@ async function lookForThemes(state: State, vite: ViteDevServer): Promise<void> {
     state.themeFiles = new Set(state.preview === undefined ? [] : [normalizePath(state.preview)])
     return
   }
-  const found = await findThemes(vite.environments.client, specifier(state.config.root, state.preview), configured.attribute)
+  const found = await findThemes(vite.environments.client, fileAddress(state.config.root, state.preview), configured.attribute)
   const before = state.themes
   state.themes = { ...configured, values: found.values, sources: found.sources.map((source) => display(state.config.root, source)) }
   if (found.problem !== undefined) state.themes.problem = found.problem
@@ -504,6 +504,7 @@ function melzinPlugins(state: State, canvas: CanvasRoutes, commands: CommandRout
   }
   const pages = {
     root: state.config.root,
+    publicDir: state.config.publicDir,
     page: (file: string) => {
       const entry = state.index.get(file)
       return entry?.view === 'page' ? entry : undefined
@@ -557,13 +558,14 @@ function melzinPlugins(state: State, canvas: CanvasRoutes, commands: CommandRout
         writes.close()
       })
       server.middlewares.use((request, response, next) => {
+        if (request.url !== undefined) request.url = answeredBy(request.url, state.config)
         if (canvas.handle(request, response) || commands.handle(request, response) || servePageViews(request, response, pages) || serveHtmlFolders(state.config.root, state.config.html, request, response)) return
         route(state, vite, request, response).then((handled) => handled || next(), next)
       })
       server.watcher.on('add', stylesheets.added)
       // The stories and the themes as they are now; then the canvases hear of the file, and of the
       // board if it changed. A frame takes the change itself, through Vite's hot reload.
-      const changed = (removed: boolean) => (path: string) => {
+      const changed = (removed: boolean, comes = false) => (path: string) => {
         if (state.themeFiles.has(normalizePath(path))) findAgain()
         state.queues
           .add(queueOf(state.config, path), async () => {
@@ -572,10 +574,10 @@ function melzinPlugins(state: State, canvas: CanvasRoutes, commands: CommandRout
             return previewChanged
           })
           .then((previewChanged) => previewChanged && findAgain())
-          .finally(() => canvas.changed(addressesOf(state.config, path)))
+          .finally(() => canvas.changed(addressesOf(path, state.config, directionsOf(state), comes)))
           .catch((error) => vite.config.logger.error(String(error)))
       }
-      server.watcher.on('add', changed(false))
+      server.watcher.on('add', changed(false, true))
       server.watcher.on('change', changed(false))
       server.watcher.on('unlink', changed(true))
     },
@@ -824,11 +826,11 @@ function frameModule(state: State, file: string, leftOut: readonly string[], tak
   const direction = placeIn(file)?.direction
   /** Imports a file of the project's, which in a direction's frame imports what it would once the direction is in place. */
   const importOf = (path: string) => {
-    const address = specifier(root, resolve(root, path))
+    const address = fileAddress(root, resolve(root, path))
     return `import(${JSON.stringify(direction === undefined ? address : asIfIn(direction, address))})`
   }
   const preview = state.preview === undefined ? 'null' : `() => ${importOf(state.preview)}`
-  let stories = `import(${JSON.stringify(specifier(root, resolve(root, file)))})`
+  let stories = `import(${JSON.stringify(fileAddress(root, resolve(root, file)))})`
   if (entry.borrows !== undefined) {
     // An alternative in the stories of what it stands in for
     stories = `Promise.all([${stories}, ${importOf(entry.borrows)}]).then(([view, stories]) => storiesFor(view.default, stories, ${takesProps ?? entry.view === undefined}))`
@@ -838,8 +840,8 @@ function frameModule(state: State, file: string, leftOut: readonly string[], tak
   }
   return [
     `import { mount, unmount, tick } from "svelte";`,
-    `import Frame, { stateOf } from ${JSON.stringify(specifier(root, join(CLIENT_DIR, 'Frame.svelte')))};`,
-    `import { renderFrame, storiesFor } from ${JSON.stringify(specifier(root, join(CLIENT_DIR, 'frame.js')))};`,
+    `import Frame, { stateOf } from ${JSON.stringify(fileAddress(root, join(CLIENT_DIR, 'Frame.svelte')))};`,
+    `import { renderFrame, storiesFor } from ${JSON.stringify(fileAddress(root, join(CLIENT_DIR, 'frame.js')))};`,
     `renderFrame({`,
     `  svelte: { mount, unmount, tick },`,
     `  Frame,`,
@@ -857,29 +859,16 @@ function frameModule(state: State, file: string, leftOut: readonly string[], tak
   ].join('\n')
 }
 
-/** The addresses a page asks for a file at: from the root, and from `/` for a file of the public folder. */
-function addressesOf(config: ResolvedConfig, path: string): string[] {
-  const addresses = [specifier(config.root, path)]
-  if (config.publicDir !== false) {
-    const inPublic = relative(config.publicDir, path)
-    if (inPublic !== '' && !inPublic.startsWith('..') && !isAbsolute(inPublic)) addresses.push(`/${inPublic.split(sep).join('/')}`)
-  }
-  return addresses
-}
-
-/** How the frame module imports a file: from the root when it's inside, through /@fs/ when it isn't. */
-function specifier(root: string, path: string): string {
-  const from = relative(root, path)
-  if (from !== '' && from !== '..' && !from.startsWith(`..${sep}`) && !isAbsolute(from)) return `/${from.split(sep).join('/')}`
-  const absolute = normalizePath(path)
-  return `/@fs${absolute.startsWith('/') ? '' : '/'}${absolute}`
-}
-
 /** How Svelte names a file where it marks the elements it makes, from its `rootDir`: from the root when it's inside, else whole. */
 function svelteName(root: string, path: string): string {
   const from = relative(root, path)
   const inside = from !== '' && from !== '..' && !from.startsWith(`..${sep}`) && !isAbsolute(from)
   return normalizePath(inside ? from : path)
+}
+
+/** The directions there are: each has a view in its folder. */
+function directionsOf(state: State): Set<string> {
+  return new Set([...state.views.read().keys()].flatMap((file) => placeIn(file)?.direction ?? []))
 }
 
 /** Where the preview file may be: where the config names it, or at the root under the names it has by default. */

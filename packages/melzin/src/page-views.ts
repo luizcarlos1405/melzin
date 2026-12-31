@@ -15,14 +15,14 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { resolve } from 'node:path'
 import { atTop, probeScript, withProbe } from './canvas/probe.ts'
 import { installDeterminism } from './determinism.ts'
+import { placeIn } from './explore.ts'
 import { installEventLog } from './frame-log.ts'
 import { frameErrorHtml, PAGE_STORY_PARAM, PAGE_THEME_PARAM, scriptJson } from './html.ts'
 import { startPageFrame, type PageFrameOptions } from './page-frame.ts'
+import { answeredBy, type Folders } from './served.ts'
 import { fromRoot, type StoryFile } from './stories.ts'
 
-export interface PageViewsContext {
-  /** The project's root: pages are found from it. */
-  root: string
+export interface PageViewsContext extends Folders {
   /** The page that shows as its own AsDesigned at a path from the root, if one does. */
   page(file: string): StoryFile | undefined
   /** The attribute on <html> that holds a frame's theme, or `class`. */
@@ -71,7 +71,7 @@ function servePage(request: IncomingMessage, response: ServerResponse, context: 
   const scheme = theme === 'light' || theme === 'dark' ? theme : undefined
   const setup = [
     probeScript(scheme),
-    `(${installDeterminism.toString()})(globalThis, ${scriptJson(`${page.file}:${story.story}`)}, ${context.now});`,
+    `(${installDeterminism.toString()})(globalThis, ${scriptJson(`${placeIn(page.file)?.path ?? page.file}:${story.story}`)}, ${context.now});`,
     `(${installEventLog.toString()})(globalThis);`,
     `(${startPageFrame.toString()})(globalThis, ${scriptJson(options)});`,
   ].join('\n')
@@ -97,7 +97,8 @@ function fromAPage(request: IncomingMessage, context: PageViewsContext): boolean
     return false
   }
   if (from.host !== host.toLowerCase()) return false
-  const file = fileOf(context.root, from.pathname)
+  // One that a page in a direction links to, or has in an <iframe>, can be the project's
+  const file = fileOf(context.root, answeredBy(from.pathname, context))
   return file !== undefined && (context.page(file) !== undefined || /\.css$/i.test(file))
 }
 
