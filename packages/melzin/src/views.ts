@@ -3,10 +3,11 @@
 // /imports), and the components with no stories file that show as their own AsDesigned. For the
 // catalog and for the rules. A plain HTML page has neither yet: the analyzer reads Svelte only.
 
-import { readFile } from 'node:fs/promises'
-import { basename, isAbsolute, join, relative, sep } from 'node:path'
+import { readFile, stat } from 'node:fs/promises'
+import { basename, isAbsolute, join, posix, relative, sep } from 'node:path'
 import { normalizePath, type ViteDevServer } from 'vite'
 import { isView, readSource, VIEW_EXTENSIONS } from './analyzer/index.ts'
+import { placeIn } from './explore.ts'
 import type { RoutesContext } from './routes/index.ts'
 import { isItsView, type StoryFile } from './stories.ts'
 
@@ -36,7 +37,7 @@ export function pathsFrom(context: RoutesContext): Paths {
 /** The views these files show, story files or views that no stories file names, by file (absolute), each with its stories as `file:Export`. */
 export async function findViews(files: readonly StoryFile[], vite: ViteDevServer, paths: Paths, problems: { file: string; message: string }[]): Promise<Map<string, string[]>> {
   const views = new Map<string, string[]>()
-  const read = readOnce(vite)
+  const read = moduleReader(vite.config.root)
   for (const storyFile of files) {
     if (storyFile.stories.length === 0) continue // the index says what's wrong with it
     if (storyFile.view === 'page') continue // the analyzer reads Svelte only (#20)
@@ -73,34 +74,46 @@ export interface ComponentFiles {
    * resolve it, then followed through the modules that export it again, like a folder's index.ts.
    */
   files: string[]
-  /** The specifier that leads to no file, when one of them, or the story file, imports it from there. */
+  /** What each of them is imported by: the first in the story file, and each other in the one before it. */
+  specifiers: string[]
+  /** The last specifier, when it leads to no file. */
   missing?: string
 }
 
-/** The component a story file shows, resolved as its frames resolve it: in no file when it names none, and in its own when that's the view. */
-export async function storyComponent(vite: ViteDevServer, root: string, storyFile: StoryFile): Promise<ComponentFiles> {
+/**
+ * The component a story file shows, resolved as its frames resolve it: in no file when it names none, and in its own
+ * when that's the view. `read`: what reads the modules on the way, for a look for those of many story files.
+ */
+export async function storyComponent(vite: ViteDevServer, root: string, storyFile: StoryFile, read = moduleReader(root)): Promise<ComponentFiles> {
   const path = join(root, storyFile.file)
-  if (isItsView(storyFile)) return { files: storyFile.view === 'page' ? [] : [normalizePath(path)] }
-  return storyFile.component === undefined ? { files: [] } : componentFiles(vite, storyFile.component, path)
+  if (isItsView(storyFile)) return { files: storyFile.view === 'page' ? [] : [normalizePath(path)], specifiers: [] }
+  return storyFile.component === undefined ? { files: [], specifiers: [] } : componentFiles(vite, storyFile.component, path, read)
 }
 
-/** Reads modules, each once: an index.js that hundreds of stories files import their views through takes long to parse for each. */
-function readOnce(vite: ViteDevServer): (file: string) => ReturnType<typeof readSource> {
-  const reading = new Map<string, ReturnType<typeof readSource>>()
-  return (file) => {
-    const source = reading.get(file) ?? readFile(file, 'utf8').catch(() => '').then((text) => readSource(file, text, vite.config.root))
-    reading.set(file, source)
+/** Reads a module, by its file, for what it exports. */
+export type ReadModule = (file: string) => ReturnType<typeof readSource>
+
+/** Reads the project's modules, each again only once its file has changed: an index.js that hundreds of story files import their views through takes long to parse for each. */
+export function moduleReader(root: string): ReadModule {
+  const known = new Map<string, { saved: string; source: ReturnType<typeof readSource> }>()
+  return async (file) => {
+    const saved = await stat(file).then(({ mtimeMs, size }) => `${mtimeMs} ${size}`, () => 'gone')
+    const before = known.get(file)
+    if (before?.saved === saved) return before.source
+    const source = readFile(file, 'utf8').catch(() => '').then((text) => readSource(file, text, root))
+    known.set(file, { saved, source })
     return source
   }
 }
 
-async function componentFiles(vite: ViteDevServer, component: NonNullable<StoryFile['component']>, importer: string, read = readOnce(vite)): Promise<ComponentFiles> {
-  const files: string[] = []
+async function componentFiles(vite: ViteDevServer, component: NonNullable<StoryFile['component']>, importer: string, read: ReadModule): Promise<ComponentFiles> {
+  const [files, specifiers]: [string[], string[]] = [[], []]
   let from = importer
   let { specifier, imported: name } = component
   while (files.length <= MOST_HOPS) {
+    specifiers.push(specifier)
     const file = await resolvedFile(vite, specifier, from)
-    if (file === undefined) return { files, missing: specifier }
+    if (file === undefined) return { files, specifiers, missing: specifier }
     files.push(file)
     if (isView(file)) break
     const exported = (await read(file))?.exports?.byName.get(name)
@@ -109,13 +122,31 @@ async function componentFiles(vite: ViteDevServer, component: NonNullable<StoryF
     specifier = exported.specifier
     name = exported.name
   }
-  return { files }
+  return { files, specifiers }
 }
 
-/** Whether a file can be the one a specifier leads to, by its name: './Card', '$lib/Card.svelte', or a folder's index. */
-export function canLeadTo(specifier: string, file: string): boolean {
-  const nameOf = (path: string) => basename(path).split('.')[0]
-  return ['index', nameOf(specifier)].includes(nameOf(file))
+/**
+ * Whether a file can be the one a specifier leads to, by its name: './Card', '$lib/Card.svelte', or a folder's index.
+ * `from`: the file that has the specifier, when it's known, and both are from the root then. A path leads from there to
+ * one place, and from a file in a direction to that place in the project too.
+ */
+export function canLeadTo(specifier: string, file: string, from?: string): boolean {
+  const name = nameOf(file)
+  if (name !== 'index' && name !== nameOf(specifier)) return false
+  if (from === undefined || !/^\.\.?(?:\/|$)/.test(specifier)) return true
+  return [from, placeIn(from)?.path ?? from].some((importer) => {
+    // With no / at its end, as './' has one for the folder it's in
+    const named = posix.join(posix.dirname(importer), specifier).replace(/\/$/, '')
+    // A .js can name a .ts, and a folder the index in it
+    return file.startsWith(`${named.replace(/\.[^./]+$/, '')}.`) || named === '.' || file.startsWith(`${named}/`)
+  })
+}
+
+/** A file's name up to its first dot, or what a specifier names. Quick, as each file that comes has it asked of every story file. */
+function nameOf(path: string): string {
+  const name = path.endsWith('/') ? basename(path) : path.slice(path.lastIndexOf('/') + 1)
+  const dot = name.indexOf('.')
+  return dot < 0 ? name : name.slice(0, dot)
 }
 
 /** Resolves as Vite does when it looks through a project's imports, before it bundles the packages they name. */

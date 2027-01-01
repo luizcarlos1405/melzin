@@ -4,17 +4,20 @@
 // real browser, `melzin check` on them, and what it notices while it runs.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { mkdir, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { cp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { basename, join } from 'node:path'
 import type { Browser, Page } from 'playwright-core'
+import type { Plugin } from 'vite'
 import type { Design } from '../src/canvas/core/types.ts'
 import type { CheckReport } from '../src/commands/check-report.ts'
+import { LOOKS_ON } from '../src/direction-plugin.ts'
 import { pageUrl, storyAt } from '../src/html.ts'
 import type { MelzinServer } from '../src/server.ts'
 import { htmlDesigns } from '../src/sources/html.ts'
 import { storyDesigns } from '../src/sources/stories.ts'
 import { indexStoryFile, ownStories, StoryIndex } from '../src/stories.ts'
 import { ownViews, type ViewRead } from '../src/view-index.ts'
+import { canLeadTo } from '../src/views.ts'
 import { BROWSER_PATH, FIXTURES, HOOK_TIMEOUT, TEST_TIMEOUT, chromium, eventually, launchBrowser, makeProject, openFrame, runCli, serve, styleOf } from './helpers.ts'
 
 setDefaultTimeout(TEST_TIMEOUT)
@@ -278,6 +281,40 @@ describe('a project with views that have no stories file', () => {
   })
 })
 
+test('a file can be the one a specifier leads to by its name, and by where it is when a file has a path for it', () => {
+  const stories = 'src/lib/Card.stories.js'
+  const inBold = `explore/bold/${stories}`
+  for (const [specifier, file, can, from] of [
+    ['./Card', 'src/other/Card.ts', true],
+    ['$lib/Card.svelte', 'src/lib/Card/index.js', true],
+    ['$lib/Card.svelte', 'src/lib/Cards.svelte', false],
+    ['./Card', 'src/lib/Card.ts', true, stories],
+    ['./Card.js', 'src/lib/Card.ts', true, stories],
+    ['./Card', 'src/lib/Card/index.js', true, stories],
+    ['.', 'src/lib/index.ts', true, stories],
+    ['./', 'src/lib/index.ts', true, stories],
+    ['./', 'src/index.ts', false, stories],
+    ['./parts/', 'src/lib/parts/index.ts', true, stories],
+    ['../..', 'index.ts', true, stories],
+    ['../Card.svelte', 'src/Card.svelte', true, stories],
+    ['./Card', 'src/other/Card.ts', false, stories],
+    ['./index.js', 'src/index.js', false, stories],
+    ['./Card', 'src/lib/Cards/index.js', false, stories],
+    // In a direction, the one at its place in the project too, and not the other way round
+    ['./Card', 'src/lib/Card.ts', true, inBold],
+    ['./Card', 'explore/bold/src/lib/Card.ts', true, inBold],
+    ['../index.js', 'src/index.js', true, inBold],
+    ['./Card', 'src/Card.ts', false, inBold],
+    ['./Card', 'explore/loud/src/lib/Card.ts', false, inBold],
+    ['./Card', 'explore/bold/src/lib/Card.ts', false, stories],
+    ['../../explore/bold/src/lib/Card', 'explore/bold/src/lib/Card.ts', true, stories],
+    // Any other name can lead anywhere
+    ['$lib/Card', 'src/other/Card.ts', true, stories],
+  ] as const) {
+    expect([specifier, file, from, canLeadTo(specifier, file, from)]).toEqual([specifier, file, from, can])
+  }
+})
+
 describe('while it runs', () => {
   let root: string
   let server: MelzinServer
@@ -346,4 +383,108 @@ describe('while it runs', () => {
     const script = await fetch(new URL('main.js', page))
     expect([script.status, await script.text()]).toEqual([200, expect.stringContaining('asked = true')])
   })
+})
+
+test("a stories file's view is looked for again once a file on the way to it changes, or comes, and not for any other", async () => {
+  const looks = new Set<string>()
+  const root = await makeProject({
+    ...Object.fromEntries(
+      ['One', 'Two'].flatMap((name) => [
+        [`src/lib/${name}.svelte`, `<p>${name}</p>\n`],
+        [`src/lib/${name}.stories.js`, `import { ${name} } from './index.js'\nexport default { component: ${name} }\nexport const Plain = {}\n`],
+      ]),
+    ),
+    'src/lib/index.js': "export { default as One } from './One.svelte'\nexport { default as Two } from './Two.svelte'\n",
+    'src/lib/index.css': 'p { margin: 0 }\n',
+  })
+  let takesLong = false
+  const looking: Plugin = {
+    name: 'looking',
+    enforce: 'pre',
+    async resolveId(specifier, importer) {
+      if (specifier === './index.js' && importer !== undefined) looks.add(basename(importer))
+      if (takesLong && importer?.endsWith('/index.js') === true) await Bun.sleep(600)
+    },
+  }
+  const server = await serve('.', { root, config: { views: ['src/**/*.svelte'], themes: false, vite: { plugins: [looking] } } })
+  try {
+    const listed = () => server.index.files().flatMap(({ file, stories }) => stories.map(({ story }) => `${basename(file)}:${story}`))
+    const stories = ['One.stories.js:Plain', 'Two.stories.js:Plain']
+    expect([listed(), looks]).toEqual([stories, new Set(['One.stories.js', 'Two.stories.js'])])
+    looks.clear()
+    await writeFile(join(root, 'src/lib/index.css'), 'p { margin: 1px }\n')
+    await mkdir(join(root, 'src/other'))
+    await writeFile(join(root, 'src/other/index.js'), 'export const other = 1\n')
+    await writeFile(join(root, 'src/A.svelte'), '<p>A</p>\n')
+    await eventually(async () => expect(listed()).toEqual(['A.svelte:AsDesigned', ...stories]))
+    await Bun.sleep(300)
+    expect(looks).toEqual(new Set())
+    // It leads to a view that isn't there yet
+    await writeFile(join(root, 'src/lib/index.js'), "export { default as One } from './Three.svelte'\nexport { default as Two } from './Two.svelte'\n")
+    await eventually(async () => expect(listed()).toEqual(['A.svelte:AsDesigned', stories[0]!, 'One.svelte:AsDesigned', stories[1]!]))
+    expect(looks).toEqual(new Set(['One.stories.js', 'Two.stories.js']))
+    await writeFile(join(root, 'src/lib/Three.svelte'), '<p>Three</p>\n')
+    await writeFile(join(root, 'src/B.svelte'), '<p>B</p>\n')
+    await eventually(async () => expect(listed()).toEqual(['A.svelte:AsDesigned', 'B.svelte:AsDesigned', stories[0]!, 'One.svelte:AsDesigned', stories[1]!]))
+    // And it changes as a view is being looked for through it
+    takesLong = true
+    await writeFile(join(root, 'src/lib/index.js'), "export { default as One } from './One.svelte'\nexport { default as Two } from './Two.svelte'\nexport { default as Four } from './Three.svelte'\n")
+    await eventually(async () => expect(listed()).toContain('Three.svelte:AsDesigned'))
+    looks.clear()
+    await writeFile(join(root, 'src/lib/Four.stories.js'), "import { Four } from './index.js'\nexport default { component: Four }\nexport const Plain = {}\n")
+    await eventually(async () => expect(looks).toContain('Four.stories.js'))
+    await Bun.sleep(200)
+    await writeFile(join(root, 'src/lib/index.js'), "export { default as One } from './One.svelte'\nexport { default as Two } from './Two.svelte'\nexport { default as Four } from '../A.svelte'\n")
+    await eventually(async () => expect(listed()).toEqual(['B.svelte:AsDesigned', 'Four.stories.js:Plain', stories[0]!, 'Three.svelte:AsDesigned', stories[1]!]))
+    await Bun.sleep(700)
+    expect(listed()).toContain('Three.svelte:AsDesigned')
+  } finally {
+    await server.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("a folder copied into a direction has the stories files' views looked for once, not once for each file of it, and only while there's a direction", async () => {
+  const names = Array.from({ length: 30 }, (_, index) => `View${index}`)
+  const importing = (from: string, what = 'View') => `import ${what} from '${from}'\nexport default { component: View }\nexport const Plain = {}\n`
+  const root = await makeProject({
+    ...Object.fromEntries(names.flatMap((name) => [[`src/${name}.svelte`, `<p>${name}</p>\n`], [`src/${name}.stories.js`, importing(`./${name}.svelte`)]])),
+    'src/last/Last.stories.js': importing('./index.js', '{ Last as View }'),
+    'src/last/index.js': "export { default as Last } from '../View1.svelte'\n",
+  })
+  const looks: string[] = []
+  const looking: Plugin = {
+    name: 'looking',
+    enforce: 'pre',
+    resolveId(specifier, importer, options: { custom?: Record<string, unknown>; scan?: boolean }) {
+      const { custom, scan } = options
+      // A direction's stories file has its own looked for there too, and Vite scans them all for the packages they use
+      if (importer?.startsWith(join(root, 'src')) === true && importer.endsWith('.stories.js') && custom?.[LOOKS_ON] !== true && scan !== true) looks.push(specifier)
+    },
+  }
+  const server = await serve('.', { root, config: { themes: false, vite: { plugins: [looking] } } })
+  try {
+    expect(looks).toEqual([])
+    await cp(join(root, 'src'), join(root, 'explore/bold/src'), { recursive: true })
+    const inBold = () => server.index.files().flatMap(({ file, borrows }) => (file.startsWith('explore/bold/') ? [[file, borrows]] : []))
+    await eventually(async () => expect(inBold().length).toBe(names.length + 1))
+    await Bun.sleep(300)
+    expect(looks.toSorted()).toEqual(['./index.js', ...names.map((name) => `./${name}.svelte`)].toSorted())
+
+    // What leads elsewhere while there's no direction has done so once there's one again
+    await rm(join(root, 'explore'), { recursive: true })
+    await eventually(async () => expect(inBold()).toEqual([]))
+    await Bun.sleep(300)
+    looks.length = 0
+    await writeFile(join(root, 'src/last/index.js'), "export { default as Last } from './Last.svelte'\n")
+    await writeFile(join(root, 'src/last/Last.svelte'), '<p>Last</p>\n')
+    await Bun.sleep(300)
+    expect(looks).toEqual([])
+    await mkdir(join(root, 'explore/bold/src/last'), { recursive: true })
+    await writeFile(join(root, 'explore/bold/src/last/Last.svelte'), '<script>\n  let { text } = $props()\n</script>\n\n<p>{text}</p>\n')
+    await eventually(async () => expect(inBold()).toEqual([['explore/bold/src/last/Last.svelte', 'src/last/Last.stories.js']]))
+  } finally {
+    await server.close()
+    await rm(root, { recursive: true, force: true })
+  }
 })

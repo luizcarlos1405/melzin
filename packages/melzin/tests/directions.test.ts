@@ -858,6 +858,23 @@ describe.skipIf(BROWSER_PATH === undefined)('while the canvas is open', () => {
     for (const file of ['explore/bold/src/Copied.svelte', 'src/Copied.svelte', 'src/copied.css']) await rm(join(root, file))
   })
 
+  test('a stories file finds another view once any of the files that its import goes through leads there', async () => {
+    const passing = (view: string) => `export { default as Chip } from './${view}.svelte'\n`
+    const views = { 'Chip.svelte': '<p>Chip</p>\n', 'NewChip.svelte': '<p>Chip</p>\n' }
+    await addFolder(join(root, 'src/chip'), {
+      ...views,
+      'chips.js': passing('Chip'),
+      'index.js': "export { Chip } from './chips.js'\n",
+      'Chip.stories.js': "import { Chip } from './index.js'\nexport default { component: Chip }\nexport const Typical = {}\n",
+    })
+    await addFolder(join(root, 'explore/bold/src/chip'), views)
+    const chips = () => listed().flatMap((story) => (story.includes('/chip/') ? story.split('/').slice(-1) : []))
+    await eventually(async () => expect(chips()).toEqual(['Chip.svelte:Typical', 'NewChip.svelte:AsDesigned']))
+    await write('src/chip/chips.js', passing('NewChip'))
+    await eventually(async () => expect(chips()).toEqual(['Chip.svelte:AsDesigned', 'NewChip.svelte:Typical']))
+    for (const folder of ['src/chip', 'explore/bold/src/chip']) await rm(join(root, folder), { recursive: true })
+  })
+
   test('a stories file that finds its view through another file shows its own once that leads to it, with the callbacks it asks for left out', async () => {
     const index = "export { default as Card } from './Card.svelte'\n"
     const asking = (text: string, callback: string) => `<script>\n  let { ${callback} } = $props()\n</script>\n\n<p>${text}</p>\n{#if ${callback}}<button>Do it</button>{/if}\n`
