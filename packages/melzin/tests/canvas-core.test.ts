@@ -748,10 +748,22 @@ describe('pictures', () => {
     expect(update(state, { type: 'ask', ask: pictureAsk(true, 1, 15), now: 300 }).coming.size).toBe(0)
   })
 
-  test('a picture sizes a design that grows with its page, until its page loads', () => {
-    const state = update(zoomedOut(), { type: 'picture', ask: ASK, key: designKey(overview), picture: kept('/o.webp', 1900), now: 300 })
-    expect(state.layout.designs.get('overview')!.height).toBe(1900)
+  test('a picture sizes a design that grows with its page, while its page isn’t drawn', () => {
+    const picture = (url: string, height: number, now: number): CanvasEvent => ({ type: 'picture', ask: ASK, key: designKey(overview), picture: kept(url, height), now })
+    const tall = (state: CanvasState) => state.layout.designs.get('overview')!.height
+    const state = update(zoomedOut(), picture('/o.webp', 1900, 300))
+    expect(tall(state)).toBe(1900)
     expect(wantedPictures(state)).not.toContain(designKey(overview))
+    // Zoomed in, its page is measured, and says how tall it is
+    const { x, y } = state.layout.designs.get('overview')!
+    const near = run(state, { type: 'open', view: { x: -x, y: -y, z: 1 }, now: 1000 }, { type: 'tick', now: 1000 + SETTLE_MS })
+    expect(tall(update(near, picture('/more.webp', 2000, 1300)))).toBe(1900)
+    const measured = run(near, { type: 'page-loaded', id: 'overview', building: false, now: 1300 }, { type: 'measured', id: 'overview', width: 780, height: 2100, fonts: true, now: 1300 })
+    expect(tall(update(measured, picture('/more.webp', 2000, 1400)))).toBe(2100)
+    // Zoomed out again, its page is still there, and can't be measured: a save shows in its picture first
+    const out = update(measured, { type: 'open', view: { x: 0, y: 0, z: 0.1 }, now: 2000 })
+    expect(out.pages.has('overview')).toBe(true)
+    expect(tall(update(out, picture('/saved.webp', 1200, 2100)))).toBe(1200)
   })
 
   test("the server's list says which pictures shown are still up to date", () => {

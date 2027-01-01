@@ -1032,7 +1032,7 @@ function listed(state: CanvasState, maker: 'server' | 'canvas', kept: Readonly<R
 
 /**
  * A picture the server keeps shows for the designs with its key. Its height is a design's until its
- * page loads, for a design that grows with its page.
+ * page is drawn, for a design that grows with its page: one that isn't drawn can't be fitted.
  */
 function pictureKept(state: CanvasState, key: string, kept: KeptPicture, now: number): CanvasState {
   const ids = state.keys.get(key) ?? []
@@ -1044,7 +1044,7 @@ function pictureKept(state: CanvasState, key: string, kept: KeptPicture, now: nu
   for (const id of ids) {
     const design = state.designs.get(id)!
     let height = heightOf(design, heights ?? state.heights)
-    if (design.height === undefined && !state.pages.has(id) && kept.height > 0 && kept.height !== height) {
+    if (design.height === undefined && state.pages.get(id)?.drawnSince == null && kept.height > 0 && kept.height !== height) {
       height = kept.height
       ;(heights ??= new Map(state.heights)).set(id, height)
     }
