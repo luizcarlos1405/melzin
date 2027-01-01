@@ -6,7 +6,7 @@
 
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { designKeyOf, fileChanged, type PictureAsk } from '../core/pictures.ts'
 import type { Design } from '../core/types.ts'
 
@@ -37,9 +37,11 @@ type Stat = [number, number] | null
 interface Entry {
   image: string
   height: number
-  /** The files its page used, from the root, as they were. */
+  /** The files its page used, from the root, as they were when it was kept. */
   deps: Record<string, Stat>
-  /** When it was made. */
+  /** One of them had changed since its page started loading: it's out of date, whatever they are now. */
+  changed?: boolean
+  /** When it was kept. */
   at: number
 }
 
@@ -64,7 +66,7 @@ export interface PictureStore {
   /**
    * Keeps a picture: `image` (its bytes, of `type`), the height its page had, the files its page
    * used (from the root) and when its page started loading (`since`, ms since the epoch): a file
-   * changed after that makes it out of date at once.
+   * written, moved into place or deleted after that makes it out of date at once.
    */
   put(key: string, made: { height: number; files: readonly string[]; since: number }, image: Uint8Array, type?: string): Kept
   /** Forgets the pictures of the designs that are gone (`keep(designKey)` says which stay), once they're a week old. */
@@ -153,7 +155,7 @@ export function openPictures(folder: string, root: string): PictureStore {
     return value
   }
 
-  const isFresh = (entry: Entry, memo: Map<string, Stat>) => Object.entries(entry.deps).every(([file, saved]) => !fileChanged(saved, statOf(file, memo)))
+  const isFresh = (entry: Entry, memo: Map<string, Stat>) => !entry.changed && Object.entries(entry.deps).every(([file, saved]) => !fileChanged(saved, statOf(file, memo)))
 
   return {
     folder,
@@ -185,20 +187,25 @@ export function openPictures(folder: string, root: string): PictureStore {
 
     put(key, { height, files, since }, image, type = 'image/webp') {
       load()
+      const before = entries.get(key)
+      const memo = new Map<string, Stat>()
+      const deps = Object.fromEntries(files.map((file) => [file, statOf(file, memo)]))
+      // One that wasn't there for the picture before, kept before `since`, and isn't now, is taken for one that didn't come
+      // meanwhile: all there is to go by are its folder's times, which change as any other file comes or goes
+      const known = before !== undefined && before.at <= since ? before.deps : {}
+      const isStillMissing = (file: string) => known[file] === null && deps[file] === null
+      // A time that's ahead says nothing: the clock was set back since, or it's another computer's
+      const now = Date.now()
+      const isMeanwhile = (time: number) => time > since && time < now + 1
+      const moved = new Map<string, number>()
+      const changed = files.some((file) => !isStillMissing(file) && isMeanwhile(changedAt(join(root, file), moved)))
       prepare()
       // A name of its own each time: the canvas keeps an image by its URL for good
       const hash = createHash('sha1').update(key).digest('hex').slice(0, 16)
       const name = `${hash}-${Date.now().toString(36)}${(++made).toString(36)}${IMAGE_TYPES[type] ?? '.webp'}`
       writeFileSync(join(folder, name), image)
-      const before = entries.get(key)
       if (before !== undefined && before.image !== name) rmSync(join(folder, before.image), { force: true })
-      const memo = new Map<string, Stat>()
-      const deps: Record<string, Stat> = {}
-      for (const file of files) {
-        const now = statOf(file, memo)
-        deps[file] = now !== null && since && now[0] > since ? [-1, -1] : now
-      }
-      const entry: Entry = { image: name, height: Math.round(Number(height)) || 0, deps, at: Date.now() }
+      const entry: Entry = { image: name, height: Math.round(Number(height)) || 0, deps, changed, at: Date.now() }
       entries.set(key, entry)
       save()
       return { image: name, height: entry.height, fresh: isFresh(entry, memo) }
@@ -225,6 +232,31 @@ export function openPictures(folder: string, root: string): PictureStore {
       if (saveTimer !== null) write()
     },
   }
+}
+
+/**
+ * When the file at a path was last written, or moved there, by itself or in a folder: a move leaves its mtime as it was.
+ * With none there, when the nearest folder on the way to it last got or lost something, as it does when a file is deleted.
+ * `moved`: what movedAt has said of each folder, as the files of a picture share most of theirs.
+ */
+function changedAt(path: string, moved: Map<string, number>): number {
+  const folder = dirname(path)
+  try {
+    return Math.max(statSync(path).ctimeMs, movedAt(folder, moved))
+  } catch {
+    return folder === path ? 0 : changedAt(folder, moved)
+  }
+}
+
+/** When a folder, or one it's in, was moved, which changes its ctime alone: what it gets or loses changes its mtime too. */
+function movedAt(folder: string, moved: Map<string, number>): number {
+  const known = moved.get(folder)
+  if (known !== undefined) return known
+  const { mtimeMs, ctimeMs } = statSync(folder)
+  const outer = dirname(folder)
+  const at = Math.max(ctimeMs > mtimeMs ? ctimeMs : 0, outer === folder ? 0 : movedAt(outer, moved))
+  moved.set(folder, at)
+  return at
 }
 
 /** A picture to make: of a design, in a system mode, at a scale, with a kind of scrollbars. */

@@ -2,9 +2,9 @@
 // stand-ins for Chromium and Firefox, which answer as the real ones do), or sent by the canvas when
 // there's none. And the one part of drawing a picture that needs no browser: the files inline styles use.
 
-import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, setSystemTime, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -291,6 +291,71 @@ describe('pictures kept', () => {
     const since = Date.now() - 60_000 // its page started loading before styles.css was last saved
     writeFileSync(join(dir, 'styles.css'), 'p { color: green; }')
     expect(store.put(key, { height: 844, files: ['home.html', 'styles.css'], since }, PNG, 'image/png').fresh).toBe(false)
+  })
+
+  test('so does one moved into place, by itself or in a folder, or deleted, and never the picture made next too', async () => {
+    const store = openPictures(folder, dir)
+    const write = (file: string, time: number) => {
+      mkdirSync(join(dir, file, '..'), { recursive: true })
+      writeFileSync(join(dir, file), 'p {}')
+      utimesSync(join(dir, file), new Date(time), new Date(time))
+    }
+    const move = (from: string, to: string) => renameSync(join(dir, from), join(dir, to))
+    const keep = (since: number, picture = key) =>
+      store.put(picture, { height: 844, files: ['lib/styles.css', 'lib/icons/16/sun.svg', 'lib/never.css'], since }, PNG, 'image/png').fresh
+    /** Whether a picture is up to date when this happened while it was made. */
+    const isFresh = async (meanwhile: () => void, picture = key) => {
+      await wait(2) // so what changed for the one before is of another millisecond
+      const since = Date.now()
+      await wait(20)
+      meanwhile()
+      return keep(since, picture)
+    }
+    const anotherComes = () => write(`lib/${Date.now()}.css`, 0)
+    for (const file of ['styles.css', 'icons/16/sun.svg']) {
+      write(`lib/${file}`, 0)
+      write(`next/${file}`, 1000)
+    }
+    await wait(20)
+    expect(await isFresh(anotherComes)).toBe(false) // never.css could have been there, and gone, as no picture before says
+    expect(await isFresh(anotherComes)).toBe(true)
+    const changes = [
+      () => move('next/styles.css', 'lib/styles.css'),
+      () => {
+        move('lib/icons', 'icons')
+        move('next/icons', 'lib/icons')
+      },
+      // There and back, as an undo does, which leaves it as it was for the picture before
+      () => {
+        move('lib/styles.css', 'styles.css')
+        move('styles.css', 'lib/styles.css')
+      },
+      () => {
+        move('lib', 'elsewhere')
+        move('elsewhere', 'lib')
+      },
+      () => rmSync(join(dir, 'lib/styles.css')),
+      () => rmSync(join(dir, 'lib/icons'), { recursive: true }),
+      () => write('lib/styles.css', Date.now() + 60_000), // by a clock that's ahead
+    ]
+    for (const change of changes) expect([await isFresh(change), await isFresh(anotherComes)]).toEqual([false, true])
+    // Written before its page started, it's in it, whatever its folder gets meanwhile
+    const before = Date.now()
+    await wait(20)
+    write('lib/styles.css', 2000)
+    await wait(20)
+    expect(await isFresh(anotherComes)).toBe(true)
+    // The pictures of two other canvases, whose pages started before the file was written, or went, and are kept after
+    expect([keep(before), keep(before)]).toEqual([false, false])
+    const start = Date.now()
+    await wait(20)
+    rmSync(join(dir, 'lib/styles.css'))
+    expect([keep(start), keep(start)]).toEqual([false, false])
+    // By a clock that was set back since, the files' times are ahead, and would say it of every picture
+    setSystemTime(Date.now() - 60 * 60 * 1000)
+    const ahead = [await isFresh(anotherComes), await isFresh(anotherComes)]
+    setSystemTime()
+    expect(ahead).toEqual([true, true])
   })
 
   test('kept per design, system mode, scale and scrollbars', () => {
