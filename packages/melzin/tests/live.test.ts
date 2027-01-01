@@ -3,7 +3,7 @@
 // the HTML designs' pages that used a file saved, and makes their pictures again.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Browser, Page } from 'playwright-core'
 import type { Board } from '../src/canvas/core/types.ts'
@@ -28,8 +28,12 @@ const PROJECT = {
   'src/Other.svelte': '<p class="other">Other</p>\n',
   'src/Other.stories.js': "import Other from './Other.svelte'\nexport default { component: Other }\nexport const Plain = {}\n",
   'design/home.html': '<title>Home</title>\n<meta name="htmlboard" content="width=390, height=300">\n<link rel="stylesheet" href="styles.css">\n<p>Home</p>\n',
-  'design/about.html': '<title>About</title>\n<meta name="htmlboard" content="width=390, height=300">\n<p>About</p>\n',
+  // With a page of another site in it, as far as the browser can tell, and one of its own
+  'design/about.html':
+    '<title>About</title>\n<meta name="htmlboard" content="width=390, height=300">\n<p>About</p>\n' +
+    '<iframe hidden src="data:text/html,Another site"></iframe>\n<iframe hidden srcdoc="<link rel=stylesheet href=inner.css><p>Inner</p>"></iframe>\n',
   'design/styles.css': 'p { color: rgb(255, 0, 0) }\n',
+  'design/inner.css': 'p { color: rgb(255, 0, 0) }\n',
 }
 
 /** A card with a Delete button, that shows always or only with `ondelete`, which its story leaves out. */
@@ -437,6 +441,10 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas, as files are saved', ()
     await eventually(async () => expect(await textOf('About')).toBe('About us'))
     expect(await loadedAgain()).toEqual(['About'])
     await mark()
+    // One that the page in its <iframe> used
+    await writeFile(join(root, 'design', 'inner.css'), 'p { color: rgb(0, 0, 255) }\n')
+    await eventually(async () => expect(await loadedAgain()).toEqual(['About']))
+    await mark()
   })
 
   test('a story file added shows on the canvas, an HTML design renamed shows its name, and a file removed takes its designs away', async () => {
@@ -516,7 +524,7 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas, as files are saved', ()
     await rm(join(root, 'src', 'Asking.stories.js'))
   })
 
-  test('zoomed out, the picture of a design whose files were saved is made again', async () => {
+  test('zoomed out, the picture of a design whose files were saved is made again, those of the page in its <iframe> among them', async () => {
     const board = (await (await fetch(new URL(BOARD_PATH, server.url))).json()) as Board
     const typical = canvas.locator(`.frame[data-id=${JSON.stringify(board.designs.find((design) => design.name === 'Typical')!.id)}]`)
     while (Number.parseInt(await canvas.locator('#zoom').inputValue(), 10) >= 25) await canvas.locator('#zoom-out').click()
@@ -525,6 +533,9 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas, as files are saved', ()
     await writeFile(join(root, 'src', 'Note.svelte'), NOTE('{text}, again {clicks}'))
     await eventually(async () => expect(await typical.locator('.picture').getAttribute('src')).not.toBe(before), 20_000)
     expect(await typical.evaluate((frame) => frame.classList.contains('is-picture'))).toBe(true)
+    const kept = JSON.parse(await readFile(join(root, 'node_modules', '.cache', 'melzin', 'pictures', 'index.json'), 'utf8')) as { pictures: Record<string, { deps: object }> }
+    const [, about] = Object.entries(kept.pictures).find(([key]) => key.includes('about.html'))!
+    expect(Object.keys(about.deps)).toEqual(['design/about.html', 'design/inner.css'])
   })
 })
 

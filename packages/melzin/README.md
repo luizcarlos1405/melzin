@@ -129,21 +129,21 @@ finds one, else Firefox. Chrome, Chromium and Edge lay each page out with your b
 in the picture as on the page; Firefox uses its own. Nothing is downloaded, and the browser quits a minute after the
 last picture. The pictures are kept in `node_modules/.cache/melzin/pictures`, so they show at once on the next visit,
 and a picture is made again only once a file its page used has changed, come or gone: the stylesheets and small images
-that its styles name too, and what it loads from the workspace's other packages. The stories open as tall as they were
-last time too, before their pictures and pages load, even in a system mode or on a screen with no pictures yet.
-`MELZIN_BROWSER` names another browser (a path or a command), or `MELZIN_BROWSER=none` turns this off: the canvas then
-makes the pictures itself. Firefox, and the canvas itself, draw each picture as the canvas draws an image, with the same
-limits.
+that its styles name too, what it loads from the workspace's other packages, and what the pages in its iframes use. The
+stories open as tall as they were last time too, before their pictures and pages load, even in a system mode or on a
+screen with no pictures yet. `MELZIN_BROWSER` names another browser (a path or a command), or `MELZIN_BROWSER=none`
+turns this off: the canvas then makes the pictures itself. Firefox, and the canvas itself, draw each picture as the
+canvas draws an image, with the same limits.
 
 A save shows on the canvas without reloading it. A story renders again in place, `play` and all, in the frames whose
 story uses a module that changed: a component, the story file or the preview file. A stylesheet changes in place,
 without rendering the stories again, and so does one that builds the classes it finds in the project's files, as
 Tailwind's does, when a file it would scan is added: in the project, or in a folder outside it that its last compile
 read files in, as with `@source '../../packages/ui'` in a monorepo. Files added less than 300 ms apart build it once,
-after the last. An HTML design's page loads again when a file it used is saved, or when one that its script imports, and
-that was missing, comes. Story files and HTML designs added, renamed or removed show as they are, and the pictures of
-what changed are made again. Vite optimizes a package the first time a frame imports it, and when that changes the
-packages it optimized before, the stories' frames open load again.
+after the last. An HTML design's page loads again when a file is saved that it used, or that a page in an iframe of its
+own did, or when one that its script imports, and that was missing, comes. Story files and HTML designs added, renamed
+or removed show as they are, and the pictures of what changed are made again. Vite optimizes a package the first time a
+frame imports it, and when that changes the packages it optimized before, the stories' frames open load again.
 
 ## The agent skill
 

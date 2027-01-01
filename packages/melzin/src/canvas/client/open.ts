@@ -180,7 +180,10 @@ function imagesIn(doc: Document): Promise<void> {
   ).then(() => {})
 }
 
-/** The files a page loaded from this server, as it loaded them, with its own address: its picture is made again when one changes. */
+/**
+ * The files a page loaded from this server, as it loaded them, with its own address, and those of the pages in its
+ * iframes: its picture is made again when one changes.
+ */
 export function filesOf(win: Window, own = true): string[] {
   const urls = new Set<string>()
   if (own) urls.add(win.document.URL)
@@ -191,6 +194,13 @@ export function filesOf(win: Window, own = true): string[] {
     }
   } catch {
     // Can't tell: its own file only
+  }
+  for (let at = 0; at < win.length; at++) {
+    try {
+      for (const url of filesOf(win[at]!)) if (url.startsWith('http')) urls.add(url) // not about:srcdoc
+    } catch {
+      // Another site's page
+    }
   }
   return [...urls]
 }
