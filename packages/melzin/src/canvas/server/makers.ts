@@ -52,9 +52,10 @@ export interface MakersOptions {
   /** The project's root: the files the pages use are kept by their path from it. */
   root: string
   /**
-   * The files that decide what's at the address that a design's page loaded, by their paths from the root: one that
-   * isn't there too, as it would be served in the other's place. `path`: the address's, from the root. Default: the
-   * file at that path.
+   * The files that decide what a design's page has by an address it loaded, by their paths from the root, with `../` for
+   * one outside it: one that isn't there too, as it would be served in the other's place. `path`: the address's, from
+   * the root; what one that starts with @ leads to is the host's to know. Default: the file at that path, and none for
+   * such an address.
    */
   filesBehind?(path: string, design: Design): readonly string[]
   /** The folder the pictures are kept in. */
@@ -340,10 +341,10 @@ export function pictureMakers(options: MakersOptions): PictureMakers {
         continue
       }
       const file = path.replace(/^\/+/, '')
-      if (file === '' || /^(__melzin\/|@)/.test(file)) continue
+      if (file === '' || file.startsWith('__melzin/')) continue
       const from = relative(root, join(root, file))
       if (from === '' || from.startsWith('..') || isAbsolute(from)) continue
-      for (const each of options.filesBehind?.(file, design) ?? [file]) files.add(each)
+      for (const each of options.filesBehind?.(file, design) ?? (file.startsWith('@') ? [] : [file])) files.add(each)
     }
     return [...files]
   }

@@ -16,7 +16,8 @@ const INDEX_FILE = 'index.json'
  * canvas's scrollbars, 3 leaves out what's beside a page (core/pictures.ts's pictureClip), 4 has
  * each page's styles as saved, where 3 could keep a page with those of the save before, and counts the
  * files of the public folder among those a page used, and 5 has the project's files in a page of
- * explore/ that hasn't its own, where 4 drew it without them.
+ * explore/ that hasn't its own, where 4 drew it without them, and counts the files in a page's
+ * stylesheets and those outside the root too.
  */
 const FORMAT = 5
 const GITIGNORE = '# Melzin keeps pictures of the designs here, to show them at once. Nothing in it is to be committed.\n*\n'

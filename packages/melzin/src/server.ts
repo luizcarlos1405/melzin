@@ -75,10 +75,11 @@ import { MelzinError } from './errors.ts'
 import { FRAME_PATH, INDEX_JSON_PATH, frameErrorHtml, frameHtml, frameUrl, pageUrl, scriptJson, storyAt } from './html.ts'
 import { DEFAULT_PORT, PACKAGE_ROOT, VERSION } from './package.ts'
 import { asksForModule, servePageViews } from './page-views.ts'
+import { pictureFiles } from './picture-files.ts'
 import { Queues } from './queues.ts'
 import { commandRoutes, type CommandRoutes } from './routes/index.ts'
 import { isInside, scanOf, scansFile, type Scan } from './scans.ts'
-import { addressesOf, answeredBy, asImported, fileAddress, filesBehind, isModule, passedOn } from './served.ts'
+import { addressesOf, answeredBy, asImported, fileAddress, isModule, passedOn } from './served.ts'
 import { htmlDesigns, serveHtmlFolders } from './sources/html.ts'
 import { isPage } from './sources/htmlboard.ts'
 import { storyDesigns } from './sources/stories.ts'
@@ -241,7 +242,7 @@ export async function startServer(options: ServerOptions = {}): Promise<MelzinSe
     clientDir: CANVAS_DIR,
     root: config.root,
     picturesDir: join(cacheDir, 'pictures'),
-    filesBehind: (path, design) => filesBehind(path, config, placeIn(storyAt(design.url)?.file ?? '')?.direction),
+    filesBehind: (path, design) => pictureFiles(path, placeIn(storyAt(design.url)?.file ?? '')?.direction, state, vite!),
     ...(options.browser === undefined ? {} : { browser: options.browser }),
     ...(options.browserIdleMs === undefined ? {} : { idleMs: options.browserIdleMs }),
     origin,
