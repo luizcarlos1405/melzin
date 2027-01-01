@@ -458,6 +458,13 @@ for (const [how, setup] of Object.entries(TAILWIND_SETUPS)) {
       await eventually(async () => expect(await classStyle(page, 'min-h-[211px]', 'min-height')).toBe('211px'))
     })
 
+    test('a save of a file that Tailwind scans, and that no story loads, gives the frames the stylesheet alone', async () => {
+      await writeFile(join(root, 'src', 'sizes.ts'), "export const tall = 'min-h-[212px]'\n")
+      await eventually(async () => expect(await classStyle(page, 'min-h-[212px]', 'min-height')).toBe('212px'))
+      await Bun.sleep(AFTER_BURST_MS)
+      expect(await frameSince(page)).toEqual({ loadedAgain: false, statuses: [] })
+    })
+
     test('a file added in a folder new at the top of the project counts, as Tailwind scans the whole project', async () => {
       await addFolder(join(root, 'explore'), { 'bold/Note.svelte': '<p class="min-h-[97px]">Bold</p>\n' })
       await eventually(async () => expect(await classStyle(page, 'min-h-[97px]', 'min-height')).toBe('97px'))

@@ -156,12 +156,15 @@ export async function renderFrame(options: FrameOptions): Promise<void> {
   window.__melzin.tries = () => tries(options.file)
   watchEdits()
   // A module the story uses took its own update in this frame: it reloads. The frame module renders
-  // the story again by running anew, and a stylesheet changes the page as it is.
+  // the story again by running anew, and a stylesheet changes the page as it is. But a story that couldn't
+  // load may have missed the stylesheet, which Vite then updates in other pages alone: its frame reloads too.
   if (options.hot !== undefined) {
     const self = moduleOf(options.url ?? '')
     options.hot.on('vite:afterUpdate', ({ updates }) => {
-      const updated = updates.filter((update) => update.type === 'js-update' && !STYLESHEET.test(update.path)).map((update) => moduleOf(update.path))
-      if (!updated.includes(self) && updated.some(loaded)) location.reload()
+      const updated = updates.filter((update) => update.type === 'js-update')
+      const scripts = updated.filter((update) => !STYLESHEET.test(update.path)).map((update) => moduleOf(update.path))
+      if (scripts.includes(self)) return
+      if (scripts.some(loaded) || (updated.length > 0 && window.__melzin.failedWhile === 'loading')) location.reload()
     })
     options.hot.on(RELOAD_EVENT, ({ files }) => {
       if (files.includes(options.file)) location.reload()

@@ -599,6 +599,9 @@ function melzinPlugins(state: State, canvas: CanvasRoutes, commands: CommandRout
         const { name, moduleGraph } = this.environment
         if (name !== 'client') return undefined // where the frames are
         const changed = new Set(change.modules)
+        // Vite tells nobody of a module that it never read whole, as of one that was broken when its first frame
+        // opened, or that named a file that wasn't there: those that wait for it load it again
+        for (const module of change.modules) if (module.isSelfAccepting === undefined) for (const frames of framesAbove(module)) changed.add(frames)
         for (const id of await callbacks.outdated(change)) {
           const frames = moduleGraph.getModuleById(id)
           if (frames !== undefined) changed.add(frames)

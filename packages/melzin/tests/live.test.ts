@@ -100,6 +100,51 @@ async function savesOfSign(root: string, server: MelzinServer, browser: Browser)
   await page.close()
 }
 
+/** A view with a part and a stylesheet, each right, and saying a number. */
+const WHOLE = {
+  'View.stories.js': () => "import View from './View.svelte'\nexport default { component: View }\nexport const Plain = {}\n",
+  'View.svelte': (number: number) => `<script>\n  import Part from './Part.svelte'\n  import './part.css'\n</script>\n\n<h1>${number}</h1>\n<Part />\n`,
+  'Part.svelte': (number: number) => `<p>Part</p>\n\n<style>\n  p { margin-top: ${number}px }\n</style>\n`,
+  // With an @import, as Vite reads a stylesheet only then
+  'part.css': (number: number) => `@import './base.css';\np { letter-spacing: ${number}px }\n`,
+  'base.css': () => 'p { margin: 0 }\n',
+}
+/** The file of it that isn't right, and what it says: undefined for one that isn't there. */
+const BROKEN: Record<string, [file: keyof typeof WHOLE, text: string | undefined]> = {
+  view: ['View.svelte', '<Part\n'],
+  part: ['Part.svelte', '<p>Part</p\n'],
+  'part-styles': ['Part.svelte', '<p>Part</p>\n\n<style>\n  p { margin-top: }}\n</style>\n'],
+  'no-part': ['Part.svelte', undefined],
+  stylesheet: ['part.css', "@import './base.css';\np { letter-spacing: 1px\n"],
+  'no-stylesheet': ['part.css', undefined],
+}
+const BROKEN_VIEWS = Object.fromEntries(
+  Object.entries(BROKEN).flatMap(([folder, [broken, text]]) => Object.entries(WHOLE).flatMap(([file, right]) => (file === broken && text === undefined ? [] : [[`src/${folder}/${file}`, file === broken ? text! : right(1)]]))),
+)
+
+/** Opens a frame on each of them, puts right what isn't, and sees it in the frame; then again in a frame opened once it's broken anew. */
+async function putRight(root: string, server: MelzinServer, browser: Browser): Promise<void> {
+  for (const [folder, [file, broken]] of Object.entries(BROKEN)) {
+    const path = join(root, 'src', folder, file)
+    const page = await browser.newPage()
+    const open = async () => [folder, (await openFrame(page, server, `src/${folder}/View.stories.js`, 'Plain')).status]
+    expect(await open()).toEqual([folder, 'error'])
+    // The app's own Svelte plugin still gives the pages a component that's gone, as it was
+    for (const number of folder === 'no-part' ? [1] : [1, 2]) {
+      if (number === 2) {
+        await (broken === undefined ? rm(path) : writeFile(path, broken))
+        await eventually(async () => expect(await open()).toEqual([folder, 'error']))
+      }
+      await writeFile(path, WHOLE[file](number))
+      const px = async (property: string) => Number.parseFloat((await styleOf(page, 'p', property)) ?? '')
+      const shown = async () => [folder, await page.locator('h1').allInnerTexts(), await px('margin-top'), await px('letter-spacing')]
+      const says = (each: keyof typeof WHOLE) => (each === file ? number : 1)
+      await eventually(async () => expect(await shown()).toEqual([folder, [`${says('View.svelte')}`], says('Part.svelte'), says('part.css')]), 5000)
+    }
+    await page.close()
+  }
+}
+
 /** A view that compiles at once, but whose props' types take the server a while to read: each file's are in the next one. */
 const SLOW = (text: string) => `<script lang="ts">import type { Props } from './slow/0.ts'\n  let { online }: Props = $props()</script>\n<p>${text}</p>\n`
 const SLOWS = {
@@ -118,7 +163,7 @@ describe.skipIf(BROWSER_PATH === undefined)('a story, as its files are saved', (
   const pages: Record<'typical' | 'clicked' | 'other', Page> = {} as never
 
   beforeAll(async () => {
-    root = await makeProject({ ...PROJECT, ...CARDS, ...SIGNS })
+    root = await makeProject({ ...PROJECT, ...CARDS, ...SIGNS, ...BROKEN_VIEWS })
     server = await serveProject(root)
     browser = await launchBrowser()
     for (const [name, file, story] of [
@@ -182,6 +227,8 @@ describe.skipIf(BROWSER_PATH === undefined)('a story, as its files are saved', (
 
   test("a component's own styles show as saved, not as in the save before", () => savesOfSign(root, server, browser))
 
+  test('what a story could not load as its frame opened shows once it is put right, or written', () => putRight(root, server, browser))
+
   test('a stylesheet saved changes the frames in place, without rendering their stories again', async () => {
     const status = () => pages.clicked.evaluate(() => Object.assign(window, { statuses: [] as string[] }))
     await status()
@@ -211,6 +258,7 @@ describe.skipIf(BROWSER_PATH === undefined)("a story, with the app's own Vite co
       'src/Note.stories.js': NOTE_STORIES('First'),
       ...CARDS,
       ...SIGNS,
+      ...BROKEN_VIEWS,
       ...SLOWS,
     })
     await mkdir(join(root, 'node_modules', '@sveltejs'))
@@ -237,6 +285,8 @@ describe.skipIf(BROWSER_PATH === undefined)("a story, with the app's own Vite co
   test('a view saved that starts to ask about a callback its story leaves out, or stops, shows so in place', () => savesOfCard(root, server, browser))
 
   test("a component's own styles show as saved, not as in the save before", () => savesOfSign(root, server, browser))
+
+  test('what a story could not load as its frame opened shows once it is put right, or written', () => putRight(root, server, browser))
 
   test('a save reaches a page open on the component when something else asks for the component first', async () => {
     const page = await browser.newPage()
