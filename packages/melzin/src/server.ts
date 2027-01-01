@@ -256,7 +256,10 @@ export async function startServer(options: ServerOptions = {}): Promise<MelzinSe
     clientDir: CANVAS_DIR,
     root: config.root,
     picturesDir: join(cacheDir, 'pictures'),
-    filesBehind: (path, design) => pictures.of(path, placeIn(storyAt(design.url)?.file ?? '')?.direction),
+    filesBehind: (path, design) => {
+      const file = storyAt(design.url)?.file ?? ''
+      return [...pictures.of(path, placeIn(file)?.direction), ...(path === file ? filesToCome(state, file) : [])]
+    },
     ...(options.browser === undefined ? {} : { browser: options.browser }),
     ...(options.browserIdleMs === undefined ? {} : { idleMs: options.browserIdleMs }),
     origin,
@@ -1043,6 +1046,18 @@ function directionsOf(state: State): Set<string> {
 function previewFiles(config: ResolvedConfig): string[] {
   if (config.previewIsDefault) return PREVIEW_FILES.map((name) => resolve(config.root, name))
   return config.preview === undefined ? [] : [config.preview]
+}
+
+/**
+ * The files that a story's frame would load too once they come, by their paths from the root: the preview file, and the
+ * stories file that lends its stories to a direction's view, which is the one beside the view it stands in for.
+ */
+function filesToCome({ index, config }: State, file: string): string[] {
+  const entry = index.get(file)
+  if (entry === undefined || entry.view === 'page') return []
+  const standsInFor = placeIn(file)?.path.replace(/\.[^./]+$/, '')
+  const stories = standsInFor === undefined ? [] : ['js', 'ts'].map((type) => `${standsInFor}.stories.${type}`)
+  return [...previewFiles(config).map((path) => display(config.root, path)), ...stories]
 }
 
 /** The queue a file's changes are read in, one after another: its own, but for the preview file's names, as a change to one can choose another. */

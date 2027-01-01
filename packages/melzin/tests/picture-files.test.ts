@@ -15,6 +15,7 @@ import type { Board } from '../src/canvas/core/types.ts'
 import { BOARD_PATH, PICTURES_PATH } from '../src/canvas/paths.ts'
 import type { MelzinConfig } from '../src/config.ts'
 import { asIfIn } from '../src/direction-imports.ts'
+import { FRAME_MODULE } from '../src/frame-modules.ts'
 import { pictureFiles } from '../src/picture-files.ts'
 import type { MelzinServer } from '../src/server.ts'
 import { STAMP } from '../src/stamp.ts'
@@ -45,6 +46,18 @@ async function makeMonorepo(files: Record<string, string>): Promise<string> {
   return mono
 }
 
+/** What the pictures are asked for in. */
+const ASK = { scheme: 'dark', scale: 0.25, scrollbars: 'overlay' }
+
+/** Sends a picture of the design of a view, whose page loaded these addresses, as the canvas does. Gives the design's key and the server's answer. */
+async function send(server: MelzinServer, view: string, urls: string[]): Promise<{ design: string; status: number }> {
+  const { designs } = (await (await fetch(new URL(BOARD_PATH, server.url))).json()) as Board
+  const design = designKey(designs.find((each) => each.ref === `${view}:AsDesigned`)!)
+  const picture = { design, ...ASK, height: 100, files: urls.map((url) => new URL(url, server.url).href), since: Date.now() + 1000, type: 'image/png', image: 'iVBORw0KGgo=' }
+  const { status } = await fetch(new URL(PICTURES_PATH, server.url), { method: 'POST', body: JSON.stringify(picture) })
+  return { design, status }
+}
+
 /**
  * Keeps a picture of the design of a view, whose page loads these addresses, the last of which answers with `status`.
  * Gives what says whether it's still as the files are.
@@ -52,13 +65,10 @@ async function makeMonorepo(files: Record<string, string>): Promise<string> {
 async function keep(server: MelzinServer, view: string, urls: string[], status = 200): Promise<() => Promise<boolean | undefined>> {
   // One after another, as a page asks for a component and then for its styles
   for (const url of urls) expect([url, (await fetch(new URL(url, server.url))).status]).toEqual([url, url === urls.at(-1) ? status : 200])
-  const { designs } = (await (await fetch(new URL(BOARD_PATH, server.url))).json()) as Board
-  const design = designKey(designs.find((each) => each.ref === `${view}:AsDesigned`)!)
-  const ask = { scheme: 'dark', scale: 0.25, scrollbars: 'overlay' }
-  const picture = { design, ...ask, height: 100, files: urls.map((url) => new URL(url, server.url).href), since: Date.now() + 1000, type: 'image/png', image: 'iVBORw0KGgo=' }
-  expect((await fetch(new URL(PICTURES_PATH, server.url), { method: 'POST', body: JSON.stringify(picture) })).status).toBe(204)
+  const { design, status: answer } = await send(server, view, urls)
+  expect(answer).toBe(204)
   return async () => {
-    const asked = new URLSearchParams({ ...ask, scale: String(ask.scale) })
+    const asked = new URLSearchParams({ ...ASK, scale: String(ASK.scale) })
     const { pictures } = (await (await fetch(new URL(`${PICTURES_PATH}?${asked}`, server.url))).json()) as { pictures: Record<string, { fresh: boolean }> }
     return pictures[design]?.fresh
   }
@@ -223,6 +233,31 @@ describe("a picture kept of a design whose page failed, for want of a file that 
       expect([view, await isFresh()]).toEqual([view, true])
     }
   })
+})
+
+test('a picture kept is out of date once the file comes that has its story show otherwise: a preview file, or the first stories file', async () => {
+  const BADGE = '<b>Badge</b>\n'
+  const root = await makeProject({ 'src/Badge.svelte': BADGE, 'explore/bold/src/Badge.svelte': BADGE, 'pages/home.html': '<!doctype html>\n<title>Home</title>\n' })
+  const server = await serve('.', { root, config: { views: ['src/*.svelte', 'pages/*.html'], themes: false } })
+  // One that hasn't asked for its story's file says that there's no such story, as it had gone, and its picture isn't kept
+  expect((await send(server, 'src/Badge.svelte', [`${FRAME_MODULE}?file=src/Badge.svelte`])).status).toBe(404)
+  const isFresh = await Promise.all([
+    keep(server, 'src/Badge.svelte', ['/src/Badge.svelte']),
+    keep(server, 'explore/bold/src/Badge.svelte', ['/explore/bold/src/Badge.svelte']),
+    keep(server, 'pages/home.html', ['/pages/home.html']),
+  ])
+  const areFresh = () => Promise.all(isFresh.map((each) => each()))
+  await writeFile(join(root, 'src/Other.stories.js'), '')
+  expect(await areFresh()).toEqual([true, true, true])
+  await writeFile(join(root, 'melzin.preview.js'), 'export default {}\n')
+  expect(await areFresh()).toEqual([false, false, true]) // a page has its own styles
+  await rm(join(root, 'melzin.preview.js'))
+  expect(await areFresh()).toEqual([true, true, true])
+  // The current version's own design is no more then, as its story has another address
+  await writeFile(join(root, 'src/Badge.stories.js'), "import Badge from './Badge.svelte'\nexport default { component: Badge }\nexport const AsDesigned = {}\n")
+  expect((await areFresh()).slice(1)).toEqual([false, true])
+  await server.close()
+  await rm(root, { recursive: true, force: true })
 })
 
 test("an app's plugin may look for a file that isn't there before the server has started", async () => {
