@@ -181,12 +181,12 @@ function imagesIn(doc: Document): Promise<void> {
 }
 
 /**
- * The files a page loaded from this server, as it loaded them, with its own address, and those of the pages in its
- * iframes: its picture is made again when one changes.
+ * The files a page loaded from this server, as it loaded them, with its own, whatever address its scripts have given it
+ * since, and those of the pages in its iframes: its picture is made again when one changes.
  */
-export function filesOf(win: Window, own = true): string[] {
-  const urls = new Set<string>()
-  if (own) urls.add(win.document.URL)
+export function filesOf(win: Window): string[] {
+  const [loaded] = win.performance.getEntriesByType('navigation')
+  const urls = new Set<string>([loaded?.name ?? win.document.URL])
   try {
     for (const entry of win.performance.getEntriesByType('resource')) {
       const url = new URL(entry.name)

@@ -6,15 +6,16 @@
 // A frame stays on its story: a link clicked or a form sent is logged instead of followed, and so is
 // a script's `location.href = …` or `window.open(…)`, where the browser lets a page stop it (the
 // Navigation API). What moves within the page still works: a link to a place on it, `history.pushState`,
-// a dialog's form, and whatever the view handles itself, as it does with `event.preventDefault()`.
+// a dialog's form, and whatever the view handles itself, as it does with `event.preventDefault()`. A page
+// that moved so loads again where its story is: at its frame's path, with the query it gave itself there.
 //
 // The server inlines this function's source into every frame, a story's and a plain HTML page's, after
 // the frozen clock (determinism.ts) has started `window.__melzin`, so it must not use anything from
-// outside its own body.
+// outside its own body. `params`: what names the story in the frame's address (html.ts).
 
 import type { FrameEvent, FrameState, NewFrameEvent } from './frame-state.ts'
 
-export function installEventLog(global: any): void {
+export function installEventLog(global: any, params: readonly string[]): void {
   const frame: FrameState = global.__melzin
   /** The events kept: the oldest go first. */
   const KEPT = 500
@@ -122,12 +123,55 @@ export function installEventLog(global: any): void {
     }
   }
 
-  // A script's way to another page: stopped where the browser has the Navigation API. A reload, as Vite
-  // and the frame do after a save, goes on, and so does a move within the page.
+  /** The address the page was loaded at, and the browser's own way to give it one, from before a script can put another in its place. */
+  const own = new global.URL(global.location.href)
+  const toAddress = global.history.replaceState.bind(global.history)
+  /**
+   * Where to load the page again once a script has taken it to an address that doesn't name its story; undefined while it
+   * does. At another path, it's where the page was loaded. At its own, the query stays as the script wrote it, beside the
+   * story's names: a page that keeps its step or its language there has it still, as in the app.
+   */
+  const placeAgain = (): { address: URL; state: unknown } | undefined => {
+    const address = new global.URL(global.location.href)
+    if (address.pathname !== own.pathname) return { address: own, state: null }
+    const others = params.filter((name) => address.searchParams.get(name) !== own.searchParams.get(name))
+    if (others.length === 0) return undefined
+    for (const name of others) {
+      const value = own.searchParams.get(name)
+      if (value === null) address.searchParams.delete(name)
+      else address.searchParams.set(name, value)
+    }
+    return { address, state: global.history.state }
+  }
+  const isOwn = ({ pathname, searchParams }: URL) => pathname === own.pathname && `${searchParams}` === `${own.searchParams}`
+  /**
+   * Whether it's the canvas, Vite's client or the frame's own script that loads the page again, as they do after a save,
+   * and not a script of the page's. The browser says so before location.reload() returns, so the stack has who called it:
+   * third, after this function and the listener below.
+   */
+  const isAfterSave = (): boolean => {
+    const [, , caller = ''] = String(new global.Error().stack).split('\n').filter((line) => /:\d+:\d+/.test(line))
+    return /\/(__melzin\/canvas\/\w+\.js|@vite\/client|dist\/client\/frame\.js)\b/.test(caller)
+  }
+
+  // A script's way to another page: stopped where the browser has the Navigation API. A move within the page goes on,
+  // and so does a reload, but where there's a story to load. Only a page that loads itself again has its way where it
+  // would start as it just did: its script would take it there and load it again once more, for good.
   const navigation = global.navigation
   if (navigation !== undefined && typeof navigation.addEventListener === 'function') {
     navigation.addEventListener('navigate', (event: any) => {
       if (event.defaultPrevented || !event.cancelable || event.hashChange || event.destination.sameDocument) return
+      if (event.navigationType === 'reload') {
+        const place = placeAgain()
+        if (place === undefined || (isOwn(place.address) && !isAfterSave())) return
+        event.preventDefault()
+        global.queueMicrotask(() => {
+          toAddress(place.state, '', place.address)
+          // Chromium passes over a move after too many in a few seconds, and this would go round for as long
+          if (placeAgain() === undefined) global.location.reload()
+        })
+        return
+      }
       if (event.navigationType !== 'push' && event.navigationType !== 'replace') return
       event.preventDefault()
       const url = shortUrl(event.destination.url)

@@ -73,7 +73,7 @@ import { installEventLog } from './frame-log.ts'
 import { droppedStylesheets, FRAME_MODULE, frameFile, framesAbove, letGo } from './frame-modules.ts'
 import { RELOAD_EVENT, STATUS_ATTRIBUTE, type ReloadEvent, type ViteError } from './frame-state.ts'
 import { MelzinError } from './errors.ts'
-import { FRAME_PATH, INDEX_JSON_PATH, frameErrorHtml, frameHtml, frameUrl, pageUrl, scriptJson, storyAt } from './html.ts'
+import { FRAME_PARAMS, FRAME_PATH, INDEX_JSON_PATH, frameErrorHtml, frameHtml, frameUrl, pageUrl, scriptJson, storyAt } from './html.ts'
 import { DEFAULT_PORT, PACKAGE_ROOT, VERSION } from './package.ts'
 import { asksForModule, servePageViews } from './page-views.ts'
 import { pictureFiles, type PictureFiles } from './picture-files.ts'
@@ -926,7 +926,7 @@ async function route(state: State, vite: ViteDevServer, request: IncomingMessage
       probeScript(scheme),
       `(${installDeterminism.toString()})(globalThis, ${scriptJson(`${entry.borrows ?? placeIn(file)?.path ?? file}:${story}`)}, ${DEFAULT_NOW});`,
       `(${installTimeZone.toString()})(globalThis${timeZone === undefined ? '' : `, ${scriptJson(timeZone)}`});`,
-      `(${installEventLog.toString()})(globalThis);`,
+      `(${installEventLog.toString()})(globalThis, ${scriptJson(FRAME_PARAMS)});`,
     ].join('\n'),
     module: `${FRAME_MODULE}?file=${encodeURIComponent(file)}`,
   })

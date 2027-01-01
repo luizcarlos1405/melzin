@@ -5,6 +5,8 @@
 import type { FrameState } from './frame-state.ts'
 
 export const FRAME_PATH = '/__melzin/frame'
+/** What names the story in the query of its frame (frameUrl). */
+export const FRAME_PARAMS = ['file', 'story', 'theme']
 export const INDEX_JSON_PATH = '/__melzin/index.json'
 
 /**
@@ -18,6 +20,7 @@ export function frameUrl(file: string, story: string, theme?: string): string {
 /** The query a page's frame takes at the page's own address: its story, and its theme. Melzin's names, so as not to take the page's own. */
 export const PAGE_STORY_PARAM = 'melzin-story'
 export const PAGE_THEME_PARAM = 'melzin-theme'
+export const PAGE_PARAMS = [PAGE_STORY_PARAM, PAGE_THEME_PARAM]
 
 /**
  * A plain HTML page's frame, for one of its stories: the page at its own address, so its links to its

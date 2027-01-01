@@ -110,6 +110,8 @@ const TASKS = `<script lang="ts">
 <datalist id="dates">{#each dated as { by } (by)}<option value={by?.toISOString()}></option>{/each}</datalist>
 `
 
+const HOURS = (timeZone: string) => `import Hours from './Hours.svelte'\nexport default { component: Hours, timeZone: '${timeZone}' }\nexport const AsDesigned = {}\n`
+
 /** A decorator that reads the args, around every story: an edit runs it again, and what it wraps stays. */
 const TONE = `<script>\n  let { tone, children } = $props()\n</script>\n\n<div class="tone" data-tone={tone}>{@render children()}</div>\n`
 
@@ -186,6 +188,26 @@ const PROJECT = {
     '<button onclick="null.open()">Break</button>',
     '',
   ].join('\n'),
+  // It takes the page to another address as it shows, as a router does
+  'src/Hours.svelte': "<script>history.pushState(null, '', '/polls')</script>\n\n<p>{Intl.DateTimeFormat().resolvedOptions().timeZone}</p>\n",
+  'src/Hours.stories.js': HOURS('UTC'),
+  // Each takes itself to an address of its own as it loads, and loads itself again there
+  'design/language.html': [
+    '<!doctype html>',
+    '<title>Prices</title>',
+    '<h1>Prices</h1>',
+    '<script>',
+    "  if (new URLSearchParams(location.search).get('lang') === 'de') document.querySelector('h1').textContent = 'Preise'",
+    '  else {',
+    "    history.replaceState(null, '', '?lang=de')",
+    '    location.reload()',
+    '  }',
+    '</script>',
+    '',
+  ].join('\n'),
+  'design/login.html': "<!doctype html>\n<title>Account</title>\n<script>if (location.pathname !== '/login') { history.replaceState(null, '', '/login'); location.reload() }</script>\n",
+  'design/tidy.html':
+    "<!doctype html>\n<title>Tidy</title>\n<p>Tidy</p>\n<script>if (location.search !== '') { history.replaceState(null, '', location.pathname); setTimeout(() => location.reload()) }</script>\n",
 }
 
 /** Saves a file in one step. Written in place, a busy machine's watcher may find it empty first, and the story then renders twice. */
@@ -311,6 +333,96 @@ describe.skipIf(BROWSER_PATH === undefined)('a frame in use', () => {
       ])
       expect(error).toMatchObject({ type: 'error', seq: 3, render: 1, play: false })
       expect(error?.message).toStartWith('TypeError: Cannot read properties of null')
+    })
+
+    test("a page that a script took to another address loads again at its frame's, and at its own path with the query that the script wrote", async () => {
+      /** Loads the page again, as Vite's client does after a save. Gives its address once it shows, and the state it has there. */
+      const loadedAgain = async () => {
+        await page.evaluate(() => {
+          Object.assign(window, { marker: true })
+          ;(0, eval)('location.reload()\n//# sourceURL=/@vite/client')
+        })
+        await page.waitForFunction(() => !('marker' in window) && document.readyState === 'complete')
+        await page.waitForFunction(() => document.documentElement.dataset.melzinStatus === 'ready', null, { timeout: 5000 })
+        return [page.url(), await page.evaluate(() => history.state)]
+      }
+      for (const [file, story, others, own] of [
+        ['src/Links.stories.js', 'Typical', '?story=Other&theme=dark&step=9', '?story=Typical&step=9&file=src%2FLinks.stories.js'],
+        ['design/landing.html', 'AsDesigned', '?melzin-theme=dark&melzin-story=Other&step=9', '?melzin-story=AsDesigned&step=9'],
+      ] as const) {
+        await openFrame(page, server, file, story)
+        const address = page.url()
+        const [path, names] = address.split('?')
+        await page.evaluate(() => {
+          history.pushState({ step: 2 }, '', '/moved?step=2')
+          history.replaceState = () => {} // as a router puts its own in place
+        })
+        expect(await loadedAgain()).toEqual([address, null])
+        // At its own path, its query is its own, with its story's names put back when they're gone, or others
+        const queries = [
+          [`?${names}&step=4&step=5#end`, `?${names}&step=4&step=5#end`],
+          ['?step=6&step=7#end', `?step=6&step=7&${names}#end`],
+          [others, own],
+        ] as const
+        for (const [query, kept] of queries) {
+          await page.evaluate((query) => history.replaceState({ query }, '', query), query)
+          expect(await loadedAgain()).toEqual([`${path}${kept}`, { query }])
+        }
+      }
+    })
+
+    test("a view that takes its page to another address as it shows is its story's still when Vite loads the page again, and when its frame does", async () => {
+      /** What the view says, where its page is, and whether that's another than the one marked. */
+      const shown = async () => [await page.locator('p').innerText({ timeout: 1000 }), new URL(page.url()).pathname, await page.evaluate(() => !('marker' in window))]
+      const mark = () => page.evaluate(() => Object.assign(window, { marker: true }) && undefined)
+      await openFrame(page, server, 'src/Hours.stories.js', 'AsDesigned')
+      await mark()
+      expect(await shown()).toEqual(['UTC', '/polls', false])
+      server.vite.environments.client.hot.send({ type: 'full-reload', path: '*' }) // as once the preview file is another
+      await eventually(async () => expect(await shown()).toEqual(['UTC', '/polls', true]))
+      await mark()
+      // Its modules made their times in the time zone before
+      await save(join(root, 'src/Hours.stories.js'), HOURS('Asia/Tokyo'))
+      await eventually(async () => expect(await shown()).toEqual(['Asia/Tokyo', '/polls', true]))
+      expect((await readFrame(page)).status).toBe('ready')
+    })
+
+    test('a page that takes itself to another address as it loads, and loads itself again there, does so once', async () => {
+      /** How many pages it loads, where it is in the end, and what it says. */
+      const settled = async (file: string) => {
+        const page = await browser.newPage()
+        try {
+          let loads = 0
+          page.on('response', (response) => void (response.request().isNavigationRequest() && !response.headers().location && loads++))
+          await page.goto(new URL(`/__melzin/frame?file=${encodeURIComponent(file)}&story=AsDesigned`, server.url).href, { waitUntil: 'commit' })
+          await Bun.sleep(1000)
+          const { pathname, search } = new URL(page.url())
+          return [loads, `${pathname}${search}`, await page.evaluate(() => `${document.body.innerText} ${document.documentElement.dataset.melzinStatus}`)]
+        } finally {
+          await page.close()
+        }
+      }
+      // At its own path, it's the frame of its story still
+      expect(await settled('design/language.html')).toEqual([2, '/design/language.html?lang=de&melzin-story=AsDesigned', 'Preise ready'])
+      // At another, or with no query, it isn't. Taken back by its frame, it would go there again, for good
+      expect(await settled('design/login.html')).toEqual([2, '/login', 'Cannot GET /login undefined'])
+      expect(await settled('design/tidy.html')).toEqual([2, '/design/tidy.html', 'Tidy undefined'])
+    })
+
+    test('a page that writes more addresses than the browser takes stays where it is when it loads again, and still answers', async () => {
+      // Playwright turns off the browser's limit: 200 in ten seconds
+      const limited = await launchBrowser({ ignoreDefaultArgs: ['--disable-ipc-flooding-protection'] })
+      try {
+        const page = await limited.newPage()
+        await openFrame(page, server, 'src/Links.stories.js', 'Typical')
+        await page.evaluate(() => {
+          for (let step = 0; step < 300; step++) history.replaceState(null, '', `/moved?step=${step}`)
+        })
+        await page.evaluate(() => (0, eval)('location.reload()\n//# sourceURL=/@vite/client'))
+        expect(await Promise.race([page.evaluate(() => location.pathname), Bun.sleep(5000).then(() => 'no answer')])).toBe('/moved')
+      } finally {
+        await limited.close()
+      }
     })
 
     test('a save renders the story again in place, after a move within the page too, and the log goes on, marked', async () => {

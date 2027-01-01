@@ -255,6 +255,14 @@ describe.skipIf(BROWSER_PATH === undefined)('the page a design opens on by itsel
     await writeFile(join(root, 'pages/about.html'), ABOUT('About them'))
     await eventually(async () => expect(await heading(page)).toBe('About them'), 10_000)
     expect(await marked(page)).toBe(false)
+    // And one that its script took to an address of its own, here as on the canvas
+    const canvas = await newPage()
+    await openCanvas(canvas)
+    const frames = [shown(page), canvas.frameLocator(`.frame[data-id="${about}"] iframe`)]
+    for (const frame of frames) await frame.locator('h1').evaluate(() => history.pushState(null, '', '/people'))
+    await writeFile(join(root, 'pages/about.html'), ABOUT('About me'))
+    await eventually(async () => expect(await Promise.all(frames.map((frame) => frame.locator('h1').innerText()))).toEqual(['About me', 'About me']), 10_000)
+    await close(canvas)
 
     // The story renamed: the page says its design is gone; put back, it shows again
     await page.goto(openedAt(mobile))
