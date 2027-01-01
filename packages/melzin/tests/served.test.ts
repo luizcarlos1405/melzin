@@ -10,14 +10,17 @@ import { designKey } from '../src/canvas/core/pictures.ts'
 import type { Board } from '../src/canvas/core/types.ts'
 import { BOARD_PATH, PICTURES_PATH } from '../src/canvas/paths.ts'
 import { CHANGED_PATH } from '../src/routes/paths.ts'
-import { addressesOf, answeredBy, fileAddress, filesBehind } from '../src/served.ts'
+import { addressesOf, answeredBy, asImported, fileAddress, filesBehind, passedOn } from '../src/served.ts'
 import type { MelzinServer } from '../src/server.ts'
 import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, eventually, launchBrowser, makeProject, openFrame, serve, styleOf, writeIn } from './helpers.ts'
 
 setDefaultTimeout(TEST_TIMEOUT)
 
 const SVG = (width: number) => `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="10"></svg>\n`
-/** A page of the project's, with a stylesheet of the public folder's by its address from the root, and its own files by theirs from it. */
+/**
+ * A page of the project's, with a stylesheet of the public folder's by its address from the root, and its own files by
+ * theirs from it. A browser asks for its classic script as it does for a module, as it has `crossorigin`.
+ */
 const LANDING = (heading: string, more = '') => `<!doctype html>
 <html lang="en">
   <head>
@@ -29,11 +32,18 @@ const LANDING = (heading: string, more = '') => `<!doctype html>
     <h1>${heading}</h1>
     <p>Nothing yet</p>
     <img src="img/hero.svg" alt="">
-    <script src="js/plain.js"></script>
+    <script src="js/plain.js" crossorigin></script>
+    <script type="module" src="./js/text.js"></script>
+    <script type="module">
+      import name from './js/text.js'
+      document.body.dataset.name = name
+    </script>
     <script type="module" src="./js/landing.js"></script>
   </body>
 </html>
 `
+/** A module that the page names and that its script imports, which counts its runs. */
+const TEXT = (text: string) => `globalThis.runs = (globalThis.runs ?? 0) + 1\nexport const text = '${text}'\nexport default 'text.js'\n`
 /** A view that finds an image by its address, as the browser has it. */
 const SIGN = "<script>\n  const src = new URL('./sign.svg', import.meta.url).href\n</script>\n\n<img {src} alt=\"Open\">\n"
 const PROJECT = {
@@ -49,8 +59,11 @@ const PROJECT = {
   'pages/img/hero.svg': SVG(30),
   'pages/js/plain.js': "document.body.dataset.plain = 'yes'\n",
   'pages/js/landing.js': "import { text } from './text.js'\ndocument.querySelector('p').textContent = text\n",
-  'pages/js/text.js': "export const text = 'From the script'\n",
+  'pages/js/text.js': TEXT('From the script'),
   'pages/notes.txt': 'What the pages say\n',
+  // Two pages that have the classic script as a module, in a tag and in an import
+  'other/tag.html': '<!doctype html>\n<script async type=module src="../pages/js/plain.js?v=1"></script>\n<script type="module" src="../pages/js/broken.js"></script>\n',
+  'other/import.html': "<!doctype html>\n<script type=\"module\">\n  import '../pages/js/plain.js'\n</script>\n",
   'src/Sign.svelte': SIGN,
   'src/sign.svg': SVG(5),
   'explore/bold/pages/landing.html': LANDING('The landing, bold', '\n    <link rel="stylesheet" href="bold.css">'),
@@ -113,6 +126,17 @@ describe('the addresses', () => {
     expect(answered('/explore/100%/pages/js/landing.js')).toBe('/explore/100%/pages/js/landing.js')
   })
 
+  test('a module is passed on from the one that the modules importing it have from Vite, with its default export if it has one', () => {
+    expect(asImported('/pages/a%20b/caf%C3%A9.js?v=1')).toBe('/pages/a b/café.js?v=1')
+    // One that a browser couldn't read, written so
+    for (const url of ['/pages/100%25/text.js', '/pages/a%23b.js', '/%E0%A4%A']) expect(asImported(url)).toBeUndefined()
+
+    const names = 'export * from "/text.js"\n'
+    const all = `${names}export { default } from "/text.js"\n`
+    for (const code of ['', 'export const a = 1', "export { default as a } from './b.js'", '// export default 1', "const a = 'export default 1'", 'const a = (']) expect(passedOn('/text.js', 0, code)).toBe(names)
+    for (const code of ['export default 1', 'const a = 1; export { a as default }', "export { default } from './b.js'", "export * as default from './b.js'"]) expect(passedOn('/text.js', 0, code)).toBe(all)
+  })
+
   test('the files behind one are the one it comes from, and those that would take its place', () => {
     const behind = (path: string, direction?: string) => filesBehind(path, folders(), direction)
     expect(behind('pages/landing.html')).toEqual(['pages/landing.html'])
@@ -137,8 +161,15 @@ const board = async (server: MelzinServer): Promise<Board> => (await fetch(new U
 describe('a page in a direction', () => {
   let root: string
   let server: MelzinServer
+  const MODULES = {
+    'pages/js/both.js': "import './text.js'\nimport './text.js?v=2'\n",
+    'pages/js/broken.js': 'export default (\n',
+    'public/vendor.js': 'export default 1\n',
+    // A direction with no page of its own
+    'explore/calm/pages/notes.txt': '',
+  }
   beforeAll(async () => {
-    root = await makeProject(PROJECT)
+    root = await makeProject({ ...PROJECT, ...MODULES })
     server = await serve('.', { root })
   }, HOOK_TIMEOUT)
   afterAll(async () => {
@@ -176,6 +207,55 @@ describe('a page in a direction', () => {
     expect((await get('/explore/bold/pages/nope.css', 'style'))[0]).toBe(404)
     // The public folder's own, which isn't a direction's
     expect(await get('/explore/tokyo/cover.svg', 'image')).toEqual([200, 'image/svg+xml', PROJECT['public/explore/tokyo/cover.svg']])
+  })
+
+  test('a module it asks for is passed on from the address that the modules importing it have, so that it runs once', async () => {
+    type Answer = [number, string]
+    const get = async (path: string, mode = 'cors', dest = 'script', page = BOLD): Promise<Answer> => {
+      const response = await fetch(new URL(path, server.url), { headers: { 'Sec-Fetch-Dest': dest, 'Sec-Fetch-Mode': mode, Referer: `${server.url}${page}` } })
+      return [response.status, await response.text()]
+    }
+    const from = (address: string): Answer => [200, `export * from "${address}"\nexport { default } from "${address}"\n`]
+    const itself: Answer = [200, expect.stringContaining('globalThis.runs')]
+    expect(await get('/explore/bold/pages/js/text.js')).toEqual(from('/pages/js/text.js'))
+    expect(await get('/pages/js/text.js')).toEqual(itself)
+    // A classic script, and a fetch(), have it as it is
+    expect(await get('/explore/bold/pages/js/text.js', 'no-cors')).toEqual(itself)
+    expect(await get('/explore/bold/pages/js/text.js', 'cors', 'empty')).toEqual(itself)
+    // So has one with `crossorigin`, which a browser asks for as it does for a module, whether its page names it or a
+    // script adds it: it imports and exports nothing, and no tag or import of its page has it as a module
+    for (const page of [CURRENT, 'other/none.html']) {
+      expect(await get('/explore/calm/pages/js/plain.js', 'cors', 'script', `explore/calm/${page}`)).toEqual([200, expect.stringContaining('dataset.plain')])
+    }
+    for (const [page, address] of [['other/tag.html', '/pages/js/plain.js?v=1'], ['other/import.html', '/pages/js/plain.js']] as const) {
+      expect(await get(`/explore/calm${address}`, 'cors', 'script', `explore/calm/${page}`)).toEqual([200, `export * from "${address}"\n`])
+    }
+    // One that fails says why at its own address
+    expect(await get('/explore/calm/pages/js/broken.js', 'cors', 'script', 'explore/calm/other/tag.html')).toEqual([200, 'export * from "/pages/js/broken.js"\n'])
+    expect((await get('/pages/js/broken.js'))[0]).toBe(500)
+    expect((await get('/explore/calm/pages/js/broken.js', 'cors', 'script', `explore/calm/${CURRENT}`))[0]).toBe(500)
+    expect((await get('/explore/bold/pages/js/nope.js'))[0]).toBe(404)
+    // No module imports one of the public folder, which Vite serves as it is
+    expect(await get('/explore/bold/vendor.js')).toEqual([200, MODULES['public/vendor.js']])
+
+    // Once it's saved, Vite has another address for it in the modules that import it
+    const imported = async () => [...(await get('/pages/js/both.js', 'no-cors'))[1].matchAll(/import "([^"]+)"/g)].map(([, address]) => address!)
+    expect(await imported()).toEqual(['/pages/js/text.js', '/pages/js/text.js?v=2'])
+    await writeFile(join(root, 'pages/js/text.js'), TEXT('Saved'))
+    const [plain, versioned] = await eventually(async () => {
+      const addresses = await imported()
+      expect(addresses).toEqual([expect.stringContaining('/text.js?t='), expect.stringContaining('/text.js?t=')])
+      return addresses as [string, string]
+    })
+    expect(await get('/pages/js/text.js')).toEqual(from(plain))
+    expect(await get('/explore/bold/pages/js/text.js?v=2')).toEqual(from(versioned))
+    expect(await get(plain)).toEqual(itself)
+    // And for a frame's own, which Melzin writes, and which no module imports
+    const { client } = server.vite.environments
+    const own = '/@melzin/frame.js?file=none'
+    await get(own)
+    await client.reloadModule((await client.moduleGraph.getModuleByUrl(own))!)
+    expect(await get(own)).toEqual([200, expect.stringContaining("none isn't a story file")])
   })
 
   test('a change to a file touches the pages that load it', async () => {
@@ -389,13 +469,14 @@ describe.skipIf(BROWSER_PATH === undefined)('in a browser', () => {
       margin: await styleOf(page, 'body', 'margin-top'),
       image: await page.evaluate(() => document.querySelector('img')!.naturalWidth),
       plain: await page.evaluate(() => document.body.dataset.plain),
+      module: await page.evaluate(() => [document.body.dataset.name, (globalThis as { runs?: number }).runs]),
       random: await page.evaluate(() => Math.random()),
     }
   }
 
   test("a page in a direction shows with the project's files where it has none, and once they're in place, as it did", async () => {
     const page = await browser.newPage()
-    const alike = { text: 'rgb(10, 0, 0)', margin: '0px', image: 30, plain: 'yes' }
+    const alike = { text: 'rgb(10, 0, 0)', margin: '0px', image: 30, plain: 'yes', module: ['text.js', 1] }
     const current = await shown(page, CURRENT)
     expect(current).toMatchObject({ ...alike, heading: ['The landing', 'rgb(20, 0, 0)', 'normal', 'url("/pages/img/hero.svg")'] })
     const bold = await shown(page, BOLD)
@@ -447,11 +528,14 @@ describe.skipIf(BROWSER_PATH === undefined)('in a browser', () => {
     await rm(join(root, 'explore/bold/pages/css/landing.css'))
     await eventually(async () => expect(await colors()).toEqual(['rgb(13, 0, 0)', 'rgb(13, 0, 0)']))
 
-    // Its own module loads the project's at the project's address, until the direction has that one too
-    const text = () => frame('As Designed · bold').locator('p').textContent()
+    // Its own module loads the project's at the project's address, until the direction has that one too. Each runs
+    // once, though the page names it by another address, and a save adds to the one it's imported at
+    const script = (name: string) => frame(name).locator('p').evaluate((p) => [p.textContent, (globalThis as { runs?: number }).runs])
     await write('explore/bold/pages/js/landing.js', "import { text } from './text.js'\ndocument.querySelector('p').textContent = `${text}, bold`\n")
-    await eventually(async () => expect(await text()).toBe('From the script, bold'))
-    await write('explore/bold/pages/js/text.js', "export const text = 'From its own'\n")
-    await eventually(async () => expect(await text()).toBe('From its own, bold'))
+    await eventually(async () => expect(await script('As Designed · bold')).toEqual(['From the script, bold', 1]))
+    await write('pages/js/text.js', TEXT('Saved'))
+    await eventually(async () => expect(await Promise.all(['As Designed', 'As Designed · bold'].map(script))).toEqual([['Saved', 1], ['Saved, bold', 1]]))
+    await write('explore/bold/pages/js/text.js', TEXT('From its own'))
+    await eventually(async () => expect(await script('As Designed · bold')).toEqual(['From its own, bold', 1]))
   })
 })

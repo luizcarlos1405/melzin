@@ -4,10 +4,14 @@
 // A page in a direction (explore.ts) loads its files by the paths between them, as the page it stands in for does:
 // `css/site.css` is `explore/bold/pages/css/site.css`. Where the direction hasn't that file, the project's answers,
 // so the page shows as it will once it's in its place. An address from the root, like `/site.css`, is the project's.
+//
+// A browser runs a module once for each address it has for it. Where a page names one by another address than the
+// modules that import it have, it gets one that passes theirs on, so it runs once, as it does where the page is served
+// on its own.
 
 import { existsSync, statSync } from 'node:fs'
 import { isAbsolute, join, relative, sep } from 'node:path'
-import { normalizePath } from 'vite'
+import { normalizePath, parseSync } from 'vite'
 import { pathIn, placeIn } from './explore.ts'
 import { fromRoot } from './stories.ts'
 
@@ -60,6 +64,36 @@ export function answeredBy(url: string, folders: Folders): string {
 function isDirection(name: string, root: string): boolean {
   const folder = fileAt(root, pathIn(name, ''))
   return folder !== undefined && existsSync(folder)
+}
+
+/**
+ * An address as Vite writes it in the modules that import what's there, with the files' names as they are. Undefined
+ * when it can't be read, or when a % is left in it, which a browser would take for the start of a character's code.
+ */
+export function asImported(url: string): string | undefined {
+  try {
+    const written = decodeURI(url)
+    return written.includes('%') ? undefined : written
+  } catch {
+    return undefined
+  }
+}
+
+/** Whether a script is a module by what's in it: a classic one has no import, export or import.meta. */
+export function isModule(code: string): boolean {
+  return parseSync('module.js', code).module.hasModuleSyntax
+}
+
+/**
+ * A module that passes another on, with all that it exports, from the address that the modules importing it have: its
+ * own, to which Vite adds the time it was last saved (`savedAt`, 0 when it wasn't). `code`: the other's, as `export *`
+ * leaves out a default export.
+ */
+export function passedOn(address: string, savedAt: number, code: string): string {
+  const from = JSON.stringify(savedAt === 0 ? address : address.replace(/\?|$/, (query) => `?t=${savedAt}${query && '&'}`))
+  const exported = parseSync('module.js', code).module.staticExports.flatMap(({ entries }) => entries)
+  const hasDefault = exported.some(({ exportName }) => exportName.kind === 'Default' || exportName.name === 'default')
+  return `export * from ${from}\n${hasDefault ? `export { default } from ${from}\n` : ''}`
 }
 
 /**

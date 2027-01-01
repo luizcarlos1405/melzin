@@ -13,6 +13,7 @@
 import { readFileSync, statSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { resolve } from 'node:path'
+import type { Connect } from 'vite'
 import { atTop, probeScript, withProbe } from './canvas/probe.ts'
 import { installDeterminism } from './determinism.ts'
 import { placeIn } from './explore.ts'
@@ -100,6 +101,25 @@ function fromAPage(request: IncomingMessage, context: PageViewsContext): boolean
   // One that a page in a direction links to, or has in an <iframe>, can be the project's
   const file = fileOf(context.root, answeredBy(from.pathname, context))
   return file !== undefined && (context.page(file) !== undefined || /\.css$/i.test(file))
+}
+
+/** What a page has as modules, each by its address as it's written: in a <script type="module"> tag, and in an import of its own scripts. */
+const MODULES = [
+  /<script\b(?=[^>]*\stype\s*=\s*["']?module\b)[^>]*\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi,
+  /\b(?:from|import)\s*\(?\s*(?:"([^"]*)"|'([^']*)')/g,
+]
+
+/** Whether the page that asks for a script has it as a module: a browser asks for a classic one with `crossorigin` as it does for a module. */
+export function asksForModule({ headers, originalUrl }: Connect.IncomingMessage, folders: Folders): boolean {
+  const { referer = '' } = headers
+  const page = URL.canParse(referer) ? fileOf(folders.root, answeredBy(new URL(referer).pathname, folders)) : undefined
+  const html = (page === undefined ? undefined : readText(resolve(folders.root, page))) ?? ''
+  return MODULES.flatMap((named) => [...html.matchAll(named)]).some(([, double, single, bare]) => {
+    const src = double ?? single ?? bare ?? ''
+    if (!URL.canParse(src, referer)) return false
+    const { pathname, search } = new URL(src, referer)
+    return `${pathname}${search}` === originalUrl
+  })
 }
 
 /** The file an address names, from the root, or undefined when it names none there. */

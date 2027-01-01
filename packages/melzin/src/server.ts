@@ -44,6 +44,7 @@ import {
   mergeConfig,
   normalizePath,
   searchForWorkspaceRoot,
+  type Connect,
   type Environment,
   type EnvironmentModuleNode,
   type HotPayload,
@@ -72,11 +73,11 @@ import { RELOAD_EVENT, type ReloadEvent, type ViteError } from './frame-state.ts
 import { MelzinError } from './errors.ts'
 import { FRAME_PATH, INDEX_JSON_PATH, frameErrorHtml, frameHtml, frameUrl, pageUrl, scriptJson, storyAt } from './html.ts'
 import { DEFAULT_PORT, PACKAGE_ROOT, VERSION } from './package.ts'
-import { servePageViews } from './page-views.ts'
+import { asksForModule, servePageViews } from './page-views.ts'
 import { Queues } from './queues.ts'
 import { commandRoutes, type CommandRoutes } from './routes/index.ts'
 import { isInside, scanOf, scansFile, type Scan } from './scans.ts'
-import { addressesOf, answeredBy, fileAddress, filesBehind } from './served.ts'
+import { addressesOf, answeredBy, asImported, fileAddress, filesBehind, isModule, passedOn } from './served.ts'
 import { htmlDesigns, serveHtmlFolders } from './sources/html.ts'
 import { isPage } from './sources/htmlboard.ts'
 import { storyDesigns } from './sources/stories.ts'
@@ -563,7 +564,9 @@ function melzinPlugins(state: State, canvas: CanvasRoutes, commands: CommandRout
       server.middlewares.use((request, response, next) => {
         if (request.url !== undefined) request.url = answeredBy(request.url, state.config)
         if (canvas.handle(request, response) || commands.handle(request, response) || servePageViews(request, response, pages) || serveHtmlFolders(state.config.root, state.config.html, request, response)) return
-        route(state, vite, request, response).then((handled) => handled || next(), next)
+        route(state, vite, request, response)
+          .then((handled) => handled || passOn(state, vite, request, response))
+          .then((handled) => handled || next(), next)
       })
       server.watcher.on('add', stylesheets.added)
       // The stories and the themes as they are now; then the canvases hear of the file, and of the
@@ -814,6 +817,33 @@ async function route(state: State, vite: ViteDevServer, request: IncomingMessage
     module: `${FRAME_MODULE}?file=${encodeURIComponent(file)}`,
   })
   send(response, 200, 'text/html; charset=utf-8', await vite.transformIndexHtml(request.url ?? FRAME_PATH, html))
+  return true
+}
+
+/**
+ * Answers a page that asks for a module with one that passes it on, when the modules that import it have another
+ * address for it: in a direction the project's own, and once it's saved Vite's, with the time of that. At two
+ * addresses it would run twice, with two of what it holds. Resolves to false for every other request. It isn't a
+ * plugin's module, as Vite would then know of one more that imports the other, and that takes no change in place: a
+ * save of what a view imports too would load every frame again.
+ */
+async function passOn(state: State, vite: ViteDevServer, request: Connect.IncomingMessage, response: ServerResponse): Promise<boolean> {
+  const { headers, originalUrl, url = '' } = request
+  // As a browser asks for a module, whether a <script>, a preload or an import names it
+  if (headers['sec-fetch-dest'] !== 'script' || headers['sec-fetch-mode'] !== 'cors') return false
+  const { client } = vite.environments
+  const address = asImported(url)
+  if (address === undefined) return false
+  const wasSaved = (client.moduleGraph.urlToModuleMap.get(address)?.lastHMRTimestamp ?? 0) > 0
+  if (url === originalUrl && !wasSaved) return false
+  // Of one that doesn't compile, Vite says why as the page asks for it at its own address
+  const compiled = await client.transformRequest(address).catch(() => null)
+  const module = await client.moduleGraph.getModuleByUrl(address)
+  // Not what a plugin writes, nor a file of the public folder, which Vite serves as it is
+  if (!existsFile(module?.file ?? '')) return false
+  // Nor what can be a classic script, which a browser asks for in the same way when it has `crossorigin`
+  if (!isModule(compiled?.code ?? '') && !asksForModule(request, state.config)) return false
+  send(response, 200, 'text/javascript; charset=utf-8', passedOn(address, module?.lastHMRTimestamp ?? 0, compiled?.code ?? ''))
   return true
 }
 
