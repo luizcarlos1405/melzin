@@ -16,7 +16,7 @@ import type { CheckReport } from '../src/commands/check-report.ts'
 import { DEFAULT_SIZES } from '../src/config.ts'
 import { sectionsOf, viewsShown, type ViewsRead } from '../src/directions.ts'
 import { inDirections, placeIn } from '../src/explore.ts'
-import { RELOAD_EVENT } from '../src/frame-state.ts'
+import { RELOAD_EVENT, type ReloadEvent } from '../src/frame-state.ts'
 import type { MelzinServer } from '../src/server.ts'
 import { storyDesigns } from '../src/sources/stories.ts'
 import { CHANGED_PATH } from '../src/routes/paths.ts'
@@ -746,13 +746,13 @@ describe.skipIf(BROWSER_PATH === undefined)('while the canvas is open', () => {
   /** The stories in directions, as the server lists them. */
   const listed = () => server.index.stories().flatMap(({ file, story }) => (file.startsWith('explore/') ? [`${file}:${story}`] : []))
   const text = async () => (await readFrame(page)).text
-  /** What the server tells the pages open, through Vite, from now until `stop`: not which modules nothing imports any more. */
+  /** What the server tells the pages open, through Vite, from now until `stop`: not which modules nothing imports any more, for a page that has one. */
   const told = () => {
     const { hot } = server.vite.environments.client
     const send = hot.send as (...args: unknown[]) => void
     const sent: unknown[][] = []
     hot.send = (...args: unknown[]) => {
-      if ((args[0] as { type?: string }).type !== 'prune') sent.push(args)
+      if ((args[0] as { type?: string }).type !== 'prune' && (args[1] as ReloadEvent | undefined)?.modules === undefined) sent.push(args)
       send(...args)
     }
     return { sent, stop: () => void (hot.send = send) }
@@ -967,5 +967,20 @@ describe.skipIf(BROWSER_PATH === undefined)('while the canvas is open', () => {
     await eventually(async () => expect(listed()).toEqual([]))
     expect(await shown('src/Poll.stories.js')).toEqual(before)
     expect(server.problems()).toEqual([])
+    // A frame still open on the direction asks for its module again, which loads no stories any more. From then on, a save of
+    // what it loaded, as if in the direction, is as any other: each page takes it in place
+    const { client } = server.vite.environments
+    for (const url of client.moduleGraph.urlToModuleMap.keys()) if (url.includes(encodeURIComponent('explore/bold/src/Poll.svelte'))) await client.transformRequest(url)
+    const loaded = () => page.evaluate(() => performance.timeOrigin)
+    const started = await loaded()
+    const { sent, stop } = told()
+    const stories = await readFile(join(root, 'src/Poll.stories.js'), 'utf8')
+    await write('src/Poll.stories.js', stories.replace('Closed for good', 'Closed at noon'))
+    await eventually(async () => expect(await text()).toBe(before.text.replace('Closed for good', 'Closed at noon')))
+    await write('src/Option.svelte', '<script>\n  let { label } = $props()\n</script>\n\n<li>{label}?</li>\n')
+    await eventually(async () => expect(await text()).toBe('Bold Closed at noon Pizza? Tacos? Vote now'))
+    stop()
+    expect(sent.map(([payload]) => (payload as { type?: string }).type)).toEqual(['update', 'update'])
+    expect(await loaded()).toBe(started)
   })
 })

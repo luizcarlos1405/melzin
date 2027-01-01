@@ -69,7 +69,7 @@ import { viewsShown } from './directions.ts'
 import { inDirections, placeIn } from './explore.ts'
 import { frameCallbacks } from './frame-callbacks.ts'
 import { installEventLog } from './frame-log.ts'
-import { FRAME_MODULE, frameFile, framesAbove } from './frame-modules.ts'
+import { FRAME_MODULE, frameFile, framesAbove, letGo } from './frame-modules.ts'
 import { RELOAD_EVENT, type ReloadEvent, type ViteError } from './frame-state.ts'
 import { MelzinError } from './errors.ts'
 import { FRAME_PATH, INDEX_JSON_PATH, frameErrorHtml, frameHtml, frameUrl, pageUrl, scriptJson, storyAt } from './html.ts'
@@ -485,6 +485,8 @@ function melzinPlugins(state: State, canvas: CanvasRoutes, commands: CommandRout
   let scanned: ReturnType<typeof scannedStylesheets> | undefined
   const callbacks = frameCallbacks(roots, () => vite)
   const imports = styleImports(roots)
+  /** The pages that a tab has shown by themselves, by their addresses: nobody loads one of those again but Vite's client, where its modules bring that. */
+  const alone = new Set<string>()
   /** The stories file that lends its stories to each frames' module, as it was last written, by its id: undefined for stories of its own, null when it had none to show. */
   const lenders = new Map<string, string | undefined | null>()
   const lenderOf = (id: string) => {
@@ -567,6 +569,8 @@ function melzinPlugins(state: State, canvas: CanvasRoutes, commands: CommandRout
         writes.close()
       })
       server.middlewares.use((request, response, next) => {
+        const page = request.headers['sec-fetch-dest'] === 'document' ? asImported((request.url ?? '').replace(/[?#].*$/s, '')) : undefined
+        if (page?.endsWith('.html') === true) alone.add(page)
         if (request.url !== undefined) request.url = answeredBy(request.url, state.config)
         if (canvas.handle(request, response) || commands.handle(request, response) || servePageViews(request, response, pages) || serveHtmlFolders(state.config.root, state.config.html, request, response)) return
         route(state, vite, request, response)
@@ -613,7 +617,7 @@ function melzinPlugins(state: State, canvas: CanvasRoutes, commands: CommandRout
     hotUpdate: {
       order: 'post',
       async handler(change) {
-        const { name, moduleGraph } = this.environment
+        const { name, moduleGraph, hot } = this.environment
         if (name !== 'client') return undefined // where the frames are
         const changed = new Set(change.modules)
         // A stylesheet that missed the file that came wasn't compiled, nor the component whose own it is
@@ -628,13 +632,18 @@ function melzinPlugins(state: State, canvas: CanvasRoutes, commands: CommandRout
           if (frames !== undefined) changed.add(frames)
         }
         const importers = directions.outdatedBy(change, moduleGraph)
-        if (importers.length === 0) return [...changed]
+        const { modules: told, addresses } = letGo(changed, moduleGraph)
+        if (addresses.length > 0) {
+          hot.send(RELOAD_EVENT, { files: [], modules: addresses } satisfies ReloadEvent)
+          for (const path of alone) hot.send({ type: 'full-reload', path })
+        }
+        if (importers.length === 0) return told
 
         for (const module of [...changed, ...importers]) moduleGraph.invalidateModule(module)
         const again = new Set(importers.flatMap((module) => framesAbove(module)))
         loadAgain(again)
         // The others hear of it from Vite, as of any other change
-        return [...changed].filter((module) => {
+        return told.filter((module) => {
           const frames = framesAbove(module)
           return frames.length === 0 || frames.some((frame) => !again.has(frame))
         })
@@ -741,7 +750,8 @@ function scannedStylesheets(state: State, vite: ViteDevServer, sent: () => void)
  * Sees what Vite sends to the pages open, as it tells no plugin of it. It notes when they're told to load again, for the
  * commands (routes/reloads.ts): Vite tells them all (`full-reload`) when it optimized packages anew, when the server
  * does as the preview file changes, and when a change reaches no module that takes it in place; and the server tells a
- * direction's frames, as a file they load gives way to another. And it says which frames an error is for.
+ * direction's frames, as a file they load gives way to another. It has the root's index.html load again alone: an app shows
+ * it at all its addresses, so Vite's client takes it for every page. And it says which frames an error is for.
  */
 function followSent(state: State, vite: ViteDevServer): void {
   const { hot, moduleGraph } = vite.environments.client
@@ -754,6 +764,8 @@ function followSent(state: State, vite: ViteDevServer): void {
     const [payload] = args as [string | HotPayload]
     if (payload === RELOAD_EVENT || (typeof payload === 'object' && payload.type === 'full-reload')) state.reloadedAt = performance.now()
     if (typeof payload === 'object' && payload.type === 'error' && payload.err.id !== undefined) send({ ...payload, err: { ...payload.err, frames: framesOf(payload.err.id) } } satisfies HotPayload & ViteError)
+    // The client leaves out a path's first character to see which page it names
+    else if (typeof payload === 'object' && payload.type === 'full-reload' && payload.path === '/index.html') send({ ...payload, path: '.index.html' } satisfies HotPayload)
     else send(...args)
   }) as typeof hot.send
 }

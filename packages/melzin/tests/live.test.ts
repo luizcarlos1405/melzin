@@ -104,6 +104,36 @@ async function savesOfSign(root: string, server: MelzinServer, browser: Browser)
   await page.close()
 }
 
+/** A view that says the day, with parts that do too. One has a file of its own besides, and the other one that has the day too. And a script that only pages without a frame run. */
+const DAY = (...parts: string[]) => `<script>\n  import { day } from './day.js'\n${parts.map((part) => `  import ${part} from './${part}.svelte'\n`).join('')}</script>\n\n<p>{day}${parts.map((part) => ` <${part} />`).join('')}</p>\n`
+const DAYS = {
+  'src/week.js': "export const today = 'Monday'\n",
+  'src/day.js': "export { today as day } from './week.js'\n",
+  'src/word.js': "export const word = 'this'\n",
+  'src/own.js': "export { today as own } from './week.js'\n",
+  'src/First.svelte': "<script>\n  import { day } from './day.js'\n  import { word } from './word.js'\n</script>\n\n<b>{word} {day}</b>\n",
+  'src/Second.svelte': "<script>\n  import { day } from './day.js'\n  import { own } from './own.js'\n</script>\n\n<i>{day} {own}</i>\n",
+  'src/Day.svelte': DAY('First', 'Second'),
+  'src/Day.stories.js': "import Day from './Day.svelte'\nimport './day.css'\nexport default { component: Day }\nexport const Plain = {}\n",
+  'src/day.css': "@import './reset.css';\n@import './ink.css';\n",
+  'src/reset.css': 'p { margin: 0 }\n',
+  'src/ink.css': 'p { color: rgb(1, 0, 0) }\n',
+  'src/linked.css': 'p { margin: 1px }\n',
+  'src/script.js': "import { today } from './week.js'\ndocument.title = today\n",
+}
+
+/** A view that loads a script by its address, and has a page in an <iframe> that loads one too, with Vite's client, as it imports a stylesheet. */
+const INNER = (text: string) => `import './inner.css'\ndocument.querySelector('p').textContent = '${text}'\n`
+const ADDRESSED = {
+  'src/Addressed.svelte': '<svelte:head><script type="module" src="/src/addressed.js"></script></svelte:head>\n\n<iframe title="Inner" src="/index.html"></iframe>\n',
+  'src/Addressed.stories.js': "import Addressed from './Addressed.svelte'\nexport default { component: Addressed }\nexport const Plain = {}\n",
+  'src/addressed.js': "import { word } from './spoken.js'\ndocument.documentElement.dataset.word = word\n",
+  'src/spoken.js': "export const word = 'one'\n",
+  'public/index.html': '<!doctype html>\n<title>Inner</title>\n<p></p>\n<script type="module" src="/src/inner.js"></script>\n',
+  'src/inner.js': INNER('one'),
+  'src/inner.css': 'p { margin: 0 }\n',
+}
+
 /** A view with a part and a stylesheet, each right, and saying a number. */
 const WHOLE = {
   'View.stories.js': () => "import View from './View.svelte'\nexport default { component: View }\nexport const Plain = {}\n",
@@ -157,6 +187,15 @@ const SLOWS = {
   ...Object.fromEntries(Array.from({ length: 300 }, (_, index) => [`src/slow/${index}.ts`, index === 299 ? 'export interface Props { online?: boolean }\n' : `export type { Props } from './${index + 1}.ts'\n`])),
 }
 
+/** A view that says what its worker tells it, as the page starts. */
+const WORK = (text: string) => `postMessage('${text}')\n`
+const WORKING = {
+  'src/Working.svelte':
+    "<script>\n  let said = $state('')\n  const worker = new Worker(new URL('./work.js', import.meta.url), { type: 'module' })\n  worker.onmessage = ({ data }) => (said = data)\n</script>\n\n<p>{said}</p>\n",
+  'src/Working.stories.js': "import Working from './Working.svelte'\nexport default { component: Working }\nexport const Plain = {}\n",
+  'src/work.js': WORK('One'),
+}
+
 /** A story that shows all the same when a file it loads on the side is broken, once Vite has said so. */
 const ON_THE_SIDE = {
   'src/Aside.stories.js':
@@ -174,7 +213,7 @@ describe.skipIf(BROWSER_PATH === undefined)('a story, as its files are saved', (
   const pages: Record<'typical' | 'clicked' | 'other', Page> = {} as never
 
   beforeAll(async () => {
-    root = await makeProject({ ...PROJECT, ...CARDS, ...SIGNS, ...BROKEN_VIEWS, ...ON_THE_SIDE })
+    root = await makeProject({ ...PROJECT, ...CARDS, ...SIGNS, ...DAYS, ...ADDRESSED, ...BROKEN_VIEWS, ...ON_THE_SIDE })
     server = await serveProject(root)
     browser = await launchBrowser()
     for (const [name, file, story] of [
@@ -272,6 +311,102 @@ describe.skipIf(BROWSER_PATH === undefined)('a story, as its files are saved', (
 
   test('what a story could not load as its frame opened shows once it is put right, or written', () => putRight(root, server, browser))
 
+  test("a save is taken in place, though no frame uses the file, or one that imports it", async () => {
+    const [page, other] = [await browser.newPage(), await browser.newPage()]
+    await openFrame(page, server, 'src/Day.stories.js', 'Plain')
+    await openFrame(other, server, 'src/Other.stories.js', 'Plain')
+    const mark = (each: Page) => each.evaluate(() => Object.assign(window, { marker: true }))
+    await Promise.all([page, other].map(mark))
+    const isSame = (each = page) => each.evaluate(() => 'marker' in window)
+    /** One that used the file before loads again, once, as it can't tell that it hasn't loaded it by its address. */
+    const loadsOnce = async () => {
+      await eventually(async () => expect([await isSame(), (await readFrame(page)).status]).toEqual([false, 'ready']))
+      await mark(page)
+    }
+    const save = (file: string, content: string) => writeFile(join(root, 'src', file), content)
+    const saved = async (file: string, content: string, text: string) => {
+      await save(file, content)
+      await eventually(async () => expect([(await readFrame(page)).text, await isSame()]).toEqual([text, true]), 5000)
+    }
+    const today = (name: string, text: string) => saved('week.js', `export const today = '${name}'\n`, text)
+    await saved('Day.svelte', DAY('Second'), 'Monday Monday Monday')
+    // Used again at once, it takes the saves of its own file
+    await saved('Day.svelte', DAY('First', 'Second'), 'Monday this Monday Monday Monday')
+    await saved('word.js', "export const word = 'that'\n", 'Monday that Monday Monday Monday')
+    // One that nothing uses any more, which is as it is now once it's used again, and takes saves as before
+    await saved('Day.svelte', DAY('Second'), 'Monday Monday Monday')
+    await save('word.js', "export const word = 'the'\n")
+    await loadsOnce()
+    await save('word.js', "export const word = 'a'\n")
+    await Bun.sleep(300)
+    await save('word.js', "export const word = 'the'\n")
+    await today('Tuesday', 'Tuesday Tuesday Tuesday')
+    await saved('Day.svelte', DAY('First', 'Second'), 'Tuesday the Tuesday Tuesday Tuesday')
+    await saved('word.js', "export const word = 'this'\n", 'Tuesday this Tuesday Tuesday Tuesday')
+    // What one that's gone used, and nothing else
+    await saved('Day.svelte', DAY(), 'Tuesday')
+    await rm(join(root, 'src', 'Second.svelte'))
+    await loadsOnce()
+    await today('Thursday', 'Thursday')
+    // A stylesheet that another one imported, which Vite forgets while that one still imports any, and a plain page's script
+    await save('day.css', "@import './reset.css';\np { color: rgb(2, 0, 0) }\n")
+    await eventually(async () => expect(await styleOf(page, 'p', 'color')).toBe('rgb(2, 0, 0)'))
+    await fetch(new URL('/src/script.js', server.url), { headers: { 'Sec-Fetch-Dest': 'script' } })
+    await save('ink.css', 'p { color: rgb(3, 0, 0) }\n')
+    await save('script.js', `${DAYS['src/script.js']}\n`)
+    await save('First.svelte', `${DAYS['src/First.svelte']}\n`)
+    await Bun.sleep(300)
+    await today('Friday', 'Friday')
+    // A stylesheet that a page links takes its own saves, though no module imports it
+    await page.addStyleTag({ url: new URL('/src/linked.css', server.url).href })
+    for (const px of [1, 2]) {
+      await save('linked.css', `p { margin: ${px}px }\n`)
+      await eventually(async () => expect([await styleOf(page, 'p', 'margin-top'), await isSame()]).toEqual([`${px}px`, true]), 5000)
+    }
+    expect(await isSame(other)).toBe(true)
+    await Promise.all([page, other].map((each) => each.close()))
+  })
+
+  test('a module that a page loads by its address, which nothing imports, has that page load again as it is saved, and no other', async () => {
+    const [page, other, tab] = [await browser.newPage(), await browser.newPage(), await browser.newPage()]
+    const save = (file: string, content: string) => writeFile(join(root, 'src', file), content)
+    const inner = page.frameLocator('iframe').locator('p')
+    await openFrame(page, server, 'src/Addressed.stories.js', 'Plain')
+    await openFrame(other, server, 'src/Other.stories.js', 'Plain')
+    await other.evaluate(() => Object.assign(window, { marker: true }))
+    for (const word of ['two', 'three']) {
+      await save('spoken.js', `export const word = '${word}'\n`)
+      await eventually(async () => expect(await page.evaluate(() => document.documentElement.dataset.word)).toBe(word))
+    }
+    // With a mistake in it, and put right
+    await save('addressed.js', "import { word } from './spoken.js'\ndocument.documentElement.dataset.word = `${word} {\n")
+    await eventually(async () => expect(await page.evaluate(() => document.documentElement.dataset.word)).toBeUndefined())
+    await save('addressed.js', "import { word } from './spoken.js'\ndocument.documentElement.dataset.word = `${word} more`\n")
+    await eventually(async () => expect(await page.evaluate(() => document.documentElement.dataset.word)).toBe('three more'))
+    // That of a page in its <iframe>, which is then open in a tab of its own too, and hears of saves once it's connected
+    await save('inner.js', INNER('two'))
+    await eventually(async () => expect(await inner.innerText()).toBe('two'))
+    const isConnected = tab.waitForEvent('console', (message) => message.text() === '[vite] connected.')
+    await tab.goto(new URL('/index.html', server.url).href)
+    await isConnected
+    await save('inner.js', INNER('three'))
+    await eventually(async () => expect([await inner.innerText(), await tab.locator('p').innerText()]).toEqual(['three', 'three']))
+    // It takes the saves of a stylesheet in place, as every page does
+    await tab.evaluate(() => Object.assign(window, { marker: true }))
+    await save('inner.css', 'p { margin: 3px }\n')
+    await eventually(async () => expect(await Promise.all([styleOf(tab, 'p', 'margin-top'), inner.evaluate((element) => getComputedStyle(element).marginTop)])).toEqual(['3px', '3px']))
+    await Bun.sleep(300)
+    const areSame = () => Promise.all([tab, other].map((each) => each.evaluate(() => 'marker' in window)))
+    expect(await areSame()).toEqual([true, true])
+    // An app's own index.html has the page at its address load again, and no story
+    await writeFile(join(root, 'index.html'), '<!doctype html>\n<title>App</title>\n')
+    await eventually(async () => expect(await areSame()).toEqual([false, true]))
+    await Bun.sleep(300)
+    expect(await areSame()).toEqual([false, true])
+    await rm(join(root, 'index.html'))
+    await Promise.all([page, other, tab].map((each) => each.close()))
+  })
+
   test('a stylesheet saved changes the frames in place, without rendering their stories again', async () => {
     const status = () => pages.clicked.evaluate(() => Object.assign(window, { statuses: [] as string[] }))
     await status()
@@ -341,6 +476,7 @@ describe.skipIf(BROWSER_PATH === undefined)("a story, with the app's own Vite co
       ...SIGNS,
       ...BROKEN_VIEWS,
       ...SLOWS,
+      ...WORKING,
     })
     await mkdir(join(root, 'node_modules', '@sveltejs'))
     const plugin = join('node_modules', '@sveltejs', 'vite-plugin-svelte')
@@ -368,6 +504,16 @@ describe.skipIf(BROWSER_PATH === undefined)("a story, with the app's own Vite co
   test("a component's own styles show as saved, not as in the save before", () => savesOfSign(root, server, browser))
 
   test('what a story could not load as its frame opened shows once it is put right, or written', () => putRight(root, server, browser))
+
+  test("a worker's file saved has the pages load again, as nothing else starts the worker anew", async () => {
+    const page = await browser.newPage()
+    await openFrame(page, server, 'src/Working.stories.js', 'Plain')
+    for (const text of ['One', 'Two']) {
+      await writeFile(join(root, 'src', 'work.js'), WORK(text))
+      await eventually(async () => expect((await readFrame(page)).text).toBe(text), 5000)
+    }
+    await page.close()
+  })
 
   test('a save reaches a page open on the component when something else asks for the component first', async () => {
     const page = await browser.newPage()

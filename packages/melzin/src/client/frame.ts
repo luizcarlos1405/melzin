@@ -177,8 +177,8 @@ export async function renderFrame(options: FrameOptions): Promise<void> {
       if (scripts.includes(self)) return
       if (scripts.some(loaded) || (updated.length > 0 && window.__melzin.failedWhile === 'loading')) location.reload()
     })
-    options.hot.on(RELOAD_EVENT, ({ files }) => {
-      if (files.includes(options.file)) location.reload()
+    options.hot.on(RELOAD_EVENT, ({ files, modules = [] }) => {
+      if (files.includes(options.file) || modules.some((url) => hasLoaded(window, moduleOf(url)))) location.reload()
     })
     options.hot.on('vite:error', ({ err }) => dropOthers(err.frames?.includes(options.file) !== false))
   }
@@ -463,6 +463,16 @@ function moduleOf(url: string): string {
 /** Whether the page has loaded a module (the probe keeps the list of everything it loaded). */
 function loaded(module: string): boolean {
   return performance.getEntriesByType('resource').some((entry) => moduleOf(entry.name) === module)
+}
+
+/** Whether a page has loaded a module, or one in its iframes has. */
+function hasLoaded(win: Window, module: string): boolean {
+  try {
+    if (win.performance.getEntriesByType('resource').some((entry) => moduleOf(entry.name) === module)) return true
+  } catch {
+    return false // another site's page
+  }
+  return Array.from({ length: win.length }, (_, at) => win[at]!).some((inner) => hasLoaded(inner, module))
 }
 
 function storyContext(story: ComposedStory, canvasElement: HTMLElement, abortSignal: AbortSignal, args: Args, leftOut: readonly string[], log: CallbackLog): StoryContext {

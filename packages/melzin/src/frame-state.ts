@@ -188,6 +188,8 @@ export const RELOAD_EVENT = 'melzin:reload'
 export interface ReloadEvent {
   /** The story files, from the project's root. */
   files: string[]
+  /** And those that have loaded one of these modules, by their addresses: nothing imports them, so the server can't tell whose they are. */
+  modules?: string[]
 }
 
 /** An error of Vite's, which it sends to every page open, with what the server adds. */
