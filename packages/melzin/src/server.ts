@@ -590,6 +590,12 @@ function melzinPlugins(state: State, canvas: CanvasRoutes, commands: CommandRout
       server.watcher.on('change', changed(false))
       server.watcher.on('unlink', changed(true))
     },
+    // A module that imports a file that isn't there fails, so a page that loads it doesn't ask for the file, and isn't
+    // among those that use it. Vite tries such modules again as a file comes, and their pages load again with them.
+    // A page in a direction can have asked for the project's at a place of its own, and failed at it.
+    hotUpdate({ type, modules }) {
+      if (type === 'create') canvas.changed(modules.flatMap(({ url }) => addressesOf(join(state.config.root, url.replace(/\?.*$/s, '')), state.config, directionsOf(state))))
+    },
   }
   // A save that changes which callbacks the frames leave out sends them their module, written anew. Vite
   // awaits this before it tells the frames, and might tell them nothing of a view whose types alone changed.

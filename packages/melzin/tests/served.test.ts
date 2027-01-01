@@ -19,7 +19,7 @@ setDefaultTimeout(TEST_TIMEOUT)
 const SVG = (width: number) => `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="10"></svg>\n`
 /**
  * A page of the project's, with a stylesheet of the public folder's by its address from the root, and its own files by
- * theirs from it. A browser asks for its classic script as it does for a module, as it has `crossorigin`.
+ * theirs from it, one with a query. A browser asks for its classic script as it does for a module, as it has `crossorigin`.
  */
 const LANDING = (heading: string, more = '') => `<!doctype html>
 <html lang="en">
@@ -38,7 +38,7 @@ const LANDING = (heading: string, more = '') => `<!doctype html>
       import name from './js/text.js'
       document.body.dataset.name = name
     </script>
-    <script type="module" src="./js/landing.js"></script>
+    <script type="module" src="./js/landing.js?version=1"></script>
   </body>
 </html>
 `
@@ -558,5 +558,20 @@ describe.skipIf(BROWSER_PATH === undefined)('in a browser', () => {
     await eventually(async () => expect(await Promise.all(['As Designed', 'As Designed · bold'].map(script))).toEqual([['Saved', 1], ['Saved, bold', 1]]))
     await write('explore/bold/pages/js/text.js', TEXT('From its own'))
     await eventually(async () => expect(await script('As Designed · bold')).toEqual(['From its own, bold', 1]))
+
+    // A module that imports a file that's yet to come fails, so the page doesn't ask for that one
+    await write('pages/js/landing.js', "import './parts/late.js'\n")
+    await eventually(async () => expect(await script('As Designed')).toEqual(['Nothing yet', 1]))
+    await write('pages/js/parts/late.js', "document.querySelector('p').textContent = 'Late'\n")
+    await eventually(async () => expect(await script('As Designed')).toEqual(['Late', 1]))
+
+    // Nor does a direction's, which has the project's module at an address of the direction's: the server can't tell that
+    // it's a module, and pass on the one at the project's, when a <base> says where the page's files are
+    const BASED = '<!doctype html>\n<title>Based</title>\n<base href="../">\n<p>Nothing yet</p>\n<script type="module" src="js/based.js"></script>\n'
+    for (const file of ['pages/js/based.js', 'pages/deep/based.html', 'explore/bold/pages/deep/based.html']) await write(file, file.endsWith('.js') ? "import './parts/based.js'\n" : BASED)
+    const based = () => Promise.all(['/pages', '/explore/bold/pages'].map((folder) => canvas.frameLocator(`iframe[src^="${folder}/deep/based.html"]`).locator('p').textContent()))
+    await eventually(async () => expect(await based()).toEqual(['Nothing yet', 'Nothing yet']))
+    await write('pages/js/parts/based.js', "document.querySelector('p').textContent = 'Late'\n")
+    await eventually(async () => expect(await based()).toEqual(['Late', 'Late']))
   })
 })
