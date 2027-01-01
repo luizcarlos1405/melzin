@@ -7,7 +7,7 @@
 import { extname, join } from 'node:path'
 import { isCSSRequest, normalizePath, type EnvironmentModuleGraph, type EnvironmentModuleNode, type HotUpdateOptions, type Plugin, type ResolvedConfig } from 'vite'
 import { addressesIn } from './analyzer/loads.ts'
-import { addressesInDirection, importerIn, inPlaceOf, outdatedBy, resolveInDirection, sourcesInDirection, stylesInDirection, type Importer } from './direction-imports.ts'
+import { addressesInDirection, importerIn, inPlaceOf, namedInTurn, outdatedBy, resolveInDirection, sourcesInDirection, stylesInDirection, type Importer, type NamedFile } from './direction-imports.ts'
 import { pathIn } from './explore.ts'
 import { stampIn, TAILWIND_LANGS, type Stamp } from './stamp.ts'
 
@@ -29,9 +29,9 @@ export function directionPlugin(roots: readonly string[]): DirectionPlugin {
   let config: ResolvedConfig
   let stamp: Stamp
   /**
-   * The files that the styles of each component in a direction name, by its id, as it was last compiled, and whether
-   * they weren't the same the time before. Vite may know of none of them: a preprocessor puts a stylesheet that they
-   * import in the component's own, and tells the Svelte plugin alone.
+   * The files that the styles of each component in a direction name, and those that they do in turn, by its id, as it
+   * was last compiled, and whether they weren't the same the time before. Vite may know of none of them: a preprocessor
+   * puts a stylesheet that they import in the component's own, and tells the Svelte plugin alone.
    */
   const components = new Map<string, { files: ReadonlySet<string>; areOthers: boolean }>()
 
@@ -57,14 +57,12 @@ export function directionPlugin(roots: readonly string[]): DirectionPlugin {
           if (!isComponent && (!isCSSRequest(id) || AS_DATA.test(id))) return undefined
           const from = importerIn(id, roots)
           if (from === undefined) return undefined
-          const files = new Set<string>()
+          const named: NamedFile[] = []
           const placed = (text: string, lang: string) => {
             const styles = stylesInDirection(text, from, config.resolve.alias, lang)
-            for (const { file, kind } of styles.files) {
-              files.add(file)
-              // Tailwind's PostCSS plugin tells of the files it read the time before. Vite finds a url()'s by itself
-              if (!isComponent && kind !== 'file') this.addWatchFile(file)
-            }
+            named.push(...styles.files)
+            // Tailwind's PostCSS plugin tells of the files it read the time before. Vite finds a url()'s by itself
+            if (!isComponent) for (const { file, kind } of styles.files) if (kind !== 'file') this.addWatchFile(file)
             if (!TAILWIND_LANGS.has(lang)) return styles.text
             const isComponents = COMPONENT.test(from.path)
             const sourced = isComponents ? styles.text : sourcesInDirection(styles.text, from)
@@ -73,6 +71,7 @@ export function directionPlugin(roots: readonly string[]): DirectionPlugin {
           }
           const placedCode = isComponent ? withOwnStyles(code, placed) : placed(code, COMPONENT.test(from.path) ? 'css' : extname(from.path).slice(1))
           if (isComponent) {
+            const files = namedInTurn(named, roots, config.resolve.alias)
             const before = components.get(id)?.files ?? files
             components.set(id, { files, areOthers: before.size !== files.size || [...files].some((file) => !before.has(file)) })
           }

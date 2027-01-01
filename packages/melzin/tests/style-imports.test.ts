@@ -1,0 +1,170 @@
+// What stylesheets import (style-imports.ts): one that comes after another looked for it, in a real browser and compiled
+// in each way that a project may compile its styles; then what Vite finds for them, in a direction and elsewhere.
+
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { dirname, join, relative } from 'node:path'
+import type { Browser } from 'playwright-core'
+import { resolveConfig, type HotPayload, type ResolvedConfig } from 'vite'
+import { startServer } from '../src/server.ts'
+import { styleImports, type StyleImports } from '../src/style-imports.ts'
+import { BROWSER_PATH, HOOK_TIMEOUT, STYLE_SETUPS, TEST_TIMEOUT, eventually, launchBrowser, linkPackages, makeProject, openFrame, readFrame, serve, styleOf } from './helpers.ts'
+
+setDefaultTimeout(TEST_TIMEOUT)
+
+/** Views that wait for late.css: one's own styles import it, one has it in a stylesheet that its script imports, and one's refer to it, as only Tailwind reads. */
+const WAITING: Record<string, { files: Record<string, string>; isTailwind?: true }> = {
+  own: { files: { 'View.svelte': "<p>Text</p>\n\n<style>\n  @import './late.css';\n  p { margin: 0 }\n</style>\n" } },
+  script: { files: { 'View.svelte': "<script>\n  import './view.css'\n</script>\n\n<p>Text</p>\n", 'view.css': "@import './late.css';\np { margin: 0 }\n" } },
+  referring: { files: { 'View.svelte': "<p>Text</p>\n\n<style>\n  @reference './late.css';\n  p { @apply wide; }\n</style>\n" }, isTailwind: true },
+}
+const LATE = (px: number) => `p { letter-spacing: ${px}px }\n`
+const LATE_UTILITY = (px: number) => `@utility wide {\n  letter-spacing: ${px}px;\n}\n`
+const STORIES = "import View from './View.svelte'\nexport default { component: View }\nexport const AsDesigned = {}\n"
+
+describe.skipIf(BROWSER_PATH === undefined)('a stylesheet written after another looked for it shows in the frame open, and its saves do too', () => {
+  let browser: Browser
+  beforeAll(async () => {
+    browser = await launchBrowser()
+  }, HOOK_TIMEOUT)
+  afterAll(async () => {
+    await browser?.close()
+  }, HOOK_TIMEOUT)
+
+  for (const [how, { files, packages, missesSaves }] of Object.entries(STYLE_SETUPS)) {
+    test(`compiled ${how}`, async () => {
+      // Its PostCSS plugin looks for what a stylesheet refers to by itself, and says for four seconds that it isn't there
+      const waiting = Object.entries(WAITING).filter(([, { isTailwind }]) => isTailwind !== true || packages.includes('@tailwindcss/vite'))
+      const root = await makeProject({
+        ...files,
+        ...Object.fromEntries(waiting.flatMap(([name, { files }]) => Object.entries({ ...files, 'View.stories.js': STORIES }).map(([file, text]) => [`src/${name}/${file}`, text]))),
+      })
+      await linkPackages(root, packages)
+      const server = await startServer({ root, port: 0, logLevel: 'silent', cacheDir: join(root, 'node_modules', '.cache', 'melzin'), browser: null })
+      try {
+        for (const [name, { isTailwind }] of waiting) {
+          const page = await browser.newPage()
+          expect([name, (await openFrame(page, server, `src/${name}/View.stories.js`, 'AsDesigned')).status]).toEqual([name, 'error'])
+          for (const px of name === 'own' && missesSaves === true ? [1] : [1, 2, 3]) {
+            await writeFile(join(root, 'src', name, 'late.css'), (isTailwind === true ? LATE_UTILITY : LATE)(px))
+            await eventually(async () => expect([name, (await readFrame(page)).status, await styleOf(page, 'p', 'letter-spacing')]).toEqual([name, 'ready', `${px}px`]), 5000)
+          }
+          await page.close()
+        }
+      } finally {
+        await server.close()
+        await rm(root, { recursive: true, force: true })
+      }
+    })
+  }
+})
+
+test("the frames that wait for it are told, and no page loads again for a component that nothing imports any more", async () => {
+  const root = await makeProject({ 'src/View.svelte': WAITING.script!.files['View.svelte']!, 'src/view.css': WAITING.script!.files['view.css']!, 'src/View.stories.js': STORIES, 'src/Old.svelte': '<p>Old</p>\n' })
+  const server = await serve('.', { root })
+  try {
+    const { moduleGraph, hot } = server.vite.environments.client
+    // As a page would ask for them
+    const ask = (address: string) => server.vite.environments.client.transformRequest(address).catch(() => null)
+    for (const address of ['/@melzin/frame.js?file=src%2FView.stories.js', '/src/View.stories.js', '/src/View.svelte', '/src/view.css', '/src/Old.svelte']) await ask(address)
+    for (const module of moduleGraph.getModulesByFile(join(root, 'src/Old.svelte'))!) moduleGraph.invalidateModule(module)
+
+    const sent: HotPayload[] = []
+    hot.send = ((payload: HotPayload) => void sent.push(payload)) as typeof hot.send
+    await writeFile(join(root, 'src/late.css'), LATE(1))
+    await eventually(async () => expect(sent.flatMap((payload) => (payload.type === 'update' ? payload.updates.map(({ path }) => path) : []))).toContain('/@melzin/frame.js?file=src%2FView.stories.js'))
+    expect(sent.map(({ type }) => type)).not.toContain('full-reload')
+  } finally {
+    await server.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+describe('what stylesheets import', () => {
+  let root: string
+  let config: ResolvedConfig
+  let imports: StyleImports
+  beforeAll(async () => {
+    const both = ['src/own.css', 'src/lib/own.css', 'src/_colors.scss']
+    const files = [...both, 'src/tokens.css', 'src/lib/tokens.css', 'src/_mixins.scss', ...[...both, 'src/new.css'].map((file) => `explore/bold/${file}`)]
+    root = await makeProject({
+      ...Object.fromEntries(files.map((file) => [file.replace('src/', 'packages/app/src/'), ''])),
+      // A package that only the app has, in a monorepo with Melzin at its root
+      'packages/app/node_modules/theme/package.json': '{ "name": "theme", "version": "1.0.0", "style": "index.css" }\n',
+      'packages/app/node_modules/theme/index.css': '',
+    })
+    imports = styleImports([root])
+    config = await resolveConfig({ root, configFile: false, logLevel: 'silent', resolve: { alias: { $lib: join(root, 'packages/app/src/lib') } }, plugins: [imports.plugin] }, 'serve')
+  }, HOOK_TIMEOUT)
+  afterAll(async () => {
+    if (root !== undefined) await rm(root, { recursive: true, force: true })
+  }, HOOK_TIMEOUT)
+
+  /** As Vite looks for what CSS names, and Sass. */
+  const CSS = { extensions: ['.css'], mainFields: ['style'], conditions: ['style'], tryIndex: false, preferRelative: true }
+  const SASS = { extensions: ['.scss', '.css'], mainFields: ['sass', 'style'], conditions: ['sass', 'style'], tryIndex: true, tryPrefix: '_', preferRelative: true }
+  /** Where each of the names in a stylesheet leads, by its path from the app's folder or the direction's: null when nowhere. */
+  const leadsTo = async (names: string[], importer: string, options: object, aliasOnly = false) => {
+    const resolve = config.createResolver(options)
+    const found = await Promise.all(names.map((name) => resolve(name, join(root, importer), aliasOnly)))
+    return Object.fromEntries(names.map((name, index) => [name, found[index] === undefined ? null : relative(root, found[index]).replace('packages/app/', '')]))
+  }
+  const [APP, BOLD] = ['packages/app/src', 'explore/bold/packages/app/src']
+
+  test("is the direction's file where it has one, else the project's, and a package that its place has", async () => {
+    const names = ['./own.css', './tokens.css', './new.css', 'own.css', 'tokens.css', 'new.css', '$lib/own.css', '$lib/tokens.css', '/packages/app/src/own.css', 'theme', './nope.css', 'nope.css']
+    expect(await leadsTo(names, `${BOLD}/*`, CSS)).toEqual({
+      './own.css': 'explore/bold/src/own.css',
+      './tokens.css': 'src/tokens.css',
+      './new.css': 'explore/bold/src/new.css',
+      'own.css': 'explore/bold/src/own.css',
+      'tokens.css': 'src/tokens.css',
+      'new.css': 'explore/bold/src/new.css',
+      '$lib/own.css': 'explore/bold/src/lib/own.css',
+      '$lib/tokens.css': 'src/lib/tokens.css',
+      '/packages/app/src/own.css': 'explore/bold/src/own.css',
+      theme: 'node_modules/theme/index.css',
+      './nope.css': null,
+      'nope.css': null,
+    })
+    expect(await leadsTo(['./colors', 'colors', './mixins', 'mixins'], `${BOLD}/poll.scss`, SASS)).toEqual({
+      './colors': 'explore/bold/src/_colors.scss',
+      colors: 'explore/bold/src/_colors.scss',
+      './mixins': 'src/_mixins.scss',
+      mixins: 'src/_mixins.scss',
+    })
+    // Sass gives each of them by its whole path first, from the stylesheet that has it: one of the project's has the project's
+    const whole = (names: string[], folder: string) => names.map((name) => join(root, folder, name))
+    expect(Object.values(await leadsTo([APP, BOLD].flatMap((folder) => whole(['colors', 'mixins'], folder)), `${BOLD}/poll.scss`, SASS))).toEqual(['src/_colors.scss', 'src/_mixins.scss', 'explore/bold/src/_colors.scss', null])
+    // By the aliases alone, as Tailwind looks before it looks for a file
+    expect(await leadsTo(['./own.css', '$lib/own.css', '$lib/tokens.css'], `${BOLD}/*`, CSS, true)).toEqual({ './own.css': null, '$lib/own.css': 'explore/bold/src/lib/own.css', '$lib/tokens.css': 'src/lib/tokens.css' })
+  })
+
+  test("is the project's for a stylesheet of the project's", async () => {
+    expect(await leadsTo(['./own.css', './tokens.css', './new.css', '$lib/own.css', 'theme'], `${APP}/*`, CSS)).toEqual({ './own.css': 'src/own.css', './tokens.css': 'src/tokens.css', './new.css': null, '$lib/own.css': 'src/lib/own.css', theme: 'node_modules/theme/index.css' })
+  })
+
+  test('is looked for again once a file comes that it can be, when there was none, and told once', async () => {
+    const told = imports.plugin.watchChange as unknown as (file: string, change: { event: 'create' | 'update' }) => void
+    const other = join(root, APP, 'another.css')
+    // The last two can lead to a file of any name, and are looked for again whatever comes
+    for (const [name, options, file, isAnywhere = false] of [
+      ['./late.css', CSS, 'late.css'],
+      ['./soft', SASS, '_soft.scss'],
+      [join(root, APP, 'theme'), SASS, 'theme/_index.scss'],
+      ['./theme/..', SASS, '_index.scss', true],
+      ['tone.css', CSS, 'tone.css', true],
+    ] as const) {
+      const resolve = config.createResolver(options)
+      const found = () => resolve(name, join(root, APP, '*'))
+      const late = join(root, APP, file)
+      expect([name, await found(), await imports.foundMissed(late)]).toEqual([name, undefined, false])
+      await mkdir(dirname(late), { recursive: true })
+      await writeFile(late, '')
+      told(late, { event: 'create' })
+      expect([name, await imports.foundMissed(other)]).toEqual([name, isAnywhere])
+      expect([name, await imports.foundMissed(late), await imports.foundMissed(late)]).toEqual([name, !isAnywhere, false])
+      expect(await found()).toBe(late)
+    }
+  })
+})

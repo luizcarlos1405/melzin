@@ -176,8 +176,12 @@ const SVG = (size: number) => `<svg xmlns="http://www.w3.org/2000/svg" width="${
 const NAMED: Record<string, { says: (number: number) => string; shows: [selector: string, property: string] }> = {
   'src/tokens.css': { says: (number) => `h1 { padding-top: ${number}px }\n`, shows: ['h1', 'padding-top'] },
   'src/mark.svg': { says: SVG, shows: ['h1', 'background-image'] },
+  // By a stylesheet that the app.css imports, which the direction has too
+  'src/deep.css': { says: (number) => `h1 { padding-left: ${number}px }\n`, shows: ['h1', 'padding-left'] },
   'src/list.css': { says: (number) => `p { letter-spacing: ${number}px }\n`, shows: ['p', 'letter-spacing'] },
   'src/dot.svg': { says: SVG, shows: ['p', 'background-image'] },
+  // By a stylesheet that the component's styles import, which the direction has too
+  'src/row.css': { says: (number) => `p { margin-left: ${number}px }\n`, shows: ['p', 'margin-left'] },
   // For Tailwind alone
   'src/utilities.css': { says: (number) => `@utility tall {\n  min-height: ${number}px;\n}\n`, shows: ['i', 'min-height'] },
   // By a stylesheet that the view's script imports, which the direction has too
@@ -198,21 +202,21 @@ describe.skipIf(BROWSER_PATH === undefined)("the styles in a direction's frames 
       const isTailwind = packages.includes('tailwindcss')
       const isLeftOut = (file: string) => {
         if (file === 'src/utilities.css' || file === 'src/sizes.css') return !isTailwind
-        return file === 'src/list.css' && missesSaves === true
+        return (file === 'src/list.css' || file === 'src/row.css') && missesSaves === true
       }
       const named = Object.keys(NAMED).filter((file) => !isLeftOut(file))
       const rules = [
-        named.includes('src/list.css') ? "@import './list.css';" : '',
+        named.includes('src/list.css') ? "@import './list.css';\n  @import './rows.css';" : '',
         isTailwind ? "@reference './utilities.css';\n  i { display: block; @apply tall; }" : '',
         'p { background-image: url(./dot.svg) }',
       ]
       const view = `<script>\n  import './view.css'\n</script>\n\n<h1>Poll</h1>\n<p>Text</p>\n<i>Tall</i>\n\n<style>\n  ${rules.join('\n  ')}\n</style>\n`
-      const styles = `${isTailwind ? "@import 'tailwindcss';\n" : ''}@import './tokens.css';\nh1 { background-image: url(./mark.svg) }\n`
+      const styles = `${isTailwind ? "@import 'tailwindcss';\n" : ''}@import './tokens.css';\n@import './imports.css';\nh1 { background-image: url(./mark.svg) }\n`
       const root = await makeProject({
         ...files,
         'melzin.preview.js': "import './src/app.css'\nexport default {}\n",
         'src/Poll.stories.js': "import Poll from './Poll.svelte'\nexport default { component: Poll }\nexport const AsDesigned = {}\n",
-        ...Object.fromEntries(['src/', 'explore/bold/src/'].flatMap((folder) => [[`${folder}Poll.svelte`, view], [`${folder}app.css`, styles], [`${folder}view.css`, isTailwind ? "@reference './sizes.css';\ni { @apply wide; }\n" : '']])),
+        ...Object.fromEntries(['src/', 'explore/bold/src/'].flatMap((folder) => [[`${folder}Poll.svelte`, view], [`${folder}app.css`, styles], [`${folder}imports.css`, "@import './deep.css';\n"], [`${folder}rows.css`, "@import './row.css';\n"], [`${folder}view.css`, isTailwind ? "@reference './sizes.css';\ni { @apply wide; }\n" : '']])),
         ...Object.fromEntries(named.map((file) => [file, NAMED[file]!.says(1)])),
       })
       await linkPackages(root, packages)

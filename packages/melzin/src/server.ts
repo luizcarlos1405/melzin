@@ -80,6 +80,7 @@ import { htmlDesigns, serveHtmlFolders } from './sources/html.ts'
 import { isPage } from './sources/htmlboard.ts'
 import { storyDesigns } from './sources/stories.ts'
 import { AS_DESIGNED, fromRoot, indexPreview, StoryIndex, type PreviewEntry, type StoryFile } from './stories.ts'
+import { styleImports } from './style-imports.ts'
 import { findThemes } from './themes.ts'
 import { installTimeZone } from './time-zone.ts'
 import { isPageFile, ViewIndex, type ViewRead } from './view-index.ts'
@@ -478,6 +479,7 @@ function melzinPlugins(state: State, canvas: CanvasRoutes, commands: CommandRout
   let themesTimer: ReturnType<typeof setTimeout> | undefined
   let scanned: ReturnType<typeof scannedStylesheets> | undefined
   const callbacks = frameCallbacks(roots, () => vite)
+  const imports = styleImports(roots)
   /** The stories file that lends its stories to each frames' module, as it was last written, by its id: undefined for stories of its own, null when it had none to show. */
   const lenders = new Map<string, string | undefined | null>()
   const lenderOf = (id: string) => {
@@ -599,9 +601,13 @@ function melzinPlugins(state: State, canvas: CanvasRoutes, commands: CommandRout
         const { name, moduleGraph } = this.environment
         if (name !== 'client') return undefined // where the frames are
         const changed = new Set(change.modules)
+        // A stylesheet that missed the file that came wasn't compiled, nor the component whose own it is
+        if (change.type === 'create' && (await imports.foundMissed(change.file))) {
+          for (const module of moduleGraph.idToModuleMap.values()) if (module.transformResult === null && framesAbove(module).length > 0) changed.add(module)
+        }
         // Vite tells nobody of a module that it never read whole, as of one that was broken when its first frame
         // opened, or that named a file that wasn't there: those that wait for it load it again
-        for (const module of change.modules) if (module.isSelfAccepting === undefined) for (const frames of framesAbove(module)) changed.add(frames)
+        for (const module of changed) if (module.isSelfAccepting === undefined) for (const frames of framesAbove(module)) changed.add(frames)
         for (const id of await callbacks.outdated(change)) {
           const frames = moduleGraph.getModuleById(id)
           if (frames !== undefined) changed.add(frames)
@@ -620,7 +626,7 @@ function melzinPlugins(state: State, canvas: CanvasRoutes, commands: CommandRout
       },
     },
   }
-  return [main, saves]
+  return [imports.plugin, main, saves]
 }
 
 /**

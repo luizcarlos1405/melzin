@@ -11,11 +11,12 @@
 //
 // What styles name, as an @import and a url() do, doesn't come to `resolveId`: Vite, Tailwind and the preprocessors
 // find it by themselves, from the folder of the styles. So the names in a direction's styles are written anew before
-// any of them reads the styles (stylesInDirection). The same goes for a file that a script points to by its address, as
-// new URL('./logo.svg', import.meta.url) does (addressesInDirection). An import.meta.glob finds the direction's files
-// alone, by a pattern from the file, and the project's, by one from the root.
+// any of them reads the styles (stylesInDirection, for direction-plugin.ts), and what finds an @import of the
+// stylesheets that those import is replaced (style-imports.ts). The same goes for a file that a script points to by its
+// address, as new URL('./logo.svg', import.meta.url) does (addressesInDirection). An import.meta.glob finds the
+// direction's files alone, by a pattern from the file, and the project's, by one from the root.
 
-import { statSync } from 'node:fs'
+import { readFileSync, statSync } from 'node:fs'
 import { dirname, extname, isAbsolute, join, relative } from 'node:path'
 import { isCSSRequest, normalizePath, type EnvironmentModuleGraph, type EnvironmentModuleNode, type HotUpdateOptions } from 'vite'
 import type { WrittenAddress } from './analyzer/loads.ts'
@@ -77,7 +78,8 @@ export async function resolveInDirection<T extends Resolved>(specifier: string, 
 
   // By a name of the project's, as a tsconfig.json's paths and a package.json's imports give, or a package
   const found = await resolve(specifier, inPlace)
-  if (found === null || found.external) return found
+  if (found === null) return resolve(specifier, inDirection) // or a file beside it that styles name without a ./
+  if (found.external) return found
   const [, file = found.id, query = ''] = /^([^?]*)(\?.*)?$/s.exec(found.id) ?? []
   const projects = isAbsolute(file) ? fromRoot(root, file) : undefined
   // A package is the project's, also when the direction has a node_modules, as a git worktree can: a page can't have two Sveltes
@@ -130,6 +132,19 @@ export function stylesInDirection(text: string, { root, direction, path }: Impor
     done = ref.at + ref.specifier.length
   }
   return { text: styles + text.slice(done), files }
+}
+
+/** The files that styles in a direction name, and those that its own stylesheets among them name in turn: what one of the project's names is the project's. */
+export function namedInTurn(named: readonly NamedFile[], roots: readonly string[], aliases: Aliases): Set<string> {
+  const files = new Set<string>()
+  const follow = ({ file, kind }: NamedFile) => {
+    if (files.has(file)) return
+    files.add(file)
+    const from = kind === 'style' ? importerIn(file, roots) : undefined
+    if (from !== undefined) stylesInDirection(readFileSync(file, 'utf8'), from, aliases).files.forEach(follow)
+  }
+  named.forEach(follow)
+  return files
 }
 
 /** Where a stylesheet has Tailwind look for classes: an @source, and the source() of its @import. Or a comment, which can have either. */
