@@ -275,6 +275,14 @@ describe.skipIf(BROWSER_PATH === undefined)('the page a design opens on by itsel
     await page.locator('#notice').waitFor({ state: 'hidden', timeout: 10_000 })
     await ready(page)
     expect(await heading(page)).toBe('Lunch')
+
+    // A page that loaded while its story was away, as when another branch is checked out and left again at once
+    const gone = { status: 404, contentType: 'text/html', body: '<h1>Gone</h1>' }
+    await page.route(/__melzin\/frame\?file=src\/Note/, (route) => route.fulfill(gone), { times: 1 })
+    await shown(page).locator('body').evaluate(() => location.reload())
+    await eventually(async () => expect(await heading(page)).toBe('Gone'))
+    await writeFile(join(root, 'notes.txt'), 'A note\n')
+    await eventually(async () => expect(await heading(page)).toBe('Lunch'), 10_000)
     await close(page)
   })
 })

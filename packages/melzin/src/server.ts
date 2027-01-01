@@ -70,7 +70,7 @@ import { inDirections, placeIn } from './explore.ts'
 import { frameCallbacks } from './frame-callbacks.ts'
 import { installEventLog } from './frame-log.ts'
 import { droppedStylesheets, FRAME_MODULE, frameFile, framesAbove, letGo } from './frame-modules.ts'
-import { RELOAD_EVENT, type ReloadEvent, type ViteError } from './frame-state.ts'
+import { RELOAD_EVENT, STATUS_ATTRIBUTE, type ReloadEvent, type ViteError } from './frame-state.ts'
 import { MelzinError } from './errors.ts'
 import { FRAME_PATH, INDEX_JSON_PATH, frameErrorHtml, frameHtml, frameUrl, pageUrl, scriptJson, storyAt } from './html.ts'
 import { DEFAULT_PORT, PACKAGE_ROOT, VERSION } from './package.ts'
@@ -507,7 +507,7 @@ function melzinPlugins(state: State, canvas: CanvasRoutes, commands: CommandRout
     })
     if (files.length > 0) hot.send(RELOAD_EVENT, { files, ...(stylesheet === undefined ? {} : { stylesheet }) } satisfies ReloadEvent)
   }
-  /** Has those load again that another stories file lends its stories now: theirs was renamed, or a file took its place. */
+  /** Has those load again that another stories file lends its stories now: theirs was renamed, or a file took its place. And those that had none to show, once they do. */
   const followLenders = () => {
     const outdated = [...lenders].flatMap(([id, lender]) => {
       const now = lenderOf(id)
@@ -954,9 +954,21 @@ function notAStoryFile(state: State, file: string): string {
  */
 function frameModule(state: State, file: string, leftOut: readonly string[], takesProps: boolean | undefined): string {
   const { root } = state.config
-  // Only story files: the frame page checks too, but a file can go between the page and its module.
   const entry = state.index.get(file)
-  if (entry === undefined || entry.view === 'page') return `throw new Error(${JSON.stringify(notAStoryFile(state, file))});\n`
+  if (entry === undefined || entry.view === 'page') {
+    // Only story files: the frame page checks too, but a file can go between the page and its module. Its page says so,
+    // or a picture of it would wait for the story, and loads again once it's back, as the server tells it (followLenders)
+    const says = JSON.stringify(notAStoryFile(state, file))
+    return [
+      `import.meta.hot?.on(${JSON.stringify(RELOAD_EVENT)}, ({ files }) => { if (files.includes(${JSON.stringify(file)})) location.reload(); });`,
+      `if (window.__melzin.status === 'loading') {`,
+      `  Object.assign(window.__melzin, { status: 'error', error: ${says} });`,
+      `  document.documentElement.setAttribute(${JSON.stringify(STATUS_ATTRIBUTE)}, 'error');`,
+      `}`,
+      `throw new Error(${says});`,
+      '',
+    ].join('\n')
+  }
   const direction = placeIn(file)?.direction
   /** Imports a file of the project's, which in a direction's frame imports what it would once the direction is in place. */
   const importOf = (path: string) => {

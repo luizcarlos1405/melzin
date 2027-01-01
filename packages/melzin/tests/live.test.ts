@@ -363,6 +363,21 @@ describe.skipIf(BROWSER_PATH === undefined)('a story, as its files are saved', (
 
   test('what a story could not load as its frame opened shows once it is put right, or written', () => putRight(root, server, browser))
 
+  test("a frame whose story goes before it has asked for it shows the story once that's back", async () => {
+    const file = join(root, 'src', 'Back.stories.js')
+    const isListed = (wanted: boolean) => eventually(async () => expect(server.index.get('src/Back.stories.js') !== undefined).toBe(wanted))
+    await writeFile(file, PROJECT['src/Other.stories.js'])
+    await isListed(true)
+    const page = await browser.newPage()
+    await page.route(/@melzin\/frame\.js/, async (route) => (await rm(file), await isListed(false), await route.continue()), { times: 1 })
+    expect(await openFrame(page, server, 'src/Back.stories.js', 'Plain')).toMatchObject({ status: 'error', error: expect.stringContaining("src/Back.stories.js isn't a story file") })
+    await writeFile(file, PROJECT['src/Other.stories.js'])
+    await eventually(async () => expect(await readFrame(page)).toMatchObject({ status: 'ready', text: 'Other' }))
+    await page.close()
+    await rm(file)
+    await isListed(false)
+  })
+
   test("a save is taken in place, though no frame uses the file, or one that imports it", async () => {
     const [page, other] = [await browser.newPage(), await browser.newPage()]
     await openFrame(page, server, 'src/Day.stories.js', 'Plain')
@@ -745,6 +760,20 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas, as files are saved', ()
     await rm(join(root, 'src', 'Second.stories.js'))
     await eventually(async () => expect(await names()).toEqual(['About', 'Clicked', 'Plain', 'Typical', 'Welcome']))
     expect(await loadedAgain()).not.toContain('canvas')
+  })
+
+  test("a page that loaded while its story was away shows it once it's back, as at the next file to change", async () => {
+    const plain = canvas.frameLocator('iframe[title="Plain"]').locator('body')
+    const away = /__melzin\/frame\?file=src\/Other/
+    await canvas.route(away, (route) => route.fulfill({ status: 404, contentType: 'text/html', body: '<p>Gone</p>' }))
+    await plain.evaluate(() => location.reload())
+    await eventually(async () => expect(await plain.innerText()).toBe('Gone'))
+    await canvas.unroute(away)
+    await mark()
+    await writeFile(join(root, 'notes.txt'), 'A note\n')
+    await eventually(async () => expect(await plain.innerText()).toBe('Other'))
+    expect(await loadedAgain()).toEqual(['Plain'])
+    await mark()
   })
 
   test('stories that type at the same time each keep all of their text, and whoever searches the canvas keeps the keyboard', async () => {

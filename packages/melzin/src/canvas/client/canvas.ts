@@ -74,7 +74,7 @@ import { argsOfFrame, askingOffers, listenToFrame } from './frames.ts'
 import { copiesImages, copyPng, download, imageName, pngOf, saveFolder, savesInFolders, writePng, type Png } from './image.ts'
 import { wire } from './input.ts'
 import { keepKeyboard, listenKeys } from './keys.ts'
-import { base64, filesOf, isBuilding, pageUses } from './open.ts'
+import { base64, filesOf, isBuilding, isGone, pageUses } from './open.ts'
 import { drawDesign, forgetFiles } from './picture.ts'
 import { fetchBoard, keepPicture, listen, listPictures, reportState, wantPictures } from './server.ts'
 import { Stage } from './stage.ts'
@@ -723,6 +723,7 @@ async function start(): Promise<void> {
    * Files were saved (their addresses; null: any, as the server was gone): the pages that used one
    * load again, but for those that take the change themselves, the pictures out of date are made
    * again, and the design selected says what its view takes again, as no page uses a file of types.
+   * A page that says its design has gone loads again too: it's on the canvas, so it's back.
    */
   function saved(files: readonly string[] | null): void {
     forgetFiles() // the pictures the canvas makes read them afresh
@@ -730,8 +731,9 @@ async function start(): Promise<void> {
     const ids: string[] = []
     for (const id of state.pages.keys()) {
       const iframe = stage.page(id)
-      if (iframe === null || state.designs.get(id)?.updatesItself) continue
-      if (paths === null || pageUses(iframe, paths)) ids.push(id)
+      if (iframe === null) continue
+      const isUsed = () => !state.designs.get(id)?.updatesItself && (paths === null || pageUses(iframe, paths))
+      if (isGone(iframe) || isUsed()) ids.push(id)
     }
     if (ids.length > 0) {
       dispatch({ type: 'reload', ids, now: performance.now() })

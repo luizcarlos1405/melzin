@@ -215,6 +215,16 @@ export function pageUses(iframe: HTMLIFrameElement, paths: ReadonlySet<string>):
   }
 }
 
+/** Whether a design had gone as its page loaded: the page is the server's, and says that there's none. */
+export function isGone(iframe: HTMLIFrameElement): boolean {
+  try {
+    const [loaded] = iframe.contentWindow!.performance.getEntriesByType('navigation') as PerformanceNavigationTiming[]
+    return loaded?.responseStatus === 404
+  } catch {
+    return false // another site's page
+  }
+}
+
 /** The page's own status, as Melzin's frames say it: null for a page that doesn't say. */
 export function statusOf(doc: Document): string | null {
   return doc.documentElement?.getAttribute(STATUS) ?? null

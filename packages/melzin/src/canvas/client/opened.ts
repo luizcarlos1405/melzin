@@ -17,7 +17,7 @@ import { editsKept, editsWritten, keptEdits, panelShownAtStart, type StoryArg, t
 import { mountOpened, writeNow } from './chrome.svelte.ts'
 import { argsOfFrame, askingOffers, listenToFrame, writeEdits } from './frames.ts'
 import { listenKeys } from './keys.ts'
-import { isBuilding, pageUses, STATUS } from './open.ts'
+import { isBuilding, isGone, pageUses, STATUS } from './open.ts'
 import { fetchBoard, listen } from './server.ts'
 import { forgetStore, hashName, readStore, reloaded, writeStore } from './store.ts'
 
@@ -200,11 +200,13 @@ async function start(): Promise<void> {
 
   /**
    * Files were saved (their addresses; null: any, as the server was gone): the page loads again if it used one and
-   * doesn't take a change itself, and says what its view takes again, as no page uses a file of types.
+   * doesn't take a change itself, or if it only says that its design had gone, as it's back. And it says what its view
+   * takes again, as no page uses a file of types.
    */
   function saved(files: readonly string[] | null): void {
     if (frame === null || state.design === null) return
-    if (!state.design.updatesItself && (files === null || pageUses(frame, new Set(files)))) reload()
+    const isUsed = !state.design.updatesItself && (files === null || pageUses(frame, new Set(files)))
+    if (isUsed || isGone(frame)) reload()
     readArgs(true)
   }
 
