@@ -25,7 +25,8 @@ export const PAGE_THEME_PARAM = 'melzin-theme'
  */
 export function pageUrl(file: string, story: string, theme?: string): string {
   const query = `${PAGE_STORY_PARAM}=${encodeQuery(story)}${theme === undefined ? '' : `&${PAGE_THEME_PARAM}=${encodeQuery(theme)}`}`
-  return `/${file.split('/').map(encodeURIComponent).join('/')}?${query}`
+  // A browser asks for the page's files from here, and Vite finds them with decodeURI, which leaves a %26 as it is
+  return `/${encodeURI(file).replace(/[?#]/g, encodeURIComponent)}?${query}`
 }
 
 /** The story a frame's address shows, a story's frame (frameUrl) or a page's (pageUrl), and its theme; undefined for any other address. */

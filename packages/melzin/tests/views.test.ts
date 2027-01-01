@@ -70,7 +70,8 @@ describe('which views show', () => {
   test("a page's frame is the page at its own address, with Melzin's query, which reads back as its story", () => {
     expect(pageUrl('pages/landing.html', 'AsDesigned')).toBe('/pages/landing.html?melzin-story=AsDesigned')
     expect(pageUrl('pages/sign up.html', 'AsDesigned', 'dark')).toBe('/pages/sign%20up.html?melzin-story=AsDesigned&melzin-theme=dark')
-    expect(storyAt(pageUrl('pages/sign up.html', 'AsDesigned', 'dark'))).toEqual({ file: 'pages/sign up.html', story: 'AsDesigned', theme: 'dark' })
+    expect(pageUrl('pages/q&a, 1+1=2; $5 @home/why? #1 100%.html', 'AsDesigned')).toBe('/pages/q&a,%201+1=2;%20$5%20@home/why%3F%20%231%20100%25.html?melzin-story=AsDesigned')
+    for (const file of ['pages/sign up.html', 'pages/q&a, 1+1=2; $5 @home/why? #1 100%.html']) expect(storyAt(pageUrl(file, 'AsDesigned', 'dark'))).toEqual({ file, story: 'AsDesigned', theme: 'dark' })
     expect(storyAt('/__melzin/frame?file=src/Poll.stories.ts&story=Closed')).toEqual({ file: 'src/Poll.stories.ts', story: 'Closed' })
     // An HTML design's page, its variants too, isn't a story's
     for (const url of ['/design/home.html', '/design/home.html?state=empty']) expect(storyAt(url)).toBeUndefined()
@@ -282,7 +283,7 @@ describe('while it runs', () => {
   let server: MelzinServer
   beforeAll(async () => {
     root = await makeProject({
-      'melzin.config.js': "export default { views: ['src/**/*.svelte', 'pages/*.html'] }\n",
+      'melzin.config.js': "export default { views: ['src/**/*.svelte', 'pages/**/*.html'] }\n",
       'src/Hello.svelte': '<p>Hello</p>\n',
     })
     server = await serve('.', { root })
@@ -332,5 +333,17 @@ describe('while it runs', () => {
       expect(await listed()).not.toContain('pages/about.html:AsDesigned')
       expect(server.problems().map((problem) => problem.file)).toEqual(['pages/about.html'])
     })
+  })
+
+  test("a page's files are found from its address, in a folder with & or + in its name", async () => {
+    const folder = 'pages/q&a, 1+1=2; $5 @home'
+    await mkdir(join(root, folder), { recursive: true })
+    await save(`${folder}/main.js`, 'export const asked = true\n')
+    await save(`${folder}/page.html`, '<!doctype html>\n<title>Page</title>\n<script type="module" src="main.js"></script>\n')
+    await eventually(async () => expect(await listed()).toContain(`${folder}/page.html:AsDesigned`))
+    const page = new URL(pageUrl(`${folder}/page.html`, 'AsDesigned'), server.url)
+    expect((await fetch(page)).status).toBe(200)
+    const script = await fetch(new URL('main.js', page))
+    expect([script.status, await script.text()]).toEqual([200, expect.stringContaining('asked = true')])
   })
 })
