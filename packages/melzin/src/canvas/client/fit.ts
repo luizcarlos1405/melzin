@@ -370,7 +370,10 @@ export function overBottom(doc: Document): number {
 export function contentAt(frame: HTMLIFrameElement, doc: Document, at: number): number | null {
   const win = viewOf(doc)
   if (win === null || doc.body === null) return null
-  if (win.innerHeight === at) return contentHeight(doc)
+  // The content first, which lays the page out: until then, the window of one that isn't drawn says
+  // the height it had before its frame last changed
+  const content = contentHeight(doc)
+  if (win.innerHeight === at) return content
   const { height, minHeight } = frame.style
   try {
     frame.style.height = `${at}px`

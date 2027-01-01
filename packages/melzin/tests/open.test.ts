@@ -420,11 +420,25 @@ describe.skipIf(BROWSER_PATH === undefined)('on the canvas', () => {
       await page.waitForTimeout(300)
       expect(await iframe.evaluate((frame) => (frame as HTMLIFrameElement).contentWindow!.innerHeight)).toBe(844)
       // Drawn again, it's fitted to its menu, and its window with it
+      const fitted = () =>
+        page.waitForFunction((id) => {
+          const frame = document.querySelector<HTMLElement>(`.frame[data-id="${id}"]`)
+          return frame?.style.height === '140px' && frame.querySelector('iframe')?.contentWindow?.innerHeight === 140
+        }, first.id)
       await page.goto(`${server.url}#${first.id}`)
-      await page.waitForFunction((id) => {
-        const frame = document.querySelector<HTMLElement>(`.frame[data-id="${id}"]`)
-        return frame?.style.height === '140px' && frame.querySelector('iframe')?.contentWindow?.innerHeight === 140
-      }, first.id)
+      await fitted()
+      // Away again, its page loads again, and builds itself in the window its size asks: its frame stays as tall as
+      // it was, though that window isn't laid out yet as the page loads, and says the height of the one before
+      await page.goto(`${server.url}#${last.id}`)
+      await page.waitForFunction((id) => document.querySelector(`.frame[data-id="${id}"]`)?.classList.contains('is-away'), first.id)
+      await iframe.evaluate((frame) => (frame as HTMLIFrameElement).contentWindow!.location.reload())
+      const playing = page.frameLocator(`iframe[title="${first.name}"]`).locator('html[data-melzin-status="playing"]')
+      await playing.waitFor({ state: 'attached' })
+      await letGo(page, first.name)
+      await playing.waitFor({ state: 'detached' })
+      expect(await frameHeight(page, first.id)).toBe(140)
+      await page.goto(`${server.url}#${first.id}`)
+      await fitted()
     } finally {
       await page.close()
       await server.close()
