@@ -26,6 +26,10 @@ import { fromRoot, type StoryFile } from './stories.ts'
 export interface PageViewsContext extends Folders {
   /** The page that shows as its own AsDesigned at a path from the root, if one does. */
   page(file: string): StoryFile | undefined
+  /** Whether any page shows. */
+  hasPages(): boolean
+  /** Whether Vite's server gives a file out: its `server.fs` names those that it keeps. */
+  isServed(path: string): boolean
   /** The attribute on <html> that holds a frame's theme, or `class`. */
   themeAttribute(): string
   /** The instant the frames' clocks are frozen at. */
@@ -41,8 +45,9 @@ export function servePageViews(request: IncomingMessage, response: ServerRespons
   const page = context.page(file)
   if (page !== undefined) return servePage(request, response, context, page, url)
   if (!/\.css$/i.test(file) || !asksForStylesheet(request) || !fromAPage(request, context)) return false
-  const text = readText(resolve(context.root, file))
-  if (text === undefined) return false
+  const path = resolve(context.root, file)
+  const text = context.isServed(path) ? readText(path) : undefined
+  if (text === undefined) return false // Vite says why it can't have it
   send(request, response, 200, 'text/css; charset=utf-8', text)
   return true
 }
@@ -87,10 +92,15 @@ function asksForStylesheet(request: IncomingMessage): boolean {
   return (request.headers.accept ?? '').startsWith('text/css')
 }
 
-/** Whether a page asked, or a stylesheet that one loads: the page that asked is the Referer, on this server. */
+/**
+ * Whether a page asked, or a stylesheet that one loads: the page that asked is the Referer, on this server. A page can
+ * have the browser leave it out, or name the server alone (<meta name="referrer">). A component can too, but seldom
+ * does, so where pages show, what doesn't say who asks is taken for theirs.
+ */
 function fromAPage(request: IncomingMessage, context: PageViewsContext): boolean {
   const { referer, host } = request.headers
-  if (referer === undefined || host === undefined) return false
+  if (referer === undefined) return context.hasPages()
+  if (host === undefined) return false
   let from: URL
   try {
     from = new URL(referer)
@@ -98,6 +108,7 @@ function fromAPage(request: IncomingMessage, context: PageViewsContext): boolean
     return false
   }
   if (from.host !== host.toLowerCase()) return false
+  if (from.pathname === '/') return context.hasPages()
   // One that a page in a direction links to, or has in an <iframe>, can be the project's
   const file = fileOf(context.root, answeredBy(from.pathname, context))
   return file !== undefined && (context.page(file) !== undefined || /\.css$/i.test(file))

@@ -53,7 +53,9 @@ const PROJECT = {
   'public/explore/tokyo/cover.svg': SVG(50),
   'public/cover.svg': SVG(40),
   'pages/landing.html': LANDING('The landing'),
-  'pages/about.html': '<!doctype html>\n<title>About</title>\n<h1>About</h1>\n',
+  // It asks for no Referer, so the server isn't told who asks for its stylesheet
+  'pages/about.html': '<!doctype html>\n<meta name="referrer" content="no-referrer">\n<title>About</title>\n<link rel="stylesheet" href="css/about.css">\n<h1>About</h1>\n',
+  'pages/css/about.css': "@import 'parts/heading.css';\n",
   'pages/css/landing.css': "@import 'parts/heading.css';\np { color: rgb(10, 0, 0) }\n",
   'pages/css/parts/heading.css': 'h1 { color: rgb(20, 0, 0); background: url(../../img/hero.svg) }\n',
   'pages/img/hero.svg': SVG(30),
@@ -527,6 +529,11 @@ describe.skipIf(BROWSER_PATH === undefined)('in a browser', () => {
 
     await rm(join(root, 'explore/bold/pages/css/landing.css'))
     await eventually(async () => expect(await colors()).toEqual(['rgb(13, 0, 0)', 'rgb(13, 0, 0)']))
+
+    // A page loads again at a save of what its stylesheet @imports, also one whose stylesheet is asked for with no Referer
+    const about = canvas.frameLocator('iframe[src^="/pages/about.html"]').locator('h1')
+    await write('pages/css/parts/heading.css', 'h1 { color: rgb(21, 0, 0) }\n')
+    await eventually(async () => expect(await about.evaluate((h1) => getComputedStyle(h1).color)).toBe('rgb(21, 0, 0)'))
 
     // Its own module loads the project's at the project's address, until the direction has that one too. Each runs
     // once, though the page names it by another address, and a save adds to the one it's imported at

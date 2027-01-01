@@ -176,8 +176,40 @@ describe('a project with views that have no stories file', () => {
     expect([css.headers.get('content-type'), await css.text()]).toEqual(['text/css; charset=utf-8', await Bun.file(join(FIXTURE, 'pages', 'landing.css')).text()])
     const imported = await get('/pages/tokens.css', { ...asked, referer: new URL('/pages/landing.css', server.url).href })
     expect(await imported.text()).toBe(await Bun.file(join(FIXTURE, 'pages', 'tokens.css')).text())
+    // A page can have the browser say nothing of it, or name the server alone
+    for (const referer of [undefined, server.url]) {
+      const unsaid = await get('/pages/landing.css', { 'sec-fetch-dest': 'style', ...(referer === undefined ? {} : { referer }) })
+      expect(await unsaid.text()).toBe(await Bun.file(join(FIXTURE, 'pages', 'landing.css')).text())
+    }
+    // A view's page isn't one: Vite compiles the stylesheet it links
+    const compiled = await get('/pages/landing.css', { ...asked, accept: 'text/css', referer: new URL('/__melzin/frame?file=src/Header.svelte&story=AsDesigned', server.url).href })
+    expect(await compiled.text()).toStartWith(await Bun.file(join(FIXTURE, 'pages', 'tokens.css')).text())
     // Asked for by something else, Vite serves it, as a module to import
     expect(await (await get('/pages/landing.css', { 'sec-fetch-dest': 'script', referer: asked.referer })).text()).toContain('import.meta.hot')
+  })
+
+  test("a page's stylesheet that Vite's server keeps to itself isn't served, whoever asks", async () => {
+    const other = await serve('views', { config: { views: ['pages/**/*.html'], vite: { server: { fs: { deny: ['**/tokens.css'] } } } } })
+    try {
+      for (const referer of [new URL('/pages/landing.html', other.url).href, undefined, other.url]) {
+        const ask = (path: string) => fetch(new URL(path, other.url), { headers: { accept: 'text/css', 'sec-fetch-dest': 'style', ...(referer === undefined ? {} : { referer }) } })
+        expect([(await ask('/pages/landing.css')).status, (await ask('/pages/tokens.css')).status]).toEqual([200, 403])
+      }
+    } finally {
+      await other.close()
+    }
+  })
+
+  test("where no page shows, a stylesheet asked for with nothing said of who asks is a view's, which Vite compiles", async () => {
+    const other = await serve('views', { config: { views: ['src/**/*.svelte'] } })
+    try {
+      for (const referer of [undefined, other.url]) {
+        const css = await fetch(new URL('/pages/landing.css', other.url), { headers: { accept: 'text/css', 'sec-fetch-dest': 'style', ...(referer === undefined ? {} : { referer }) } })
+        expect(await css.text()).toStartWith(await Bun.file(join(FIXTURE, 'pages', 'tokens.css')).text())
+      }
+    } finally {
+      await other.close()
+    }
   })
 
   describe.skipIf(BROWSER_PATH === undefined)('in a browser', () => {

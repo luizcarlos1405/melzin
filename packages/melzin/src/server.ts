@@ -40,6 +40,7 @@ import { svelte } from '@sveltejs/vite-plugin-svelte'
 import {
   createServer as createViteServer,
   isCSSRequest,
+  isFileLoadingAllowed,
   loadConfigFromFile,
   mergeConfig,
   normalizePath,
@@ -513,6 +514,8 @@ function melzinPlugins(state: State, canvas: CanvasRoutes, commands: CommandRout
       const entry = state.index.get(file)
       return entry?.view === 'page' ? entry : undefined
     },
+    hasPages: () => state.index.files().some(({ view }) => view === 'page'),
+    isServed: (path: string) => isFileLoadingAllowed(vite.environments.client.config, normalizePath(path)),
     themeAttribute: () => state.themes.attribute,
     now: DEFAULT_NOW,
   }
