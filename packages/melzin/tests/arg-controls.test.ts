@@ -10,7 +10,7 @@ import type { Browser, Page } from 'playwright-core'
 import type { Board } from '../src/canvas/core/types.ts'
 import { BOARD_PATH } from '../src/canvas/paths.ts'
 import { startServer, type MelzinServer } from '../src/server.ts'
-import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, eventually, launchBrowser, makeProject } from './helpers.ts'
+import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, eventually, launchBrowser, makeProject, selectDesign } from './helpers.ts'
 
 setDefaultTimeout(TEST_TIMEOUT)
 
@@ -126,11 +126,6 @@ const READY = (count: number) => {
   return frames.length === count && frames.every((frame) => frame.querySelector('iframe')?.contentDocument?.documentElement?.dataset.melzinStatus === 'ready')
 }
 
-async function select(page: Page, id: string): Promise<void> {
-  const box = (await page.locator(`.frame[data-id="${id}"]`).boundingBox())!
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
-}
-
 describe.skipIf(BROWSER_PATH === undefined)("the controls of a story's args", () => {
   let root: string
   let server: MelzinServer
@@ -162,7 +157,7 @@ describe.skipIf(BROWSER_PATH === undefined)("the controls of a story's args", ()
     page.on('pageerror', (error) => errors.push(error.message))
     await page.goto(server.url)
     await page.waitForFunction(READY, 4)
-    await select(page, mobile)
+    await selectDesign(page, mobile)
     await page.locator('#panel').getByRole('radiogroup', { name: 'priority' }).waitFor()
     return page
   }
@@ -348,7 +343,7 @@ describe.skipIf(BROWSER_PATH === undefined)("the controls of a story's args", ()
     await button('Reset').click()
     await button('Fill the can').click()
     expect(await open().count()).toBe(1)
-    await select(page, errand)
+    await selectDesign(page, errand)
     await button('Go to the shop').waitFor()
     expect(await button('Go to the shop').getAttribute('aria-expanded')).toBe('false')
     await close(page)
@@ -375,7 +370,7 @@ describe.skipIf(BROWSER_PATH === undefined)("the controls of a story's args", ()
     // Edited on, it's still what's tried, in the story's other frame too, which offers the same
     await panel.getByLabel('title', { exact: true }).fill('Water them')
     await shows(0, 'Water them')
-    await select(page, desktop)
+    await selectDesign(page, desktop)
     await eventually(async () => expect(await pressed()).toEqual(['Many items']))
     await tries.getByRole('button', { name: 'Long texts' }).click()
     await shows(9, 'Balcony first Balcony first Balcony fir')
@@ -461,7 +456,7 @@ test.skipIf(BROWSER_PATH === undefined)('a view that takes nothing has none, whi
     const page = await browser.newPage({ viewport: VIEWPORT })
     await page.goto(server.url)
     await page.waitForFunction(READY, 1)
-    await select(page, 'src-sign--as-designed:mobile')
+    await selectDesign(page, 'src-sign--as-designed:mobile')
     const text = page.getByText('The story sets none.')
     await text.waitFor()
     const [said, args, panel] = await Promise.all([text, page.locator('#panel .args-head'), page.locator('#panel')].map(async (each) => (await each.boundingBox())!))
@@ -498,7 +493,7 @@ describe.skipIf(BROWSER_PATH === undefined)("the controls of a union, of what's 
     page = await browser.newPage({ viewport: VIEWPORT, timezoneId: 'America/Sao_Paulo' })
     await page.goto(server.url)
     await page.waitForFunction(READY, 3)
-    await select(page, designed)
+    await selectDesign(page, designed)
     await panel().getByRole('radiogroup', { name: 'kind' }).waitFor()
   })
   afterEach(() => page?.close())
@@ -543,7 +538,7 @@ describe.skipIf(BROWSER_PATH === undefined)("the controls of a union, of what's 
   })
 
   test('of an imported type, a switch named like a callback changes its prop, a date is in the story’s time zone, and an item points to one there is', async () => {
-    await select(page, shift)
+    await selectDesign(page, shift)
     await button('Add an item to staff, like the last').waitFor()
     const shows = (...texts: string[]) => eventually(async () => expect(await page.frameLocator(`.frame[data-id="${shift}"] iframe`).locator('h1, p, li').allTextContents()).toEqual(texts))
     await shows('Offline', '02/02/2026, 03:30:00', 'Ana', 'Bia')
@@ -602,7 +597,7 @@ describe.skipIf(BROWSER_PATH === undefined)("the controls of a union, of what's 
       await tip.fill('20')
       await says('20')
     }
-    await select(page, tipped)
+    await selectDesign(page, tipped)
     // In use, its page takes the click
     await button('Use').click()
     await editTwice(`.frame[data-id="${tipped}"] iframe`)
@@ -626,7 +621,7 @@ describe.skipIf(BROWSER_PATH === undefined)("the controls of a union, of what's 
   })
 
   test('a key that presses a button which goes, or can’t be pressed again, leaves the keyboard next to it; an item moved keeps it', async () => {
-    await select(page, tipped)
+    await selectDesign(page, tipped)
     await button('Leave tip out').waitFor()
     await button('Leave tip out').focus()
     await page.keyboard.press('Enter')

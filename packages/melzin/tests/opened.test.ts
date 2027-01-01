@@ -13,7 +13,7 @@ import { hashOf } from '../src/canvas/core/links.ts'
 import type { Board } from '../src/canvas/core/types.ts'
 import { BOARD_PATH, DESIGN_PATH } from '../src/canvas/paths.ts'
 import { startServer, type MelzinServer } from '../src/server.ts'
-import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, eventually, launchBrowser, makeProject } from './helpers.ts'
+import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, eventually, launchBrowser, makeProject, selectDesign } from './helpers.ts'
 
 setDefaultTimeout(TEST_TIMEOUT)
 
@@ -71,11 +71,7 @@ describe.skipIf(BROWSER_PATH === undefined)('the page a design opens on by itsel
   async function openCanvas(page: Page, selected?: string): Promise<void> {
     await page.goto(server.url)
     await canvasReady(page)
-    if (selected !== undefined) {
-      const box = (await page.locator(`.frame[data-id="${selected}"]`).boundingBox())!
-      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
-      await eventually(async () => expect(await page.locator('#list .item[aria-current="true"]').count()).toBe(1))
-    }
+    if (selected !== undefined) await selectDesign(page, selected)
   }
   const canvasReady = (page: Page) =>
     page.waitForFunction(() => {

@@ -10,7 +10,7 @@ import type { Browser, FrameLocator, Page } from 'playwright-core'
 import type { Board } from '../src/canvas/core/types.ts'
 import { BOARD_PATH } from '../src/canvas/paths.ts'
 import { startServer, type MelzinServer } from '../src/server.ts'
-import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, eventually, launchBrowser, makeProject } from './helpers.ts'
+import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, eventually, launchBrowser, makeProject, selectDesign } from './helpers.ts'
 
 setDefaultTimeout(TEST_TIMEOUT)
 
@@ -66,7 +66,7 @@ describe.skipIf(BROWSER_PATH === undefined)('the panel and the design in use', (
       const frames = [...document.querySelectorAll('.frame')]
       return frames.length === 2 && frames.every((frame) => frame.querySelector('iframe')?.contentDocument?.documentElement?.dataset.melzinStatus === 'ready')
     })
-    if (selected !== undefined) await clickOn(page, selected)
+    if (selected !== undefined) await selectDesign(page, selected)
     return page
   }
 

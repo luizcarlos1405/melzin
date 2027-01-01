@@ -8,6 +8,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { chromium as playwrightChromium, type Browser, type Page } from 'playwright-core'
+import { hashOf } from '../src/canvas/core/links.ts'
 import { designKey, type PictureAsk } from '../src/canvas/core/pictures.ts'
 import type { Board, Design } from '../src/canvas/core/types.ts'
 import { PICTURES_PATH } from '../src/canvas/paths.ts'
@@ -124,6 +125,18 @@ export async function eventually<T>(check: () => Promise<T>, timeout = 10_000): 
       await Bun.sleep(100)
     }
   }
+}
+
+/**
+ * Selects a design of the canvas by a click in its middle, and by another once it has moved away from there: the frames
+ * above it go on growing to fit their pages after their stories are ready.
+ */
+export async function selectDesign(page: Page, id: string): Promise<void> {
+  await eventually(async () => {
+    const box = (await page.locator(`.frame[data-id="${id}"]`).boundingBox())!
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+    await page.waitForFunction((hash) => location.hash === hash, hashOf(id), { timeout: 1000 })
+  })
 }
 
 /**
