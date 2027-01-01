@@ -108,7 +108,7 @@ export function filesBehind(path: string, folders: Folders, direction?: string):
   const isThere = isFile(join(root, path))
   // Vite looks in the public folder first
   const inPublic = publicDir === false ? undefined : join(publicDir, path)
-  const fromPublic = inPublic === undefined || (isThere && !isFile(inPublic)) ? undefined : fromRoot(root, inPublic)
+  const fromPublic = inPublic === undefined || (isThere && !isFile(inPublic)) ? undefined : normalizePath(relative(root, inPublic))
   const own = fromPublic === undefined ? [path] : [path, fromPublic]
   const place = placeIn(path)
   if (place !== undefined) return isThere || isFile(inPublic) ? own : [...own, ...filesBehind(place.path, folders)]

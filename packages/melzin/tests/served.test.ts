@@ -153,7 +153,7 @@ describe('the addresses', () => {
     // A module that a view in a direction imports by a name, which its own would take the place of
     expect(behind('src/lib/Badge.svelte', 'bold')).toEqual(['src/lib/Badge.svelte', 'public/src/lib/Badge.svelte', 'explore/bold/src/lib/Badge.svelte'])
     expect(filesBehind('site.css', { root, publicDir: false })).toEqual(['site.css'])
-    expect(filesBehind('site.css', { root, publicDir: '/elsewhere/public' })).toEqual(['site.css'])
+    expect(filesBehind('site.css', { root: '/project/app', publicDir: '/project/public' })).toEqual(['site.css', '../public/site.css'])
   })
 })
 
@@ -393,14 +393,14 @@ describe('the pictures kept', () => {
 
   const ASK = { scheme: 'dark', scale: 0.25, scrollbars: 'overlay' }
   /** Keeps a picture of the design of a file, whose page loaded these addresses, as the browser that made it says. Gives what says whether it's still as the files are. */
-  const keep = async (file: string, urls: string[]) => {
-    const { designs } = await board(server)
+  const keep = async (file: string, urls: string[], from = server) => {
+    const { designs } = await board(from)
     const design = designKey(designs.find((each) => each.ref === `${file}:AsDesigned`)!)
-    const picture = { design, ...ASK, height: 100, files: urls.map((url) => new URL(url, server.url).href), since: Date.now() + 1000, type: 'image/png', image: 'iVBORw0KGgo=' }
-    expect((await fetch(new URL(PICTURES_PATH, server.url), { method: 'POST', body: JSON.stringify(picture) })).status).toBe(204)
+    const picture = { design, ...ASK, height: 100, files: urls.map((url) => new URL(url, from.url).href), since: Date.now() + 1000, type: 'image/png', image: 'iVBORw0KGgo=' }
+    expect((await fetch(new URL(PICTURES_PATH, from.url), { method: 'POST', body: JSON.stringify(picture) })).status).toBe(204)
     return async () => {
       const asked = new URLSearchParams({ scheme: ASK.scheme, scale: String(ASK.scale), scrollbars: ASK.scrollbars })
-      const { pictures } = (await (await fetch(new URL(`${PICTURES_PATH}?${asked}`, server.url))).json()) as { pictures: Record<string, { fresh: boolean }> }
+      const { pictures } = (await (await fetch(new URL(`${PICTURES_PATH}?${asked}`, from.url))).json()) as { pictures: Record<string, { fresh: boolean }> }
       return pictures[design]?.fresh
     }
   }
@@ -417,6 +417,20 @@ describe('the pictures kept', () => {
     expect(await isFresh()).toBe(true)
     await write('public/late.css', 'p { color: red }\n')
     expect(await isFresh()).toBe(false)
+  })
+
+  test('also of one outside the root', async () => {
+    const folder = await makeProject({ 'app/melzin.config.js': "export default { views: ['*.html'], publicDir: '../public' }\n", 'app/page.html': '<!doctype html>\n<title>Page</title>\n', 'public/site.css': '' })
+    const app = await serve('.', { root: join(folder, 'app') })
+    try {
+      const isFresh = await keep('page.html', ['/site.css'], app)
+      expect(await isFresh()).toBe(true)
+      await writeFile(join(folder, 'public/site.css'), 'body { margin: 1px }\n')
+      expect(await isFresh()).toBe(false)
+    } finally {
+      await app.close()
+      await rm(folder, { recursive: true, force: true })
+    }
   })
 
   test("those of a page in a direction, once the project's file that answered for it changes, or the direction has its own", async () => {
