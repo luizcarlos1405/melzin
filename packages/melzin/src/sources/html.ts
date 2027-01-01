@@ -38,6 +38,7 @@ export function htmlDesigns(root: string, folders: readonly string[], taken: Set
   const sections: Section[] = []
   const designs: Design[] = []
   const problems: string[] = []
+  const ids = new Set<string>()
   for (const folder of folders) {
     const name = relative(root, folder).split(sep).join('/') || '.'
     const manifest = loadManifest(folder, root, (problem) => problems.push(`${name}: ${problem}`))
@@ -45,7 +46,7 @@ export function htmlDesigns(root: string, folders: readonly string[], taken: Set
       // A page's variants go with it: they're its file with a query
       const artboards = section.artboards.filter((artboard) => !isView(artboard.file.replace(/[?#].*$/, '')))
       if (artboards.length === 0) continue
-      const id = `html:${name}:${section.id}`
+      const id = unique(`html:${name}:${section.id}`, ids) // 01-part and 02-part are two with one name
       sections.push(section.description === undefined ? { id, name: section.name } : { id, name: section.name, description: section.description })
       for (const artboard of artboards) {
         const design: Design = {

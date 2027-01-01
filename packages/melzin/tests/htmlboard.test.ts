@@ -6,6 +6,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import * as htmlboard from 'htmlboard'
+import { htmlDesigns } from '../src/sources/html.ts'
 import { componentPreview, inferCategory, loadManifest, parseDesignMeta, type Manifest } from '../src/sources/htmlboard.ts'
 import { FIXTURES } from './helpers.ts'
 
@@ -39,6 +40,14 @@ describe('designs from folders and files, as htmlboard reads them', () => {
     mkdirSync(dirname(join(dir, file)), { recursive: true })
     writeFileSync(join(dir, file), html)
   }
+
+  test('two folders that differ by their number alone are a section each on the canvas', () => {
+    write('set/01-part/first.html', page('', 'First'))
+    write('set/02-part/second.html', page('', 'Second'))
+    const { sections, designs } = htmlDesigns(dir, [join(dir, 'set')])
+    expect(sections).toEqual([{ id: 'html:set:part', name: 'part' }, { id: 'html:set:part-2', name: 'part' }])
+    expect(designs.map(({ name, section }) => [name, section])).toEqual([['First', 'html:set:part'], ['Second', 'html:set:part-2']])
+  })
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'melzin-htmlboard-'))
