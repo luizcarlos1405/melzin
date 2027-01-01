@@ -621,9 +621,9 @@ function melzinPlugins(state: State, canvas: CanvasRoutes, commands: CommandRout
         if (name !== 'client') return undefined // where the frames are
         const changed = new Set(change.modules)
         // A stylesheet that missed the file that came wasn't compiled, nor the component whose own it is
-        if (change.type === 'create' && (await imports.foundMissed(change.file))) {
-          for (const module of moduleGraph.idToModuleMap.values()) if (module.transformResult === null && framesAbove(module).length > 0) changed.add(module)
-        }
+        const waiting = change.type === 'create' && (await imports.foundMissed(change.file)) ? [...moduleGraph.idToModuleMap.values()].filter((module) => module.transformResult === null) : []
+        // Each with the rest of its file, as if that were saved: a component's styles may have been asked for meanwhile
+        for (const { file } of waiting) for (const module of moduleGraph.getModulesByFile(file ?? '') ?? []) changed.add(module)
         // Vite tells nobody of a module that it never read whole, as of one that was broken when its first frame
         // opened, or that named a file that wasn't there: those that wait for it load it again
         for (const module of changed) if (module.isSelfAccepting === undefined) for (const frames of framesAbove(module)) changed.add(frames)
@@ -664,7 +664,9 @@ async function stylesAsSaved(environment: Environment, id: string): Promise<stri
   const file = id.slice(0, id.indexOf('?'))
   const component = environment.moduleGraph.getModuleById(file)
   if (component === undefined) return undefined
-  await environment.transformRequest(component.url).catch(() => {}) // the frame hears why as it asks for the component
+  const isWhole = await environment.transformRequest(component.url).then(() => true, () => false) // the frame hears why as it asks for the component
+  // One that names a file that isn't there compiles, and has its styles, but Vite never learns what it imports
+  if (!isWhole) return undefined
   // Whatever else this address asks for: the look for the themes has `direct` in it too (themes.ts)
   return [...component.importedModules].some((imported) => imported.id !== null && imported.id.startsWith(`${file}?`) && STYLES.test(imported.id)) ? undefined : ''
 }

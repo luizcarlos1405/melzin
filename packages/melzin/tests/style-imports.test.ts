@@ -12,11 +12,14 @@ import { BROWSER_PATH, HOOK_TIMEOUT, STYLE_SETUPS, TEST_TIMEOUT, eventually, lau
 
 setDefaultTimeout(TEST_TIMEOUT)
 
-/** Views that wait for late.css: one's own styles import it, one has it in a stylesheet that its script imports, and one's refer to it, as only Tailwind reads. */
-const WAITING: Record<string, { files: Record<string, string>; isTailwind?: true }> = {
-  own: { files: { 'View.svelte': "<p>Text</p>\n\n<style>\n  @import './late.css';\n  p { margin: 0 }\n</style>\n" } },
+/** A view with these styles of its own. */
+const VIEW = (styles: string) => `<p>Text</p>\n\n<style>\n  ${styles}\n</style>\n`
+/** Views that wait for late.css: one's own styles import it, or come to as it's saved, one has it in a stylesheet that its script imports, and one's refer to it, as only Tailwind reads. */
+const WAITING: Record<string, { files: Record<string, string>; before?: string; isTailwind?: true }> = {
+  own: { files: { 'View.svelte': VIEW("@import './late.css'; p { margin: 0 }") } },
+  saved: { files: { 'View.svelte': VIEW("@import './late.css'; p { margin: 0 }") }, before: VIEW('p { margin: 9px }') },
   script: { files: { 'View.svelte': "<script>\n  import './view.css'\n</script>\n\n<p>Text</p>\n", 'view.css': "@import './late.css';\np { margin: 0 }\n" } },
-  referring: { files: { 'View.svelte': "<p>Text</p>\n\n<style>\n  @reference './late.css';\n  p { @apply wide; }\n</style>\n" }, isTailwind: true },
+  referring: { files: { 'View.svelte': VIEW("@reference './late.css'; p { margin: 0; @apply wide; }") }, isTailwind: true },
 }
 const LATE = (px: number) => `p { letter-spacing: ${px}px }\n`
 const LATE_UTILITY = (px: number) => `@utility wide {\n  letter-spacing: ${px}px;\n}\n`
@@ -37,17 +40,23 @@ describe.skipIf(BROWSER_PATH === undefined)('a stylesheet written after another 
       const waiting = Object.entries(WAITING).filter(([, { isTailwind }]) => isTailwind !== true || packages.includes('@tailwindcss/vite'))
       const root = await makeProject({
         ...files,
-        ...Object.fromEntries(waiting.flatMap(([name, { files }]) => Object.entries({ ...files, 'View.stories.js': STORIES }).map(([file, text]) => [`src/${name}/${file}`, text]))),
+        ...Object.fromEntries(waiting.flatMap(([name, { files, before }]) => Object.entries({ ...files, ...(before === undefined ? {} : { 'View.svelte': before }), 'View.stories.js': STORIES }).map(([file, text]) => [`src/${name}/${file}`, text]))),
       })
       await linkPackages(root, packages)
       const server = await startServer({ root, port: 0, logLevel: 'silent', cacheDir: join(root, 'node_modules', '.cache', 'melzin'), browser: null })
       try {
-        for (const [name, { isTailwind }] of waiting) {
+        for (const [name, { files, before, isTailwind }] of waiting) {
           const page = await browser.newPage()
-          expect([name, (await openFrame(page, server, `src/${name}/View.stories.js`, 'AsDesigned')).status]).toEqual([name, 'error'])
-          for (const px of name === 'own' && missesSaves === true ? [1] : [1, 2, 3]) {
+          const opened = await openFrame(page, server, `src/${name}/View.stories.js`, 'AsDesigned')
+          expect([name, opened.status]).toEqual([name, before === undefined ? 'error' : 'ready'])
+          if (before !== undefined) {
+            await writeFile(join(root, 'src', name, 'View.svelte'), files['View.svelte']!)
+            await eventually(async () => expect((await readFrame(page)).status).toBe('error'), 5000)
+          }
+          for (const px of ['own', 'saved'].includes(name) && missesSaves === true ? [1] : [1, 2, 3]) {
             await writeFile(join(root, 'src', name, 'late.css'), (isTailwind === true ? LATE_UTILITY : LATE)(px))
-            await eventually(async () => expect([name, (await readFrame(page)).status, await styleOf(page, 'p', 'letter-spacing')]).toEqual([name, 'ready', `${px}px`]), 5000)
+            const shown = async () => [name, (await readFrame(page)).status, await styleOf(page, 'p', 'letter-spacing'), await styleOf(page, 'p', 'margin-top')]
+            await eventually(async () => expect(await shown()).toEqual([name, 'ready', `${px}px`, '0px']), 5000)
           }
           await page.close()
         }

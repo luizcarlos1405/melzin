@@ -134,14 +134,14 @@ const ADDRESSED = {
   'src/inner.css': 'p { margin: 0 }\n',
 }
 
-/** A view with a part and a stylesheet, each right, and saying a number. */
+/** A view with a part and a stylesheet that imports another, each right, and saying a number. */
 const WHOLE = {
   'View.stories.js': () => "import View from './View.svelte'\nexport default { component: View }\nexport const Plain = {}\n",
-  'View.svelte': (number: number) => `<script>\n  import Part from './Part.svelte'\n  import './part.css'\n</script>\n\n<h1>${number}</h1>\n<Part />\n`,
+  'View.svelte': (number: number) => `<script>\n  import Part from './Part.svelte'\n  import './part.css'\n</script>\n\n<h1>${number}</h1>\n<Part />\n\n<style>\n  h1 { margin-top: ${number}px }\n</style>\n`,
   'Part.svelte': (number: number) => `<p>Part</p>\n\n<style>\n  p { margin-top: ${number}px }\n</style>\n`,
   // With an @import, as Vite reads a stylesheet only then
   'part.css': (number: number) => `@import './base.css';\np { letter-spacing: ${number}px }\n`,
-  'base.css': () => 'p { margin: 0 }\n',
+  'base.css': (number: number) => `p { margin: 0; word-spacing: ${number}px }\n`,
 }
 /** The file of it that isn't right, and what it says: undefined for one that isn't there. */
 const BROKEN: Record<string, [file: keyof typeof WHOLE, text: string | undefined]> = {
@@ -170,10 +170,10 @@ async function putRight(root: string, server: MelzinServer, browser: Browser): P
         await eventually(async () => expect(await open()).toEqual([folder, 'error']))
       }
       await writeFile(path, WHOLE[file](number))
-      const px = async (property: string) => Number.parseFloat((await styleOf(page, 'p', property)) ?? '')
-      const shown = async () => [folder, await page.locator('h1').allInnerTexts(), await px('margin-top'), await px('letter-spacing')]
+      const px = async (selector: string, property: string) => Number.parseFloat((await styleOf(page, selector, property)) ?? '')
+      const shown = async () => [folder, await page.locator('h1').allInnerTexts(), await px('h1', 'margin-top'), await px('p', 'margin-top'), await px('p', 'letter-spacing'), await px('p', 'word-spacing')]
       const says = (each: keyof typeof WHOLE) => (each === file ? number : 1)
-      await eventually(async () => expect(await shown()).toEqual([folder, [`${says('View.svelte')}`], says('Part.svelte'), says('part.css')]), 5000)
+      await eventually(async () => expect(await shown()).toEqual([folder, [`${says('View.svelte')}`], says('View.svelte'), says('Part.svelte'), says('part.css'), says('base.css')]), 5000)
     }
     await page.close()
   }
