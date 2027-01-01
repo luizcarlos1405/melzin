@@ -188,6 +188,8 @@ export const RELOAD_EVENT = 'melzin:reload'
 export interface ReloadEvent {
   /** The story files, from the project's root. */
   files: string[]
+  /** Only those with this stylesheet in their page, by the id that Vite gives it there. */
+  stylesheet?: string
   /** And those that have loaded one of these modules, by their addresses: nothing imports them, so the server can't tell whose they are. */
   modules?: string[]
 }

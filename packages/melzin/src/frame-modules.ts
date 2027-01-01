@@ -1,8 +1,8 @@
 // The module that the frames of a story file load, which the server writes (server.ts), in Vite's module graph: which one
-// it is, the frames that load a module of the project's, through those that import it, and the modules that none of them
-// load.
+// it is, the frames that load a module of the project's, through those that import it, those that a save leaves with a
+// stylesheet that they no longer load, and the modules that none of them load.
 
-import type { EnvironmentModuleGraph, EnvironmentModuleNode } from 'vite'
+import { isCSSRequest, type EnvironmentModuleGraph, type EnvironmentModuleNode } from 'vite'
 
 /** The address of the frames' modules, each with its story file in its query. */
 export const FRAME_MODULE = '/@melzin/frame.js'
@@ -21,6 +21,35 @@ export function framesAbove(module: EnvironmentModuleNode, seen = new Set<Enviro
   seen.add(module)
   if (frameFile(module.id) !== undefined) return [module]
   return [...module.importers].flatMap((importer) => framesAbove(importer, seen))
+}
+
+/** A stylesheet that a module stopped importing, and the frames' modules that load the module, but no longer the stylesheet. */
+export interface Dropped {
+  stylesheet: EnvironmentModuleNode
+  /** The id that Vite gives it in the page. */
+  id: string
+  frames: EnvironmentModuleNode[]
+}
+
+/**
+ * The stylesheets that a save had a module stop importing, by itself or with another module, by what it imported `before`.
+ */
+export function droppedStylesheets(module: EnvironmentModuleNode, before: Iterable<EnvironmentModuleNode>): Dropped[] {
+  // One that the server had compiled again, as a file took another's place, has its frames loading again already
+  if (module.lastHMRTimestamp <= module.lastInvalidationTimestamp) return []
+  // And a stylesheet has what it imports in its own, and can have the views that it scans among those, as Tailwind's does
+  if (isCSSRequest(module.url)) return []
+  // What it still imports, each of its frames still loads
+  const seen = new Set<EnvironmentModuleNode>(module.importedModules)
+  const look = (each: EnvironmentModuleNode): Dropped[] => {
+    if (seen.has(each)) return []
+    seen.add(each)
+    if (!isCSSRequest(each.url)) return [...each.importedModules].flatMap(look)
+    if (each.id === null) return []
+    const loading = new Set(framesAbove(each))
+    return [{ stylesheet: each, id: each.id, frames: framesAbove(module).filter((frames) => !loading.has(frames)) }]
+  }
+  return [...before].flatMap(look).filter(({ frames }) => frames.length > 0)
 }
 
 /** What Vite tells the pages of as files are saved, and what it can't tell them. */

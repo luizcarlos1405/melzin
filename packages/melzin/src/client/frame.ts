@@ -135,6 +135,8 @@ let under: Element | null | undefined
 let hasOwnError = false
 /** The story as it last rendered, the modules it's composed from, and what it rendered with. */
 let shownStory: { story: ComposedStory; stories: Module; preview: Module; options: FrameOptions } | null = null
+/** The stylesheets that the story's files stopped importing while the page was open, by their ids. Vite leaves one in the page while another page's story has it. */
+const dropped = new Set<string>()
 /** Whether an edit renders the story again, after one that its view couldn't show. */
 let byEdit = false
 /** What changes the args the story sets, while the check looks for what its view can't hold (hostile.ts). */
@@ -177,17 +179,15 @@ export async function renderFrame(options: FrameOptions): Promise<void> {
       if (scripts.includes(self)) return
       if (scripts.some(loaded) || (updated.length > 0 && window.__melzin.failedWhile === 'loading')) location.reload()
     })
-    options.hot.on(RELOAD_EVENT, ({ files, modules = [] }) => {
-      if (files.includes(options.file) || modules.some((url) => hasLoaded(window, moduleOf(url)))) location.reload()
+    options.hot.on(RELOAD_EVENT, ({ files, stylesheet, modules = [] }) => {
+      if (modules.some((url) => hasLoaded(window, moduleOf(url)))) location.reload()
+      if (!files.includes(options.file)) return
+      if (stylesheet !== undefined) dropped.add(stylesheet)
+      if (stylesheet === undefined || hasDropped()) location.reload()
     })
     options.hot.on('vite:error', ({ err }) => dropOthers(err.frames?.includes(options.file) !== false))
   }
   await render(options)
-}
-
-/** The stylesheets that the page's modules import, in the order that counts: each has a <style>, which Vite keeps up to date. */
-function stylesheets(): Element[] {
-  return [...document.querySelectorAll('style[data-vite-dev-id]')]
 }
 
 /**
@@ -205,6 +205,16 @@ function dropOthers(isOwn: boolean): void {
       under = undefined
     })
   }
+}
+
+/** The stylesheets that the page's modules import, in the order that counts: each has a <style>, which Vite keeps up to date. */
+function stylesheets(): Element[] {
+  return [...document.querySelectorAll('style[data-vite-dev-id]')]
+}
+
+/** Whether the page has one that the story's files no longer import. */
+function hasDropped(): boolean {
+  return stylesheets().some((stylesheet) => dropped.has(stylesheet.getAttribute('data-vite-dev-id') ?? ''))
 }
 
 /**
@@ -309,6 +319,11 @@ async function renderStory(options: FrameOptions): Promise<void> {
       return
     }
     if (signal.aborted) return
+    // One that was still on its way when the page heard of it, with the files from before the save
+    if (hasDropped()) {
+      location.reload()
+      return
+    }
     // One that Vite showed as the page opened, before the frame could hear whose it is, is another's: this story's files have loaded
     if (!hasOwnError) document.querySelector(VITES_ERROR)?.remove()
     const story = composeStory({ file: options.file, exportName, stories, preview })

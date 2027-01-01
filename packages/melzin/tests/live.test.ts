@@ -134,6 +134,32 @@ const ADDRESSED = {
   'src/inner.css': 'p { margin: 0 }\n',
 }
 
+/** A view that names the stylesheets and parts it uses. */
+const MENU = (...uses: string[]) => {
+  const parts = uses.filter((each) => !each.endsWith('.css'))
+  const imports = uses.map((each) => `  import ${parts.includes(each) ? `${each} from './${each}.svelte'` : `'./${each}'`}\n`)
+  return `<script>\n${imports.join('')}</script>\n\n<p>${uses.join(' ')}</p>\n${parts.map((part) => `<${part} />\n`).join('')}`
+}
+/** One that uses the other, and the same as that does, and one that uses nothing. A part has styles of its own, for it alone or for everyone, or a file with some. */
+const MENUS = {
+  ...Object.fromEntries(
+    ['Menu', 'Page', 'Plain'].flatMap((name) => [
+      [`src/${name}.svelte`, name === 'Plain' ? MENU() : MENU('menu.css', 'Scoped', 'Global', 'Styled', ...(name === 'Page' ? ['Menu'] : []))],
+      [`src/${name}.stories.js`, `import View from './${name}.svelte'\nexport default { component: View }\nexport const Plain = {}\n`],
+    ]),
+  ),
+  'src/Scoped.svelte': '<b>1</b>\n\n<style>\n  b { color: rgb(1, 0, 0) }\n</style>\n',
+  'src/Global.svelte': '<b>2</b>\n\n<style>\n  :global(p) { letter-spacing: 1px }\n</style>\n',
+  'src/Styled.svelte': "<script>\n  import './styled.css'\n</script>\n\n<b>3</b>\n",
+  'src/Mine.svelte': "<script>\n  import './mine.css'\n</script>\n\n<b>4</b>\n",
+  'src/Gone.svelte': '<b>5</b>\n\n<style>\n  :global(p) { padding-right: 1px }\n</style>\n',
+  'src/menu.css': "@import './base.css';\np { text-indent: 1px }\n",
+  'src/styled.css': "@import './base.css';\np { word-spacing: 1px }\n",
+  'src/base.css': 'p { margin: 0 }\n',
+  'src/mine.css': 'p { padding-left: 1px }\n',
+  'src/own.css': 'p { padding-right: 1px }\n',
+}
+
 /** A view with a part and a stylesheet that imports another, each right, and saying a number. */
 const WHOLE = {
   'View.stories.js': () => "import View from './View.svelte'\nexport default { component: View }\nexport const Plain = {}\n",
@@ -215,7 +241,7 @@ describe.skipIf(BROWSER_PATH === undefined)('a story, as its files are saved', (
   const pages: Record<'typical' | 'clicked' | 'other', Page> = {} as never
 
   beforeAll(async () => {
-    root = await makeProject({ ...PROJECT, ...CARDS, ...SIGNS, ...DAYS, ...ADDRESSED, ...BROKEN_VIEWS, ...ON_THE_SIDE })
+    root = await makeProject({ ...PROJECT, ...CARDS, ...SIGNS, ...DAYS, ...ADDRESSED, ...MENUS, ...BROKEN_VIEWS, ...ON_THE_SIDE })
     server = await serveProject(root)
     browser = await launchBrowser()
     for (const [name, file, story] of [
@@ -431,6 +457,97 @@ describe.skipIf(BROWSER_PATH === undefined)('a story, as its files are saved', (
     expect(await areSame()).toEqual([false, true])
     await rm(join(root, 'index.html'))
     await Promise.all([page, other, tab].map((each) => each.close()))
+  })
+
+  test('a view that stops using a stylesheet, or a part that has one, keeps none of its styles, though another view uses it', async () => {
+    const pages = [await browser.newPage(), await browser.newPage()]
+    const loads = [0, 0]
+    for (const [index, name] of ['Menu', 'Page'].entries()) {
+      await openFrame(pages[index]!, server, `src/${name}.stories.js`, 'Plain')
+      pages[index]!.on('load', () => loads[index]!++)
+    }
+    const looks = (page: Page) => Promise.all(['text-indent', 'letter-spacing', 'word-spacing', 'padding-left', 'padding-right'].map((property) => styleOf(page, 'p', property)))
+    const styles = async () => (await Promise.all(pages.map(looks))).map((each) => each.join(' '))
+    const all = '1px 1px 1px 0px 0px'
+    expect(await styles()).toEqual([all, all])
+    for (const [uses, menu, page, loaded, gone] of [
+      // What's for the part's own elements stays in the page, where it changes nothing
+      ['menu.css Global Styled', all, all, [0, 0]],
+      ['Global Styled', '0px 1px 1px 0px 0px', all, [1, 0]],
+      ['Styled', '0px normal 1px 0px 0px', all, [2, 0]],
+      ['Scoped', '0px normal 0px 0px 0px', all, [3, 0]],
+      ['menu.css own.css styled.css Styled Mine', '1px normal 1px 1px 1px', '1px 1px 1px 1px 1px', [3, 0]],
+      // Vite takes out one that nothing imports any more by itself, but would put it back
+      ['menu.css styled.css Styled Mine', '1px normal 1px 1px 0px', '1px 1px 1px 1px 0px', [4, 1]],
+      ['menu.css styled.css Styled', '1px normal 1px 0px 0px', all, [5, 2]],
+      // It has this one from its part too
+      ['menu.css Styled', '1px normal 1px 0px 0px', all, [5, 2]],
+      ['menu.css styled.css Styled Gone', '1px normal 1px 0px 1px', '1px 1px 1px 0px 1px', [5, 2]],
+      ['Styled', '0px normal 1px 0px 0px', all, [6, 3], 'Gone.svelte'],
+    ] as const) {
+      await Promise.all([writeFile(join(root, 'src', 'Menu.svelte'), MENU(...uses.split(' '))), gone === undefined ? undefined : rm(join(root, 'src', gone))])
+      await eventually(async () => expect([(await pages[0]!.locator('p').allInnerTexts())[0], await styles(), loads]).toEqual([uses, [menu, page], [...loaded]]), 5000)
+    }
+    // A stylesheet that stops importing one that another still imports changes in place, as at any save
+    await writeFile(join(root, 'src', 'menu.css'), 'p { text-indent: 2px }\n')
+    await eventually(async () => expect([await styles(), loads]).toEqual([['0px normal 1px 0px 0px', all.replace('1px', '2px')], [6, 3]]), 5000)
+
+    // A frame that opens after the save has nothing to load again for
+    const [menu, page] = pages as [Page, Page]
+    const save = (...uses: string[]) => writeFile(join(root, 'src', 'Menu.svelte'), MENU(...uses))
+    for (const each of pages) await each.goto('about:blank')
+    await save('menu.css')
+    await Bun.sleep(300)
+    loads.fill(0)
+    await openFrame(menu, server, 'src/Menu.stories.js', 'Plain')
+    await Bun.sleep(300)
+    expect([await styles().then(([first]) => first), loads]).toEqual(['2px normal 0px 0px 0px', [1, 0]])
+    // One that was loading the stylesheet as it was saved does, once it has it
+    await page.route(/menu\.css/, async (route) => {
+      await save('mine.css')
+      await eventually(async () => expect(await looks(menu)).toEqual(['0px', 'normal', '0px', '1px', '0px']), 5000)
+      await route.continue()
+    })
+    await openFrame(page, server, 'src/Menu.stories.js', 'Plain')
+    await eventually(async () => expect(await styles()).toEqual(['0px normal 0px 1px 0px', '0px normal 0px 1px 0px']), 5000)
+    // One that nothing imports any more stays out as it's saved, also once another view imports it, and is back as it's
+    // then, or as it's written anew, once this one does
+    const own = join(root, 'src', 'own.css')
+    const saveOwn = (px: number) => writeFile(own, `p { padding-right: ${px}px }\n`)
+    const padded = async (...px: number[]) => expect(await Promise.all(pages.map((each) => styleOf(each, 'p', 'padding-right')))).toEqual(px.map((each) => `${each}px`))
+    /** Saves it until the pages show that: one that's loading again hears of no save. */
+    const savedOwn = (px: number, ...shown: number[]) =>
+      eventually(async () => {
+        await saveOwn(px)
+        await Bun.sleep(200)
+        await padded(...shown)
+      }, 5000)
+    await openFrame(page, server, 'src/Plain.stories.js', 'Plain')
+    await save('own.css')
+    await eventually(async () => {
+      await openFrame(menu, server, 'src/Menu.stories.js', 'Plain')
+      await padded(1, 0)
+    })
+    loads.fill(0)
+    await save()
+    await eventually(async () => expect(loads).toEqual([1, 0]), 5000)
+    await Bun.sleep(300)
+    await saveOwn(2)
+    await Bun.sleep(300)
+    await padded(0, 0)
+    await writeFile(join(root, 'src', 'Plain.svelte'), MENU('own.css'))
+    await eventually(() => padded(0, 2), 5000)
+    await savedOwn(3, 0, 3)
+    await writeFile(join(root, 'src', 'Plain.svelte'), MENU())
+    await eventually(() => padded(0, 0), 5000)
+    await rm(own)
+    await Bun.sleep(300) // or it's a save to Vite's watcher
+    await saveOwn(4)
+    await Bun.sleep(300)
+    await save('own.css')
+    await eventually(() => padded(4, 0), 5000)
+    await savedOwn(5, 5, 0)
+    for (const each of pages) await each.close()
   })
 
   test('a stylesheet saved changes the frames in place, without rendering their stories again', async () => {

@@ -842,6 +842,22 @@ describe.skipIf(BROWSER_PATH === undefined)('while the canvas is open', () => {
     for (const file of ['explore/bold/src/Marked.svelte', 'src/Marked.svelte', 'src/sized.svg']) await rm(join(root, file))
   })
 
+  test("one that began as a copy keeps none of the styles of a stylesheet that it stops using, though the current version does", async () => {
+    const copied = (stylesheet: string) => `<script>\n  import './${stylesheet}'\n</script>\n\n<p>Copied</p>\n`
+    await write('src/copied.css', 'p { text-indent: 9px }\n')
+    for (const folder of ['src', 'explore/bold/src']) await write(`${folder}/Copied.svelte`, copied('copied.css'))
+    const current = await browser.newPage()
+    await eventually(async () => expect((await openFrame(current, server, 'src/Copied.svelte', 'AsDesigned')).text).toBe('Copied'))
+    await open('explore/bold/src/Copied.svelte', 'AsDesigned')
+    const indents = () => Promise.all([current, page].map((each) => styleOf(each, 'p', 'text-indent')))
+    expect(await indents()).toEqual(['9px', '9px'])
+    await write('explore/bold/src/Copied.svelte', copied('marks.css'))
+    await eventually(async () => expect(await indents()).toEqual(['9px', '0px']))
+    await current.close()
+    await page.goto('about:blank') // which would load again as its files go
+    for (const file of ['explore/bold/src/Copied.svelte', 'src/Copied.svelte', 'src/copied.css']) await rm(join(root, file))
+  })
+
   test('a stories file that finds its view through another file shows its own once that leads to it, with the callbacks it asks for left out', async () => {
     const index = "export { default as Card } from './Card.svelte'\n"
     const asking = (text: string, callback: string) => `<script>\n  let { ${callback} } = $props()\n</script>\n\n<p>${text}</p>\n{#if ${callback}}<button>Do it</button>{/if}\n`

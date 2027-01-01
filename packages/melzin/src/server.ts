@@ -69,7 +69,7 @@ import { viewsShown } from './directions.ts'
 import { inDirections, placeIn } from './explore.ts'
 import { frameCallbacks } from './frame-callbacks.ts'
 import { installEventLog } from './frame-log.ts'
-import { FRAME_MODULE, frameFile, framesAbove, letGo } from './frame-modules.ts'
+import { droppedStylesheets, FRAME_MODULE, frameFile, framesAbove, letGo } from './frame-modules.ts'
 import { RELOAD_EVENT, type ReloadEvent, type ViteError } from './frame-state.ts'
 import { MelzinError } from './errors.ts'
 import { FRAME_PATH, INDEX_JSON_PATH, frameErrorHtml, frameHtml, frameUrl, pageUrl, scriptJson, storyAt } from './html.ts'
@@ -109,6 +109,8 @@ const CANVAS_DIR = join(PACKAGE_ROOT, 'dist', 'canvas', 'client')
 export const SCOPING_CLASS = '^svelte-[a-z0-9]+$'
 /** The module with a component's own styles, as the Svelte plugin names it after the component's path. */
 const STYLES = /[?&]svelte&type=style&lang\.css$/
+/** What makes a rule or an animation in them everyone's: `:global(…)`, `:global {…}` and `@keyframes -global-…`. */
+const GLOBAL = /:global\b|-global-/
 /** The queues that aren't a file's own (State's queues): the preview file's changes, whichever name it has, and the looks for the themes. */
 const PREVIEW = 'preview'
 const THEMES = 'themes'
@@ -496,14 +498,14 @@ function melzinPlugins(state: State, canvas: CanvasRoutes, commands: CommandRout
     const entry = state.index.get(frameFile(id) ?? '')
     return entry === undefined ? null : entry.borrows
   }
-  /** Has the frames of these modules load again, with the modules written anew. */
-  const loadAgain = (frames: Iterable<EnvironmentModuleNode>) => {
+  /** Has the frames of these modules load again, with the modules written anew: those that have the stylesheet, when one is given. */
+  const loadAgain = (frames: Iterable<EnvironmentModuleNode>, stylesheet?: string) => {
     const { moduleGraph, hot } = vite.environments.client
     const files = [...frames].flatMap((module) => {
       moduleGraph.invalidateModule(module)
       return frameFile(module.id) ?? []
     })
-    if (files.length > 0) hot.send(RELOAD_EVENT, { files } satisfies ReloadEvent)
+    if (files.length > 0) hot.send(RELOAD_EVENT, { files, ...(stylesheet === undefined ? {} : { stylesheet }) } satisfies ReloadEvent)
   }
   /** Has those load again that another stories file lends its stories now: theirs was renamed, or a file took its place. */
   const followLenders = () => {
@@ -572,6 +574,7 @@ function melzinPlugins(state: State, canvas: CanvasRoutes, commands: CommandRout
     configureServer(server) {
       vite = server
       const failing = followSent(state, server)
+      followDropped(server, loadAgain)
       // The themes come from the CSS the preview loads, found again once it compiles anew
       const stylesheets = (scanned = scannedStylesheets(state, server, findAgain))
       const writes = followWrites(server.watcher)
@@ -804,6 +807,33 @@ function followSent(state: State, vite: ViteDevServer): Connect.ErrorHandleFunct
     next(error) // Vite has told the pages once this returns
     failing = undefined
   }
+}
+
+/**
+ * Sees a module that was saved stop importing a stylesheet, by itself or with another module, and has the frames that no
+ * longer load it load again, without its styles. Vite takes them out of the pages only once no module imports the
+ * stylesheet, and here another view may, or the current version, when a direction began as a copy of it. And it puts them
+ * back in those pages once the stylesheet is saved.
+ */
+function followDropped(vite: ViteDevServer, loadAgain: (frames: Iterable<EnvironmentModuleNode>, stylesheet?: string) => void): void {
+  const { moduleGraph } = vite.environments.client
+  // Where Vite puts what a module imports once it has compiled it
+  const update = moduleGraph.updateModuleInfo.bind(moduleGraph)
+  moduleGraph.updateModuleInfo = async (module, ...imports) => {
+    const before = module.importedModules
+    const unused = await update(module, ...imports)
+    for (const { stylesheet, id, frames } of droppedStylesheets(module, before)) {
+      if (!(await isScoped(stylesheet))) loadAgain(frames, id)
+    }
+    return unused
+  }
+}
+
+/** Whether a stylesheet is a component's own, with rules for that component's elements alone: in a page without it they change nothing. */
+async function isScoped({ id, file }: EnvironmentModuleNode): Promise<boolean> {
+  if (!STYLES.test(id ?? '') || file === null) return false
+  const source = await readFile(file, 'utf8').catch(() => undefined) // gone, with what it said
+  return source !== undefined && !GLOBAL.test(source)
 }
 
 /**
