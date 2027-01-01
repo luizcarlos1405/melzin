@@ -8,12 +8,12 @@ import { join } from 'node:path'
 import type { Browser, FrameLocator, Locator, Page } from 'playwright-core'
 import { MAX_ZOOM } from '../src/canvas/core/camera.ts'
 import { hashOf } from '../src/canvas/core/links.ts'
-import { PICTURE_ZOOM } from '../src/canvas/core/pictures.ts'
+import { PICTURE_ZOOM, designKey } from '../src/canvas/core/pictures.ts'
 import { ACTIONS_SIZE, SETTLE_MS } from '../src/canvas/core/state.ts'
 import type { Board, Design } from '../src/canvas/core/types.ts'
 import { BOARD_PATH, DESIGN_PATH, PICTURES_PATH } from '../src/canvas/paths.ts'
 import { startServer, type MelzinServer } from '../src/server.ts'
-import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, eventually, keepHeight, launchBrowser, makeProject, serve } from './helpers.ts'
+import { BROWSER_PATH, HOOK_TIMEOUT, TEST_TIMEOUT, chromium, eventually, keepHeight, launchBrowser, makeProject, serve } from './helpers.ts'
 
 setDefaultTimeout(TEST_TIMEOUT)
 
@@ -72,6 +72,7 @@ const pictured = (page: Page, count: number, timeout = 20_000) =>
 interface Listed {
   maker: { name: string; engine: string } | null
   pictures: Record<string, { url: string; height: number; fresh: boolean }>
+  progress: { done: number; total: number }
 }
 
 // The tests' browser hides its scrollbars, so its canvases ask for pictures with none taking room
@@ -430,6 +431,67 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas', () => {
     } finally {
       await page.close()
       await server.close()
+    }
+  })
+
+  test('a picture is of the page its design has in the end: one that loads again while it is made, or goes on to another, is opened again', async () => {
+    /**
+     * A page 1200 px tall, red, whose frame starts at 800. A moment after it has loaded again in the same tab it's green,
+     * but for one that took 8 s to. `first`: when it first loaded there, or 0.
+     */
+    const page = (script: string, html = '') =>
+      `<!doctype html>\n<html lang="en"${html}>\n<head><title>Page</title><style>body { margin: 0; height: 1200px; background: red }</style></head>\n<body><script>
+const first = Number(sessionStorage.getItem(location.pathname))
+if (first === 0) sessionStorage.setItem(location.pathname, Date.now())
+else if (Date.now() - first < 8000) setTimeout(() => (document.body.style.background = 'green'), 100)
+${script}
+</script></body>\n</html>\n`
+    const root = await makeProject({
+      'melzin.config.js': "export default { html: 'design' }\n",
+      // While it settles, as Vite has the pages load again when some files change
+      'design/settling.html': page('if (first === 0) setTimeout(() => location.reload(), 100)'),
+      // While it says it's building: as it never says it's done, it would be waited for 10 s
+      'design/building.html': page("if (first === 0) setTimeout(() => location.reload(), 100)\nelse document.documentElement.dataset.melzinStatus = 'ready'", ' data-melzin-status="loading"'),
+      // As its tab takes its size, to be shot: busy until the page that takes its place is ready, which is then what's shot
+      'design/shot.html': page(
+        "if (first === 0) parent.addEventListener('resize', () => {\n  location.reload()\n  for (const until = performance.now() + 300; performance.now() < until; );\n}, { once: true })",
+      ),
+      'design/moved.html': '<!doctype html>\n<html lang="en">\n<head><title>Moved</title><meta http-equiv="refresh" content="0; url=there.html"></head>\n<body></body>\n</html>\n',
+      'design/there.html': page("document.body.style.background = 'green'"),
+      'design/endless.html': page('setTimeout(() => location.reload(), 100)'),
+    })
+    const server = await startServer({ root, port: 0, logLevel: 'silent', cacheDir: join(root, 'node_modules', '.cache', 'melzin'), browser: chromium() })
+    let shots = 0
+    server.vite.httpServer!.on('request', ({ url }) => void (url?.startsWith(`${PICTURES_PATH}?shoot`) && shots++))
+    const reader = await browser.newPage()
+    try {
+      const { designs } = (await (await fetch(new URL(BOARD_PATH, server.url))).json()) as Board
+      const wanted = { scheme: 'light', scale: 0.25, scrollbars: 'overlay', designs: designs.map(designKey) }
+      await fetch(new URL(`${PICTURES_PATH}/wanted`, server.url), { method: 'POST', body: JSON.stringify(wanted) })
+      const { pictures } = await eventually(async () => {
+        const listed = await listPictures(server)
+        expect(listed.progress).toEqual({ done: 0, total: 0 }) // each one made, or given up on
+        return listed
+      }, 25_000)
+      await reader.goto(new URL(BOARD_PATH, server.url).href)
+      const shown = designs.map(async ({ id, ...design }) => {
+        const picture = pictures[designKey(design)]
+        if (picture === undefined) return `${id}: no picture`
+        const [red, green] = await reader.evaluate(async (url) => {
+          const bitmap = await createImageBitmap(await (await fetch(url)).blob())
+          const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d')!
+          context.drawImage(bitmap, 0, 0)
+          return [...context.getImageData(bitmap.width / 2, bitmap.height / 2, 1, 1).data]
+        }, picture.url)
+        return `${id}: ${picture.height} px, ${green! > 100 && red! < 60 ? 'green' : 'not green'}`
+      })
+      expect(await Promise.all(shown)).toEqual(designs.map(({ id }) => `${id}: ${id === 'endless' ? 'no picture' : '1200 px, green'}`))
+      // Only a page that had settled: one each of the five pictured, and that of the page that went as it was shot
+      expect(shots).toBe(6)
+    } finally {
+      await reader.close()
+      await server.close()
+      await rm(root, { recursive: true, force: true })
     }
   })
 

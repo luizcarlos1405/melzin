@@ -4,7 +4,8 @@
 // (open.ts), in its own system mode, else the one the canvas shows, and in Chromium with the canvas's
 // scrollbars, which the server gives the tab; once it has settled, Chromium's tab is shot by the
 // server (the frame is at its top left, the only thing in it), and Firefox draws it as the canvas
-// would (picture.ts) and sends it, reading each file once for all its pictures until files are saved.
+// would (picture.ts), reading each file once for all its pictures until files are saved. The picture
+// is sent if its page is still there by then; else the design is opened again.
 
 import { startHeightOf } from '../core/fit.ts'
 import type { Design } from '../core/types.ts'
@@ -57,32 +58,35 @@ async function makeNext(maker: number, engine: Engine): Promise<void> {
   }
 }
 
-async function post(url: string, body: unknown): Promise<void> {
+async function post(url: string, body: unknown): Promise<Response> {
   const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
   if (!response.ok) throw new Error(((await response.json().catch(() => null)) as { error?: string } | null)?.error ?? `HTTP ${response.status}`)
+  return response
 }
 
 async function make(job: Job, maker: number, engine: Engine): Promise<void> {
   const { design } = job
   const box = engine === 'firefox' ? hiddenBox() : shownBox()
   try {
-    const page = await openDesign(
+    const picture = await openDesign(
       { url: design.url, width: design.width, height: design.height, frameHeight: startHeightOf(design), buildHeight: design.buildHeight },
       box,
       { grow: true, scheme: design.scheme ?? job.scheme, ownFocus: engine === 'firefox' },
+      async ({ frame, win }) => {
+        const height = Number.parseFloat(frame.style.height)
+        const report = { job: job.id, width: design.width, height, files: filesOf(win) }
+        if (engine === 'chromium') {
+          const shot = (await (await post(`${PICTURES_PATH}?shoot&maker=${maker}`, report)).json()) as { type: string; image: string }
+          return { ...report, ...shot }
+        }
+        const canvas = await drawDesign(frame, { width: design.width, height, scale: job.scale })
+        const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/webp', 0.9))
+        canvas.width = 0 // its pixels can go
+        if (blob === null) throw new Error('no picture')
+        return { ...report, type: blob.type, image: await base64(blob) }
+      },
     )
-    if (page.doc === null || page.win === null) throw new Error('the page shows nothing')
-    const height = Number.parseFloat(page.frame.style.height)
-    const report = { job: job.id, width: design.width, height, files: filesOf(page.win) }
-    if (engine === 'firefox') {
-      const canvas = await drawDesign(page.frame, { width: design.width, height, scale: job.scale })
-      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/webp', 0.9))
-      canvas.width = 0 // its pixels can go
-      if (blob === null) throw new Error('no picture')
-      await post(PICTURES_PATH, { ...report, type: blob.type, image: await base64(blob) })
-    } else {
-      await post(`${PICTURES_PATH}?shoot&maker=${maker}`, report) // answered once the server has shot it
-    }
+    await post(PICTURES_PATH, picture)
   } catch (error) {
     await post(PICTURES_PATH, { job: job.id, failed: error instanceof Error ? error.message : String(error) }).catch(() => {})
   } finally {

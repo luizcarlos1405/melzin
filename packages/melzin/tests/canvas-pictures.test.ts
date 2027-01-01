@@ -78,12 +78,19 @@ const logged = (log: string): Logged[] =>
  * A stand-in for a browser out of sight. It notes how it was started in `log`, then does what the
  * maker page (client/maker.ts) does at the URL it's given (its last argument): asks for a design to
  * picture, then the next. Chromium's tabs ask the server to shoot theirs, and its DevTools pipe (fd 3
- * in, fd 4 out, messages ending in NUL) answers the server, each call noted in `log`; Firefox's page
- * sends the picture it drew. `exit`: it quits at once with that code, as a browser that can't start.
+ * in, fd 4 out, messages ending in NUL) answers the server, each call noted in `log`; then they send
+ * what it shot, as Firefox's page sends the picture it drew.
+ * `exit`: it quits at once with that code, as a browser that can't start.
  * `quitMs`: told to quit, it notes it and takes that long, its pages still connected but doing nothing.
  * `root`: the project's, for the page of a story, which loads the story's file, or nothing once that has gone.
+ * `badShots`: how many of Chromium's first screenshots fail.
  */
-function fakeBrowser(dir: string, engine: FoundBrowser['engine'], log: string, { exit, quitMs = 0, root = '' }: { exit?: number; quitMs?: number; root?: string } = {}): FoundBrowser {
+function fakeBrowser(
+  dir: string,
+  engine: FoundBrowser['engine'],
+  log: string,
+  { exit, quitMs = 0, root = '', badShots = 0 }: { exit?: number; quitMs?: number; root?: string; badShots?: number } = {},
+): FoundBrowser {
   const script = `#!/usr/bin/env node
 const fs = require('node:fs');
 const note = (entry) => fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(entry) + '\\n');
@@ -127,7 +134,12 @@ const post = (path, body) => fetch(at(path), { method: 'POST', headers: { 'Conte
 if (${JSON.stringify(engine)} === 'firefox') {
   make(page, (maker, report) => post('${PICTURES_PATH}', { ...report, type: 'image/png', image: PNG }));
 } else {
-  const shoot = (maker, report) => post('${PICTURES_PATH}?shoot&maker=' + maker, report);
+  const shoot = async (maker, report) => {
+    const shot = await post('${PICTURES_PATH}?shoot&maker=' + maker, report);
+    const made = await shot.json();
+    await post('${PICTURES_PATH}', shot.ok ? { ...report, ...made } : { job: report.job, failed: made.error });
+  };
+  let badShots = ${badShots};
   // Sockets, not fs streams: a read of fd 3 waiting in Node's thread pool keeps it from exiting, so
   // it would quit only when killed, 5 s after it's told to, where Chromium quits at once
   const net = require('node:net');
@@ -149,7 +161,8 @@ if (${JSON.stringify(engine)} === 'firefox') {
           make(new URL(params.url), shoot);
         } else if (method === 'Target.attachToTarget') result = { sessionId: 'session-' + params.targetId };
         else if (method === 'Page.captureScreenshot') result = { data: PNG };
-        out.write(JSON.stringify({ id, result }) + '\\0');
+        const failed = method === 'Page.captureScreenshot' && badShots-- > 0;
+        out.write(JSON.stringify(failed ? { id, error: { message: 'Unable to capture screenshot' } } : { id, result }) + '\\0');
       }
     })
     .on('end', quit)
@@ -638,6 +651,21 @@ describe('pictures made out of sight', () => {
       await server.close()
     }
     expect(logged(log).every(({ pid }) => pid === undefined || !alive(pid))).toBe(true) // the server quits it when it stops
+  })
+
+  test('a screenshot that fails is one try that failed: the next makes the picture', async () => {
+    project()
+    const server = await serveCanvas(dir, fakeBrowser(fakes, 'chromium', join(fakes, 'bad-shot.log'), { badShots: 1 }))
+    const events = listen(server.url)
+    await events.ready
+    try {
+      expect(await postJson(`${server.url}${PICTURES_PATH}/wanted`, { designs: [KEYS[0]!] })).toEqual({ maker: true, queued: 1 })
+      expect(await until(() => events.picture.length > 0)).toBe(true)
+      expect(events.picture).toEqual([expect.objectContaining({ design: KEYS[0]!, fresh: true })])
+    } finally {
+      events.stop()
+      await server.close()
+    }
   })
 
   test('a while with no pictures to make, the browser quits; the next ones open another', async () => {

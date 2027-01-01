@@ -48,56 +48,74 @@ export interface OpenDesign {
   buildHeight?: number | undefined
 }
 
+/** A design's page in its frame, as it is once it has settled. */
 export interface OpenedPage {
   frame: HTMLIFrameElement
-  /** It loaded in time (LOAD_MS); otherwise it's as it was then. */
-  finished: boolean
-  /** Its window and document, null when there's no page to see. */
-  win: (Window & typeof globalThis) | null
-  doc: Document | null
+  win: Window
 }
 
+/** A design whose page loads again while it's open is opened again, up to this many times in all. */
+const OPENINGS = 4
+
 /**
- * A design's page loaded afresh in a frame of its size in `box`, once it has settled. With `grow`, a
- * design without a height of its own gets a frame that fits its page, as the canvas shows it: a
- * story's page builds itself in a window exactly as tall as its buildHeight, then its frame is fitted
- * to it (fit.ts); another page is measured once, as it is.
+ * What `use` makes of a design's page, loaded afresh in a frame of its size in `box`, once it has
+ * settled. With `grow`, a design without a height of its own gets a frame that fits its page, as the
+ * canvas shows it: a story's page builds itself in a window exactly as tall as its buildHeight, then
+ * its frame is fitted to it (fit.ts); another page is measured once, as it is.
  * `scheme`: the system mode its page sees (prefers-color-scheme). `ownFocus`: for a page that isn't
- * alone in its tab (focus.ts). The caller removes the frame.
+ * alone in its tab (focus.ts). The caller removes the frame, with its box.
+ *
+ * A page can load again meanwhile, as Vite has every page do when some files change, or go on to another.
+ * What was measured or drawn by then is of a page that's gone, or of one half loaded, so the design is
+ * opened again, at the address its frame has gone to.
  */
-export async function openDesign(
+export async function openDesign<T extends object>(
   design: OpenDesign,
   box: HTMLElement,
-  { grow = false, scheme = 'light', ownFocus = false }: { grow?: boolean; scheme?: 'light' | 'dark'; ownFocus?: boolean } = {},
-): Promise<OpenedPage> {
+  { grow = false, scheme = 'light', ownFocus = false }: { grow?: boolean; scheme?: 'light' | 'dark'; ownFocus?: boolean },
+  use: (page: OpenedPage) => Promise<T>,
+): Promise<T> {
   const grows = grow && design.height === undefined
   const start = design.frameHeight
   const window = Math.max(start, grows ? (design.buildHeight ?? 0) : 0)
-  const frame = document.createElement('iframe')
-  frame.setAttribute('scrolling', 'no')
-  frame.style.cssText = `position: absolute; left: 0; top: 0; border: 0; width: ${design.width}px; height: ${window}px;`
-  frame.style.colorScheme = scheme
-  if (ownFocus) frame.dataset.focus = 'own'
-  const loaded = new Promise<boolean>((resolve) => frame.addEventListener('load', () => resolve(true), { once: true }))
-  frame.src = design.url
-  box.append(frame)
-  const finished = await Promise.race([loaded, wait(LOAD_MS).then(() => false)])
-  const doc = frame.contentDocument
-  if (doc?.body == null) return { frame, finished, win: null, doc: null }
-  if (finished) await settle(doc)
-  if (grows && window !== start) {
-    // Settled in each window it's fitted to: a page that lays itself out again at its new size
-    const tall = await fitFrame(frame, doc, { start, build: window }, { settle: () => settle(doc) })
-    if (tall === null) frame.style.height = `${window}px`
-  } else if (grows) {
-    // Measured once: a page always a bit taller than its frame would grow forever
-    const tall = measureFrame(frame, doc, start)
-    if (tall !== null && tall !== window) {
-      frame.style.height = `${tall}px`
-      await settle(doc)
+  let { url } = design
+  for (let opening = 1; opening <= OPENINGS; opening++) {
+    const frame = document.createElement('iframe')
+    frame.setAttribute('scrolling', 'no')
+    frame.style.cssText = `position: absolute; left: 0; top: 0; border: 0; width: ${design.width}px; height: ${window}px;`
+    frame.style.colorScheme = scheme
+    if (ownFocus) frame.dataset.focus = 'own'
+    const loaded = new Promise<boolean>((resolve) => frame.addEventListener('load', () => resolve(true), { once: true }))
+    frame.src = url
+    box.replaceChildren(frame)
+    const finished = await Promise.race([loaded, wait(LOAD_MS).then(() => false)])
+    const doc = frame.contentDocument
+    const win = frame.contentWindow
+    if (doc?.body == null || win === null) throw new Error('the page shows nothing')
+    const settled = async () => {
+      if (finished) await settle(doc)
+      if (grows && window !== start) {
+        // Settled in each window it's fitted to: a page that lays itself out again at its new size
+        const tall = await fitFrame(frame, doc, { start, build: window }, { settle: () => settle(doc) })
+        if (tall === null) frame.style.height = `${window}px`
+      } else if (grows) {
+        // Measured once: a page always a bit taller than its frame would grow forever
+        const tall = measureFrame(frame, doc, start)
+        if (tall !== null && tall !== window) {
+          frame.style.height = `${tall}px`
+          await settle(doc)
+        }
+      }
     }
+    // Nothing happens any more in a page that's gone, and what waits for it can wait for good
+    const gone = new Promise<null>((resolve) => win.addEventListener('pagehide', () => resolve(null), { once: true }))
+    const isGone = (await Promise.race([gone, settled()])) === null
+    const used = isGone ? null : await Promise.race([gone, use({ frame, win })])
+    if (used !== null) return used
+    await wait(0) // the other page comes in its place
+    url = win.location.href
   }
-  return { frame, finished, win: frame.contentWindow as Window & typeof globalThis, doc }
+  throw new Error('its page kept loading again')
 }
 
 /**

@@ -2,15 +2,17 @@
 // for them, a few at once, so the canvas has nothing to do but show them. The server opens a browser
 // out of sight (browser.ts) on its maker page (client/maker.ts), which asks for a design to picture,
 // then the next: Chromium's tabs (PICTURE_MAKERS of them) load each design, with the scrollbars of
-// the canvas's browser, and the server takes a screenshot of it through the DevTools pipe (cdp.ts);
-// Firefox's page draws each one as the canvas would (client/picture.ts), with its own scrollbars, and
-// sends it. The browser quits a minute after the last picture. With no browser, the canvas makes the
-// pictures itself and sends them here to keep.
+// the canvas's browser, and the server takes a screenshot of it through the DevTools pipe (cdp.ts) and
+// gives it to the tab, which knows whether its page is still the one it measured; Firefox's page draws
+// each one as the canvas would (client/picture.ts), with its own scrollbars. Each sends its picture here
+// to keep. The browser quits a minute after the last one. With no browser, the canvas makes the
+// pictures itself and sends them.
 //
 //   GET  /__melzin/pictures?scheme&scale&scrollbars  the pictures kept, whether a browser makes them, how far they've got
 //   POST /__melzin/pictures/wanted                   the pictures a canvas wants: the ones missing or out of date are made
 //   POST /__melzin/pictures/next?maker=N             a maker asks for a picture to make (browser=N: of which browser)
-//   POST /__melzin/pictures[?shoot&maker=N]          a picture made, to keep (or for the server to shoot), or a failure
+//   POST /__melzin/pictures?shoot&maker=N            a maker's page is ready: its screenshot, for the maker to send
+//   POST /__melzin/pictures                          a picture made, to keep, or a failure
 //   GET  /__melzin/images/<name>                     a picture's image, for good: a picture made again gets another name
 
 import { createReadStream, statSync } from 'node:fs'
@@ -85,7 +87,7 @@ interface Report {
   height?: unknown
   files?: unknown
   failed?: unknown
-  /** Firefox's, or a canvas's: the image, as base64, and its type. */
+  /** The image, as base64, and its type. */
   type?: unknown
   image?: unknown
   /** A canvas's: of which design, in which mode, scale and scrollbars, of a page that started loading when. */
@@ -372,8 +374,8 @@ export function pictureMakers(options: MakersOptions): PictureMakers {
     }
   }
 
-  // Chromium's screenshot of the frame a maker (one of its tabs) has its design in, at the top left
-  async function shoot(maker: number, job: Job, report: Report): Promise<Uint8Array> {
+  // Chromium's screenshot of the frame a maker (one of its tabs) has its design in, at the top left, as base64
+  async function shoot(maker: number, job: Job, report: Report): Promise<string> {
     const cdp = headless.running?.cdp
     if (!cdp) throw new Error('the browser out of sight has no DevTools pipe')
     const sessionId = await sessionOf(cdp, maker)
@@ -382,10 +384,10 @@ export function pictureMakers(options: MakersOptions): PictureMakers {
     await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }, sessionId)
     const clip = { x: 0, y: 0, ...pictureClip(width, height, job.scale), scale: job.scale }
     const { data } = await cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'webp', quality: 90, clip, fromSurface: true }, sessionId)
-    return Buffer.from(data, 'base64')
+    return data
   }
 
-  // A maker's page is ready: its picture is taken (Chromium), or comes with it (Firefox, a canvas)
+  // A maker's page is ready to shoot (Chromium), or its picture is made, or a canvas's
   async function takePicture(request: IncomingMessage, response: ServerResponse, params: URLSearchParams): Promise<void> {
     let report: Report
     try {
@@ -400,14 +402,8 @@ export function pictureMakers(options: MakersOptions): PictureMakers {
         json(response, 404, { error: 'No such picture to make' })
         return
       }
-      try {
-        keepMade(job, report, await shoot(Number(params.get('maker')) || 0, job, report), 'image/webp')
-      } catch (error) {
-        pictureFailed(job, error instanceof Error ? error.message : error)
-        json(response, 500, { error: error instanceof Error ? error.message : String(error) })
-        return
-      }
-      json(response, 200, { ok: true })
+      // One that fails answers 500, and the maker says then that the picture couldn't be made
+      json(response, 200, { type: 'image/webp', image: await shoot(Number(params.get('maker')) || 0, job, report) })
       return
     }
     if (report.failed !== undefined) {
