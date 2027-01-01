@@ -32,6 +32,8 @@ const MENU: Design = { id: 'menu', url: '/menu.html', name: 'Menu', section: 'sc
 const LIST: Design = { ...MENU, id: 'list', url: '/list.html', name: 'List' }
 /** One that's as tall as its page, which loads in a window as tall as its frame, as a plain HTML page does. */
 const ARTICLE: Design = { id: 'article', url: '/article.html', name: 'Article', section: 'screens', width: 390 }
+/** A story's, whose page uses none of the project's files once the story's has gone: it's Melzin's, and says so. */
+const CARD: Design = { ...MENU, id: 'card', url: '/__melzin/frame?file=card.stories.js&story=default', name: 'Card' }
 const BOARD: Board = { title: 'Pictures', sections: [{ id: 'screens', name: 'Screens' }], designs: [HOME, ABOUT] }
 const KEYS = BOARD.designs.map(designKey)
 const LIGHT = pictureAsk(false, 1, 15)
@@ -79,8 +81,9 @@ const logged = (log: string): Logged[] =>
  * in, fd 4 out, messages ending in NUL) answers the server, each call noted in `log`; Firefox's page
  * sends the picture it drew. `exit`: it quits at once with that code, as a browser that can't start.
  * `quitMs`: told to quit, it notes it and takes that long, its pages still connected but doing nothing.
+ * `root`: the project's, for the page of a story, which loads the story's file, or nothing once that has gone.
  */
-function fakeBrowser(dir: string, engine: FoundBrowser['engine'], log: string, { exit, quitMs = 0 }: { exit?: number; quitMs?: number } = {}): FoundBrowser {
+function fakeBrowser(dir: string, engine: FoundBrowser['engine'], log: string, { exit, quitMs = 0, root = '' }: { exit?: number; quitMs?: number; root?: string } = {}): FoundBrowser {
   const script = `#!/usr/bin/env node
 const fs = require('node:fs');
 const note = (entry) => fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(entry) + '\\n');
@@ -90,6 +93,12 @@ const PNG = '${PNG_BASE64}';
 const page = new URL(process.argv.at(-1));
 const at = (path) => new URL(path, page);
 setInterval(() => {}, 60000); // until it's quit
+// The files a design's page loaded
+function filesOf(url) {
+  const story = at(url).searchParams.get('file');
+  if (story === null) return [at(url).href, at('/styles.css').href];
+  return fs.existsSync(${JSON.stringify(root)} + '/' + story) ? [at(url).href, at('/' + story).href] : [at(url).href];
+}
 let quitting = false;
 function quit() {
   if (quitting) return;
@@ -110,7 +119,7 @@ async function make(url, picture) {
     if (quitting) return;
     if (response.status !== 200) continue;
     const job = await response.json();
-    const report = { job: job.id, width: job.design.width, height: job.design.height || 700, files: [at(job.design.url).href, at('/styles.css').href] };
+    const report = { job: job.id, width: job.design.width, height: job.design.height || 700, files: filesOf(job.design.url) };
     await picture(maker, report).catch(() => {});
   }
 }
@@ -700,6 +709,33 @@ describe('pictures made out of sight', () => {
     }
   })
 
+  test("a design that has gone as its page loads: what says so isn't kept as its picture, which is made once it's back", async () => {
+    const key = designKey(CARD)
+    const log = join(fakes, 'gone.log')
+    const server = await serveCanvas(dir, fakeBrowser(fakes, 'chromium', log, { root: dir }), undefined, () => ({ ...BOARD, designs: [CARD] }))
+    const events = listen(server.url)
+    await events.ready
+    const want = () => postJson(`${server.url}${PICTURES_PATH}/wanted`, { designs: [key] })
+    try {
+      // Tried once more, in case it was only on its way back, then no more until files change
+      expect(await want()).toEqual({ maker: true, queued: 1 })
+      expect(await until(() => events.picture.length > 0)).toBe(true)
+      expect(events.picture).toEqual([{ design: key, ...LIGHT, failed: true, error: "its page used none of the project's files" }])
+      expect(logged(log).filter((entry) => entry.method === 'Page.captureScreenshot')).toHaveLength(2)
+      expect((await list(server.url)).pictures).toEqual({})
+      expect(await want()).toEqual({ maker: true, queued: 0 })
+      writeFileSync(join(dir, 'card.stories.js'), '')
+      await wait(5) // else it may be made once more, as saved in the millisecond its page started loading
+      server.changed(['/card.stories.js'])
+      expect(await want()).toEqual({ maker: true, queued: 1 })
+      expect(await until(() => events.picture.length > 1)).toBe(true)
+      expect(events.picture[1]).toMatchObject({ design: key, fresh: true })
+    } finally {
+      events.stop()
+      await server.close()
+    }
+  })
+
   test("a browser that can't start: the canvases are told to make the pictures themselves", async () => {
     project()
     const log = join(fakes, 'broken.log')
@@ -720,7 +756,7 @@ describe('pictures made out of sight', () => {
 
   test('with no browser, the canvas is told to make them itself, and what it sends is kept', async () => {
     project()
-    const server = await serveCanvas(dir, null)
+    const server = await serveCanvas(dir, null, undefined, () => ({ ...BOARD, designs: [...BOARD.designs, CARD] }))
     const events = listen(server.url)
     await events.ready
     try {
@@ -742,6 +778,9 @@ describe('pictures made out of sight', () => {
       expect(Object.keys(index.pictures[pictureKey(HOME, LIGHT)]!.deps).sort()).toEqual(['home.html', 'node_modules/.vite/deps/svelte.js', 'styles.css'])
       expect((await send({ ...made, type: 'text/html', image: 'PGgxPg==' })).status).toBe(400)
       expect((await send({ ...made, design: '/nope.html|1|1' })).status).toBe(404)
+      // A page that says there's no such story is no picture of one that's back by now
+      expect((await send({ ...made, design: designKey(CARD), files: [server.url + CARD.url] })).status).toBe(404)
+      expect(Object.keys((await list(server.url)).pictures)).toEqual([KEYS[0]!])
     } finally {
       events.stop()
       await server.close()

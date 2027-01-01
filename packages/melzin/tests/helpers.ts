@@ -198,11 +198,12 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwA
 
 /**
  * Has a design be `height` tall the last time the canvas showed it: sends the server a picture that
- * says so, as a canvas does. It's of the dark mode, so the tests' canvases, in light, have no picture,
- * unless `ask` says which one it is.
+ * says so, as a canvas does, of a page that used a file no test changes. It's of the dark mode, so the
+ * tests' canvases, in light, have no picture, unless `ask` says which one it is.
  */
 export async function keepHeight(server: MelzinServer, design: Design, height: number, ask: PictureAsk = { scheme: 'dark', scale: 0.25, scrollbars: 'overlay' }): Promise<void> {
-  const picture = { design: designKey(design), ...ask, height, files: [], since: Date.now(), type: 'image/png', image: PNG }
+  const files = [new URL('/package.json', server.url).href]
+  const picture = { design: designKey(design), ...ask, height, files, since: Date.now(), type: 'image/png', image: PNG }
   const { status } = await fetch(new URL(PICTURES_PATH, server.url), { method: 'POST', body: JSON.stringify(picture) })
   if (status !== 204) throw new Error(`The server didn't keep the picture of ${design.id}: it answered ${status}`)
 }

@@ -346,9 +346,18 @@ export function pictureMakers(options: MakersOptions): PictureMakers {
     return [...files]
   }
 
-  /** Keeps a picture made of a job, and tells the canvases. */
+  /**
+   * Keeps a picture made of a job, and tells the canvases. Every design's page uses a file of the project. One that
+   * used none says there's no such design, as it has gone since it was asked for: with no file to change, its picture
+   * would be up to date for good, and show when the design is back.
+   */
   function keepMade(job: Job, report: Report, image: Uint8Array, type: string): void {
-    const picture = pictureStore().put(job.key, { height: Number(report.height), files: filesOf(report.files, job.design), since: job.startedAt ?? 0 }, image, type)
+    const files = filesOf(report.files, job.design)
+    if (files.length === 0) {
+      pictureFailed(job, "its page used none of the project's files")
+      return
+    }
+    const picture = pictureStore().put(job.key, { height: Number(report.height), files, since: job.startedAt ?? 0 }, image, type)
     pictures.queue.done(job.id, true, { fresh: picture.fresh })
     const { scheme, scale, scrollbars } = job
     events.send('picture', { design: designKey(job.design), scheme, scale, scrollbars, ...describe(picture) })
@@ -418,16 +427,13 @@ export function pictureMakers(options: MakersOptions): PictureMakers {
       // Made by a canvas, of a page it shows (no browser out of sight)
       const ask = pictureParams(report)
       const design = options.designs().find((each) => designKey(each) === String(report.design))
-      if (design === undefined) {
+      const files = design === undefined ? [] : filesOf(report.files, design)
+      // Gone, or back since its page said that it had (see keepMade)
+      if (design === undefined || files.length === 0) {
         json(response, 404, { error: 'No such design on the canvas' })
         return
       }
-      const picture = pictureStore().put(
-        pictureKey(design, ask),
-        { height: Number(report.height), files: filesOf(report.files, design), since: Number(report.since) || 0 },
-        image,
-        type,
-      )
+      const picture = pictureStore().put(pictureKey(design, ask), { height: Number(report.height), files, since: Number(report.since) || 0 }, image, type)
       events.send('picture', { design: designKey(design), ...ask, ...describe(picture) })
     }
     response.writeHead(204).end()
