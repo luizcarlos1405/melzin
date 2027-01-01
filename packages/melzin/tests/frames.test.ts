@@ -383,6 +383,23 @@ export const Changed = {
       expect((await openFrame(page, server, 'src/Card.stories.js', 'AsDesigned')).status).toBe('ready')
       expect(await styleOf(page, 'h1', 'color')).toBe('rgb(2, 2, 2)')
     })
+
+    test('and in the frame open, which starts again once a save of the preview file has it load another, and for no other save', async () => {
+      const looks = async () => ({ text: (await readFrame(page)).text, spacing: await styleOf(page, 'h1', 'letter-spacing'), color: await styleOf(page, 'h1', 'color'), isInPlace: await page.evaluate(() => 'marker' in window) })
+      const expectLooks = (text: string, spacing: string, isInPlace: boolean) => eventually(async () => expect(await looks()).toEqual({ text, spacing, color: 'rgb(2, 2, 2)', isInPlace }), 5000)
+      await page.evaluate(() => Object.assign(window, { marker: true }))
+      await writeFile(join(root, 'app.css'), 'h1 { color: rgb(1, 1, 1); letter-spacing: 1px }\n')
+      await expectLooks('Card', '1px', true)
+      // The project's stylesheet has changed since the page loaded it, as Tailwind's does with each save of a view
+      await writeFile(join(root, 'src/Card.svelte'), "<script>\n  import './card.css'\n</script>\n\n<h1>A card</h1>\n")
+      await expectLooks('A card', '1px', true)
+      await writeFile(join(root, 'melzin.preview.js'), "import './app.css'\n\nexport default {}\n")
+      await Bun.sleep(1000)
+      await expectLooks('A card', '1px', true)
+      await writeFile(join(root, 'more.css'), 'h1 { color: rgb(3, 3, 3); letter-spacing: 3px }\n')
+      await writeFile(join(root, 'melzin.preview.js'), "import './app.css'\nimport './more.css'\n")
+      await expectLooks('A card', '3px', false)
+    })
   })
 
   describe('a view that fills the window with height: 100%', () => {

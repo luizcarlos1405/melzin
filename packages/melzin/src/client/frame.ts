@@ -173,6 +173,11 @@ export async function renderFrame(options: FrameOptions): Promise<void> {
   await render(options)
 }
 
+/** The stylesheets that the page's modules import, in the order that counts: each has a <style>, which Vite keeps up to date. */
+function stylesheets(): Element[] {
+  return [...document.querySelectorAll('style[data-vite-dev-id]')]
+}
+
 /**
  * Renders the story, again if it was already: once the render under way has stopped, so a `play`
  * still running (which nothing can stop) doesn't act on the new one. Saves that come meanwhile
@@ -261,7 +266,14 @@ async function renderStory(options: FrameOptions): Promise<void> {
     try {
       // The preview's first: its styles come before those of the view, as an app loads its own before its views', so
       // of two rules alike the view's wins, whichever takes longer to load
+      const before = new Set(stylesheets())
       preview = (await options.preview?.()) ?? {}
+      if (signal.aborted) return
+      // One that a save had it load is after those of the view now, so the page starts again
+      if (!isFirst && stylesheets().some((stylesheet) => !before.has(stylesheet))) {
+        location.reload()
+        return
+      }
       stories = await options.stories()
     } catch (error) {
       fail(new LoadError(describeLoadError(error)))

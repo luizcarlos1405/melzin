@@ -12,7 +12,7 @@ import { asIfIn } from '../src/direction-imports.ts'
 import { directionPlugin } from '../src/direction-plugin.ts'
 import { startServer } from '../src/server.ts'
 import { STAMP } from '../src/stamp.ts'
-import { BROWSER_PATH, HOOK_TIMEOUT, STYLE_SETUPS, TEST_TIMEOUT, eventually, launchBrowser, linkPackages, makeProject, openFrame, styleOf } from './helpers.ts'
+import { BROWSER_PATH, HOOK_TIMEOUT, STYLE_SETUPS, TEST_TIMEOUT, eventually, launchBrowser, linkPackages, makeProject, openFrame, readFrame, styleOf } from './helpers.ts'
 
 setDefaultTimeout(TEST_TIMEOUT)
 
@@ -257,6 +257,11 @@ describe.skipIf(BROWSER_PATH === undefined)("the styles in a direction's frames 
           expect([file, await page.evaluate(() => 'marker' in window)]).toEqual([file, true])
         }
         await expectAnew()
+        // The view itself too, a save of which has Tailwind compile the project's stylesheets again
+        await page.evaluate(() => Object.assign(window, { marker: true }))
+        await writeFile(join(root, 'explore/bold/src/Poll.svelte'), view.replace('<h1>Poll', '<h1 class="p-4">Vote'))
+        await eventually(async () => expect((await readFrame(page)).text).toStartWith('Vote'))
+        expect(await page.evaluate(() => 'marker' in window)).toBe(true)
         for (const file of named) await change(file)
         await expectAnew()
         for (const file of named) await change(file, 5)
