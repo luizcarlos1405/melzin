@@ -5,14 +5,16 @@
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { statSync } from 'node:fs'
-import { appendFile, mkdir, realpath, rm, symlink } from 'node:fs/promises'
+import { appendFile, mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import tailwindForPostcss from '@tailwindcss/postcss'
 import tailwindForVite from '@tailwindcss/vite'
+import type { Plugin } from 'vite'
 import { designKey } from '../src/canvas/core/pictures.ts'
 import type { Board } from '../src/canvas/core/types.ts'
 import { BOARD_PATH, PICTURES_PATH } from '../src/canvas/paths.ts'
 import type { MelzinConfig } from '../src/config.ts'
+import { asIfIn } from '../src/direction-imports.ts'
 import { pictureFiles } from '../src/picture-files.ts'
 import type { MelzinServer } from '../src/server.ts'
 import { STAMP } from '../src/stamp.ts'
@@ -43,10 +45,13 @@ async function makeMonorepo(files: Record<string, string>): Promise<string> {
   return mono
 }
 
-/** Keeps a picture of the design of a view, whose page loads these addresses. Gives what says whether it's still as the files are. */
-async function keep(server: MelzinServer, view: string, urls: string[]): Promise<() => Promise<boolean | undefined>> {
+/**
+ * Keeps a picture of the design of a view, whose page loads these addresses, the last of which answers with `status`.
+ * Gives what says whether it's still as the files are.
+ */
+async function keep(server: MelzinServer, view: string, urls: string[], status = 200): Promise<() => Promise<boolean | undefined>> {
   // One after another, as a page asks for a component and then for its styles
-  for (const url of urls) expect([url, (await fetch(new URL(url, server.url))).status]).toEqual([url, 200])
+  for (const url of urls) expect([url, (await fetch(new URL(url, server.url))).status]).toEqual([url, url === urls.at(-1) ? status : 200])
   const { designs } = (await (await fetch(new URL(BOARD_PATH, server.url))).json()) as Board
   const design = designKey(designs.find((each) => each.ref === `${view}:AsDesigned`)!)
   const ask = { scheme: 'dark', scale: 0.25, scrollbars: 'overlay' }
@@ -58,6 +63,9 @@ async function keep(server: MelzinServer, view: string, urls: string[]): Promise
     return pictures[design]?.fresh
   }
 }
+
+/** The files that decide what a page has at a path of the project's, or of one of its directions. */
+const filesOf = (server: MelzinServer, root: string, path: string, direction?: string) => pictureFiles({ config: server.config, realRoot: root }, () => server.vite).of(path, direction)
 
 /** Saves a file, by its path from a folder, with something more in it that changes nothing. */
 async function save(folder: string, file: string): Promise<void> {
@@ -111,7 +119,7 @@ for (const [how, { start, vite }] of Object.entries(SETUPS)) {
         expect([file, await isFresh()]).toEqual([file, false])
       }
       // Nor does a name count that leads to no file, as a package's doesn't by its path, or to a folder
-      const files = () => pictureFiles('src/app.css', undefined, { config: server.config, realRoot: root }, server.vite)
+      const files = () => filesOf(server, root, 'src/app.css')
       expect(files().filter((file) => !statSync(join(root, file), { throwIfNoEntry: false })?.isFile())).toEqual([])
       // One that's gone since the page loaded it does
       await rm(join(root, 'src/app.css'))
@@ -127,12 +135,110 @@ for (const [how, { start, vite }] of Object.entries(SETUPS)) {
         expect([file, await isFresh()]).toEqual([file, false])
       }
       // Nor does the stylesheet that these read for its time count, which is new as any file comes to the direction
-      const files = pictureFiles('explore/bold/src/app.css', 'bold', { config: server.config, realRoot: root }, server.vite)
+      const files = filesOf(server, root, 'explore/bold/src/app.css', 'bold')
       expect(files).toContain('explore/bold/src/tokens.css')
       expect(files.filter((file) => file.endsWith(STAMP))).toEqual([])
     })
   })
 }
+
+describe("a picture kept of a design whose page failed, for want of a file that isn't there yet", () => {
+  const importing = (name: string) => `<script>\n  import '${name}'\n</script>\n\n<h1>Waits</h1>\n`
+  const LENT = "import Lent from './Lent.svelte'\nexport default { component: Lent }\nexport const AsDesigned = {}\n"
+  let root: string
+  let server: MelzinServer
+  beforeAll(async () => {
+    root = await makeProject({
+      'src/Part.svelte': importing('./late/Part.svelte'),
+      'src/Two.svelte': `<script>\n  import './late/one.js'\n  import './late/two.js'\n</script>\n\n<h1>Waits</h1>\n`,
+      'src/Aliased.svelte': importing('$lib/late.js'),
+      'src/Package.svelte': importing('not-a-package'),
+      'src/Module.svelte': importing('./module.js'),
+      'src/module.js': "import './late/module.js?raw'\n",
+      'src/asked.js': "import './late/asked.js'\n",
+      'src/Ending.svelte': importing('./late/ending'),
+      'src/Typed.svelte': importing('./late/typed.js'),
+      'src/Folder.svelte': importing('./parts'),
+      'src/parts/Option.svelte': '<b>Option</b>\n',
+      'src/Root.svelte': importing('/src/late/root.js'),
+      'src/Styled.svelte': STYLED("@import './late/styled.css';"),
+      'src/Sheet.svelte': importing('./sheet.css'),
+      'src/sheet.css': "@import './deep/sheet.css';\n",
+      'src/deep/sheet.css': "@import '../late/sheet';\n",
+      'src/Own.svelte': importing('./Badge.svelte'),
+      'src/Badge.svelte': '<b>Badge</b>\n',
+      'src/Lent.svelte': '<b>Lent</b>\n',
+      'src/Lent.stories.js': LENT,
+      'explore/bold/src/Lent.svelte': '<script>\n  let { title } = $props()\n</script>\n\n<b>{title}</b>\n',
+      'explore/bold/src/Part.svelte': importing('./late/Bold.svelte'),
+      'explore/bold/src/Styled.svelte': STYLED("@import './late/bold.css';"),
+      'explore/bold/src/Own.svelte': importing('./Badge.svelte'),
+    })
+    server = await serve('.', { root, config: { stories: ['src/*.stories.js'], views: ['src/*.svelte'], themes: false, alias: { $lib: 'src/lib' } } })
+    // Vite looks for packages in the stories files there as it starts, and what they import is noted then too
+    await writeFile(join(root, 'src/Lent.stories.js'), `import './late/lent.js'\n${LENT}`)
+  }, HOOK_TIMEOUT)
+  afterAll(async () => {
+    await server?.close()
+    if (root !== undefined) await rm(root, { recursive: true, force: true })
+  }, HOOK_TIMEOUT)
+
+  const WAITS: [view: string, addresses: string[], late: string][] = [
+    ['src/Part.svelte', ['/src/Part.svelte'], 'src/late/Part.svelte'],
+    ['src/Two.svelte', ['/src/Two.svelte'], 'src/late/one.js'],
+    ['src/Two.svelte', ['/src/Two.svelte'], 'src/late/two.js'],
+    ['src/Module.svelte', ['/src/Module.svelte', '/src/module.js'], 'src/late/module.js'],
+    ['src/Ending.svelte', ['/src/Ending.svelte'], 'src/late/ending.ts'],
+    ['src/Typed.svelte', ['/src/Typed.svelte'], 'src/late/typed.ts'],
+    ['src/Folder.svelte', ['/src/Folder.svelte'], 'src/parts/index.js'],
+    ['src/Root.svelte', ['/src/Root.svelte'], 'src/late/root.js'],
+    ['src/Aliased.svelte', ['/src/Aliased.svelte'], 'src/lib/late.js'],
+    ['src/Styled.svelte', component('/src/Styled.svelte'), 'src/late/styled.css'],
+    ['src/Sheet.svelte', ['/src/Sheet.svelte', '/src/sheet.css'], 'src/late/sheet.css'],
+    // In a direction, one that comes to the project will do
+    ['explore/bold/src/Part.svelte', ['/explore/bold/src/Part.svelte'], 'src/late/Bold.svelte'],
+    ['explore/bold/src/Styled.svelte', component('/explore/bold/src/Styled.svelte'), 'explore/bold/src/late/bold.css'],
+    ['explore/bold/src/Lent.svelte', [asIfIn('bold', '/src/Lent.stories.js')], 'src/late/lent.js'],
+    ['explore/bold/src/Part.svelte', ['/explore/bold/src/asked.js'], 'src/late/asked.js'],
+  ]
+  test('is out of date once it comes, and no other', async () => {
+    for (const [view, addresses, late] of WAITS) {
+      const isFresh = await keep(server, view, addresses, 500)
+      for (const other of ['src/parts/Other.svelte', 'src/late/other.js', 'src/late/other.css']) await save(root, other)
+      expect([view, await isFresh()]).toEqual([view, true])
+      await mkdir(dirname(join(root, late)), { recursive: true })
+      await writeFile(join(root, late), late.endsWith('.svelte') ? '<b>Late</b>\n' : late.endsWith('.css') ? 'b { margin: 0 }\n' : 'export {}\n')
+      expect([view, await isFresh()]).toEqual([view, false])
+    }
+  })
+
+  test("waits for no other, where its page has what it imports, a direction's from the project too, or for a package's", async () => {
+    for (const [view, other, status] of [
+      ['src/Own.svelte', 'src/Badge.svelte.js', 200],
+      ['explore/bold/src/Own.svelte', 'explore/bold/src/Badge.svelte.js', 200],
+      ['src/Package.svelte', 'src/not-a-package.js', 500],
+    ] as const) {
+      const isFresh = await keep(server, view, [`/${view}`], status)
+      await save(root, other)
+      expect([view, await isFresh()]).toEqual([view, true])
+    }
+  })
+})
+
+test("an app's plugin may look for a file that isn't there before the server has started", async () => {
+  const root = await makeProject({ 'src/main.js': 'export const main = 1\n' })
+  let found: unknown
+  const optional: Plugin = {
+    name: 'optional',
+    async configureServer({ environments }) {
+      found = await environments.client.pluginContainer.resolveId('./optional.js', join(root, 'src/main.js'))
+    },
+  }
+  const server = await serve('.', { root, config: { vite: { plugins: [optional] } } })
+  await server.close()
+  await rm(root, { recursive: true, force: true })
+  expect(found).toBeNull()
+})
 
 describe('a picture kept, in a project opened through a link, where the Svelte plugin compiles the styles', () => {
   let mono: string
@@ -149,6 +255,7 @@ export default { preprocess: [sass, vitePreprocess()] }
       'src/list.css': 'h1 { color: red }\n',
       'src/Sassy.svelte': STYLED("@use './vars' as *;", ' lang="scss"'),
       'src/_vars.scss': '$ink: black;\n',
+      'src/Waits.svelte': STYLED("@import './late.css';"),
     })
     root = join(mono, 'web')
     await symlink(join(mono, 'apps/web'), root)
@@ -169,6 +276,14 @@ export default { preprocess: [sass, vitePreprocess()] }
     }
   })
 
+  test("once a stylesheet comes that wasn't there, for want of which the component wasn't compiled", async () => {
+    const isFresh = await keep(server, 'src/Waits.svelte', ['/src/Waits.svelte'], 500)
+    await save(root, 'src/other.css')
+    expect(await isFresh()).toBe(true)
+    await save(root, 'src/late.css')
+    expect(await isFresh()).toBe(false)
+  })
+
   test("once a component of the package's changes, or what's in its styles", async () => {
     for (const file of ['packages/ui/Button.svelte', 'packages/ui/button.css']) {
       const isFresh = await keep(server, 'src/Card.svelte', component(`/@fs${mono}/packages/ui/Button.svelte`))
@@ -181,6 +296,6 @@ export default { preprocess: [sass, vitePreprocess()] }
     const client = await (await fetch(new URL('/@vite/client', server.url))).text()
     const imported = [...client.matchAll(/^import "\/([^"]+)"/gm)].map(([, path]) => path!)
     expect(imported).toEqual([expect.stringContaining('/env.mjs')])
-    for (const path of ['@vite/client', ...imported]) expect([path, pictureFiles(path, undefined, { config: server.config, realRoot: join(mono, 'apps/web') }, server.vite)]).toEqual([path, []])
+    for (const path of ['@vite/client', ...imported]) expect([path, filesOf(server, join(mono, 'apps/web'), path)]).toEqual([path, []])
   })
 })

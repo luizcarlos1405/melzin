@@ -75,7 +75,7 @@ import { MelzinError } from './errors.ts'
 import { FRAME_PATH, INDEX_JSON_PATH, frameErrorHtml, frameHtml, frameUrl, pageUrl, scriptJson, storyAt } from './html.ts'
 import { DEFAULT_PORT, PACKAGE_ROOT, VERSION } from './package.ts'
 import { asksForModule, servePageViews } from './page-views.ts'
-import { pictureFiles } from './picture-files.ts'
+import { pictureFiles, type PictureFiles } from './picture-files.ts'
 import { Queues } from './queues.ts'
 import { commandRoutes, type CommandRoutes } from './routes/index.ts'
 import { isInside, scanOf, scansFile, type Scan } from './scans.ts'
@@ -237,12 +237,13 @@ export async function startServer(options: ServerOptions = {}): Promise<MelzinSe
 
   let vite: ViteDevServer | undefined
   const origin = () => vite?.resolvedUrls?.local[0] ?? vite?.resolvedUrls?.network[0] ?? 'http://localhost/'
+  const pictures = pictureFiles(state, () => vite!)
   const canvas = canvasRoutes({
     board: () => boardOf(state),
     clientDir: CANVAS_DIR,
     root: config.root,
     picturesDir: join(cacheDir, 'pictures'),
-    filesBehind: (path, design) => pictureFiles(path, placeIn(storyAt(design.url)?.file ?? '')?.direction, state, vite!),
+    filesBehind: (path, design) => pictures.of(path, placeIn(storyAt(design.url)?.file ?? '')?.direction),
     ...(options.browser === undefined ? {} : { browser: options.browser }),
     ...(options.browserIdleMs === undefined ? {} : { idleMs: options.browserIdleMs }),
     origin,
@@ -273,7 +274,7 @@ export async function startServer(options: ServerOptions = {}): Promise<MelzinSe
     await canvas.close()
     await server.close()
   }
-  vite = await createViteServer(await viteConfigFor(state, options, cacheDir, canvas, commands))
+  vite = await createViteServer(await viteConfigFor(state, options, cacheDir, canvas, commands, pictures))
   try {
     await vite.listen()
   } catch (error) {
@@ -409,7 +410,7 @@ export function findSvelte(root: string): string {
   throw new MelzinError(`there's no Svelte in ${root}. Melzin renders stories with the project's own Svelte 5: npm install --save-dev svelte`)
 }
 
-async function viteConfigFor(state: State, options: ServerOptions, cacheDir: string, canvas: CanvasRoutes, commands: CommandRoutes): Promise<InlineConfig> {
+async function viteConfigFor(state: State, options: ServerOptions, cacheDir: string, canvas: CanvasRoutes, commands: CommandRoutes, pictures: PictureFiles): Promise<InlineConfig> {
   const { config, index } = state
   const root = config.root
   // The story files, the components `views` names, and those in directions: pages load their scripts as they're
@@ -463,7 +464,7 @@ async function viteConfigFor(state: State, options: ServerOptions, cacheDir: str
   else if (config.vite !== undefined) merged = mergeConfig(merged, config.vite)
   // What the frames depend on stays Melzin's, whatever the merges did. What a direction imports comes before any
   // plugin of the app's, which would find the project's file by a name of its own
-  return { ...merged, plugins: [directions.plugin, merged.plugins, directions.addresses], configFile: false, root, base: '/', appType: 'custom' }
+  return { ...merged, plugins: [directions.plugin, merged.plugins, directions.addresses, pictures.plugin], configFile: false, root, base: '/', appType: 'custom' }
 }
 
 /** The root as the watcher names files, and as Vite does once it has followed the links. */

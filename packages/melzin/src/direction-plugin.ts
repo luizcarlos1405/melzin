@@ -14,6 +14,8 @@ import { stampIn, TAILWIND_LANGS, type Stamp } from './stamp.ts'
 /** A stylesheet that a module imports as its text or its address, not to be compiled. */
 const AS_DATA = /[?&](?:raw|url)\b/
 const COMPONENT = /\.svelte$/
+/** In the `custom` options of a look for an import, what says that it's one of several: what it doesn't find can be in the next place. */
+export const LOOKS_ON = 'melzin-directions'
 
 export interface DirectionPlugin {
   /** Comes before the app's own plugins, which would find the project's files. */
@@ -48,7 +50,8 @@ export function directionPlugin(roots: readonly string[]): DirectionPlugin {
       resolveId(id, importer, options) {
         const from = importer === undefined ? undefined : importerIn(importer, roots)
         if (from === undefined) return undefined
-        return resolveInDirection(id, from, (specifier, file) => this.resolve(specifier, file, { ...options, skipSelf: true }))
+        const custom = { ...options.custom, [LOOKS_ON]: true }
+        return resolveInDirection(id, from, (specifier, file) => this.resolve(specifier, file, { ...options, custom, skipSelf: true }))
       },
       transform: {
         order: 'pre',
