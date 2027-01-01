@@ -78,9 +78,15 @@ export interface FrameExports {
   show(layer: Layer): void
 }
 
+/** A module that Vite updates in the pages. */
+interface Update {
+  type: string
+  path: string
+}
+
 /** What the frame uses of Vite's `import.meta.hot`. */
 export interface Hot {
-  on(event: 'vite:afterUpdate', listener: (payload: { updates: { type: string; path: string }[] }) => void): void
+  on(event: 'vite:beforeUpdate' | 'vite:afterUpdate', listener: (payload: { updates: Update[] }) => void): void
   on(event: typeof RELOAD_EVENT, listener: (payload: ReloadEvent) => void): void
   /** Before Vite shows the error over the page. */
   on(event: 'vite:error', listener: (payload: ViteError) => void): void
@@ -133,6 +139,8 @@ let watching = false
 let under: Element | null | undefined
 /** Whether Vite has told the frame of an error that's this story's, or that can be. */
 let hasOwnError = false
+/** The story's own error of Vite's, while an update that puts nothing of the story's right is under way. */
+let aside: Element | null = null
 /** The story as it last rendered, the modules it's composed from, and what it rendered with. */
 let shownStory: { story: ComposedStory; stories: Module; preview: Module; options: FrameOptions } | null = null
 /** The stylesheets that the story's files stopped importing while the page was open, by their ids. Vite leaves one in the page while another page's story has it. */
@@ -168,16 +176,31 @@ export async function renderFrame(options: FrameOptions): Promise<void> {
   window.__melzin.takes = () => takes(options.file)
   window.__melzin.tries = () => tries(options.file)
   watchEdits()
-  // A module the story uses took its own update in this frame: it reloads. The frame module renders
-  // the story again by running anew, and a stylesheet changes the page as it is. But a story that couldn't
-  // load may have missed the stylesheet, which Vite then updates in other pages alone: its frame reloads too.
   if (options.hot !== undefined) {
     const self = moduleOf(options.url ?? '')
+    /** Whether the page has asked for the file that an update is of. A component and its styles are two modules of one. */
+    const isAsked = ({ path }: Update) => {
+      const module = moduleOf(path)
+      return module === self || (fileOf(module) !== fileOf(self) && resources().some((asked) => fileOf(asked) === fileOf(module)))
+    }
+    // Vite takes its error off the page as an update begins, whatever it's of, or loads a page again that opened with one.
+    // An update of nothing that this page has asked for puts no mistake of its story's right, so the error is only put aside
+    options.hot.on('vite:beforeUpdate', ({ updates }) => {
+      dropOther()
+      if (!hasOwnError || updates.some(isAsked)) return
+      aside = document.querySelector(VITES_ERROR)
+      aside?.remove()
+    })
+    // A module the story uses took its own update in this frame: it reloads. The frame module renders
+    // the story again by running anew, and a stylesheet changes the page as it is. But a story that couldn't
+    // load has missed one that had a mistake, which Vite updates in other pages alone: its frame reloads too.
     options.hot.on('vite:afterUpdate', ({ updates }) => {
-      const updated = updates.filter((update) => update.type === 'js-update')
-      const scripts = updated.filter((update) => !STYLESHEET.test(update.path)).map((update) => moduleOf(update.path))
-      if (scripts.includes(self)) return
-      if (scripts.some(loaded) || (updated.length > 0 && window.__melzin.failedWhile === 'loading')) location.reload()
+      if (aside !== null) document.body.append(aside)
+      aside = null
+      const updated = updates.filter(({ type }) => type === 'js-update')
+      if (updated.some(({ path }) => moduleOf(path) === self)) return
+      const isMissed = window.__melzin.failedWhile === 'loading'
+      if (isMissed ? updated.some(isAsked) : updated.some(({ path }) => !STYLESHEET.test(path) && resources().includes(moduleOf(path)))) location.reload()
     })
     options.hot.on(RELOAD_EVENT, ({ files, stylesheet, modules = [] }) => {
       if (modules.some((url) => hasLoaded(window, moduleOf(url)))) location.reload()
@@ -185,7 +208,7 @@ export async function renderFrame(options: FrameOptions): Promise<void> {
       if (stylesheet !== undefined) dropped.add(stylesheet)
       if (stylesheet === undefined || hasDropped()) location.reload()
     })
-    options.hot.on('vite:error', ({ err }) => dropOthers(err.frames?.includes(options.file) !== false))
+    options.hot.on('vite:error', ({ err }) => heardError(err.frames?.includes(options.file) !== false))
   }
   await render(options)
 }
@@ -194,17 +217,20 @@ export async function renderFrame(options: FrameOptions): Promise<void> {
  * Vite shows each error over every page open, in place of the one before. One that isn't this story's, as it's in a file
  * that the story doesn't load, goes as soon as it shows, and the story's own that it took the place of comes back.
  */
-function dropOthers(isOwn: boolean): void {
+function heardError(isOwn: boolean): void {
   if (isOwn) {
     under = undefined
     hasOwnError = true
   } else if (under === undefined) {
     under = document.querySelector(VITES_ERROR)
-    setTimeout(() => {
-      if (under !== undefined) document.querySelector(VITES_ERROR)?.replaceWith(...(under === null ? [] : [under]))
-      under = undefined
-    })
+    setTimeout(dropOther)
   }
+}
+
+/** Takes the error of another story's off the page, if it shows. */
+function dropOther(): void {
+  if (under !== undefined) document.querySelector(VITES_ERROR)?.replaceWith(...(under === null ? [] : [under]))
+  under = undefined
 }
 
 /** The stylesheets that the page's modules import, in the order that counts: each has a <style>, which Vite keeps up to date. */
@@ -475,15 +501,20 @@ function moduleOf(url: string): string {
   }
 }
 
-/** Whether the page has loaded a module (the probe keeps the list of everything it loaded). */
-function loaded(module: string): boolean {
-  return performance.getEntriesByType('resource').some((entry) => moduleOf(entry.name) === module)
+/** The file that a module is from. */
+function fileOf(module: string): string {
+  return module.replace(/\?.*$/s, '')
+}
+
+/** The modules that a page has asked for, those that failed too (the probe keeps the list of everything it loaded). */
+function resources(win: Window = window): string[] {
+  return win.performance.getEntriesByType('resource').map((entry) => moduleOf(entry.name))
 }
 
 /** Whether a page has loaded a module, or one in its iframes has. */
 function hasLoaded(win: Window, module: string): boolean {
   try {
-    if (win.performance.getEntriesByType('resource').some((entry) => moduleOf(entry.name) === module)) return true
+    if (resources(win).includes(module)) return true
   } catch {
     return false // another site's page
   }
