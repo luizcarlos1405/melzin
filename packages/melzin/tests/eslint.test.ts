@@ -55,6 +55,20 @@ test('a project whose stories are elsewhere names its views', async () => {
   expect(await lint(VIEW, '<p>{Date.now()}</p>', named)).toEqual([])
 })
 
+test('a ! glob leaves components out of the views, in a direction too: of those named, or of those with their stories beside them', async () => {
+  const clock = '<p>{Date.now()}</p>'
+  const views = (...files: string[]) => [...svelte.configs.recommended, melzin.views(svelte, files)]
+  const linted = async (config: Linter.Config[]) => {
+    const files = [VIEW, PAGE, 'src/lib/Other.svelte', `explore/bold/${VIEW}`, `explore/bold/${PAGE}`]
+    const views = await Promise.all(files.map(async (file) => ((await lint(file, clock, config)).includes('1:5 melzin/no-clock') ? [file] : [])))
+    return views.flat()
+  }
+  expect(await linted(views('src/**', '!src/routes/**'))).toEqual([VIEW, 'src/lib/Other.svelte', `explore/bold/${VIEW}`])
+  expect(await linted(views('src/**', '!src/routes/**', '!explore/**'))).toEqual([VIEW, 'src/lib/Other.svelte'])
+  expect(await linted(views('!explore/**'))).toEqual([VIEW])
+  expect(await linted(views('!src/lib/**'))).toEqual([])
+})
+
 test('a component in a direction is a view when the one it stands in for is', async () => {
   const clock = '<p>{Date.now()}</p>'
   const named = [...svelte.configs.recommended, melzin.views(svelte, ['src/routes/**'])]

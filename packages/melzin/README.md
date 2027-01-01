@@ -902,8 +902,9 @@ export default defineConfig(
 - **The views** are the components with a story file of the same name beside them, and those in a
   [direction](#directions) that stand in for one. When the stories live elsewhere, name the views:
   `melzin.views(svelte, ['src/ui/**'])`. ESLint can't read Melzin's config, so with `views` there, give it the same
-  globs: `melzin.views(svelte, ['src/**/*.svelte'])`. That finds the directions in an `explore/` beside ESLint's config.
-  When the project is a folder below it, name theirs too: `['web/src/**/*.svelte', 'web/explore/*/src/**/*.svelte']`.
+  globs, the `!` ones too: `melzin.views(svelte, ['src/**/*.svelte', '!src/drafts/**'])`. That finds the directions in an
+  `explore/` beside ESLint's config. When the project is a folder below it, name theirs too:
+  `['web/src/**/*.svelte', 'web/explore/*/src/**/*.svelte']`.
 - **With `eslint --cache`,** a component that gets its first story is linted as a view from its next change on, since the
   cache only looks at the component's own file.
 - **ESLint reads one file at a time,** so only `melzin check` follows a view's imports, to a function that calls the

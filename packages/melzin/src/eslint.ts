@@ -25,7 +25,7 @@ export interface Plugin {
    * The config for a project's views, to put after all of eslint-plugin-svelte's: `melzin.views(svelte)`.
    * `svelte` is eslint-plugin-svelte, whose processor this config's builds on. The views are the components
    * with their stories beside them. When the stories are elsewhere, `files` says which components are views.
-   * Either way, those that stand in for them in a direction are too.
+   * Either way, those that stand in for them in a direction are too, and a ! glob leaves some out.
    */
   views<P extends Processor>(svelte: { processors: { svelte: P } }, files?: string[]): ViewsConfig<P>
 }
@@ -66,13 +66,18 @@ const COMPONENTS = '**/*.svelte'
 const plugin: Plugin = {
   meta: { name: 'melzin', version: VERSION },
   rules: Object.fromEntries(RULES.map((name) => [name, rule(name)])),
-  views: (svelte, files) => ({
-    name: 'melzin/views',
-    files: files === undefined ? [COMPONENTS] : inDirections(files).map((pattern) => [COMPONENTS, pattern]),
-    plugins: { melzin: plugin },
-    processor: viewsProcessor(svelte.processors.svelte, files === undefined ? hasStories : () => true),
-    rules: Object.fromEntries(RULES.map((name) => [`melzin/${name}`, 'error' as const])),
-  }),
+  views: (svelte, files = []) => {
+    const named = files.filter((glob) => !glob.startsWith('!'))
+    // To ESLint, a ! glob by itself would be every other file, so each of the others has them all
+    const leftOut = inDirections(files.filter((glob) => glob.startsWith('!')).map((glob) => glob.slice(1))).map((glob) => `!${glob}`)
+    return {
+      name: 'melzin/views',
+      files: (named.length === 0 ? [COMPONENTS] : inDirections(named)).map((glob) => [COMPONENTS, glob, ...leftOut]),
+      plugins: { melzin: plugin },
+      processor: viewsProcessor(svelte.processors.svelte, named.length === 0 ? hasStories : () => true),
+      rules: Object.fromEntries(RULES.map((name) => [`melzin/${name}`, 'error' as const])),
+    }
+  },
 }
 
 export default plugin
