@@ -658,10 +658,11 @@ function melzinPlugins(state: State, canvas: CanvasRoutes, commands: CommandRout
         if (name !== 'client') return undefined // where the frames are
         const changed = new Set(change.modules)
         // A stylesheet that missed the file that came isn't compiled, nor is the component whose own it is. And Vite learns
-        // what one imports as it compiles: a save may put right a mistake that kept it from that.
+        // what one imports as it compiles: a save may put right a mistake that kept it from that, in a stylesheet that it
+        // imports or, when it's one itself, in anything that it reads.
         const wasMissed = change.type === 'create' && (await imports.foundMissed(change.file))
         for (const [id, hasFailed] of state.unfinished) {
-          if (!wasMissed && !(hasFailed && isCSSRequest(change.file))) continue
+          if (!wasMissed && !(hasFailed && (isCSSRequest(change.file) || isCSSRequest(id)))) continue
           // With the rest of its file, as if that were saved: a component's styles may have been asked for meanwhile
           for (const module of moduleGraph.getModulesByFile(id.replace(/\?.*$/s, '')) ?? []) changed.add(module)
         }

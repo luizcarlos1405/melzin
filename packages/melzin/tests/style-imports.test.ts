@@ -1,5 +1,5 @@
-// What stylesheets import (style-imports.ts): one that comes after another looked for it, in a real browser and compiled
-// in each way that a project may compile its styles; then what Vite finds for them, in a direction and elsewhere.
+// What stylesheets import (style-imports.ts): a file that comes, or is mended, after one looked for it, in a real browser
+// and compiled in each way that a project may compile its styles; then what Vite finds for them, in a direction and elsewhere.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
@@ -14,18 +14,59 @@ setDefaultTimeout(TEST_TIMEOUT)
 
 /** A view with these styles of its own. */
 const VIEW = (styles: string) => `<p>Text</p>\n\n<style>\n  ${styles}\n</style>\n`
-/** Views that wait for late.css: one's own styles import it, or come to as it's saved, one has it in a stylesheet that its script imports, and one's refer to it, as only Tailwind reads. */
-const WAITING: Record<string, { files: Record<string, string>; before?: string; isTailwind?: true }> = {
-  own: { files: { 'View.svelte': VIEW("@import './late.css'; p { margin: 0 }") } },
-  saved: { files: { 'View.svelte': VIEW("@import './late.css'; p { margin: 0 }") }, before: VIEW('p { margin: 9px }') },
-  script: { files: { 'View.svelte': "<script>\n  import './view.css'\n</script>\n\n<p>Text</p>\n", 'view.css': "@import './late.css';\np { margin: 0 }\n" } },
-  referring: { files: { 'View.svelte': VIEW("@reference './late.css'; p { margin: 0; @apply wide; }") }, isTailwind: true },
+/** One whose script imports view.css. */
+const SCRIPTED = "<script>\n  import './view.css'\n</script>\n\n<p class=\"wide\">Text</p>\n"
+interface Waiting {
+  files: Record<string, string>
+  /** What those of them that were otherwise said while the view showed, before it came to wait: nothing, when one wasn't there. */
+  before?: Record<string, string | undefined>
+  /** The file that comes, and what it says, when it isn't a late.css with a rule. */
+  late?: [name: string, says: (px: number) => string]
+  /** Whether only Tailwind reads what names it. */
+  isTailwind?: true
 }
 const LATE = (px: number) => `p { letter-spacing: ${px}px }\n`
 const LATE_UTILITY = (px: number) => `@utility wide {\n  letter-spacing: ${px}px;\n}\n`
+const LATE_PLUGIN = (px: number) => `export default ({ addUtilities }) => addUtilities({ '.wide': { 'letter-spacing': '${px}px' } })\n`
+const UTILITIES = "@import 'tailwindcss/utilities.css';\n"
+/**
+ * Views that wait for a file: one's own styles import it, or come to as it's saved, also when it's there and has a
+ * mistake, one has it in a stylesheet that its script imports, and one's refer to it. And those that Tailwind compiled
+ * before they came to name it, or before it got a mistake.
+ */
+const WAITING: Record<string, Waiting> = {
+  own: { files: { 'View.svelte': VIEW("@import './late.css'; p { margin: 0 }") } },
+  saved: { files: { 'View.svelte': VIEW("@import './late.css'; p { margin: 0 }") }, before: { 'View.svelte': VIEW('p { margin: 9px }') } },
+  mended: {
+    files: { 'late.css': 'p { color: red\n}}}\n', 'View.svelte': VIEW("@import './late.css'; p { margin: 0 }") },
+    before: { 'late.css': undefined, 'View.svelte': VIEW('p { margin: 9px }') },
+  },
+  script: { files: { 'View.svelte': SCRIPTED, 'view.css': "@import './late.css';\np { margin: 0 }\n" } },
+  referring: { files: { 'View.svelte': VIEW("@reference './late.css'; p { margin: 0; @apply wide; }") }, late: ['late.css', LATE_UTILITY], isTailwind: true },
+  'referring-since': {
+    files: { 'View.svelte': VIEW("@reference './late.css'; p { margin: 0; @apply wide; }") },
+    before: { 'View.svelte': VIEW("@reference 'tailwindcss/utilities.css'; p { @apply m-[9px]; }") },
+    late: ['late.css', LATE_UTILITY],
+    isTailwind: true,
+  },
+  stylesheet: { files: { 'View.svelte': SCRIPTED, 'view.css': `${UTILITIES}@import './late.css';\np { margin: 0 }\n` }, before: { 'view.css': `${UTILITIES}p { margin: 9px }\n` }, isTailwind: true },
+  plugin: { files: { 'View.svelte': SCRIPTED, 'view.css': `${UTILITIES}@plugin './late.js';\np { margin: 0 }\n` }, before: { 'view.css': `${UTILITIES}p { margin: 9px }\n` }, late: ['late.js', LATE_PLUGIN], isTailwind: true },
+  mistaken: {
+    files: { 'View.svelte': SCRIPTED, 'view.css': `${UTILITIES}@plugin './late.js';\np { margin: 0 }\n`, 'late.js': 'export default (\n' },
+    before: { 'late.js': LATE_PLUGIN(9) },
+    late: ['late.js', LATE_PLUGIN],
+    isTailwind: true,
+  },
+  part: {
+    files: { 'View.svelte': SCRIPTED, 'view.css': `${UTILITIES}@plugin './own.js';\np { margin: 0 }\n`, 'late.js': 'export default (\n', 'own.js': "export { default } from './late.js'\n" },
+    before: { 'late.js': undefined, 'own.js': LATE_PLUGIN(9) },
+    late: ['late.js', LATE_PLUGIN],
+    isTailwind: true,
+  },
+}
 const STORIES = "import View from './View.svelte'\nexport default { component: View }\nexport const AsDesigned = {}\n"
 
-describe.skipIf(BROWSER_PATH === undefined)('a stylesheet written after another looked for it shows in the frame open, and its saves do too', () => {
+describe.skipIf(BROWSER_PATH === undefined)('a file written or mended after the styles that name it shows in the frame open, and its saves do too', () => {
   let browser: Browser
   beforeAll(async () => {
     browser = await launchBrowser()
@@ -40,23 +81,24 @@ describe.skipIf(BROWSER_PATH === undefined)('a stylesheet written after another 
       const waiting = Object.entries(WAITING).filter(([, { isTailwind }]) => isTailwind !== true || packages.includes('@tailwindcss/vite'))
       const root = await makeProject({
         ...files,
-        ...Object.fromEntries(waiting.flatMap(([name, { files, before }]) => Object.entries({ ...files, ...(before === undefined ? {} : { 'View.svelte': before }), 'View.stories.js': STORIES }).map(([file, text]) => [`src/${name}/${file}`, text]))),
+        ...Object.fromEntries(waiting.flatMap(([name, { files, before }]) => Object.entries({ ...files, ...before, 'View.stories.js': STORIES }).flatMap(([file, text]) => (text === undefined ? [] : [[`src/${name}/${file}`, text]])))),
       })
       await linkPackages(root, packages)
       const server = await startServer({ root, port: 0, logLevel: 'silent', cacheDir: join(root, 'node_modules', '.cache', 'melzin'), browser: null })
       try {
-        for (const [name, { files, before, isTailwind }] of waiting) {
+        for (const [name, { files, before, late: [lateFile, says] = ['late.css', LATE] }] of waiting) {
           const page = await browser.newPage()
           const opened = await openFrame(page, server, `src/${name}/View.stories.js`, 'AsDesigned')
           expect([name, opened.status]).toEqual([name, before === undefined ? 'error' : 'ready'])
-          if (before !== undefined) {
-            await writeFile(join(root, 'src', name, 'View.svelte'), files['View.svelte']!)
-            await eventually(async () => expect((await readFrame(page)).status).toBe('error'), 5000)
-          }
-          for (const px of ['own', 'saved'].includes(name) && missesSaves === true ? [1] : [1, 2, 3]) {
-            await writeFile(join(root, 'src', name, 'late.css'), (isTailwind === true ? LATE_UTILITY : LATE)(px))
-            const shown = async () => [name, (await readFrame(page)).status, await styleOf(page, 'p', 'letter-spacing'), await styleOf(page, 'p', 'margin-top')]
-            await eventually(async () => expect(await shown()).toEqual([name, 'ready', `${px}px`, '0px']), 5000)
+          const errors = () => page.locator('vite-error-overlay').count()
+          for (const file of Object.keys(before ?? {})) await writeFile(join(root, 'src', name, file), files[file]!)
+          if (before !== undefined) await eventually(async () => expect([name, await errors()]).toEqual([name, 1]), 5000)
+          // Tailwind looks for classes in a file that's new, a moment after it came
+          if (Object.values(before ?? {}).includes(undefined)) await Bun.sleep(600)
+          for (const px of ['own', 'saved', 'mended'].includes(name) && missesSaves === true ? [1] : [1, 2, 3]) {
+            await writeFile(join(root, 'src', name, lateFile), says(px))
+            const shown = async () => [name, (await readFrame(page)).status, await errors(), await styleOf(page, 'p', 'letter-spacing'), await styleOf(page, 'p', 'margin-top')]
+            await eventually(async () => expect(await shown()).toEqual([name, 'ready', 0, `${px}px`, '0px']), 5000)
           }
           await page.close()
         }
@@ -71,7 +113,7 @@ describe.skipIf(BROWSER_PATH === undefined)('a stylesheet written after another 
 test("the frames that wait for a file are told, and no others, and no page loads again for a component that nothing imports any more", async () => {
   const view = (name: string, text: string) => ({ [`src/${name}.svelte`]: text, [`src/${name}.stories.js`]: STORIES.replaceAll('View', name) })
   const root = await makeProject({
-    ...view('View', WAITING.script!.files['View.svelte']!),
+    ...view('View', SCRIPTED),
     'src/view.css': WAITING.script!.files['view.css']!,
     // One that loads another only once it's asked to
     ...view('Other', "<button onclick={() => import('./Later.svelte')}>Other</button>\n"),
@@ -127,6 +169,72 @@ test("the frames that wait for a file are told, and no others, and no page loads
     await server.close()
     await rm(root, { recursive: true, force: true })
   }
+})
+
+describe("a mistake in styles that Tailwind's Vite plugin compiles", () => {
+  test("is told each time that they're asked for, until it's mended", async () => {
+    const RIGHT = { 'app.css': "@import 'tailwindcss/theme.css' theme(reference);\n@import './part.css';\nh1 { @apply text-lg }\n", 'part.css': 'h2 { @apply text-sm }\n' }
+    /** By what's wrong: the file, and what it says then. */
+    const WRONG: Record<string, [file: keyof typeof RIGHT, says: string]> = {
+      'a class that is none': ['app.css', RIGHT['app.css'].replace('text-lg', 'text-lgg')],
+      'a rule left open': ['app.css', RIGHT['app.css'].replace('}', '')],
+      "a plugin that isn't there": ['app.css', `@plugin './nope.js';\n${RIGHT['app.css']}`],
+      'a class that is none, in what it imports': ['part.css', 'h2 { @apply text-smm }\n'],
+      'a rule left open, in what it imports': ['part.css', 'h2 { @apply text-sm\n'],
+    }
+    const { files, packages } = STYLE_SETUPS["by Tailwind's Vite plugin"]!
+    const root = await makeProject({ ...files, ...Object.fromEntries(Object.entries(RIGHT).map(([file, text]) => [`src/${file}`, text])) })
+    await linkPackages(root, packages)
+    const server = await serve('.', { root })
+    try {
+      // As each page does, and a check
+      const ask = () => server.vite.environments.client.transformRequest('/src/app.css').then(() => 'compiled', () => 'failed')
+      expect(await ask()).toBe('compiled')
+      for (const [what, [file, text]] of Object.entries(WRONG)) {
+        await writeFile(join(root, 'src', file), text)
+        await eventually(async () => expect([what, await ask()]).toEqual([what, 'failed']))
+        expect([what, await ask(), await ask()]).toEqual([what, 'failed', 'failed'])
+        await writeFile(join(root, 'src', file), RIGHT[file])
+        await eventually(async () => expect([what, await ask()]).toEqual([what, 'compiled']))
+      }
+    } finally {
+      await server.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test('has it given another id for them, and let go of what it made of them by the one before', async () => {
+    const asked: [styles: string, id: string][] = []
+    const handler = async (styles: string, id: string) => {
+      asked.push([styles, id])
+      if (styles !== 'right') throw new Error('not right')
+    }
+    const tailwind: Plugin = { name: '@tailwindcss/vite:generate:serve', transform: { handler } }
+    await resolveConfig({ configFile: false, logLevel: 'silent', plugins: [styleImports([]).plugin, tailwind] }, 'serve')
+    const { transform } = tailwind as { transform: { handler: typeof handler } }
+    const given = async (id: string, ...styles: string[]) => {
+      asked.length = 0
+      for (const text of styles) expect(await transform.handler(text, id).then(() => 'right', () => 'wrong')).toBe(text)
+      return asked
+    }
+    expect(await given('/app.css', 'right', 'wrong', 'wrong', 'wrong', 'right', 'right', 'wrong', 'right')).toEqual([
+      ['right', '/app.css'],
+      ['wrong', '/app.css'],
+      ['wrong', '/app.css?failed=1'],
+      ['wrong', '/app.css?failed=1'],
+      ['right', '/app.css?failed=1'],
+      ['', '/app.css'],
+      ['right', '/app.css?failed=1'],
+      ['wrong', '/app.css?failed=1'],
+      ['right', '/app.css?failed=2'],
+      ['', '/app.css?failed=1'],
+    ])
+    expect(await given('/View.svelte?svelte&type=style&lang.css', 'wrong', 'right')).toEqual([
+      ['wrong', '/View.svelte?svelte&type=style&lang.css'],
+      ['right', '/View.svelte?failed=1&svelte&type=style&lang.css'],
+      ['', '/View.svelte?svelte&type=style&lang.css'],
+    ])
+  })
 })
 
 describe('what stylesheets import', () => {

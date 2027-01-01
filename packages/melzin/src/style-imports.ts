@@ -3,12 +3,18 @@
 // `resolveId`. They know no directions, and once they've found no file they say so for good: a stylesheet written after
 // another looked for it wouldn't be found until Melzin starts again. So Melzin has them made anew as files come and go,
 // keeps what they missed to look for it again, and has a stylesheet of a direction's find what it will in its place.
+//
+// And it has Tailwind's Vite plugin tell of a mistake in styles each time they're asked for. It tells the first page that
+// asks, and gives the others what it made of them before the mistake, so a check would pass.
 
 import { statSync } from 'node:fs'
 import { basename, dirname, isAbsolute } from 'node:path'
 import { normalizePath, type Plugin, type ResolvedConfig } from 'vite'
 import { importerIn, resolveInDirection } from './direction-imports.ts'
 import { fromRoot } from './stories.ts'
+
+/** The one of the plugins of Tailwind's Vite plugin that compiles the styles. */
+const TAILWIND = '@tailwindcss/vite:generate:serve'
 
 export interface StyleImports {
   plugin: Plugin
@@ -57,6 +63,7 @@ export function styleImports(roots: readonly string[]): StyleImports {
         const create = config.createResolver.bind(config)
         // Vite leaves it open to this, as for the plugins of other tools: it's read-only for the types alone
         Object.assign(config, { createResolver: ((options) => upToDate(() => create(options))) satisfies typeof create })
+        for (const plugin of config.plugins) if (plugin.name === TAILWIND) startAfresh(plugin)
       },
       watchChange(_file, { event }) {
         if (event !== 'update') moves++
@@ -66,6 +73,31 @@ export function styleImports(roots: readonly string[]): StyleImports {
       const found = await Promise.all([...missed].map(async ([key, { name, look }]) => canBeAt(name, file) && (await look()) !== undefined && missed.delete(key)))
       return found.includes(true)
     },
+  }
+}
+
+/**
+ * Has Tailwind compile from the start the styles that it failed to, each time. It keeps what it made of a module's styles by
+ * the module's id, so it's given another for them, of which it has made nothing.
+ */
+function startAfresh({ transform }: Plugin): void {
+  if (typeof transform !== 'object') return
+  const { handler } = transform
+  /** By the id of each module that failed: which of those given for it is used now, and which had its styles compiled last. 0 is its own. */
+  const given = new Map<string, { used: number; compiled: number }>()
+  transform.handler = async function (code, id, options) {
+    const ids = given.get(id) ?? { used: 0, compiled: 0 }
+    const compile = async (code: string, which: number) => handler.call(this, code, which === 0 ? id : id.replace(/\?|$/, (query) => `?failed=${which}${query && '&'}`), options)
+    try {
+      const styles = await compile(code, ids.used)
+      // With no styles in them, it lets go of what it made before, which would fill the memory of a server that runs for long
+      if (ids.compiled !== ids.used) await compile('', ids.compiled).catch(() => {})
+      ids.compiled = ids.used
+      return styles
+    } catch (error) {
+      if (ids.compiled === ids.used) given.set(id, { ...ids, used: ids.used + 1 })
+      throw error
+    }
   }
 }
 
