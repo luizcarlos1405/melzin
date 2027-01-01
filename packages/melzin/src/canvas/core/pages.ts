@@ -27,11 +27,13 @@ export interface Page {
   drawnSince: number | null
   /** It has loaded and been drawn DRAWN_MS: it shows, rather than its picture. */
   shown: boolean
+  /** When the canvas started its last picture of it, 0 if it has made none. */
+  picturedAt: number
 }
 
 /** A page that has just started loading. */
 export function loadingPage(now: number): Page {
-  return { loaded: false, seenAt: now, load: 0, loadedAt: 0, changedAt: 0, building: false, builtFrom: 0, drawnSince: null, shown: false }
+  return { loaded: false, seenAt: now, load: 0, loadedAt: 0, changedAt: 0, building: false, builtFrom: 0, drawnSince: null, shown: false, picturedAt: 0 }
 }
 
 /**

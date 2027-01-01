@@ -3,7 +3,7 @@
 // them show instead, made out of sight or by the canvas, and kept for the next visit.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { rm, writeFile } from 'node:fs/promises'
+import { chmod, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Browser, FrameLocator, Locator, Page, Request } from 'playwright-core'
 import { MAX_ZOOM } from '../src/canvas/core/camera.ts'
@@ -76,8 +76,8 @@ interface Listed {
 }
 
 // The tests' browser hides its scrollbars, so its canvases ask for pictures with none taking room
-const listPictures = async (server: MelzinServer): Promise<Listed> =>
-  (await fetch(new URL(`${PICTURES_PATH}?scheme=light&scale=0.25&scrollbars=overlay`, server.url))).json() as Promise<Listed>
+const listPictures = async (server: MelzinServer, scheme = 'light'): Promise<Listed> =>
+  (await fetch(new URL(`${PICTURES_PATH}?scheme=${scheme}&scale=0.25&scrollbars=overlay`, server.url))).json() as Promise<Listed>
 
 /** The color in the middle of a picture the server keeps, read in a page of the server's. */
 const middleOf = (page: Page, url: string): Promise<number[]> =>
@@ -423,6 +423,50 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas', () => {
     } finally {
       drawn.resolve()
       loaded.resolve()
+      await page.close()
+      await server.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test('a save of a story, whose page takes it while it stays open, has the canvas make a few pictures, the last up to date', async () => {
+    const card = (color: string) => `<div style="height: 400px; background: ${color}"></div>\n`
+    const root = await makeProject({
+      'melzin.config.js': "export default { html: 'design', views: ['src/Card.svelte'], themes: false, sizes: { tablet: false, desktop: false } }\n",
+      'src/Card.svelte': card('red'),
+      'design/page.html': '<!doctype html>\n<html lang="en">\n<head><title>Page</title></head>\n<body></body>\n</html>\n',
+    })
+    const server = await startServer({ root, port: 0, logLevel: 'silent', cacheDir: join(root, 'node_modules', '.cache', 'melzin'), browser: null })
+    const page = await browser.newPage({ viewport: SMALL })
+    const ofDesign = async (name: string, scheme?: string) =>
+      Object.entries((await listPictures(server, scheme)).pictures).find(([key]) => key.includes(name))?.[1]
+    /** From when on a save makes each picture sent out of date. */
+    const since: number[] = []
+    page.on('request', (request) => {
+      if (request.method() !== 'POST' || new URL(request.url()).pathname !== PICTURES_PATH) return
+      const picture = request.postDataJSON() as { design: string; since: number }
+      if (picture.design.includes('Card')) since.push(picture.since)
+    })
+    try {
+      await page.addInitScript(() => localStorage.setItem('melzin:project:view', JSON.stringify({ x: 0, y: 0, z: 0.2 })))
+      await page.goto(server.url)
+      await eventually(async () => {
+        for (const name of ['Card', 'page']) expect(await ofDesign(name)).toMatchObject({ fresh: true })
+      })
+      since.length = 0
+      const saved = Date.now()
+      await writeFile(join(root, 'src/Card.svelte'), card('green'))
+      // No save, and nothing tells of it: its page isn't loaded again
+      await chmod(join(root, 'design/page.html'), 0o600)
+      await eventually(async () => expect(await ofDesign('Card')).toMatchObject({ fresh: true }))
+      const [red, green] = await middleOf(page, (await ofDesign('Card'))!.url)
+      expect(green! > 100 && red! < 60).toBe(true)
+      expect(since.length).toBeLessThan(6)
+      expect(since[0]).toBeLessThan(saved) // the page may not have had the save yet
+      // Pictures of the page as it's open since before its file changed so
+      await page.emulateMedia({ colorScheme: 'dark' })
+      await eventually(async () => expect(await ofDesign('page', 'dark')).toMatchObject({ fresh: true }))
+    } finally {
       await page.close()
       await server.close()
       await rm(root, { recursive: true, force: true })

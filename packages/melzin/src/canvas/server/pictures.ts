@@ -40,7 +40,7 @@ interface Entry {
   height: number
   /** The files its page used, from the root, as they were when it was kept. */
   deps: Record<string, Stat>
-  /** One of them had changed since its page started loading: it's out of date, whatever they are now. */
+  /** One of them had changed when its page may have had it already: it's out of date, whatever they are now. */
   changed?: boolean
   /** When it was kept. */
   at: number
@@ -66,8 +66,9 @@ export interface PictureStore {
   heights(designKeys: Iterable<string>): Map<string, number>
   /**
    * Keeps a picture: `image` (its bytes, of `type`), the height its page had, the files its page
-   * used (from the root) and when its page started loading (`since`, ms since the epoch): a file
-   * written, moved into place or deleted after that makes it out of date at once.
+   * used (from the root) and since when the page may lack a change, as from when it started loading
+   * (`since`, ms since the epoch): a file written, moved into place or deleted after that makes it
+   * out of date at once.
    */
   put(key: string, made: { height: number; files: readonly string[]; since: number }, image: Uint8Array, type?: string): Kept
   /** Forgets the pictures of the designs that are gone (`keep(designKey)` says which stay), once they're a week old. */

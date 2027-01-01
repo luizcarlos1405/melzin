@@ -91,7 +91,7 @@ interface Report {
   /** The image, as base64, and its type. */
   type?: unknown
   image?: unknown
-  /** A canvas's: of which design, in which mode, scale and scrollbars, of a page that started loading when. */
+  /** A canvas's: of which design, in which mode, scale and scrollbars, and since when its page may lack a save. */
   design?: unknown
   scheme?: unknown
   scale?: unknown

@@ -57,7 +57,7 @@ export interface MadePicture extends PictureAsk {
   height: number
   /** The files its page used, as it loaded them. */
   files: string[]
-  /** When its page started loading, in ms since the epoch: a file saved after makes it out of date. */
+  /** Since when its page may lack a save, in ms since the epoch: a file saved after makes it out of date. */
   since: number
   type: string
   /** The image, as base64. */

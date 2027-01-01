@@ -48,7 +48,7 @@ import { hashOf, linkFilters, linkOf } from '../core/links.ts'
 import { listOf, listShownAtStart } from '../core/list.ts'
 import { editsKept, keptEdits, panelShownAtStart, type StoryArg } from '../core/panel.ts'
 import { escapeOf, referenceOf, sourceSaid, stateReport, type PageElement, type Picking, type Source } from '../core/pick.ts'
-import { designKey, pictureAsk, pictureParams, sameAsk, type KeptPicture, type PictureAsk } from '../core/pictures.ts'
+import { designKey, pictureAsk, pictureParams, sameAsk, TAKES_MS, type KeptPicture, type PictureAsk } from '../core/pictures.ts'
 import {
   actionsFor,
   followsPage,
@@ -756,9 +756,10 @@ async function start(): Promise<void> {
     void (async () => {
       let url = ''
       let blob: Blob | null = null
-      let started = 0
+      let since = 0
       try {
-        started = iframe.contentWindow!.performance.timeOrigin
+        const started = iframe.contentWindow!.performance.timeOrigin
+        since = Math.floor(Math.max(started, Date.now() - TAKES_MS)) // the page may not have the saves since
         const canvas = await drawDesign(iframe, { width: taking.width, height: taking.height, scale: ask.scale })
         blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/webp', 0.9))
         canvas.width = 0 // its pixels can go
@@ -775,7 +776,6 @@ async function start(): Promise<void> {
         return
       }
       const files = filesOf(iframe.contentWindow!)
-      const since = Math.floor(started)
       dispatch({ type: 'picture-made', id, ask, url, ...taking, now: performance.now() })
       if (state.pictured.get(id)?.url !== url) {
         URL.revokeObjectURL(url) // its page changed while it was made

@@ -24,8 +24,13 @@ export const DRAWN_MS = 150
 export const QUIET_MS = 300
 /** …or this long after it loaded (or said it was done), if it keeps changing. */
 export const BUILD_MS = 3000
-/** A page that says it's still building is pictured anyway this long after it loaded. */
+/** A page that says it's still building is pictured anyway this long after it loaded, or started building again. */
 export const LOAD_MS = 10_000
+/**
+ * A page that stays open shows a save by this long after it, and the canvas can't tell since when. A picture made
+ * sooner counts as out of date, and the page is pictured again this long after that one.
+ */
+export const TAKES_MS = 3000
 /** Pictures the canvas makes at the same time, when no browser out of sight can. */
 export const PICTURES_AT_ONCE = 3
 
@@ -162,7 +167,7 @@ export function shownAt(page: Page): number | null {
  */
 export function pictureReadyAt(page: Page): number | null {
   if (!page.loaded || page.drawnSince === null) return null
-  const built = page.building ? page.loadedAt + LOAD_MS : Math.min(page.changedAt + QUIET_MS, page.builtFrom + BUILD_MS)
+  const built = page.building ? page.builtFrom + LOAD_MS : Math.min(page.changedAt + QUIET_MS, page.builtFrom + BUILD_MS)
   return Math.max(page.drawnSince + DRAWN_MS, built)
 }
 

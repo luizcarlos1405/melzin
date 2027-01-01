@@ -40,6 +40,7 @@ import {
   pictureParams,
   PICTURES_AT_ONCE,
   QUIET_MS,
+  TAKES_MS,
   type Picture,
 } from '../src/canvas/core/pictures.ts'
 import { searchWords } from '../src/canvas/core/search.ts'
@@ -907,13 +908,18 @@ describe('pictures', () => {
     })
   })
 
-  test(`a page that says it's building is pictured once it says it's done, or ${LOAD_MS / 1000} s after it loaded`, () => {
+  test(`a page that says it's building is pictured once it says it's done, or ${LOAD_MS / 1000} s after it loaded or started building again`, () => {
     let state = zoomedOut('canvas')
     state = run(state, { type: 'page-loaded', id: 'phone', building: true, now: 300 }, { type: 'page-loaded', id: 'about', building: false, now: 300 })
     state = update(state, { type: 'tick', now: 300 + QUIET_MS })
     expect([...state.picturing.keys()]).toEqual(['about'])
     expect(nextTick(state)).toBe(300 + LOAD_MS)
     expect(update(state, { type: 'tick', now: 300 + LOAD_MS }).picturing.has('phone')).toBe(true)
+    // A story that renders again long after has nothing to show yet
+    const again = 2 * LOAD_MS
+    state = run(phonePictured(), { type: 'page-changed', id: 'phone', building: true, now: again }, { type: 'tick', now: again + DRAWN_MS })
+    expect(state.picturing.has('phone')).toBe(false)
+    expect(nextTick(state)).toBe(again + LOAD_MS)
   })
 
   /** Zoomed out, the canvas has pictured the phone's page, and still has it. */
@@ -937,6 +943,37 @@ describe('pictures', () => {
     expect(still.pages.get('phone')!.load).toBe(rebuilding.pages.get('phone')!.load)
     const built = run(still, { type: 'page-changed', id: 'phone', building: false, now: 2200 }, { type: 'tick', now: 2200 + QUIET_MS })
     expect(built.picturing.get('phone')?.load).toBe(rebuilding.pages.get('phone')!.load)
+  })
+
+  test(`a picture that's out of date as soon as it's made is made again once its page changes, or ${TAKES_MS / 1000} s after`, () => {
+    // The server says that one of its files was saved since: the page may not have the save yet
+    const outdated: CanvasEvent = { type: 'picture', ask: ASK, key: designKey(phone), picture: kept('/phone.webp', 844, false), now: 1310 }
+    const drawn: CanvasEvent = { type: 'tick', now: 1310 + DRAWN_MS }
+    const state = run(phonePictured(), outdated, drawn)
+    const started = 300 + QUIET_MS
+    expect(state.picturing.has('phone')).toBe(false)
+    expect(nextTick(state)).toBe(started + TAKES_MS)
+    expect(update(state, { type: 'tick', now: started + TAKES_MS }).picturing.has('phone')).toBe(true)
+    // Out of date later, its page is drawn again first
+    expect(update(phonePictured(), { ...outdated, now: 2 * TAKES_MS }).picturing.has('phone')).toBe(false)
+    // It has it: once it's quiet
+    const changed = update(state, { type: 'page-changed', id: 'phone', building: false, now: 1500 })
+    expect(nextTick(changed)).toBe(1500 + QUIET_MS)
+    // It had it as the picture was being made
+    const making = run(zoomedOut('canvas'), { type: 'page-loaded', id: 'phone', building: false, now: 300 }, { type: 'tick', now: started })
+    const taking = making.picturing.get('phone')!
+    const meanwhile = run(making, { type: 'page-changed', id: 'phone', building: false, now: started + 50 }, { type: 'picture-made', id: 'phone', ask: ASK, url: 'blob:phone', ...taking, now: 1300 })
+    expect(run(meanwhile, outdated, drawn).picturing.has('phone')).toBe(true)
+  })
+
+  test('a picture of a design that got taller as it was made is made again at once', () => {
+    const state = run(zoomedOut('canvas'), { type: 'page-loaded', id: 'phone', building: false, now: 300 }, { type: 'page-loaded', id: 'overview', building: false, now: 300 }, { type: 'tick', now: 300 + QUIET_MS })
+    const taking = state.picturing.get('overview')!
+    // Its fonts came, which change no content
+    const taller = update(state, { type: 'measured', id: 'overview', width: 780, height: 2400, fonts: true, now: 700 })
+    const next = update(taller, { type: 'picture-made', id: 'overview', ask: ASK, url: 'blob:overview', ...taking, now: 800 })
+    expect(next.pictured.has('overview')).toBe(false)
+    expect(next.picturing.get('overview')).toMatchObject({ height: 2400 })
   })
 
   test("a picture the canvas made of a page it no longer has is out of date once the server's of it is", () => {

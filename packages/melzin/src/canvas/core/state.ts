@@ -59,6 +59,7 @@ import {
   PICTURES_AT_ONCE,
   sameAsk,
   shownAt,
+  TAKES_MS,
   type KeptPicture,
   type Picture,
   type PictureAsk,
@@ -97,9 +98,10 @@ interface Glide {
   start: number
 }
 
-/** A picture the canvas is making of a page: of its `load`th load, in a frame of a size. */
+/** A picture the canvas is making of a page: of its `load`th load, in a frame of a size, since `at`. */
 export interface Picturing extends Size {
   load: number
+  at: number
 }
 
 /** Who makes the pictures: a browser out of sight (the server's), the canvas itself, or not known yet. */
@@ -982,7 +984,7 @@ function refresh(state: CanvasState, now: number): CanvasState {
   const picturing = new Map(next.picturing)
   for (const { id, load, rect } of ready) {
     if (picturing.size >= PICTURES_AT_ONCE) break
-    picturing.set(id, { load, width: rect.width, height: rect.height })
+    picturing.set(id, { load, width: rect.width, height: rect.height, at: now })
   }
   return { ...next, picturing }
 }
@@ -990,15 +992,17 @@ function refresh(state: CanvasState, now: number): CanvasState {
 /**
  * The pages the canvas could make a picture of, once each is ready (`at`): loaded and drawn, with no
  * picture of it as it is, being made, or that couldn't be made of this load of it. Not of an edited
- * story: the server keeps it for the story as it is.
+ * story: the server keeps it for the story as it is. One that hasn't changed since its last picture, which
+ * is out of date, may not have a save yet: it's ready again TAKES_MS after that one.
  */
 function toPicture(state: CanvasState): { id: string; load: number; rect: Rect; at: number; distance: number }[] {
   const found = []
   for (const [id, page] of state.pages) {
     if (state.picturing.has(id) || state.unpictured.get(id) === page.load || comingOf(state, id) || isEdited(state, id)) continue
-    const at = pictureReadyAt(page)
+    const ready = pictureReadyAt(page)
     const rect = state.layout.designs.get(id)
-    if (at === null || rect === undefined || freshOf(state, id)) continue
+    if (ready === null || rect === undefined || freshOf(state, id)) continue
+    const at = page.changedAt < page.picturedAt ? Math.max(ready, page.picturedAt + TAKES_MS) : ready
     found.push({ id, load: page.load, rect, at, distance: distanceOf(rect, state.view, state.screen) })
   }
   return found
@@ -1066,10 +1070,11 @@ function pictureMade(state: CanvasState, made: Extract<CanvasEvent, { type: 'pic
   if (taking === undefined || taking.load !== made.load) return state
   const picturing = new Map(state.picturing)
   picturing.delete(made.id)
+  const page = state.pages.get(made.id)
   const rect = state.layout.designs.get(made.id)
   const current =
     !isEdited(state, made.id) &&
-    state.pages.get(made.id)?.load === made.load &&
+    page?.load === made.load &&
     rect !== undefined &&
     rect.width === made.width &&
     rect.height === made.height &&
@@ -1078,7 +1083,8 @@ function pictureMade(state: CanvasState, made: Extract<CanvasEvent, { type: 'pic
   const failed = new Set(state.failed)
   failed.delete(made.id)
   const picture: Picture = { url: made.url, width: made.width, height: made.height, ...state.ask, fresh: true, load: made.load }
-  return { ...state, picturing, failed, pictured: new Map(state.pictured).set(made.id, picture) }
+  const pages = new Map(state.pages).set(made.id, { ...page, picturedAt: taking.at })
+  return { ...state, picturing, failed, pages, pictured: new Map(state.pictured).set(made.id, picture) }
 }
 
 /** When an image being made can be drawn: once its page could be pictured, or EXPORT_WAIT_MS after it was asked for. */
