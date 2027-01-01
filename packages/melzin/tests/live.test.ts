@@ -152,7 +152,7 @@ const MENUS = {
   'src/Global.svelte': '<b>2</b>\n\n<style>\n  :global(p) { letter-spacing: 1px }\n</style>\n',
   'src/Styled.svelte': "<script>\n  import './styled.css'\n</script>\n\n<b>3</b>\n",
   'src/Mine.svelte': "<script>\n  import './mine.css'\n</script>\n\n<b>4</b>\n",
-  'src/Gone.svelte': '<b>5</b>\n\n<style>\n  :global(p) { padding-right: 1px }\n</style>\n',
+  'src/Gone.svelte': '<b>5</b>\n\n<style>\n  b, :global(p) { padding-right: 1px }\n</style>\n',
   'src/menu.css': "@import './base.css';\np { text-indent: 1px }\n",
   'src/styled.css': "@import './base.css';\np { word-spacing: 1px }\n",
   'src/base.css': 'p { margin: 0 }\n',
@@ -160,6 +160,15 @@ const MENUS = {
   'src/own.css': 'p { padding-right: 1px }\n',
 }
 
+/** A view that comes to import a stylesheet before the one it has, for the same elements, and a part with all that styles of its own alone can have. */
+const ORDERED = {
+  'src/Ordered.svelte': MENU('last.css'),
+  'src/Ordered.stories.js': "import View from './Ordered.svelte'\nexport default { component: View }\nexport const Plain = {}\n",
+  'src/first.css': 'p { letter-spacing: 1px; word-spacing: 1px }\n',
+  'src/last.css': 'p { letter-spacing: 2px }\n',
+  'src/late.js': 'await new Promise((resolve) => setTimeout(resolve, 500))\n',
+  'src/Turning.svelte': '<i>6</i>\n\n<style>\n  @media (min-width: 1px) { i, b { color: rgb(2, 0, 0); animation: turn 1s } }\n  @keyframes turn { to { rotate: 1turn } }\n</style>\n',
+}
 /** A view that doesn't compile. */
 const STUCK = {
   'src/Stuck.svelte': '<p\n',
@@ -247,7 +256,7 @@ describe.skipIf(BROWSER_PATH === undefined)('a story, as its files are saved', (
   const pages: Record<'typical' | 'clicked' | 'other', Page> = {} as never
 
   beforeAll(async () => {
-    root = await makeProject({ ...PROJECT, ...CARDS, ...SIGNS, ...DAYS, ...ADDRESSED, ...MENUS, ...STUCK, ...BROKEN_VIEWS, ...ON_THE_SIDE })
+    root = await makeProject({ ...PROJECT, ...CARDS, ...SIGNS, ...DAYS, ...ADDRESSED, ...MENUS, ...ORDERED, ...STUCK, ...BROKEN_VIEWS, ...ON_THE_SIDE })
     server = await serveProject(root)
     browser = await launchBrowser()
     for (const [name, file, story] of [
@@ -517,21 +526,22 @@ describe.skipIf(BROWSER_PATH === undefined)('a story, as its files are saved', (
       ['Global Styled', '0px 1px 1px 0px 0px', all, [1, 0]],
       ['Styled', '0px normal 1px 0px 0px', all, [2, 0]],
       ['Scoped', '0px normal 0px 0px 0px', all, [3, 0]],
-      ['menu.css own.css styled.css Styled Mine', '1px normal 1px 1px 1px', '1px 1px 1px 1px 1px', [3, 0]],
+      // The page starts again for one that it hadn't, which may come before those it had
+      ['menu.css own.css styled.css Styled Mine', '1px normal 1px 1px 1px', '1px 1px 1px 1px 1px', [4, 1]],
       // Vite takes out one that nothing imports any more by itself, but would put it back
-      ['menu.css styled.css Styled Mine', '1px normal 1px 1px 0px', '1px 1px 1px 1px 0px', [4, 1]],
-      ['menu.css styled.css Styled', '1px normal 1px 0px 0px', all, [5, 2]],
+      ['menu.css styled.css Styled Mine', '1px normal 1px 1px 0px', '1px 1px 1px 1px 0px', [5, 2]],
+      ['menu.css styled.css Styled', '1px normal 1px 0px 0px', all, [6, 3]],
       // It has this one from its part too
-      ['menu.css Styled', '1px normal 1px 0px 0px', all, [5, 2]],
-      ['menu.css styled.css Styled Gone', '1px normal 1px 0px 1px', '1px 1px 1px 0px 1px', [5, 2]],
-      ['Styled', '0px normal 1px 0px 0px', all, [6, 3], 'Gone.svelte'],
+      ['menu.css Styled', '1px normal 1px 0px 0px', all, [6, 3]],
+      ['menu.css styled.css Styled Gone', '1px normal 1px 0px 1px', '1px 1px 1px 0px 1px', [7, 4]],
+      ['Styled', '0px normal 1px 0px 0px', all, [8, 5], 'Gone.svelte'],
     ] as const) {
       await Promise.all([writeFile(join(root, 'src', 'Menu.svelte'), MENU(...uses.split(' '))), gone === undefined ? undefined : rm(join(root, 'src', gone))])
       await eventually(async () => expect([(await pages[0]!.locator('p').allInnerTexts())[0], await styles(), loads]).toEqual([uses, [menu, page], [...loaded]]), 5000)
     }
     // A stylesheet that stops importing one that another still imports changes in place, as at any save
     await writeFile(join(root, 'src', 'menu.css'), 'p { text-indent: 2px }\n')
-    await eventually(async () => expect([await styles(), loads]).toEqual([['0px normal 1px 0px 0px', all.replace('1px', '2px')], [6, 3]]), 5000)
+    await eventually(async () => expect([await styles(), loads]).toEqual([['0px normal 1px 0px 0px', all.replace('1px', '2px')], [8, 5]]), 5000)
 
     // A frame that opens after the save has nothing to load again for
     const [menu, page] = pages as [Page, Page]
@@ -589,6 +599,33 @@ describe.skipIf(BROWSER_PATH === undefined)('a story, as its files are saved', (
     await eventually(() => padded(4, 0), 5000)
     await savedOwn(5, 5, 0)
     for (const each of pages) await each.close()
+  })
+
+  test("a stylesheet that a save has a view import before one it had comes before it, and a part's own styles come in place", async () => {
+    const page = await browser.newPage()
+    await openFrame(page, server, 'src/Ordered.stories.js', 'Plain')
+    const spacings = async () => [await styleOf(page, 'p', 'letter-spacing'), await styleOf(page, 'p', 'word-spacing')]
+    expect(await spacings()).toEqual(['2px', '0px'])
+    await writeFile(join(root, 'src', 'Ordered.svelte'), MENU('first.css', 'last.css'))
+    await eventually(async () => expect(await spacings()).toEqual(['2px', '1px']))
+    await page.evaluate(() => Object.assign(window, { marker: true }))
+    await writeFile(join(root, 'src', 'Ordered.svelte'), MENU('first.css', 'last.css', 'Turning'))
+    await eventually(async () => expect(await styleOf(page, 'i', 'color')).toBe('rgb(2, 0, 0)'))
+    // One that the page loaded between two saves is in its place too
+    await page.evaluate("import('/src/own.css')")
+    await writeFile(join(root, 'src', 'Ordered.svelte'), MENU('first.css', 'last.css', 'Turning').replace('<p>', '<p>Again '))
+    await eventually(async () => expect((await readFrame(page)).text).toBe('Again first.css last.css Turning 6'))
+    expect(await page.evaluate(() => 'marker' in window)).toBe(true)
+
+    // Also when the view is saved again before all that it came to import has run
+    await writeFile(join(root, 'src', 'Ordered.svelte'), MENU('last.css'))
+    await eventually(async () => expect(await spacings()).toEqual(['2px', '0px']))
+    const waiting = MENU('first.css', 'last.css').replace('</script>', "  import './late.js'\n</script>")
+    await writeFile(join(root, 'src', 'Ordered.svelte'), waiting)
+    await eventually(async () => expect(await page.locator('style[data-vite-dev-id$="first.css"]').count()).toBe(1))
+    await writeFile(join(root, 'src', 'Ordered.svelte'), waiting.replace('<p>', '<p>Again '))
+    await eventually(async () => expect([(await readFrame(page)).text, ...(await spacings())]).toEqual(['Again first.css last.css', '2px', '1px']))
+    await page.close()
   })
 
   test('a stylesheet saved changes the frames in place, without rendering their stories again', async () => {

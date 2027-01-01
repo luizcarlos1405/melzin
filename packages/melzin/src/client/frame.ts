@@ -145,6 +145,8 @@ let aside: Element | null = null
 let shownStory: { story: ComposedStory; stories: Module; preview: Module; options: FrameOptions } | null = null
 /** The stylesheets that the story's files stopped importing while the page was open, by their ids. Vite leaves one in the page while another page's story has it. */
 const dropped = new Set<string>()
+/** The stylesheets that the page had before the save whose files it loads, or before the first of several that come together. */
+let beforeSave: Set<Element> | null = null
 /** Whether an edit renders the story again, after one that its view couldn't show. */
 let byEdit = false
 /** What changes the args the story sets, while the check looks for what its view can't hold (hostile.ts). */
@@ -238,6 +240,17 @@ function stylesheets(): Element[] {
   return [...document.querySelectorAll('style[data-vite-dev-id]')]
 }
 
+/** Whether one is for the elements of a component alone, as Svelte makes its own styles, so where it comes among the others doesn't count. */
+function isScoped(stylesheet: Element): boolean {
+  const areScoped = (rules: Iterable<CSSRule>): boolean =>
+    [...rules].every((rule) => {
+      if (rule instanceof CSSStyleRule) return rule.selectorText.split(',').every((selector) => selector.includes('.svelte-'))
+      if (rule instanceof CSSKeyframesRule) return rule.name.startsWith('svelte-')
+      return rule instanceof CSSGroupingRule && areScoped(rule.cssRules)
+    })
+  return areScoped((stylesheet as HTMLStyleElement).sheet?.cssRules ?? [])
+}
+
 /** Whether the page has one that the story's files no longer import. */
 function hasDropped(): boolean {
   return stylesheets().some((stylesheet) => dropped.has(stylesheet.getAttribute('data-vite-dev-id') ?? ''))
@@ -328,28 +341,26 @@ async function renderStory(options: FrameOptions): Promise<void> {
   try {
     let stories: Module
     let preview: Module
+    if (!isFirst) beforeSave ??= new Set(stylesheets())
     try {
       // The preview's first: its styles come before those of the view, as an app loads its own before its views', so
       // of two rules alike the view's wins, whichever takes longer to load
-      const before = new Set(stylesheets())
       preview = (await options.preview?.()) ?? {}
       if (signal.aborted) return
-      // One that a save had it load is after those of the view now, so the page starts again
-      if (!isFirst && stylesheets().some((stylesheet) => !before.has(stylesheet))) {
-        location.reload()
-        return
-      }
       stories = await options.stories()
     } catch (error) {
       fail(new LoadError(describeLoadError(error)))
       return
     }
     if (signal.aborted) return
-    // One that was still on its way when the page heard of it, with the files from before the save
-    if (hasDropped()) {
+    // A stylesheet that a save had them load comes after all that were there, though they may import it before one of
+    // those. And one that they no longer import can have been on its way as the page heard of that. The page starts again
+    const isOutOfOrder = stylesheets().some((stylesheet) => beforeSave?.has(stylesheet) === false && !isScoped(stylesheet))
+    if (isOutOfOrder || hasDropped()) {
       location.reload()
       return
     }
+    beforeSave = null
     // One that Vite showed as the page opened, before the frame could hear whose it is, is another's: this story's files have loaded
     if (!hasOwnError) document.querySelector(VITES_ERROR)?.remove()
     const story = composeStory({ file: options.file, exportName, stories, preview })
