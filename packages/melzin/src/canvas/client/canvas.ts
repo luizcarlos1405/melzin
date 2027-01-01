@@ -756,7 +756,9 @@ async function start(): Promise<void> {
     void (async () => {
       let url = ''
       let blob: Blob | null = null
+      let started = 0
       try {
+        started = iframe.contentWindow!.performance.timeOrigin
         const canvas = await drawDesign(iframe, { width: taking.width, height: taking.height, scale: ask.scale })
         blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/webp', 0.9))
         canvas.width = 0 // its pixels can go
@@ -765,14 +767,15 @@ async function start(): Promise<void> {
         const image = new Image()
         image.src = url
         await image.decode() // so it shows at once
+        // Its page loaded again meanwhile: this is of the one before, or of what was left of it
+        if (iframe.contentWindow!.performance.timeOrigin !== started) throw new Error('its page loaded again')
       } catch {
         if (url !== '') URL.revokeObjectURL(url)
         failed()
         return
       }
-      const win = iframe.contentWindow
-      const files = win === null ? [] : filesOf(win)
-      const since = Math.floor(win?.performance.timeOrigin ?? 0)
+      const files = filesOf(iframe.contentWindow!)
+      const since = Math.floor(started)
       dispatch({ type: 'picture-made', id, ask, url, ...taking, now: performance.now() })
       if (state.pictured.get(id)?.url !== url) {
         URL.revokeObjectURL(url) // its page changed while it was made

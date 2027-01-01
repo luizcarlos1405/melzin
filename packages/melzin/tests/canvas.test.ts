@@ -3,9 +3,9 @@
 // them show instead, made out of sight or by the canvas, and kept for the next visit.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { rm } from 'node:fs/promises'
+import { rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { Browser, FrameLocator, Locator, Page } from 'playwright-core'
+import type { Browser, FrameLocator, Locator, Page, Request } from 'playwright-core'
 import { MAX_ZOOM } from '../src/canvas/core/camera.ts'
 import { hashOf } from '../src/canvas/core/links.ts'
 import { PICTURE_ZOOM, designKey } from '../src/canvas/core/pictures.ts'
@@ -78,6 +78,15 @@ interface Listed {
 // The tests' browser hides its scrollbars, so its canvases ask for pictures with none taking room
 const listPictures = async (server: MelzinServer): Promise<Listed> =>
   (await fetch(new URL(`${PICTURES_PATH}?scheme=light&scale=0.25&scrollbars=overlay`, server.url))).json() as Promise<Listed>
+
+/** The color in the middle of a picture the server keeps, read in a page of the server's. */
+const middleOf = (page: Page, url: string): Promise<number[]> =>
+  page.evaluate(async (url) => {
+    const bitmap = await createImageBitmap(await (await fetch(url)).blob())
+    const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d')!
+    context.drawImage(bitmap, 0, 0)
+    return [...context.getImageData(bitmap.width / 2, bitmap.height / 2, 1, 1).data.slice(0, 3)]
+  }, url)
 
 describe.skipIf(BROWSER_PATH === undefined)('the canvas', () => {
   let browser: Browser
@@ -370,6 +379,56 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas', () => {
     }
   })
 
+  test("a picture the canvas makes isn't kept when its page loads again as it's drawn: it's of the page before", async () => {
+    const card = (color: string, image: string) =>
+      `<!doctype html>\n<html lang="en">\n<head><title>Card</title><style>body { background: ${color} }</style></head>\n<body><img src="${image}" alt=""></body>\n</html>\n`
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>\n'
+    const root = await makeProject({
+      'melzin.config.js': "export default { html: 'design' }\n",
+      'design/card.html': card('red', 'before.svg'),
+      'design/before.svg': svg,
+      'design/after.svg': svg,
+    })
+    const server = await startServer({ root, port: 0, logLevel: 'silent', cacheDir: join(root, 'node_modules', '.cache', 'melzin'), browser: null })
+    const page = await browser.newPage({ viewport: SMALL })
+    const isFetch = (request: Request) => request.resourceType() === 'fetch'
+    const [drawn, loaded] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+    try {
+      await page.addInitScript(() => localStorage.setItem('melzin:project:view', JSON.stringify({ x: 0, y: 0, z: 0.2 })))
+      // The drawing of the page reads its image itself
+      await page.route('**/before.svg', async (route) => {
+        if (isFetch(route.request())) await drawn.promise
+        await route.continue()
+      })
+      await page.route('**/after.svg', async (route) => {
+        if (!isFetch(route.request())) await loaded.promise
+        await route.continue()
+      })
+      const drawing = page.waitForRequest((request) => request.url().endsWith('/before.svg') && isFetch(request))
+      await page.goto(server.url)
+      await drawing
+      const loading = page.waitForRequest('**/after.svg')
+      await writeFile(join(root, 'design/card.html'), card('green', 'after.svg'))
+      await loading // the page saved is in its frame, but hasn't loaded
+      drawn.resolve()
+      await page.waitForTimeout(500)
+      expect((await listPictures(server)).pictures).toEqual({})
+      loaded.resolve()
+      await eventually(async () => {
+        const [picture] = Object.values((await listPictures(server)).pictures)
+        expect(picture).toMatchObject({ fresh: true })
+        const [red, green] = await middleOf(page, picture!.url)
+        expect(green! > 100 && red! < 60).toBe(true)
+      })
+    } finally {
+      drawn.resolve()
+      loaded.resolve()
+      await page.close()
+      await server.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   test("a picture lays its page out with the scrollbars of the canvas's browser, so it wraps as the page does there", async () => {
     const server = await serve('scrollbars', { browser: { path: BROWSER_PATH!, name: 'Chromium', engine: 'chromium' } })
     // A browser whose scrollbars take room from the page: Chromium's own, which Playwright hides
@@ -477,12 +536,7 @@ ${script}
       const shown = designs.map(async ({ id, ...design }) => {
         const picture = pictures[designKey(design)]
         if (picture === undefined) return `${id}: no picture`
-        const [red, green] = await reader.evaluate(async (url) => {
-          const bitmap = await createImageBitmap(await (await fetch(url)).blob())
-          const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d')!
-          context.drawImage(bitmap, 0, 0)
-          return [...context.getImageData(bitmap.width / 2, bitmap.height / 2, 1, 1).data]
-        }, picture.url)
+        const [red, green] = await middleOf(reader, picture.url)
         return `${id}: ${picture.height} px, ${green! > 100 && red! < 60 ? 'green' : 'not green'}`
       })
       expect(await Promise.all(shown)).toEqual(designs.map(({ id }) => `${id}: ${id === 'endless' ? 'no picture' : '1200 px, green'}`))
