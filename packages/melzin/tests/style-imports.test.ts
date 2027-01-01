@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from '
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, relative } from 'node:path'
 import type { Browser } from 'playwright-core'
-import { resolveConfig, type HotPayload, type ResolvedConfig } from 'vite'
+import { resolveConfig, type HotPayload, type Plugin, type ResolvedConfig } from 'vite'
 import { startServer } from '../src/server.ts'
 import { styleImports, type StyleImports } from '../src/style-imports.ts'
 import { BROWSER_PATH, HOOK_TIMEOUT, STYLE_SETUPS, TEST_TIMEOUT, eventually, launchBrowser, linkPackages, makeProject, openFrame, readFrame, serve, styleOf } from './helpers.ts'
@@ -68,21 +68,61 @@ describe.skipIf(BROWSER_PATH === undefined)('a stylesheet written after another 
   }
 })
 
-test("the frames that wait for it are told, and no page loads again for a component that nothing imports any more", async () => {
-  const root = await makeProject({ 'src/View.svelte': WAITING.script!.files['View.svelte']!, 'src/view.css': WAITING.script!.files['view.css']!, 'src/View.stories.js': STORIES, 'src/Old.svelte': '<p>Old</p>\n' })
-  const server = await serve('.', { root })
+test("the frames that wait for a file are told, and no others, and no page loads again for a component that nothing imports any more", async () => {
+  const view = (name: string, text: string) => ({ [`src/${name}.svelte`]: text, [`src/${name}.stories.js`]: STORIES.replaceAll('View', name) })
+  const root = await makeProject({
+    ...view('View', WAITING.script!.files['View.svelte']!),
+    'src/view.css': WAITING.script!.files['view.css']!,
+    // One that loads another only once it's asked to
+    ...view('Other', "<button onclick={() => import('./Later.svelte')}>Other</button>\n"),
+    'src/Later.svelte': '<p>Later</p>\n',
+    ...view('Slow', '<p>Slow</p>\n'),
+    ...view('Said', "<script>\n  import said from './own.words'\n</script>\n\n<p>{said}</p>\n"),
+    'src/own.words': 'Not yet: ?',
+    'src/Old.svelte': '<p>Old</p>\n',
+    // Loads a kind of module by itself, unless it has a mistake. The plugins of an app's config come before Melzin's
+    'vite.config.js': `import { readFileSync } from 'node:fs'
+      const load = (id) => {
+        if (!id.endsWith('.words')) return undefined
+        const text = readFileSync(id, 'utf8')
+        if (text.includes('?')) throw new Error("it's a question")
+        return 'export default ' + JSON.stringify(text)
+      }
+      export default { plugins: [{ name: 'words', enforce: 'pre', load }] }
+    `,
+  })
+  const slow: Plugin = { name: 'slow', transform: (_code, id) => (id.endsWith('Slow.svelte') ? new Promise((done) => setTimeout(done, 2000)) : undefined) }
+  const server = await serve('.', { root, config: { viteConfig: true, vite: { plugins: [slow] } } })
   try {
-    const { moduleGraph, hot } = server.vite.environments.client
+    const { client } = server.vite.environments
     // As a page would ask for them
-    const ask = (address: string) => server.vite.environments.client.transformRequest(address).catch(() => null)
-    for (const address of ['/@melzin/frame.js?file=src%2FView.stories.js', '/src/View.stories.js', '/src/View.svelte', '/src/view.css', '/src/Old.svelte']) await ask(address)
-    for (const module of moduleGraph.getModulesByFile(join(root, 'src/Old.svelte'))!) moduleGraph.invalidateModule(module)
+    const ask = (address: string) => client.transformRequest(address).catch(() => null)
+    const frame = (view: string) => `/@melzin/frame.js?file=src%2F${view}.stories.js`
+    for (const view of ['View', 'Other', 'Said']) for (const address of [frame(view), `/src/${view}.stories.js`, `/src/${view}.svelte`]) await ask(address)
+    for (const address of ['/src/view.css', '/src/own.words', '/src/Old.svelte']) await ask(address)
+    for (const module of client.moduleGraph.getModulesByFile(join(root, 'src/Old.svelte'))!) client.moduleGraph.invalidateModule(module)
+    await client.waitForRequestsIdle()
 
     const sent: HotPayload[] = []
-    hot.send = ((payload: HotPayload) => void sent.push(payload)) as typeof hot.send
+    client.hot.send = ((payload: HotPayload) => void sent.push(payload)) as typeof client.hot.send
+    const told = () => new Set(sent.flatMap((payload) => (payload.type === 'update' ? payload.updates.map(({ path }) => path) : [])))
+    // No page has asked for the first
+    await writeFile(join(root, 'src/Later.svelte'), '<p>Later on</p>\n')
+    await Bun.sleep(300)
+    await writeFile(join(root, 'src/own.words'), 'Now')
+    await eventually(async () => expect(told()).toEqual(new Set([frame('Said')])))
+    await ask('/src/own.words')
+    sent.length = 0
     await writeFile(join(root, 'src/late.css'), LATE(1))
-    await eventually(async () => expect(sent.flatMap((payload) => (payload.type === 'update' ? payload.updates.map(({ path }) => path) : []))).toContain('/@melzin/frame.js?file=src%2FView.stories.js'))
+    await eventually(async () => expect(told()).toEqual(new Set([frame('View')])))
     expect(sent.map(({ type }) => type)).not.toContain('full-reload')
+
+    // Nor do the frames of a view that's still compiling hear of a stylesheet that it doesn't use
+    await ask('/src/view.css')
+    for (const address of [frame('Slow'), '/src/Slow.stories.js']) await ask(address)
+    sent.length = 0
+    await writeFile(join(root, 'src/late.css'), LATE(2))
+    await eventually(async () => expect(told()).toEqual(new Set(['/src/view.css'])))
   } finally {
     await server.close()
     await rm(root, { recursive: true, force: true })

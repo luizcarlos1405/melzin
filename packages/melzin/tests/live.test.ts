@@ -151,6 +151,8 @@ const BROKEN: Record<string, [file: keyof typeof WHOLE, text: string | undefined
   'no-part': ['Part.svelte', undefined],
   stylesheet: ['part.css', "@import './base.css';\np { letter-spacing: 1px\n"],
   'no-stylesheet': ['part.css', undefined],
+  'an imported stylesheet': ['base.css', 'p { word-spacing: 1px\n'],
+  'no imported stylesheet': ['base.css', undefined],
 }
 const BROKEN_VIEWS = Object.fromEntries(
   Object.entries(BROKEN).flatMap(([folder, [broken, text]]) => Object.entries(WHOLE).flatMap(([file, right]) => (file === broken && text === undefined ? [] : [[`src/${folder}/${file}`, file === broken ? text! : right(1)]]))),
@@ -280,11 +282,35 @@ describe.skipIf(BROWSER_PATH === undefined)('a story, as its files are saved', (
     const opened = await browser.newPage()
     expect((await openFrame(opened, server, 'src/Note.stories.js', 'Typical')).error).toContain('Vite says why over this frame')
     await eventually(async () => expect(await opened.evaluate(() => document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.localName)).toBe('vite-error-overlay'))
-    await opened.close()
     expect(await overlays()).toEqual([1, 1, 0])
+    // Nor do they try again at a save that can't have put it right
+    const renders = () => pages.typical.evaluate(() => (window as unknown as { __melzin: { render: number } }).__melzin.render)
+    const rendered = await renders()
+    await writeFile(join(root, 'notes.txt'), 'A note\n')
+    await Bun.sleep(300)
+    expect(await renders()).toBe(rendered)
     await writeFile(join(root, 'src', 'Note.svelte'), NOTE('{text}. {clicks}'))
     await eventually(async () => expect(await looks()).toEqual({ typical: 'ready: Third. 0', clicked: 'ready: Third. 1', other: 'ready: Other' }))
     expect(await overlays()).toEqual([0, 0, 0])
+    // And one in a file that Vite knows nothing of yet, as what a stylesheet imports as it's first compiled
+    await openFrame(opened, server, 'src/an imported stylesheet/View.stories.js', 'Plain')
+    await eventually(async () => expect(await opened.locator('vite-error-overlay .file').allTextContents()).toEqual([expect.stringContaining('base.css')]))
+    await eventually(async () => expect(await overlays()).toEqual([0, 0, 0]))
+    await opened.close()
+  })
+
+  test("Vite's error for what the preview's stylesheet comes to import, which is over every frame, goes once that's put right", async () => {
+    const save = (file: string, content: string) => writeFile(join(root, 'src', file), content)
+    const shown = async () => [await pages.other.locator('vite-error-overlay').count(), await styleOf(pages.other, 'p', 'text-indent')]
+    await save('more.css', 'p { text-indent: 1px\n')
+    await save('app.css', `@import './more.css';\n${PROJECT['src/app.css']}`)
+    await eventually(async () => expect(await shown()).toEqual([1, '0px']))
+    await Bun.sleep(300) // the look for the themes has it compiled once more, and no page hears of that
+    await save('more.css', 'p { text-indent: 1px }\n')
+    await eventually(async () => expect(await shown()).toEqual([0, '1px']))
+    await save('app.css', PROJECT['src/app.css'])
+    await eventually(async () => expect(await shown()).toEqual([0, '0px']))
+    await rm(join(root, 'src', 'more.css'))
   })
 
   test("another story's error, which Vite shows before the frame can hear whose it is, goes once the frame's own has loaded", async () => {

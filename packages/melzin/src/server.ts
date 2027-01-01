@@ -201,6 +201,8 @@ interface State {
   themeFiles: ReadonlySet<string>
   /** When Vite last told the pages open to load again, as performance.now() says: -Infinity until it does. */
   reloadedAt: number
+  /** The modules that Vite began to read and has yet to compile, but for the frames' own, by their ids: whether each failed, as a page was told. */
+  unfinished: Map<string, boolean>
   /** The changes the server has heard of and has yet to read, one file's after another (queueOf), and the looks for the themes (THEMES). */
   queues: Queues
 }
@@ -230,6 +232,7 @@ export async function startServer(options: ServerOptions = {}): Promise<MelzinSe
     themes: configuredThemes(config),
     themeFiles: new Set(),
     reloadedAt: -Infinity,
+    unfinished: new Map(),
     queues: new Queues(),
   }
   showViews(state) // the pages: the components wait for Vite
@@ -541,25 +544,34 @@ function melzinPlugins(state: State, canvas: CanvasRoutes, commands: CommandRout
     resolveId(id) {
       return id.startsWith(`${FRAME_MODULE}?`) ? `\0${id}` : undefined
     },
-    async load(id) {
-      if (STYLES.test(id)) return stylesAsSaved(this.environment, id)
-      const file = frameFile(id)
-      if (file === undefined) return undefined
-      const leftOut = await callbacks.leftOut(id, state.index.get(file))
-      const takesProps = await callbacks.takesProps(id)
-      lenders.set(id, lenderOf(id))
-      return frameModule(state, file, leftOut, takesProps)
+    load: {
+      // Before the app's own plugins, which load some modules themselves
+      order: 'pre',
+      async handler(id) {
+        const file = frameFile(id)
+        if (file === undefined) {
+          // One that failed stays so until it's whole: the look for the themes has the preview's stylesheets compiled too
+          if (this.environment.name === 'client' && !state.unfinished.has(id)) state.unfinished.set(id, false)
+          return STYLES.test(id) ? stylesAsSaved(this.environment, id) : undefined
+        }
+        const leftOut = await callbacks.leftOut(id, state.index.get(file))
+        const takesProps = await callbacks.takesProps(id)
+        lenders.set(id, lenderOf(id))
+        return frameModule(state, file, leftOut, takesProps)
+      },
     },
     // After Vite's own hook has put what a stylesheet's compile read in the module graph
     transform: {
       order: 'post',
       handler(_code, id) {
-        if (this.environment.name === 'client' && isCSSRequest(id)) scanned?.compiled(id)
+        if (this.environment.name !== 'client') return
+        if (isCSSRequest(id)) scanned?.compiled(id)
+        state.unfinished.delete(id)
       },
     },
     configureServer(server) {
       vite = server
-      followSent(state, server)
+      const failing = followSent(state, server)
       // The themes come from the CSS the preview loads, found again once it compiles anew
       const stylesheets = (scanned = scannedStylesheets(state, server, findAgain))
       const writes = followWrites(server.watcher)
@@ -595,6 +607,7 @@ function melzinPlugins(state: State, canvas: CanvasRoutes, commands: CommandRout
       server.watcher.on('add', changed(false, true))
       server.watcher.on('change', changed(false))
       server.watcher.on('unlink', changed(true))
+      return () => void server.middlewares.use(failing) // after all that Vite answers with
     },
     // A module that imports a file that isn't there fails, so a page that loads it doesn't ask for the file, and isn't
     // among those that use it. Vite tries such modules again as a file comes, and their pages load again with them.
@@ -620,13 +633,21 @@ function melzinPlugins(state: State, canvas: CanvasRoutes, commands: CommandRout
         const { name, moduleGraph, hot } = this.environment
         if (name !== 'client') return undefined // where the frames are
         const changed = new Set(change.modules)
-        // A stylesheet that missed the file that came wasn't compiled, nor the component whose own it is
-        const waiting = change.type === 'create' && (await imports.foundMissed(change.file)) ? [...moduleGraph.idToModuleMap.values()].filter((module) => module.transformResult === null) : []
-        // Each with the rest of its file, as if that were saved: a component's styles may have been asked for meanwhile
-        for (const { file } of waiting) for (const module of moduleGraph.getModulesByFile(file ?? '') ?? []) changed.add(module)
+        // A stylesheet that missed the file that came isn't compiled, nor is the component whose own it is. And Vite learns
+        // what one imports as it compiles: a save may put right a mistake that kept it from that.
+        const wasMissed = change.type === 'create' && (await imports.foundMissed(change.file))
+        for (const [id, hasFailed] of state.unfinished) {
+          if (!wasMissed && !(hasFailed && isCSSRequest(change.file))) continue
+          // With the rest of its file, as if that were saved: a component's styles may have been asked for meanwhile
+          for (const module of moduleGraph.getModulesByFile(id.replace(/\?.*$/s, '')) ?? []) changed.add(module)
+        }
         // Vite tells nobody of a module that it never read whole, as of one that was broken when its first frame
-        // opened, or that named a file that wasn't there: those that wait for it load it again
-        for (const module of changed) if (module.isSelfAccepting === undefined) for (const frames of framesAbove(module)) changed.add(frames)
+        // opened, or that named a file that wasn't there: those that wait for it load it again. Nobody waits for one
+        // that Vite never began to read, as what a view loads only once it's needed, unless it has gone
+        for (const module of changed) {
+          if (module.isSelfAccepting !== undefined || (change.type === 'update' && !state.unfinished.has(module.id ?? ''))) continue
+          for (const frames of framesAbove(module)) changed.add(frames)
+        }
         for (const id of await callbacks.outdated(change)) {
           const frames = moduleGraph.getModuleById(id)
           if (frames !== undefined) changed.add(frames)
@@ -753,23 +774,36 @@ function scannedStylesheets(state: State, vite: ViteDevServer, sent: () => void)
  * commands (routes/reloads.ts): Vite tells them all (`full-reload`) when it optimized packages anew, when the server
  * does as the preview file changes, and when a change reaches no module that takes it in place; and the server tells a
  * direction's frames, as a file they load gives way to another. It has the root's index.html load again alone: an app shows
- * it at all its addresses, so Vite's client takes it for every page. And it says which frames an error is for.
+ * it at all its addresses, so Vite's client takes it for every page. And it says which frames an error is for. It gives a
+ * handler for the requests that Vite couldn't answer, to run before Vite tells the pages why: it notes the module that failed.
  */
-function followSent(state: State, vite: ViteDevServer): void {
+function followSent(state: State, vite: ViteDevServer): Connect.ErrorHandleFunction {
   const { hot, moduleGraph } = vite.environments.client
   const send = hot.send.bind(hot) as (...args: unknown[]) => void
-  const framesOf = (id: string) => {
-    const modules = moduleGraph.getModulesByFile(normalizePath(id.replace(/\?.*$/s, '')))
+  /** The module that a page asked for and couldn't have, while Vite tells the pages why. */
+  let failing: EnvironmentModuleNode | undefined
+  /** The story files whose frames an error is for, when something says so. The file it's in may be one that Vite knows nothing of, as a stylesheet that another imports. */
+  const framesOf = (id: string | undefined) => {
+    const modules = failing !== undefined ? [failing] : id === undefined ? undefined : moduleGraph.getModulesByFile(normalizePath(id.replace(/\?.*$/s, '')))
     return modules === undefined ? undefined : [...new Set([...modules].flatMap((module) => framesAbove(module)).flatMap((module) => frameFile(module.id) ?? []))]
   }
   hot.send = ((...args: unknown[]) => {
     const [payload] = args as [string | HotPayload]
     if (payload === RELOAD_EVENT || (typeof payload === 'object' && payload.type === 'full-reload')) state.reloadedAt = performance.now()
-    if (typeof payload === 'object' && payload.type === 'error' && payload.err.id !== undefined) send({ ...payload, err: { ...payload.err, frames: framesOf(payload.err.id) } } satisfies HotPayload & ViteError)
+    if (typeof payload === 'object' && payload.type === 'error') send({ ...payload, err: { ...payload.err, frames: framesOf(payload.err.id) } } satisfies HotPayload & ViteError)
     // The client leaves out a path's first character to see which page it names
     else if (typeof payload === 'object' && payload.type === 'full-reload' && payload.path === '/index.html') send({ ...payload, path: '.index.html' } satisfies HotPayload)
     else send(...args)
   }) as typeof hot.send
+
+  const moduleAt = async (url: string) => moduleGraph.getModuleByUrl(decodeURI(url))
+  return async (error, request, _response, next) => {
+    failing = await moduleAt(request.url ?? '').catch(() => undefined)
+    const id = failing?.id ?? ''
+    if (state.unfinished.has(id)) state.unfinished.set(id, true)
+    next(error) // Vite has told the pages once this returns
+    failing = undefined
+  }
 }
 
 /**
