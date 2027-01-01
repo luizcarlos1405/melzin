@@ -1,9 +1,9 @@
 // Names of stories, as the commands take and print them, and the board's designs they stand for. A
 // story is named by its file from the project's root and its export, `src/Poll.stories.ts:AsDesigned`,
 // as an editor shows it. The commands also take a canvas design's id (which names a size and theme),
-// a Storybook id, a story file, a folder, and an HTML design's file, and check takes a view's file. Pure:
-// a command reads what's known from the server (index.json and board.json, and rules.json for the
-// views) and from the disk, and asks here what a name stands for.
+// a Storybook id, a story file, a view's file, a folder, and an HTML design's file. Pure: a command reads
+// what's known from the server (index.json, board.json and views.json) and from the disk, and asks here
+// what a name stands for.
 
 import { extname, isAbsolute, posix, relative, resolve, sep } from 'node:path'
 import type { Design } from '../canvas/core/types.ts'
@@ -22,7 +22,7 @@ export interface IndexStory {
   url: string
 }
 
-/** A view as GET /__melzin/rules.json gives it, with its stories as `file:Export`. */
+/** A view as GET /__melzin/views.json gives it, with its stories as `file:Export`. */
 export interface KnownView {
   file: string
   stories: readonly string[]
@@ -37,9 +37,9 @@ export interface Known {
   designs: readonly Design[]
   /** The story files from the root, those with problems too (index.json .problems' files). */
   storyFiles: readonly string[]
-  /** The views, for check; without them, a view's file names nothing. */
+  /** The views; without them, a view's file names nothing. */
   views?: readonly KnownView[]
-  /** Those of the args' paths (pathsNamed) that are a file or folder on disk, for check. */
+  /** Those of the args' paths (pathsNamed) that are a file or folder on disk. */
   onDisk?: readonly string[]
   /** The config's sizes, in order (index.json .sizes' names); without it, the designs'. */
   sizes?: readonly string[]
@@ -257,6 +257,7 @@ function resolveTarget(arg: string, known: Known, cwd: string, { one, shows }: {
   const [view] = pathsOf(arg, known.root, cwd).flatMap((path) => views.filter((each) => each.file === path))
   if (view !== undefined) {
     const ofView = storiesOf([view], known)
+    if (one && ofView.length > 1) return { error: `${view.file} has ${ofView.length} stories: name one, like ${addressOf(ofView[0]!)}`, exit: notFound }
     return { designs: designsOf(ofView, known), files: ofView.map((story) => story.file) }
   }
   // 6. a folder: every story file and HTML design in it, and the stories of the views in it
@@ -268,7 +269,7 @@ function resolveTarget(arg: string, known: Known, cwd: string, { one, shows }: {
     const htmlIn = htmlFiles.filter((each) => each.file !== undefined && inside(each.file)).map((each) => each.design)
     if (filesIn.length === 0 && htmlIn.length === 0) continue
     if (one) {
-      const example = known.stories.find((story) => inside(story.file))
+      const example = known.stories.find((story) => inside(story.file)) ?? ofViews[0]
       return { error: `${folder || '.'} is a folder: name one story in it${example === undefined ? '' : `, like ${addressOf(example)}`}`, exit: notFound }
     }
     const storiesIn = known.stories.filter((story) => inside(story.file))
@@ -287,11 +288,11 @@ function resolveTarget(arg: string, known: Known, cwd: string, { one, shows }: {
   const there = onDisk(arg)
   if (there !== undefined) return { error: withoutStories(arg, there, known), exit: notFound }
   const story = colon > 0
-  if (story && onDisk(arg.slice(0, colon)) !== undefined) {
-    const named = resolveTarget(arg.slice(0, colon), known, cwd, { one: false, shows })
-    if ('error' in named) return named
-  }
-  const asks = [arg, ...(story ? fromRoot(arg.slice(0, colon), known.root, cwd).map((path) => `${path}${arg.slice(colon)}`) : paths)]
+  const of = arg.slice(0, colon)
+  // A story of a file that's there: of one that has none, or of a view, whose stories go by the files they're in
+  const ofFile = story && onDisk(of) !== undefined ? resolveTarget(of, known, cwd, { one: false, shows }) : undefined
+  if (ofFile !== undefined && 'error' in ofFile) return ofFile
+  const asks = [arg, ...(story ? [...fromRoot(of, known.root, cwd), ...(ofFile?.files ?? [])].map((path) => `${path}${arg.slice(colon)}`) : paths)]
   const pages = htmlFiles.flatMap((each) => (each.file === undefined ? [] : [each.file]))
   const files = [...storyFiles, ...views.map((each) => each.file), ...pages]
   const folders = one ? [] : foldersOf(files.filter((each) => !isAbsolute(each))) // only in the root

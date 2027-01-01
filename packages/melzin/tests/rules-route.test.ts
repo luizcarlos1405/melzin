@@ -84,6 +84,25 @@ describe('what it answers', () => {
   })
 })
 
+test('views.json: the view of each stories file, through the modules that export it again', async () => {
+  const files = ['src/cards/Card', 'src/cards/Tile', 'src/forms/Form']
+  const nameOf = (file: string) => file.slice(file.lastIndexOf('/') + 1)
+  const root = await makeProject({
+    'src/cards/index.js': "export { default as Card } from './Card.svelte'\nexport { default as Tile } from './Tile.svelte'\n",
+    'src/forms/index.js': "export { default as Form } from './Form.svelte'\n",
+    ...Object.fromEntries(files.map((file) => [`${file}.svelte`, `<b>${nameOf(file)}</b>\n`])),
+    ...Object.fromEntries(files.map((file) => [`${file}.stories.js`, `import { ${nameOf(file)} } from '.'\nexport default { component: ${nameOf(file)} }\nexport const Default = {}\n`])),
+  })
+  const server = await serve('', { root })
+  try {
+    const { views } = (await (await fetch(new URL(VIEWS_PATH, server.url))).json()) as ViewsJson
+    expect(views).toEqual(files.map((file) => ({ file: `${file}.svelte`, stories: [`${file}.stories.js:Default`] })))
+  } finally {
+    await server.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 describe("POSTed stories, whose views load a file that can't load", () => {
   // index.ts exports the user again, which needs Meteor; the name's view takes only the name, and the profile's the user
   let root: string

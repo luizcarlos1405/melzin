@@ -8,7 +8,7 @@ import { INSPECT_PATH } from '../routes/paths.ts'
 import { addressOf, frameName, htmlFileOf, resolveTargets, storyOf } from './addresses.ts'
 import { listOption, namesOption, parseCommand, portOption, SHARED, UsageError } from './args.ts'
 import { postJson } from './http.ts'
-import { CommandError, readKnown, withServer } from './project.ts'
+import { CommandError, onDisk, readKnown, withServer } from './project.ts'
 import { storyNote, type ModuleCause } from './said.ts'
 import { list } from './text.ts'
 import { EXIT, exitCode, type Command } from './types.ts'
@@ -24,6 +24,9 @@ past the frame's edge, low contrast).
 With a selector, it prints that element and what's in it, 3 levels deep. Without one, it prints the
 story's outline: its landmarks, headings, lists, tables, forms and buttons, a dialog it adds to the
 page's body too. At most 60 rows, then how many more.
+
+A story is its file and export: src/Poll.stories.ts:AsDesigned. A view with just one goes by its own
+file too: src/Poll.svelte.
 
 Exits with 1 when it can't inspect as asked (no such story, no element matches), 2 when it can't
 reach Melzin, a browser or the story's page.
@@ -78,7 +81,8 @@ export const command: Command = {
       return withServer(context, { ...where, start: true, browser: true }, async (server) => {
         const known = await readKnown(server, context.signal)
         const wanted = { one: true, ...(sizes === undefined ? {} : { sizes }), ...(themes === undefined ? {} : { themes }) }
-        const resolution = resolveTargets(positionals.slice(0, 1), known, context.cwd, wanted)
+        const names = positionals.slice(0, 1)
+        const resolution = resolveTargets(names, { ...known, onDisk: onDisk(names, server.root, context.cwd) }, context.cwd, wanted)
         if ('error' in resolution) throw resolution.exit === 2 ? new UsageError(resolution.error) : new CommandError(resolution.error, 1)
         const design = resolution.designs[0]!
         const asked = { design: design.id, ...(selector === undefined ? {} : { selector }), ...(styles === undefined ? {} : { styles }), ...(depth === undefined ? {} : { depth }) }

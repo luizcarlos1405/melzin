@@ -12,7 +12,7 @@ import { SHOT_PATH } from '../routes/paths.ts'
 import { addressOf, frameName, htmlFileOf, resolveTargets, storyOf } from './addresses.ts'
 import { namesOption, parseCommand, portOption, SHARED, UsageError } from './args.ts'
 import { postJson } from './http.ts'
-import { CommandError, readKnown, withServer } from './project.ts'
+import { CommandError, onDisk, readKnown, withServer } from './project.ts'
 import { storyNote, type ModuleCause } from './said.ts'
 import { shotNames, shotsFolder } from './shot-path.ts'
 import { EXIT, exitCode, type Command } from './types.ts'
@@ -27,10 +27,11 @@ there, or a new one that ends with /.
 
 It takes several in one call, which is faster than one at a time: each story named, at each size and
 in each theme named, as in: melzin shot <story> <story> --size mobile,desktop --theme light,dark. A
-stories file is each story in it, and a folder each one under it, but for those that show at none of
-the sizes and themes asked for. -o is then a folder. One without the element asked for, or whose
-story fails, doesn't keep the others from being saved. A name, a size or a theme that isn't there
-stops them all before any is taken, and so does a name that shows at none of those sizes and themes.
+stories file is each story in it, a view's file, like src/Poll.svelte, each story of it, and a folder
+each one under it, but for those that show at none of the sizes and themes asked for. -o is then a
+folder. One without the element asked for, or whose story fails, doesn't keep the others from being
+saved. A name, a size or a theme that isn't there stops them all before any is taken, and so does a
+name that shows at none of those sizes and themes.
 
 The image is the frame's size: the size's width, and as tall as the story (the size's height for a
 fullscreen story). An agent pays for an image by its area, so a part (-s) or a smaller image (--max)
@@ -110,7 +111,7 @@ export const command: Command = {
       return withServer(context, { ...where, start: true, browser: true }, async (server) => {
         const known = await readKnown(server, context.signal)
         const wanted = { first: true, ...(sizes === undefined ? {} : { sizes }), ...(themes === undefined ? {} : { themes }) }
-        const resolution = resolveTargets(positionals, known, context.cwd, wanted)
+        const resolution = resolveTargets(positionals, { ...known, onDisk: onDisk(positionals, server.root, context.cwd) }, context.cwd, wanted)
         if ('error' in resolution) throw resolution.exit === 2 ? new UsageError(resolution.error) : new CommandError(resolution.error, 1)
         const { designs } = resolution
         const several = designs.length > 1

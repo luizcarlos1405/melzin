@@ -1,5 +1,5 @@
-// GET /__melzin/views.json: the views, each with its stories as `file:Export`, for check to know a view by
-// its file. It only resolves the component each story file shows (views.ts), and reads no view, so a
+// GET /__melzin/views.json: the views, each with its stories as `file:Export`, for the commands to know a
+// view by its file. It only resolves the component each story file shows (views.ts), and reads no view, so a
 // check of some stories asks for the rules of their views alone.
 
 import type { IncomingMessage, ServerResponse } from 'node:http'

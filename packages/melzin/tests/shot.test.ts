@@ -26,7 +26,7 @@ import { PAGE_TABS, TimeUp } from '../src/canvas/server/pages.ts'
 import { frameUrl, INDEX_JSON_PATH } from '../src/html.ts'
 import { VERSION } from '../src/package.ts'
 import { readJson, sendJson } from '../src/routes/http.ts'
-import { HEALTH_PATH } from '../src/routes/paths.ts'
+import { HEALTH_PATH, VIEWS_PATH } from '../src/routes/paths.ts'
 import { route, shotRequest } from '../src/routes/shot.ts'
 import type { MelzinServer } from '../src/server.ts'
 import { BROWSER_PATH, FIXTURES, HOOK_TIMEOUT, TEST_TIMEOUT, askRoute, chromium, makeProject, runCli, serve } from './helpers.ts'
@@ -366,6 +366,8 @@ describe('several shots, from a server that stands in for Melzin', () => {
       if (path === HEALTH_PATH) sendJson(response, 200, { melzin: VERSION, root, config: null, pid: process.pid })
       else if (path === INDEX_JSON_PATH) sendJson(response, 200, { stories, sizes: [{ name: 'mobile' }], themes: { values: [] } })
       else if (path === BOARD_PATH) sendJson(response, 200, { title: '', sections: [], designs })
+      // Stories named by their files are found without it
+      else if (path === VIEWS_PATH) sendJson(response, 500, { error: "it can't say its views" })
       else
         void readJson(request).then(async (body) => {
           const story = STORIES.find((each) => body.design === `a--${each.toLowerCase()}:mobile`) ?? (body.design as string)

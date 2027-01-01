@@ -701,9 +701,24 @@ describe('a project with directions', () => {
       expect([inspected.code, inspected.out]).toEqual([0, expect.stringContaining('"It is closed"')])
       expect((await run('inspect', 'explore/bold/src/Poll.svelte')).err).toContain('explore/bold/src/Poll.svelte has 2 stories: name one, like explore/bold/src/Poll.svelte:AsDesigned')
 
+      // The two to compare, each by its file
+      const shots = await run('shot', 'src/Poll.svelte', 'explore/bold/src/Poll.svelte', '-o', 'shots/')
+      expect([shots.code, shots.out.split('\n').map((line) => line.replace(/ \(.*/, ''))]).toEqual([
+        0,
+        [
+          'src/Poll.stories.js:AsDesigned at mobile: shots/poll--as-designed.mobile.png',
+          'explore/bold/src/Poll.svelte:AsDesigned at mobile: shots/explore-bold-src-poll--as-designed.mobile.png',
+          'src/Poll.stories.js:Closed at mobile: shots/poll--closed.mobile.png',
+          'explore/bold/src/Poll.svelte:Closed at mobile: shots/explore-bold-src-poll--closed.mobile.png',
+        ],
+      ])
+      expect((await run('inspect', 'src/Admin.svelte', 'p')).out).toContain('"3 people"')
+
       // What's there and shows nowhere isn't said to be missing, but where it goes
-      expect((await run('check', 'explore/bold/Poll.svelte')).err).toContain("has no stories, as there's no Poll.svelte for it to stand in for. Did you mean explore/bold/src/Poll.svelte?")
-      expect((await run('check', 'explore/warm')).err).toContain('explore/warm shows nothing: a direction shows the views it has a file for, like explore/<direction>/src/Admin.svelte for src/Admin.svelte')
+      for (const command of ['check', 'shot', 'inspect']) {
+        expect((await run(command, 'explore/bold/Poll.svelte')).err).toContain("has no stories, as there's no Poll.svelte for it to stand in for. Did you mean explore/bold/src/Poll.svelte?")
+        expect((await run(command, 'explore/warm')).err).toContain('explore/warm shows nothing: a direction shows the views it has a file for, like explore/<direction>/src/Admin.svelte for src/Admin.svelte')
+      }
     })
   })
 })

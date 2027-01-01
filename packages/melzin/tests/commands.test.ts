@@ -321,7 +321,7 @@ describe('names of stories', () => {
     expect(suggestions('s', ['shot', 'state', 'sizes', 'styles'], 3)).toEqual(['shot', 'state', 'sizes'])
   })
 
-  describe('with the views, which check knows', () => {
+  describe('with the views', () => {
     const ofPoll = { designs: [...designsOf(POLL), ...designsOf(CLOSED), ...designsOf(SMALL, ['mobile'])], files: ['src/Poll.stories.ts'] }
     const ofForm = { designs: designsOf(EMPTY), files: ['src/forms/Form.stories.ts'] }
     // The form's stories are in another folder
@@ -329,11 +329,20 @@ describe('names of stories', () => {
       { file: 'lib/ui/Form.svelte', stories: [addressOf(EMPTY)] },
       { file: 'src/Poll.svelte', stories: [POLL, CLOSED, SMALL].map(addressOf) },
     ]
-    const named = (arg: string, cwd = ROOT, more: typeof views = []) => resolveTargets([arg], { ...known, views: [...views, ...more] }, cwd)
+    const named = (arg: string, cwd = ROOT, more: typeof views = [], wanted = {}) => resolveTargets([arg], { ...known, views: [...views, ...more] }, cwd, wanted)
 
     test("a view's file is its stories, wherever they are", () => {
       expect(named('src/Poll.svelte')).toEqual(ofPoll)
       expect(named('lib/ui/Form.svelte')).toEqual(ofForm)
+      // For shot, each at its first size and in its first theme
+      expect(named('src/Poll.svelte', ROOT, [], { first: true })).toEqual({ designs: [POLL, CLOSED, SMALL].map((story) => designsOf(story)[0]!), files: ofPoll.files })
+    })
+
+    test('for inspect, a view is the story it has, and of several or a folder, one is to be named', () => {
+      const one = (arg: string) => named(arg, ROOT, [], { one: true })
+      expect(one('lib/ui/Form.svelte')).toEqual({ designs: [designsOf(EMPTY)[0]!], files: ofForm.files })
+      expect(one('src/Poll.svelte')).toEqual({ error: 'src/Poll.svelte has 3 stories: name one, like src/Poll.stories.ts:AsDesigned', exit: 1 })
+      expect(one('lib')).toEqual({ error: 'lib is a folder: name one story in it, like src/forms/Form.stories.ts:Empty', exit: 1 })
     })
 
     test('a folder is the stories in it and those of the views in it, each once', () => {
@@ -358,14 +367,16 @@ describe('names of stories', () => {
     })
 
     test("a file or folder that's there, and that no story shows, has none: a component's go beside it", () => {
-      const there = (arg: string, cwd = ROOT, more = {}) => resolveTargets([arg], { ...known, views, onDisk: pathsNamed([arg.replace(/:.*/, '')], ROOT, cwd), ...more }, cwd)
-      expect(there('src/Card.svelte')).toEqual({ error: `src/Card.svelte has no stories. Write some in src/Card.stories.ts, or, if it takes no props, name it in the config's "views"`, exit: 2 })
+      const there = (arg: string, cwd = ROOT, more = {}, wanted = {}) => resolveTargets([arg], { ...known, views, onDisk: pathsNamed([arg.replace(/:.*/, '')], ROOT, cwd), ...more }, cwd, wanted)
+      const card = `src/Card.svelte has no stories. Write some in src/Card.stories.ts, or, if it takes no props, name it in the config's "views"`
+      expect(there('src/Card.svelte')).toEqual({ error: card, exit: 2 })
+      for (const wanted of [{ first: true }, { one: true }]) expect(there('src/Card.svelte', ROOT, {}, wanted)).toEqual({ error: card, exit: 1 })
       // It doesn't parse, so nothing says whose its stories are
       expect(there('Broken.svelte', join(ROOT, 'src'))).toEqual({ error: 'Broken.svelte has no stories. Did you mean src/Broken.stories.ts?', exit: 2 })
       for (const other of ['src/clock.ts', 'src/app.css', 'src/app.sass', 'src/app.less', 'src/app.styl', 'public', '.github']) expect(there(other)).toEqual({ error: `${other} has no stories`, exit: 2 })
       // Of a story of it, what's said is the file's
       expect(there('src/Card.svelte:AsDesigned')).toEqual(there('src/Card.svelte'))
-      expect(there('src/Poll.svelte:Nope')).toEqual({ error: "there's no story src/Poll.svelte:Nope", exit: 2 })
+      expect(there('src/Card.svelte:AsDesigned', ROOT, {}, { one: true })).toEqual({ error: card, exit: 1 })
       // A plain HTML page shows when views names it, or in an html folder
       expect(there('design/draft.html')).toEqual({ error: `design/draft.html isn't on the canvas: name it in the config's "views", or keep it in a folder that "html" names`, exit: 2 })
       // With the views unknown, it can have some
@@ -456,6 +467,12 @@ describe('names of stories', () => {
       expect(pathsNamed(['src/Card.svelte:Nope', 'explore/bold/Poll.svelte'], ROOT, ROOT)).toEqual(expect.arrayContaining(['src/Card.svelte', 'explore/bold/Poll.svelte', 'Poll.svelte']))
       expect(pathsNamed(['Card.svelte'], ROOT, join(ROOT, 'src'))).toEqual(expect.arrayContaining(['src/Card.svelte', 'Card.svelte']))
       expect(pathsNamed(['../ui/Badge.svelte'], ROOT, ROOT)).toEqual([resolve(ROOT, '..', 'ui', 'Badge.svelte').split(sep).join('/')])
+    })
+
+    test("a story named by its view's file is an error that says the name it goes by", () => {
+      const meant = (arg: string) => resolveTargets([arg], { ...known, views, onDisk: pathsNamed([arg.replace(/:.*/, '')], ROOT, ROOT) }, ROOT)
+      expect(meant('src/Poll.svelte:AsDesigned')).toEqual({ error: "there's no story src/Poll.svelte:AsDesigned. Did you mean src/Poll.stories.ts:AsDesigned?", exit: 2 })
+      expect(meant('lib/ui/Form.svelte:Empt')).toEqual({ error: "there's no story lib/ui/Form.svelte:Empt. Did you mean src/forms/Form.stories.ts:Empty?", exit: 2 })
     })
 
     test("what's close to a name it doesn't know can be a view or its folder", () => {

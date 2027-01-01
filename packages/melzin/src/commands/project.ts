@@ -21,8 +21,9 @@ import { MelzinError } from '../errors.ts'
 import { INDEX_JSON_PATH } from '../html.ts'
 import { DEFAULT_PORT, isProjectRoot, VERSION } from '../package.ts'
 import type { Health } from '../routes/health.ts'
-import { HEALTH_PATH } from '../routes/paths.ts'
-import { knownOf, type IndexJson, type Known } from './addresses.ts'
+import { HEALTH_PATH, VIEWS_PATH } from '../routes/paths.ts'
+import type { ViewsJson } from '../routes/views.ts'
+import { knownOf, pathsNamed, type IndexJson, type Known } from './addresses.ts'
 import { getJson } from './http.ts'
 import { stdoutToStderr } from './stdout.ts'
 import { CommandError, type CommandContext } from './types.ts'
@@ -175,16 +176,22 @@ export async function runningServers(context: CommandContext, options: { port?: 
   return found
 }
 
-/** What the server knows: its stories (index.json) and designs (board.json). */
+/** What the server knows: its stories (index.json), its designs (board.json) and, when it can say them, its views (views.json). */
 export async function readKnown(server: UsedServer, signal: AbortSignal): Promise<Known> {
-  const [index, board] = await Promise.all([
+  const [index, board, views] = await Promise.all([
     getJson<IndexJson>(new URL(INDEX_JSON_PATH, server.url), signal),
     getJson<Board>(new URL(BOARD_PATH, server.url), signal),
+    getJson<ViewsJson>(new URL(VIEWS_PATH, server.url), signal),
   ])
   for (const answer of [index, board]) {
     if (answer.status !== 200) throw new CommandError(`${server.url} answered ${answer.status} when asked for what it shows`, 2)
   }
-  return knownOf(server.root, index.body, board.body)
+  return { ...knownOf(server.root, index.body, board.body), ...(views.status === 200 ? { views: views.body.views } : {}) }
+}
+
+/** Which of the paths that these args can name are on disk (Known.onDisk). */
+export function onDisk(args: readonly string[], root: string, cwd: string): string[] {
+  return pathsNamed(args, root, cwd).filter((path) => existsSync(resolve(root, path)))
 }
 
 /** What a command asks for: the cwd, and the config file named, as real paths. */

@@ -339,9 +339,12 @@ gives it. A story that isn't done in time, like one whose `play` never finishes,
 says so. The shot exits with 1 when it can't shoot what was asked, like a selector that matches nothing.
 
 Several shots go in one call, which is faster than one at a time: each story named, at each size and in each theme that
-`--size` and `--theme` name. A stories file is each story in it, and a folder each one under it. `-o` is then a folder,
-and `--json` prints a list. One that can't be shot, like a story without the element, is a line on stderr, and the others
-are saved.
+`--size` and `--theme` name. A stories file is each story in it, a view's file (`src/Poll.svelte`) each story of it, and
+a folder each one under it, but for those that show at none of the sizes and themes asked for. `-o` is then a folder,
+and `--json` prints a list. Two whose PNGs would have one name are saved apart, the second with `-2`, and each line says
+where its PNG is. One without the element asked for, or whose PNG can't be written, is a line on stderr, and the others
+are saved. A name, a size or a theme that isn't there stops them all before any is taken, and so does a name that shows
+at none of the sizes and themes asked for. The exit code is the worst of theirs.
 
 ### melzin inspect
 
@@ -362,7 +365,8 @@ With a selector, after the story or with `-s`, it prints the first element the s
 levels deep or as deep as `--depth` says. Without one, it prints the story's outline: its landmarks, headings, lists,
 tables, forms and buttons, a dialog it adds to the page's body too. It prints at most 60 rows, then says how many more.
 `--json` gives the rows as JSON. As shot does, it notes a story that stopped with an error or isn't done in time. It
-takes one story, at one `--size` and in one `--theme`.
+takes one story, at one `--size` and in one `--theme`, and a view with just one story goes by its own file too:
+`src/Poll.svelte`.
 
 ### melzin state
 

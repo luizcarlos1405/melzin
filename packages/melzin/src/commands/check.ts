@@ -8,7 +8,7 @@
 // staged: when one it would check does, the check stops, since it reads the disk. A direction's designs
 // that the commit doesn't have are left out.
 
-import { existsSync, realpathSync } from 'node:fs'
+import { realpathSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { BOARD_PATH } from '../canvas/paths.ts'
 import type { Board, Design } from '../canvas/core/types.ts'
@@ -20,12 +20,12 @@ import type { CheckLine } from '../routes/check.ts'
 import { CHANGED_PATH, CHECK_PATH, RULES_PATH, VIEWS_PATH } from '../routes/paths.ts'
 import type { ViewsJson } from '../routes/views.ts'
 import type { RulesJson } from '../rules/types.ts'
-import { addressOf, knownOf, pathsNamed, resolveTargets, storyOf, touchedOf, withoutDrafts, type IndexJson, type Known, type KnownView, type Wanted } from './addresses.ts'
+import { addressOf, knownOf, resolveTargets, storyOf, touchedOf, withoutDrafts, type IndexJson, type Known, type KnownView, type Wanted } from './addresses.ts'
 import { namesOption, parseCommand, portOption, SHARED, UsageError } from './args.ts'
 import { buildReport, exitCodeOf, filesChanged, formatCheck, type ChangedReport, type FrameOutcome } from './check-report.ts'
 import { changedSince, committedIn, stagedChanges, type Changed, type Staged, type Unstaged } from './git.ts'
 import { getJson, HttpError, postJson, postLines } from './http.ts'
-import { CommandError, projectRoot, withServer, type UsedServer } from './project.ts'
+import { CommandError, onDisk, projectRoot, withServer, type UsedServer } from './project.ts'
 import { list } from './text.ts'
 import { EXIT, exitCode, type Command, type CommandContext } from './types.ts'
 
@@ -147,8 +147,7 @@ export const command: Command = {
       return withServer(context, options, async (server) => {
         const explored = toCommit === undefined ? [] : await committedIn(join(server.root, 'explore'), toCommit, context.env, context.signal)
         const shown = await readShown(server, context.signal, { views: positionals.length > 0 || explored.length > 0, changed: changed?.files, unstaged: unstaged?.map((each) => each.file) })
-        const onDisk = pathsNamed(positionals, server.root, cwd).filter((path) => existsSync(resolve(server.root, path)))
-        const resolution = resolveTargets(positionals, { ...shown.known, onDisk }, cwd, wanted)
+        const resolution = resolveTargets(positionals, { ...shown.known, onDisk: onDisk(positionals, server.root, cwd) }, cwd, wanted)
         if ('error' in resolution) {
           // The name can be a view's, which only the server knows
           const unread = shown.viewsError === undefined ? '' : `couldn't read the views (${shown.viewsError}), and `

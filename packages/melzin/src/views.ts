@@ -36,6 +36,7 @@ export function pathsFrom(context: RoutesContext): Paths {
 /** The views these files show, story files or views that no stories file names, by file (absolute), each with its stories as `file:Export`. */
 export async function findViews(files: readonly StoryFile[], vite: ViteDevServer, paths: Paths, problems: { file: string; message: string }[]): Promise<Map<string, string[]>> {
   const views = new Map<string, string[]>()
+  const read = readOnce(vite)
   for (const storyFile of files) {
     if (storyFile.stories.length === 0) continue // the index says what's wrong with it
     if (storyFile.view === 'page') continue // the analyzer reads Svelte only (#20)
@@ -50,7 +51,7 @@ export async function findViews(files: readonly StoryFile[], vite: ViteDevServer
       problems.push({ file: storyFile.file, message: "its default export names no component it imports, so the catalog can't find its view" })
       continue
     }
-    const path = (await componentFiles(vite, component, join(paths.root, storyFile.file))).files.at(-1)
+    const path = (await componentFiles(vite, component, join(paths.root, storyFile.file), read)).files.at(-1)
     if (path === undefined) {
       problems.push({ file: storyFile.file, message: `${component.name} comes from ${component.specifier}, which doesn't resolve to a file` })
       continue
@@ -83,7 +84,17 @@ export async function storyComponent(vite: ViteDevServer, root: string, storyFil
   return storyFile.component === undefined ? { files: [] } : componentFiles(vite, storyFile.component, path)
 }
 
-async function componentFiles(vite: ViteDevServer, component: NonNullable<StoryFile['component']>, importer: string): Promise<ComponentFiles> {
+/** Reads modules, each once: an index.js that hundreds of stories files import their views through takes long to parse for each. */
+function readOnce(vite: ViteDevServer): (file: string) => ReturnType<typeof readSource> {
+  const reading = new Map<string, ReturnType<typeof readSource>>()
+  return (file) => {
+    const source = reading.get(file) ?? readFile(file, 'utf8').catch(() => '').then((text) => readSource(file, text, vite.config.root))
+    reading.set(file, source)
+    return source
+  }
+}
+
+async function componentFiles(vite: ViteDevServer, component: NonNullable<StoryFile['component']>, importer: string, read = readOnce(vite)): Promise<ComponentFiles> {
   const files: string[] = []
   let from = importer
   let { specifier, imported: name } = component
@@ -92,8 +103,7 @@ async function componentFiles(vite: ViteDevServer, component: NonNullable<StoryF
     if (file === undefined) return { files, missing: specifier }
     files.push(file)
     if (isView(file)) break
-    const source = await readFile(file, 'utf8').catch(() => '')
-    const exported = (await readSource(file, source, vite.config.root))?.exports?.byName.get(name)
+    const exported = (await read(file))?.exports?.byName.get(name)
     if (exported === undefined || !('specifier' in exported)) break
     from = file
     specifier = exported.specifier
