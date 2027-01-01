@@ -153,6 +153,13 @@ const SLOWS = {
   ...Object.fromEntries(Array.from({ length: 300 }, (_, index) => [`src/slow/${index}.ts`, index === 299 ? 'export interface Props { online?: boolean }\n' : `export type { Props } from './${index + 1}.ts'\n`])),
 }
 
+/** A story that shows all the same when a file it loads on the side is broken, once Vite has said so. */
+const ON_THE_SIDE = {
+  'src/Aside.stories.js':
+    "import Other from './Other.svelte'\nawait import('./Broken.svelte').catch(() => new Promise((resolve) => setTimeout(resolve, 200)))\nexport default { component: Other }\nexport const Plain = {}\n",
+  'src/Broken.svelte': '<p\n',
+}
+
 const serveProject = (root: string) => startServer({ root, port: 0, logLevel: 'silent', cacheDir: join(root, 'node_modules', '.cache', 'melzin'), browser: null })
 
 describe.skipIf(BROWSER_PATH === undefined)('a story, as its files are saved', () => {
@@ -163,7 +170,7 @@ describe.skipIf(BROWSER_PATH === undefined)('a story, as its files are saved', (
   const pages: Record<'typical' | 'clicked' | 'other', Page> = {} as never
 
   beforeAll(async () => {
-    root = await makeProject({ ...PROJECT, ...CARDS, ...SIGNS, ...BROKEN_VIEWS })
+    root = await makeProject({ ...PROJECT, ...CARDS, ...SIGNS, ...BROKEN_VIEWS, ...ON_THE_SIDE })
     server = await serveProject(root)
     browser = await launchBrowser()
     for (const [name, file, story] of [
@@ -223,6 +230,38 @@ describe.skipIf(BROWSER_PATH === undefined)('a story, as its files are saved', (
     expect((await readFrame(pages.typical)).error).toBeUndefined()
   })
 
+  test("Vite's error for a view that doesn't compile shows over its own frames, where it can be read, and no others", async () => {
+    await writeFile(join(root, 'src', 'Note.svelte'), '<button\n')
+    const overlays = async () => Promise.all([pages.typical, pages.clicked, pages.other].map((page) => page.locator('vite-error-overlay').count()))
+    await eventually(async () => expect(await overlays()).toEqual([1, 1, 0]))
+    const opened = await browser.newPage()
+    expect((await openFrame(opened, server, 'src/Note.stories.js', 'Typical')).error).toContain('Vite says why over this frame')
+    await eventually(async () => expect(await opened.evaluate(() => document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.localName)).toBe('vite-error-overlay'))
+    await opened.close()
+    expect(await overlays()).toEqual([1, 1, 0])
+    await writeFile(join(root, 'src', 'Note.svelte'), NOTE('{text}. {clicks}'))
+    await eventually(async () => expect(await looks()).toEqual({ typical: 'ready: Third. 0', clicked: 'ready: Third. 1', other: 'ready: Other' }))
+    expect(await overlays()).toEqual([0, 0, 0])
+  })
+
+  test("another story's error, which Vite shows before the frame can hear whose it is, goes once the frame's own has loaded", async () => {
+    const page = await browser.newPage()
+    const errors = () => page.locator('vite-error-overlay').count()
+    await page.route(/@melzin\/frame\.js/, async (route) => {
+      await eventually(async () => {
+        server.vite.environments.client.hot.send({ type: 'error', err: { message: 'Broken', stack: '', id: join(root, 'src', 'Note.svelte') } })
+        expect(await errors()).toBe(1)
+      })
+      await route.continue()
+    })
+    expect((await openFrame(page, server, 'src/Other.stories.js', 'Plain')).text).toBe('Other')
+    expect(await errors()).toBe(0)
+    // One of its own stays, though the story shows
+    expect((await openFrame(page, server, 'src/Aside.stories.js', 'Plain')).text).toBe('Other')
+    expect(await page.locator('vite-error-overlay .file').allTextContents()).toEqual([expect.stringContaining('Broken.svelte')])
+    await page.close()
+  })
+
   test('a view saved that starts to ask about a callback its story leaves out, or stops, shows so in place', () => savesOfCard(root, server, browser))
 
   test("a component's own styles show as saved, not as in the save before", () => savesOfSign(root, server, browser))
@@ -242,6 +281,44 @@ describe.skipIf(BROWSER_PATH === undefined)('a story, as its files are saved', (
     await eventually(async () => expect(await pages.clicked.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe('rgb(1, 2, 3)'))
     expect(await pages.clicked.evaluate(() => (window as unknown as { statuses: string[] }).statuses)).toEqual([])
     expect(await looks()).toEqual({ typical: 'ready: Third. 0', clicked: 'ready: Third. 1', other: 'ready: Other' })
+  })
+
+  test("two views that don't compile each show their own error, whichever Vite says last", async () => {
+    const files = () =>
+      Promise.all(Object.values(pages).map(async (page) => /\w+\.svelte/.exec((await page.locator('vite-error-overlay .file').allTextContents()).join())?.[0]))
+    // However close together they come, before a page gets to its timers, and in the styles of one too
+    const timers = (delay: number) =>
+      Promise.all(
+        Object.values(pages).map((page) =>
+          page.evaluate((delay) => {
+            const own = ((window as unknown as { setsTimeout?: typeof setTimeout }).setsTimeout ??= window.setTimeout)
+            window.setTimeout = ((run: () => void, after = 0) => own(run, after + delay)) as typeof setTimeout
+          }, delay),
+        ),
+      )
+    await timers(200)
+    const [note, other] = ['Note.svelte?svelte&type=style&lang.css', 'Other.svelte']
+    for (const broken of [[other, note], [note, other, other]]) {
+      for (const file of broken) server.vite.environments.client.hot.send({ type: 'error', err: { message: 'Broken', stack: '', id: join(root, 'src', file) } })
+      await Bun.sleep(400)
+      expect(await files()).toEqual(['Note.svelte', 'Note.svelte', 'Other.svelte'])
+    }
+    await timers(0)
+    await writeFile(join(root, 'src', 'Note.svelte'), '<button\n')
+    await eventually(async () => expect((await readFrame(pages.typical)).status).toBe('error'))
+    await writeFile(join(root, 'src', 'Other.svelte'), '<p\n')
+    await eventually(async () => expect((await readFrame(pages.other)).status).toBe('error'))
+    await eventually(async () => expect(await files()).toEqual(['Note.svelte', 'Note.svelte', 'Other.svelte']))
+    // And once the one that says so first does again, as its frames open
+    const opened = await browser.newPage()
+    await openFrame(opened, server, 'src/Note.stories.js', 'Typical')
+    await opened.close()
+    await Bun.sleep(200)
+    expect(await files()).toEqual(['Note.svelte', 'Note.svelte', 'Other.svelte'])
+    // One that names no file can be anyone's
+    server.vite.environments.client.hot.send({ type: 'error', err: { message: 'Broken somewhere', stack: '' } })
+    const messages = () => Promise.all(Object.values(pages).map(async (page) => (await page.locator('vite-error-overlay .message-body').allTextContents()).join().trim()))
+    await eventually(async () => expect(await messages()).toEqual(['Broken somewhere', 'Broken somewhere', 'Broken somewhere']))
   })
 })
 

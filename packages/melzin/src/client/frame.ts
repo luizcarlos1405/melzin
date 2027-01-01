@@ -32,6 +32,7 @@ import {
   type FrameTry,
   type NewFrameEvent,
   type ReloadEvent,
+  type ViteError,
 } from '../frame-state.ts'
 import type { Change } from '../hostile/change.ts'
 import type { StoryOutline } from '../hostile/outline.ts'
@@ -81,11 +82,17 @@ export interface FrameExports {
 export interface Hot {
   on(event: 'vite:afterUpdate', listener: (payload: { updates: { type: string; path: string }[] }) => void): void
   on(event: typeof RELOAD_EVENT, listener: (payload: ReloadEvent) => void): void
+  /** Before Vite shows the error over the page. */
+  on(event: 'vite:error', listener: (payload: ViteError) => void): void
 }
 
 const ROOT_ID = 'melzin-root'
 /** A stylesheet's module, as Vite tells it (and a Svelte component's styles, `?svelte&type=style&lang.css`). */
 const STYLESHEET = /\.(?:css|less|sass|scss|styl|stylus|pcss|postcss|sss)(?:$|\?)/
+
+/** Vite's error over the page, and one less than its z-index. */
+const VITES_ERROR = 'vite-error-overlay'
+const UNDER_VITES = 99998
 
 /** An error whose message is already the whole report. */
 class LoadError extends StoryError {}
@@ -122,6 +129,10 @@ const request = window.fetch.bind(window)
 let live: LiveArgs | null = null
 /** Whether the frame watches its <iframe>'s `data-args`. */
 let watching = false
+/** The story's own error of Vite's, or null, while another story's is over it and is about to go. */
+let under: Element | null | undefined
+/** Whether Vite has told the frame of an error that's this story's, or that can be. */
+let hasOwnError = false
 /** The story as it last rendered, the modules it's composed from, and what it rendered with. */
 let shownStory: { story: ComposedStory; stories: Module; preview: Module; options: FrameOptions } | null = null
 /** Whether an edit renders the story again, after one that its view couldn't show. */
@@ -169,6 +180,7 @@ export async function renderFrame(options: FrameOptions): Promise<void> {
     options.hot.on(RELOAD_EVENT, ({ files }) => {
       if (files.includes(options.file)) location.reload()
     })
+    options.hot.on('vite:error', ({ err }) => dropOthers(err.frames?.includes(options.file) !== false))
   }
   await render(options)
 }
@@ -176,6 +188,23 @@ export async function renderFrame(options: FrameOptions): Promise<void> {
 /** The stylesheets that the page's modules import, in the order that counts: each has a <style>, which Vite keeps up to date. */
 function stylesheets(): Element[] {
   return [...document.querySelectorAll('style[data-vite-dev-id]')]
+}
+
+/**
+ * Vite shows each error over every page open, in place of the one before. One that isn't this story's, as it's in a file
+ * that the story doesn't load, goes as soon as it shows, and the story's own that it took the place of comes back.
+ */
+function dropOthers(isOwn: boolean): void {
+  if (isOwn) {
+    under = undefined
+    hasOwnError = true
+  } else if (under === undefined) {
+    under = document.querySelector(VITES_ERROR)
+    setTimeout(() => {
+      if (under !== undefined) document.querySelector(VITES_ERROR)?.replaceWith(...(under === null ? [] : [under]))
+      under = undefined
+    })
+  }
 }
 
 /**
@@ -246,7 +275,7 @@ async function renderStory(options: FrameOptions): Promise<void> {
     frame.failedWhile = frame.status
     frame.error = message
     setStatus('error')
-    showError(message)
+    showError(message, error instanceof LoadError)
     console.error(`[melzin] ${message}`)
   }
   // Errors outside the boundary: in event handlers, timers, promises nobody awaited, and in modules
@@ -280,6 +309,8 @@ async function renderStory(options: FrameOptions): Promise<void> {
       return
     }
     if (signal.aborted) return
+    // One that Vite showed as the page opened, before the frame could hear whose it is, is another's: this story's files have loaded
+    if (!hasOwnError) document.querySelector(VITES_ERROR)?.remove()
     const story = composeStory({ file: options.file, exportName, stories, preview })
     // A save set another time zone: the page's modules made their local times in the one before, so they all run anew
     if (!isFirst && story.timeZone !== lastTimeZone) {
@@ -626,15 +657,15 @@ function contextMap(entries: ContextEntries): Map<unknown, unknown> {
 /**
  * Shows the error over the frame, in a shadow root, so the project's styles can't hide it. It covers
  * the window and grows the page with it, so the canvas, which makes a frame as tall as its page,
- * shows all of it.
+ * shows all of it. `isVites`: it's under Vite's own message, which says why.
  */
-function showError(message: string): void {
+function showError(message: string, isVites = false): void {
   const host = document.createElement('melzin-error')
   host.setAttribute('role', 'alert')
   const shadow = host.attachShadow({ mode: 'open' })
   const style = document.createElement('style')
   style.textContent = `
-    :host { all: initial; position: absolute; top: 0; left: 0; right: 0; min-height: 100vh; z-index: 2147483647; display: flow-root; background: #fff8eb; color: #1c1007; }
+    :host { all: initial; position: absolute; top: 0; left: 0; right: 0; min-height: 100vh; z-index: ${isVites ? UNDER_VITES : 2147483647}; display: flow-root; background: #fff8eb; color: #1c1007; }
     div { box-sizing: border-box; margin: 16px; padding: 14px 16px; border: 1px solid #d97706; border-radius: 10px; background: #fff3d6; }
     strong { display: block; margin-bottom: 8px; font: 600 14px/1.4 system-ui, sans-serif; color: #6b3410; }
     pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }

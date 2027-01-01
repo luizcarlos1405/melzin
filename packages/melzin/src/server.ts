@@ -46,6 +46,7 @@ import {
   searchForWorkspaceRoot,
   type Environment,
   type EnvironmentModuleNode,
+  type HotPayload,
   type InlineConfig,
   type LogLevel,
   type Plugin,
@@ -67,7 +68,7 @@ import { inDirections, placeIn } from './explore.ts'
 import { frameCallbacks } from './frame-callbacks.ts'
 import { installEventLog } from './frame-log.ts'
 import { FRAME_MODULE, frameFile, framesAbove } from './frame-modules.ts'
-import { RELOAD_EVENT, type ReloadEvent } from './frame-state.ts'
+import { RELOAD_EVENT, type ReloadEvent, type ViteError } from './frame-state.ts'
 import { MelzinError } from './errors.ts'
 import { FRAME_PATH, INDEX_JSON_PATH, frameErrorHtml, frameHtml, frameUrl, pageUrl, scriptJson, storyAt } from './html.ts'
 import { DEFAULT_PORT, PACKAGE_ROOT, VERSION } from './package.ts'
@@ -550,7 +551,7 @@ function melzinPlugins(state: State, canvas: CanvasRoutes, commands: CommandRout
     },
     configureServer(server) {
       vite = server
-      noteReloads(state, server)
+      followSent(state, server)
       // The themes come from the CSS the preview loads, found again once it compiles anew
       const stylesheets = (scanned = scannedStylesheets(state, server, findAgain))
       const writes = followWrites(server.watcher)
@@ -723,18 +724,23 @@ function scannedStylesheets(state: State, vite: ViteDevServer, sent: () => void)
 }
 
 /**
- * Notes when the pages open are told to load again, for the commands (routes/reloads.ts). Vite tells them all
- * (`full-reload`) when it optimized packages anew, when the server does as the preview file changes, and when a
- * change reaches no module that takes it in place. And the server tells a direction's frames, as a file they load
- * gives way to another. Vite says so to no plugin, so it's noted where it sends to the pages.
+ * Sees what Vite sends to the pages open, as it tells no plugin of it. It notes when they're told to load again, for the
+ * commands (routes/reloads.ts): Vite tells them all (`full-reload`) when it optimized packages anew, when the server
+ * does as the preview file changes, and when a change reaches no module that takes it in place; and the server tells a
+ * direction's frames, as a file they load gives way to another. And it says which frames an error is for.
  */
-function noteReloads(state: State, vite: ViteDevServer): void {
-  const hot = vite.environments.client.hot
+function followSent(state: State, vite: ViteDevServer): void {
+  const { hot, moduleGraph } = vite.environments.client
   const send = hot.send.bind(hot) as (...args: unknown[]) => void
+  const framesOf = (id: string) => {
+    const modules = moduleGraph.getModulesByFile(normalizePath(id.replace(/\?.*$/s, '')))
+    return modules === undefined ? undefined : [...new Set([...modules].flatMap((module) => framesAbove(module)).flatMap((module) => frameFile(module.id) ?? []))]
+  }
   hot.send = ((...args: unknown[]) => {
-    const [payload] = args
-    if (payload === RELOAD_EVENT || (typeof payload === 'object' && payload !== null && (payload as { type?: unknown }).type === 'full-reload')) state.reloadedAt = performance.now()
-    send(...args)
+    const [payload] = args as [string | HotPayload]
+    if (payload === RELOAD_EVENT || (typeof payload === 'object' && payload.type === 'full-reload')) state.reloadedAt = performance.now()
+    if (typeof payload === 'object' && payload.type === 'error' && payload.err.id !== undefined) send({ ...payload, err: { ...payload.err, frames: framesOf(payload.err.id) } } satisfies HotPayload & ViteError)
+    else send(...args)
   }) as typeof hot.send
 }
 

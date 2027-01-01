@@ -138,6 +138,12 @@ describe.skipIf(BROWSER_PATH === undefined)('frames', () => {
       const frame = await openFrame(page, server, 'src/Form.stories.ts', 'FailingPlay')
       expect(frame.status).toBe('error')
       expect(frame.error).toStartWith('TestingLibraryElementError: Unable to find an accessible element with the role "button" and name "Unsubscribe"')
+      // Over whatever the view shows over everything
+      const over = await page.evaluate(() => {
+        document.body.insertAdjacentHTML('beforeend', '<div style="position: fixed; inset: 0; z-index: 2147483646"></div>')
+        return document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.localName
+      })
+      expect(over).toBe('melzin-error')
     })
 
     test.each([

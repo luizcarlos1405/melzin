@@ -190,5 +190,13 @@ export interface ReloadEvent {
   files: string[]
 }
 
+/** An error of Vite's, which it sends to every page open, with what the server adds. */
+export interface ViteError {
+  err: {
+    /** The story files whose frames load the file it's in, from the project's root: undefined when nothing says which file that is. */
+    frames?: string[] | undefined
+  }
+}
+
 /** The attribute on `<html>` that mirrors `status`, for CSS and selectors: `html[data-melzin-status="ready"]`. */
 export const STATUS_ATTRIBUTE = 'data-melzin-status'
