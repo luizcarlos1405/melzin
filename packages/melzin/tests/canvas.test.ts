@@ -542,8 +542,8 @@ describe.skipIf(BROWSER_PATH === undefined)('the canvas', () => {
      * A page 1200 px tall, red, whose frame starts at 800. A moment after it has loaded again in the same tab it's green,
      * but for one that took 8 s to. `first`: when it first loaded there, or 0.
      */
-    const page = (script: string, html = '') =>
-      `<!doctype html>\n<html lang="en"${html}>\n<head><title>Page</title><style>body { margin: 0; height: 1200px; background: red }</style></head>\n<body><script>
+    const page = (script: string, html = '', height = 1200) =>
+      `<!doctype html>\n<html lang="en"${html}>\n<head><title>Page</title><style>body { margin: 0; height: ${height}px; background: red }</style></head>\n<body><script>
 const first = Number(sessionStorage.getItem(location.pathname))
 if (first === 0) sessionStorage.setItem(location.pathname, Date.now())
 else if (Date.now() - first < 8000) setTimeout(() => (document.body.style.background = 'green'), 100)
@@ -555,9 +555,12 @@ ${script}
       'design/settling.html': page('if (first === 0) setTimeout(() => location.reload(), 100)'),
       // While it says it's building: as it never says it's done, it would be waited for 10 s
       'design/building.html': page("if (first === 0) setTimeout(() => location.reload(), 100)\nelse document.documentElement.dataset.melzinStatus = 'ready'", ' data-melzin-status="loading"'),
-      // As its tab takes its size, to be shot: busy until the page that takes its place is ready, which is then what's shot
+      // As its tab takes its size, to be shot: busy until the page that takes its place is ready, which is then what's shot.
+      // No other page is as tall, as a tab that has made a picture that size doesn't take it again
       'design/shot.html': page(
         "if (first === 0) parent.addEventListener('resize', () => {\n  location.reload()\n  for (const until = performance.now() + 300; performance.now() < until; );\n}, { once: true })",
+        '',
+        1300,
       ),
       'design/moved.html': '<!doctype html>\n<html lang="en">\n<head><title>Moved</title><meta http-equiv="refresh" content="0; url=there.html"></head>\n<body></body>\n</html>\n',
       'design/there.html': page("document.body.style.background = 'green'"),
@@ -583,7 +586,7 @@ ${script}
         const [red, green] = await middleOf(reader, picture.url)
         return `${id}: ${picture.height} px, ${green! > 100 && red! < 60 ? 'green' : 'not green'}`
       })
-      expect(await Promise.all(shown)).toEqual(designs.map(({ id }) => `${id}: ${id === 'endless' ? 'no picture' : '1200 px, green'}`))
+      expect(await Promise.all(shown)).toEqual(designs.map(({ id }) => (id === 'endless' ? `${id}: no picture` : `${id}: ${id === 'shot' ? 1300 : 1200} px, green`)))
       // Only a page that had settled: one each of the five pictured, and that of the page that went as it was shot
       expect(shots).toBe(6)
     } finally {
