@@ -131,9 +131,9 @@ last picture. The pictures are kept in `node_modules/.cache/melzin/pictures`, so
 and a picture is made again only once a file its page used has changed, come or gone: the stylesheets and small images
 that its styles name too, what it loads from the workspace's other packages, and what the pages in its iframes use. The
 stories open as tall as they were last time too, before their pictures and pages load, even in a system mode or on a
-screen with no pictures yet. `MELZIN_BROWSER` names another browser (a path or a command), or `MELZIN_BROWSER=none`
-turns this off: the canvas then makes the pictures itself. Firefox, and the canvas itself, draw each picture as the
-canvas draws an image, with the same limits.
+screen with no pictures yet. A design whose script is stuck in a loop keeps the picture it had. `MELZIN_BROWSER` names
+another browser (a path or a command), or `MELZIN_BROWSER=none` turns this off: the canvas then makes the pictures
+itself. Firefox, and the canvas itself, draw each picture as the canvas draws an image, with the same limits.
 
 A save shows on the canvas without reloading it. A story renders again in place, `play` and all, in the frames whose
 story uses a module that changed: a component, the story file or the preview file. A stylesheet changes in place,

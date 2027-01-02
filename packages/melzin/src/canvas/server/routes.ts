@@ -40,6 +40,8 @@ export interface CanvasOptions {
   origin(): string
   /** How long the browser out of sight stays open with nothing to make. */
   idleMs?: number
+  /** How long it has for a picture. */
+  workMs?: number
 }
 
 export interface CanvasRoutes {
@@ -114,6 +116,7 @@ export function canvasRoutes(options: CanvasOptions): CanvasRoutes {
     origin: options.origin,
     events,
     ...(options.idleMs === undefined ? {} : { idleMs: options.idleMs }),
+    ...(options.workMs === undefined ? {} : { workMs: options.workMs }),
   })
   return {
     handle(request, response) {

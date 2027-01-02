@@ -17,7 +17,7 @@ import { findBrowser, launchBrowser, removeLeftProfiles, type FoundBrowser } fro
 import { PICTURE_MAKERS } from '../src/canvas/server/makers.ts'
 import { openPictures, pictureQueue, type Job } from '../src/canvas/server/pictures.ts'
 import { canvasRoutes } from '../src/canvas/server/routes.ts'
-import { TEST_TIMEOUT } from './helpers.ts'
+import { BROWSER_PATH, TEST_TIMEOUT, chromium } from './helpers.ts'
 
 setDefaultTimeout(TEST_TIMEOUT)
 
@@ -64,8 +64,11 @@ function executable(dir: string, name: string, content = '#!/bin/sh\n'): string 
   return file
 }
 
-/** The lines a stand-in browser wrote in its log: `{ pid, args }` as it started, `{ method, params }` for each DevTools call, `{ quitting }` once told to quit. */
-type Logged = { pid?: number; args?: string[]; method?: string; params?: Record<string, unknown>; sessionId?: string; quitting?: boolean }
+/**
+ * The lines a stand-in browser wrote in its log: `{ pid, args }` as it started, `{ method, params }` for each DevTools call,
+ * `{ stuck }` with the tab (its target) that a page doesn't let go on, and `{ quitting }` once told to quit.
+ */
+type Logged = { pid?: number; args?: string[]; method?: string; params?: Record<string, unknown>; sessionId?: string; stuck?: string; quitting?: boolean }
 const logged = (log: string): Logged[] =>
   existsSync(log)
     ? readFileSync(log, 'utf8')
@@ -84,12 +87,13 @@ const logged = (log: string): Logged[] =>
  * `quitMs`: told to quit, it notes it and takes that long, its pages still connected but doing nothing.
  * `root`: the project's, for the page of a story, which loads the story's file, or nothing once that has gone.
  * `badShots`: how many of Chromium's first screenshots fail.
+ * `stuck`: the designs (their URLs) whose pages never let it go on, as a script in an endless loop doesn't.
  */
 function fakeBrowser(
   dir: string,
   engine: FoundBrowser['engine'],
   log: string,
-  { exit, quitMs = 0, root = '', badShots = 0 }: { exit?: number; quitMs?: number; root?: string; badShots?: number } = {},
+  { exit, quitMs = 0, root = '', badShots = 0, stuck = [] }: { exit?: number; quitMs?: number; root?: string; badShots?: number; stuck?: string[] } = {},
 ): FoundBrowser {
   const script = `#!/usr/bin/env node
 const fs = require('node:fs');
@@ -114,7 +118,7 @@ function quit() {
   setTimeout(() => process.exit(0), ${quitMs});
 }
 process.on('SIGTERM', quit);
-async function make(url, picture) {
+async function make(url, picture, tab) {
   const maker = url.searchParams.get('maker');
   for (;;) {
     let response;
@@ -126,6 +130,7 @@ async function make(url, picture) {
     if (quitting) return;
     if (response.status !== 200) continue;
     const job = await response.json();
+    if (${JSON.stringify(stuck)}.includes(job.design.url)) return note({ stuck: tab });
     const report = { job: job.id, width: job.design.width, height: job.design.height || 700, files: filesOf(job.design.url) };
     await picture(maker, report).catch(() => {});
   }
@@ -158,8 +163,9 @@ if (${JSON.stringify(engine)} === 'firefox') {
         else if (method === 'Target.createTarget') {
           targets.push({ targetId: 't' + targets.length, type: 'page', url: params.url });
           result = { targetId: targets.at(-1).targetId };
-          make(new URL(params.url), shoot);
-        } else if (method === 'Target.attachToTarget') result = { sessionId: 'session-' + params.targetId };
+          make(new URL(params.url), shoot, result.targetId);
+        } else if (method === 'Target.closeTarget') targets.find((target) => target.targetId === params.targetId).type = 'closed';
+        else if (method === 'Target.attachToTarget') result = { sessionId: 'session-' + params.targetId };
         else if (method === 'Page.captureScreenshot') result = { data: PNG };
         const failed = method === 'Page.captureScreenshot' && badShots-- > 0;
         out.write(JSON.stringify(failed ? { id, error: { message: 'Unable to capture screenshot' } } : { id, result }) + '\\0');
@@ -167,7 +173,7 @@ if (${JSON.stringify(engine)} === 'firefox') {
     })
     .on('end', quit)
     .on('error', () => {});
-  make(page, shoot);
+  make(page, shoot, 't0');
 }
 `
   return { path: executable(dir, `fake-${engine}${exit === undefined ? '' : `-${exit}`}`, script), name: `Fake ${engine}`, engine }
@@ -176,21 +182,30 @@ if (${JSON.stringify(engine)} === 'firefox') {
 /**
  * The canvas's routes on a server of their own, for a project in `root`, as Melzin's server has them.
  * The browser stays open `idleMs` with nothing to make: a minute, as in Melzin, unless the test is
- * about it quitting, so a slow machine doesn't close it between two steps. `changed`: files were saved.
+ * about it quitting, so a slow machine doesn't close it between two steps. It has `workMs` for a picture: a minute
+ * too. `changed`: files were saved.
  */
-async function serveCanvas(root: string, browser: FoundBrowser | null, idleMs?: number, board: () => Board = () => BOARD) {
+async function serveCanvas(
+  root: string,
+  browser: FoundBrowser | null,
+  { board = () => BOARD, idleMs, workMs }: { board?: () => Board; idleMs?: number; workMs?: number } = {},
+) {
   let origin = ''
   const routes = canvasRoutes({
     board,
-    clientDir: join(root, 'client'),
+    clientDir: join(import.meta.dir, '..', 'dist', 'canvas', 'client'),
     root,
     picturesDir: join(root, 'node_modules', '.cache', 'melzin', 'pictures'),
     browser,
     origin: () => origin,
     ...(idleMs === undefined ? {} : { idleMs }),
+    ...(workMs === undefined ? {} : { workMs }),
   })
   const server: Server = createServer((request, response) => {
-    if (!routes.handle(request, response)) response.writeHead(404).end()
+    if (routes.handle(request, response)) return
+    const file = join(root, new URL(request.url!, origin).pathname) // for a real browser
+    if (existsSync(file)) response.writeHead(200, { 'Content-Type': file.endsWith('.css') ? 'text/css' : 'text/html' }).end(readFileSync(file))
+    else response.writeHead(404).end()
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
@@ -493,9 +508,11 @@ describe('the pictures to make', () => {
   test('one that fails is tried once more, then given up on until files change', async () => {
     const queue = pictureQueue()
     queue.want([job(1)])
-    expect(queue.done((await queue.next(10))!.id, false)?.gaveUp).toBeUndefined()
+    const first = (await queue.next(10))!
+    expect(queue.done(first.id, false)?.gaveUp).toBeUndefined()
     const again = (await queue.next(10))!
     expect(again.key).toBe('k1')
+    expect(queue.job(first.id)).toBeNull() // what the first maker says of it from now on is of no job
     expect(queue.done(again.id, false)?.gaveUp).toBe(true)
     expect(queue.want([job(1)])).toBe(0) // given up on
     queue.forgetFailures()
@@ -503,7 +520,8 @@ describe('the pictures to make', () => {
   })
 
   test('a browser that quits with pictures in hand: each counts as a try that failed', async () => {
-    const queue = pictureQueue()
+    let told = {}
+    const queue = pictureQueue({ onChange: (progress) => (told = progress) })
     queue.want([job(1)])
     await queue.next(10)
     queue.stopAll()
@@ -511,6 +529,7 @@ describe('the pictures to make', () => {
     queue.stopAll()
     expect(await queue.next(10)).toBeNull() // twice: given up on
     expect(queue.idle()).toBe(true)
+    expect(told).toEqual({ done: 1, total: 1 })
   })
 
   test('a browser that quits while its makers wait: the next picture is for the next browser', async () => {
@@ -736,7 +755,7 @@ describe('pictures made out of sight', () => {
   test('a while with no pictures to make, the browser quits; the next ones open another', async () => {
     project()
     const log = join(fakes, 'idle.log')
-    const server = await serveCanvas(dir, fakeBrowser(fakes, 'chromium', log), 300)
+    const server = await serveCanvas(dir, fakeBrowser(fakes, 'chromium', log), { idleMs: 300 })
     const events = listen(server.url)
     await events.ready
     const want = (key: string) => postJson(`${server.url}${PICTURES_PATH}/wanted`, { designs: [key] })
@@ -785,7 +804,7 @@ describe('pictures made out of sight', () => {
   test('a picture asked for while the idle browser quits is made by the next one', async () => {
     project()
     const log = join(fakes, 'quitting.log')
-    const server = await serveCanvas(dir, fakeBrowser(fakes, 'chromium', log, { quitMs: 500 }), 100)
+    const server = await serveCanvas(dir, fakeBrowser(fakes, 'chromium', log, { quitMs: 500 }), { idleMs: 100 })
     const events = listen(server.url)
     await events.ready
     const want = (key: string) => postJson(`${server.url}${PICTURES_PATH}/wanted`, { designs: [key] })
@@ -805,7 +824,7 @@ describe('pictures made out of sight', () => {
   test("a design that has gone as its page loads: what says so isn't kept as its picture, which is made once it's back", async () => {
     const key = designKey(CARD)
     const log = join(fakes, 'gone.log')
-    const server = await serveCanvas(dir, fakeBrowser(fakes, 'chromium', log, { root: dir }), undefined, () => ({ ...BOARD, designs: [CARD] }))
+    const server = await serveCanvas(dir, fakeBrowser(fakes, 'chromium', log, { root: dir }), { board: () => ({ ...BOARD, designs: [CARD] }) })
     const events = listen(server.url)
     await events.ready
     const want = () => postJson(`${server.url}${PICTURES_PATH}/wanted`, { designs: [key] })
@@ -823,6 +842,69 @@ describe('pictures made out of sight', () => {
       expect(await want()).toEqual({ maker: true, queued: 1 })
       expect(await until(() => events.picture.length > 1)).toBe(true)
       expect(events.picture[1]).toMatchObject({ design: key, fresh: true })
+    } finally {
+      events.stop()
+      await server.close()
+    }
+  })
+
+  test("a page that holds its tab for good: another tab takes its place, and the browser quits once the others' pictures are made", async () => {
+    project()
+    const log = join(fakes, 'stuck.log')
+    rmSync(log, { force: true })
+    const stuck = Array.from({ length: PICTURE_MAKERS }, (_, index): Design => ({ ...HOME, id: `stuck-${index}`, url: `/stuck-${index}.html` }))
+    const browser = fakeBrowser(fakes, 'chromium', log, { stuck: stuck.map(({ url }) => url) })
+    const server = await serveCanvas(dir, browser, { board: () => ({ ...BOARD, designs: [...stuck, HOME, ABOUT] }), idleMs: 1500, workMs: 1000 })
+    const events = listen(server.url)
+    await events.ready
+    const want = (designs: Design[]) => postJson(`${server.url}${PICTURES_PATH}/wanted`, { designs: designs.map(designKey) })
+    try {
+      // One for each tab, before the one that can be made
+      expect(await want([...stuck, HOME])).toEqual({ maker: true, queued: stuck.length + 1 })
+      expect(await until(() => events.pictures.at(-1)?.done === stuck.length + 1)).toBe(true)
+      // The canvases aren't told of the others: they'd show their pages, and hang
+      expect(events.picture).toEqual([expect.objectContaining({ design: KEYS[0]!, fresh: true })])
+      expect(await want([ABOUT])).toEqual({ maker: true, queued: 1 })
+      expect(await until(() => events.picture.length === 2)).toBe(true)
+      const [{ pid }] = logged(log) as [{ pid: number }]
+      expect(await until(() => !alive(pid))).toBe(true)
+      // Each was tried twice. The tab it held, and no other, was closed once another was open: Chromium may quit with its last
+      let open = 1
+      const closed: unknown[] = []
+      for (const { method, params } of logged(log)) {
+        if (method === 'Target.createTarget') open++
+        if (method !== 'Target.closeTarget') continue
+        closed.push(params!.targetId)
+        expect(--open).toBeGreaterThanOrEqual(PICTURE_MAKERS)
+      }
+      expect(closed).toHaveLength(2 * stuck.length)
+      expect(closed.sort()).toEqual(logged(log).flatMap(({ stuck }) => stuck ?? []).sort())
+    } finally {
+      events.stop()
+      await server.close()
+    }
+  })
+
+  test.skipIf(BROWSER_PATH === undefined).each(['chromium', 'firefox'] as const)("a page with an endless loop keeps no other from its picture: %s's way", async (engine) => {
+    project()
+    const stuck = Array.from({ length: PICTURE_MAKERS }, (_, index): Design => ({ ...HOME, id: `stuck-${index}`, url: `/stuck-${index}.html` }))
+    for (const { url } of stuck) writeFileSync(join(dir, url), '<!DOCTYPE html>\n<title>Stuck</title>\n<script>for (;;) {}</script>\n')
+    // The tests' browser, opened as Firefox is, so that its one page draws the designs and no one drives it
+    const script = `#!/bin/sh\nexec '${BROWSER_PATH}' --headless=new --no-sandbox --no-first-run --user-data-dir="$4" "$5"\n`
+    const browser = engine === 'chromium' ? chromium() : { path: executable(fakes, 'like-firefox', script), name: 'Firefox', engine }
+    const server = await serveCanvas(dir, browser, { board: () => ({ ...BOARD, designs: [...stuck, HOME] }), workMs: 4000 })
+    const events = listen(server.url)
+    await events.ready
+    const want = (designs: Design[]) => postJson(`${server.url}${PICTURES_PATH}/wanted`, { designs: designs.map(designKey) })
+    try {
+      // Firefox's page makes a few at once, and one that hangs holds them all: the other is asked for once it's over
+      await want(engine === 'chromium' ? [...stuck, HOME] : stuck.slice(0, 1))
+      if (engine === 'firefox') {
+        expect(await until(() => events.pictures.at(-1)?.done === 1, 20_000)).toBe(true)
+        await want([HOME])
+      }
+      expect(await until(() => events.picture.length > 0, 20_000)).toBe(true)
+      expect(events.picture).toEqual([expect.objectContaining({ design: KEYS[0]!, height: 844, fresh: true })])
     } finally {
       events.stop()
       await server.close()
@@ -849,7 +931,7 @@ describe('pictures made out of sight', () => {
 
   test('with no browser, the canvas is told to make them itself, and what it sends is kept', async () => {
     project()
-    const server = await serveCanvas(dir, null, undefined, () => ({ ...BOARD, designs: [...BOARD.designs, CARD] }))
+    const server = await serveCanvas(dir, null, { board: () => ({ ...BOARD, designs: [...BOARD.designs, CARD] }) })
     const events = listen(server.url)
     await events.ready
     try {
@@ -890,7 +972,7 @@ describe('the board, with how tall its designs were last time', () => {
 
   test('says it of the designs that build themselves in a window of their own, from a picture in any mode; that is no change of the board', async () => {
     let board: Board = { ...BOARD, designs: [HOME, MENU, LIST, ARTICLE] }
-    const server = await serveCanvas(dir, null, undefined, () => board)
+    const server = await serveCanvas(dir, null, { board: () => board })
     const events = listen(server.url)
     await events.ready
     const read = () => getJson<Board>(server.url + BOARD_PATH)

@@ -33,6 +33,8 @@ const HEADLESS_OPEN_MS = 30_000
 const HEADLESS_IDLE_MS = 60_000
 /** How long a maker waits to be given a picture to make, before it asks again. */
 const PICTURE_WAIT_MS = 20_000
+/** A maker that has had a picture this long makes no other: another takes its place (see replaceMaker). */
+const PICTURE_WORK_MS = 60_000
 /** Pictures made at once out of sight: tabs of Chromium (Firefox makes as many in its one page). */
 export const PICTURE_MAKERS = Math.max(1, Math.min(4, (availableParallelism?.() ?? cpus().length) - 1))
 /** The most a picture sent to be kept can weigh, as base64. */
@@ -68,6 +70,8 @@ export interface MakersOptions {
   events: Events
   /** How long the browser stays open with nothing to make. */
   idleMs?: number
+  /** How long a maker has for a picture. */
+  workMs?: number
 }
 
 export interface PictureMakers {
@@ -102,6 +106,7 @@ interface Report {
 export function pictureMakers(options: MakersOptions): PictureMakers {
   const { root, events } = options
   const idleMs = options.idleMs ?? HEADLESS_IDLE_MS
+  const workMs = options.workMs ?? PICTURE_WORK_MS
   let found: FoundBrowser | null | undefined = options.browser
   let store: PictureStore | null = null
   /** How many times files have changed: a maker that hears another number reads them afresh. */
@@ -121,6 +126,8 @@ export function pictureMakers(options: MakersOptions): PictureMakers {
     sessions: new Map<number, Promise<string>>(),
     /** Chromium's other tabs are open. */
     tabs: false,
+    /** The number of the next maker that takes another's place. */
+    next: PICTURE_MAKERS,
     restarts: 0,
     /** The browser couldn't be opened to make them: the canvases make them for a while. */
     failedAt: 0,
@@ -258,10 +265,7 @@ export function pictureMakers(options: MakersOptions): PictureMakers {
       const running = headless.running
       if (running?.cdp && !pictures.tabs) {
         pictures.tabs = true
-        for (let maker = 1; maker < PICTURE_MAKERS; maker++) {
-          // Each in its own window: a tab behind another isn't drawn, and its pictures would wait forever
-          await running.cdp.send('Target.createTarget', { url: makerUrl(maker, 'chromium'), newWindow: true }).catch(() => {})
-        }
+        for (let maker = 1; maker < PICTURE_MAKERS; maker++) await openMaker(running.cdp, maker).catch(() => {})
       }
     })().catch((error: unknown) => {
       // No browser can make them: the canvases make them themselves, for a while
@@ -269,6 +273,30 @@ export function pictureMakers(options: MakersOptions): PictureMakers {
       pictures.queue.clear()
       events.send('pictures', { done: 0, total: 0, maker: false, error: error instanceof Error ? error.message : String(error) })
     })
+  }
+
+  /** Opens one more maker in Chromium, in its own window: a tab behind another isn't drawn, and its pictures would wait forever. */
+  async function openMaker(cdp: Cdp, maker: number): Promise<void> {
+    await cdp.send('Target.createTarget', { url: makerUrl(maker, 'chromium'), newWindow: true })
+  }
+
+  /**
+   * A maker has had a picture for too long: a script of the design's is in an endless loop, which its page can't get out
+   * of, or its tab has crashed. It'd ask for no other, and the loop would keep a core busy for good. So another takes
+   * its place, and the picture counts as one that failed. The canvases aren't told once it's given up on: they'd show
+   * the design's page in its place, and would hang too.
+   */
+  async function replaceMaker(maker: number, job: string): Promise<void> {
+    const cdp = headless.running?.cdp
+    if (!cdp) {
+      void closeHeadless() // Firefox's one page makes them all
+      makePictures()
+      return
+    }
+    pictures.queue.done(job, false)
+    const targetId = await tabOf(cdp, maker)
+    await openMaker(cdp, pictures.next++) // first, as Chromium may quit with its last window
+    await cdp.send('Target.closeTarget', { targetId })
   }
 
   // A maker asks for a picture to make: given one as soon as there is one
@@ -292,7 +320,8 @@ export function pictureMakers(options: MakersOptions): PictureMakers {
     }
     // Chromium's tab lays the page out with the canvas's scrollbars, so its text wraps as it does there
     const cdp = headless.running?.cdp
-    if (cdp) await setScrollbars(cdp, Number(params.get('maker')), job.scrollbars).catch(() => {}) // else shot as they are
+    const maker = Number(params.get('maker'))
+    if (cdp) await setScrollbars(cdp, maker, job.scrollbars).catch(() => {}) // else shot as they are
     if (response.destroyed) {
       pictures.queue.giveBack(job)
       return
@@ -300,6 +329,17 @@ export function pictureMakers(options: MakersOptions): PictureMakers {
     pictures.restarts = 0
     const { id, design, scheme, scale } = job
     json(response, 200, { id, design, scheme, scale, saves })
+    setTimeout(() => {
+      if (pictures.queue.job(id) !== null) replaceMaker(maker, id).catch(() => {}) // its browser quit
+    }, workMs).unref()
+  }
+
+  /** The tab of a maker. */
+  async function tabOf(cdp: Cdp, maker: number): Promise<string> {
+    const { targetInfos } = await cdp.send<{ targetInfos: { targetId: string; type: string; url: string }[] }>('Target.getTargets')
+    const tab = targetInfos.find((info) => info.type === 'page' && makerOf(info.url) === maker)
+    if (tab === undefined) throw new Error(`no tab makes pictures as maker ${maker}`)
+    return tab.targetId
   }
 
   /** A maker's (Chromium's tab's) DevTools session, attached the first time it's needed. */
@@ -307,10 +347,7 @@ export function pictureMakers(options: MakersOptions): PictureMakers {
     let session = pictures.sessions.get(maker)
     if (session === undefined) {
       session = (async () => {
-        const { targetInfos } = await cdp.send<{ targetInfos: { targetId: string; type: string; url: string }[] }>('Target.getTargets')
-        const tab = targetInfos.find((info) => info.type === 'page' && makerOf(info.url) === maker)
-        if (tab === undefined) throw new Error(`no tab makes pictures as maker ${maker}`)
-        const { sessionId } = await cdp.send<{ sessionId: string }>('Target.attachToTarget', { targetId: tab.targetId, flatten: true })
+        const { sessionId } = await cdp.send<{ sessionId: string }>('Target.attachToTarget', { targetId: await tabOf(cdp, maker), flatten: true })
         await cdp.send('Page.enable', {}, sessionId) // for the dialogs that its designs open (launchBrowser)
         return sessionId
       })()

@@ -27,8 +27,6 @@ const IMAGE_NAME = /^[0-9a-f]{16}-[0-9a-z]+\.(webp|png|jpg)$/
 const TRIES = 2
 /** A picture made while one of its files changed is made again, at most this many times in a row. */
 const AGAIN = 3
-/** A picture being made this long is given up on (its maker is gone), and tried again. */
-const WORK_MS = 60_000
 /** The pictures of a design no longer on the canvas are kept this long (a branch checked out and back). */
 const GONE_MS = 7 * 24 * 60 * 60 * 1000
 
@@ -326,9 +324,6 @@ export function pictureQueue({ onChange = () => {} }: { onChange?: (progress: { 
   }
 
   function take(): Job | null {
-    // A maker gone with its job: the job is tried again
-    const now = Date.now()
-    for (const job of [...working.values()]) if (now - (job.startedAt ?? now) > WORK_MS) finish(job.id, false, { quiet: true })
     const job = pending.shift()
     if (job === undefined) return null
     job.startedAt = Date.now()
@@ -351,7 +346,7 @@ export function pictureQueue({ onChange = () => {} }: { onChange?: (progress: { 
     }
   }
 
-  function finish(id: string, ok: boolean, { quiet = false, fresh = true }: { quiet?: boolean; fresh?: boolean } = {}): Job | null {
+  function finish(id: string, ok: boolean, fresh = true): Job | null {
     const job = working.get(id)
     if (job === undefined) return null
     working.delete(id)
@@ -363,14 +358,14 @@ export function pictureQueue({ onChange = () => {} }: { onChange?: (progress: { 
     } else {
       const failed = (tries.get(job.key) ?? 0) + 1
       tries.set(job.key, failed)
-      if (failed < TRIES) pending.push(job)
+      if (failed < TRIES) pending.push({ ...job, id: `${++count}` }) // another job, as its maker may still be at this one
       else {
         done++ // given up on until its files change
         job.gaveUp = true
       }
     }
     serve()
-    if (!quiet) changed()
+    changed()
     return job
   }
 
@@ -421,7 +416,7 @@ export function pictureQueue({ onChange = () => {} }: { onChange?: (progress: { 
     },
 
     done(id, ok, { fresh = true } = {}) {
-      return finish(String(id), ok, { fresh })
+      return finish(String(id), ok, fresh)
     },
 
     giveBack(job) {
@@ -432,7 +427,7 @@ export function pictureQueue({ onChange = () => {} }: { onChange?: (progress: { 
 
     stopAll() {
       for (const maker of [...waiting]) maker(null)
-      for (const id of [...working.keys()]) finish(id, false, { quiet: true })
+      for (const id of [...working.keys()]) finish(id, false)
     },
 
     clear() {
