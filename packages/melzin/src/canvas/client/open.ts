@@ -54,6 +54,9 @@ export interface OpenedPage {
   win: Window
 }
 
+/** What a design's page may do in a frame with no dialogs: all that it can in any other, but for `allow-modals`. */
+const NO_DIALOGS = 'allow-same-origin allow-scripts allow-forms allow-popups allow-pointer-lock allow-downloads allow-presentation allow-orientation-lock'
+
 /** A design whose page loads again while it's open is opened again, up to this many times in all. */
 const OPENINGS = 4
 
@@ -63,7 +66,8 @@ const OPENINGS = 4
  * canvas shows it: a story's page builds itself in a window exactly as tall as its buildHeight, then
  * its frame is fitted to it (fit.ts); another page is measured once, as it is.
  * `scheme`: the system mode its page sees (prefers-color-scheme). `ownFocus`: for a page that isn't
- * alone in its tab (focus.ts). The caller removes the frame, with its box.
+ * alone in its tab (focus.ts). `noDialogs`: its alert(), confirm() and prompt() are told no at once, where the page
+ * would stop until someone answers. The caller removes the frame, with its box.
  *
  * A page can load again meanwhile, as Vite has every page do when some files change, or go on to another.
  * What was measured or drawn by then is of a page that's gone, or of one half loaded, so the design is
@@ -72,7 +76,7 @@ const OPENINGS = 4
 export async function openDesign<T extends object>(
   design: OpenDesign,
   box: HTMLElement,
-  { grow = false, scheme = 'light', ownFocus = false }: { grow?: boolean; scheme?: 'light' | 'dark'; ownFocus?: boolean },
+  { grow = false, scheme = 'light', ownFocus = false, noDialogs = false }: { grow?: boolean; scheme?: 'light' | 'dark'; ownFocus?: boolean; noDialogs?: boolean },
   use: (page: OpenedPage) => Promise<T>,
 ): Promise<T> {
   const grows = grow && design.height === undefined
@@ -85,6 +89,7 @@ export async function openDesign<T extends object>(
     frame.style.cssText = `position: absolute; left: 0; top: 0; border: 0; width: ${design.width}px; height: ${window}px;`
     frame.style.colorScheme = scheme
     if (ownFocus) frame.dataset.focus = 'own'
+    if (noDialogs) frame.setAttribute('sandbox', NO_DIALOGS)
     const loaded = new Promise<boolean>((resolve) => frame.addEventListener('load', () => resolve(true), { once: true }))
     frame.src = url
     box.replaceChildren(frame)

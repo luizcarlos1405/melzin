@@ -693,6 +693,8 @@ file's, then the preview file's.
   in a browser with the Navigation API, such as Chromium, a script's `location.href = …`.
   `window.open(…)` opens nothing. What moves within the page still works: a link to a place on it,
   `history.pushState`, a dialog's form, and a click or a submit that the view handles with `preventDefault()`.
+- **The browser's own dialogs ask you on the canvas,** as `confirm()` does. In the designs' pictures and in the commands
+  nobody is there to answer, so they're told no.
 - **The args are live.** The view gets them as deep state, as a host's `$state` bound to each prop is: a view that
   changes a `$bindable()` prop, or part of one, shows it. `play` gets `updateArgs` and `resetArgs`, Melzin's own,
   to give the view new args as a parent passing new props would: `await updateArgs({ count: 2 })` shows the change

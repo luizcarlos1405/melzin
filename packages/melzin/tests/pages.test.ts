@@ -43,6 +43,10 @@ const PAGES: Record<string, string> = {
   '/opens.html': `<body style="margin: 0"><p id="built" style="margin: 0; height: 150px"></p>
     <div id="menu" popover style="inset: 160px auto auto 0; margin: 0 0 8px; padding: 0; border: 0; width: 100px; height: 50px">Menu</div>
     <script>built.textContent = 'Built in ' + innerHeight; menu.showPopover()</script></body>`,
+  // Stops at each of the browser's dialogs until it's answered
+  '/asks.html': `<body><p id="answers"></p><script>
+    answers.textContent = JSON.stringify([alert('Welcome'), confirm('Delete it?'), prompt('Its name?', 'Row')])
+  </script></body>`,
   // Never answers: its script never ends
   '/hung.html': '<body><p>Hung</p><script>for (;;) {}</script></body>',
   // Once the page after it is open: whether it's visible and focused, and how many frames it draws in half
@@ -226,6 +230,11 @@ describe.skipIf(BROWSER_PATH === undefined)('in headless Chromium', () => {
     const asked = (url: string) => pages.use(design(url), {}, async (page) => [await page.call('ask', 'double', 21), await page.call('ask', 'nothing'), await page.call('ask', 'factor')])
     expect(await asked('/answers.html')).toEqual([42, null, null])
     expect(await asked('/tall.html')).toEqual([null, null, null])
+  })
+
+  test('a page that opens a dialog of the browser is told no, as nobody is there to answer', async () => {
+    const answers = (page: OpenPage) => page.call('inspect', { selector: '#answers', depth: 0 }).then((inspection) => ('rows' in inspection ? inspection.rows[0]?.text : inspection))
+    expect(await pages.use(design('/asks.html'), {}, async (page) => [page.facts.finished, await answers(page)])).toEqual([true, '[null,false,null]'])
   })
 
   test('makes the window of a page another height, which its page answers', async () => {

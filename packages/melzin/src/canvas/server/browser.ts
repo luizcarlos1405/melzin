@@ -217,6 +217,11 @@ export function launchBrowser(browser: FoundBrowser, url: string): RunningBrowse
   const pipeIn = child.stdio[3] as Writable | null | undefined
   const pipeOut = child.stdio[4] as Readable | null | undefined
   const cdp = pipeIn && pipeOut ? connectPipe(pipeIn, pipeOut) : null
+  // A page stops at its alert(), confirm() or prompt() until someone answers, and out of sight nobody does: it's told
+  // no. Chromium says that one opened in a tab whose Page domain is enabled.
+  cdp?.on(({ method, sessionId }) => {
+    if (method === 'Page.javascriptDialogOpening') cdp.send('Page.handleJavaScriptDialog', { accept: false }, sessionId).catch(() => {})
+  })
   const exited = new Promise<{ code?: number | null; signal?: NodeJS.Signals | null; error?: Error }>((resolve) => {
     child.once('exit', (code, signal) => resolve({ code, signal }))
     child.once('error', (error) => resolve({ error }))

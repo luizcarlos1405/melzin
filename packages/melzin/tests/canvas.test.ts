@@ -593,6 +593,42 @@ ${script}
     }
   })
 
+  test.each(['chromium', 'firefox'] as const)("a design that opens a dialog of the browser has its picture, as if told no, and holds up no other: %s's way", async (engine) => {
+    // One more than the tabs that make pictures, each of which would stop at the first it's given
+    const calls = ["confirm('Delete it?')", "alert('Welcome')", "prompt('Its name?', 'Row')", "confirm('Leave?')", "confirm('Sure?')"]
+    const asking = (call: string) => `<!doctype html>\n<html lang="en">\n<head><title>Asks</title></head>\n<body><script>document.body.style.background = ${call} ? 'red' : 'green'</script></body>\n</html>\n`
+    const root = await makeProject({
+      'melzin.config.js': "export default { html: 'design' }\n",
+      ...Object.fromEntries(calls.map((call, index) => [`design/asks-${index}.html`, asking(call)])),
+      // The tests' browser, opened as Firefox is, so that its page draws the designs and no one drives it
+      firefox: `#!/bin/sh\nexec '${BROWSER_PATH}' --headless=new --no-sandbox --no-first-run --user-data-dir="$4" "$5"\n`,
+    })
+    await chmod(join(root, 'firefox'), 0o755)
+    const hidden = engine === 'chromium' ? chromium() : { path: join(root, 'firefox'), name: 'Firefox', engine }
+    const server = await startServer({ root, port: 0, logLevel: 'silent', cacheDir: join(root, 'node_modules', '.cache', 'melzin'), browser: hidden })
+    const reader = await browser.newPage()
+    try {
+      const { designs } = (await (await fetch(new URL(BOARD_PATH, server.url))).json()) as Board
+      const wanted = { scheme: 'light', scale: 0.25, scrollbars: 'overlay', designs: designs.map(designKey) }
+      await fetch(new URL(`${PICTURES_PATH}/wanted`, server.url), { method: 'POST', body: JSON.stringify(wanted) })
+      const { pictures } = await eventually(async () => {
+        const listed = await listPictures(server)
+        expect(listed.progress).toEqual({ done: 0, total: 0 })
+        return listed
+      }, 25_000)
+      await reader.goto(new URL(BOARD_PATH, server.url).href)
+      const isGreen = designs.map(async (design) => {
+        const [red, green] = await middleOf(reader, pictures[designKey(design)]!.url)
+        return green! > 100 && red! < 60
+      })
+      expect(await Promise.all(isGreen)).toEqual(calls.map(() => true))
+    } finally {
+      await reader.close()
+      await server.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   test('live, a plain page that shows itself once it has loaded is as tall as its picture says from then on, however often it loads', async () => {
     const root = await makeProject({
       'melzin.config.js': "export default { html: 'design' }\n",

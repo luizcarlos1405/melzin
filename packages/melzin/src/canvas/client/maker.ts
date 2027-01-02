@@ -71,7 +71,8 @@ async function make(job: Job, maker: number, engine: Engine): Promise<void> {
     const picture = await openDesign(
       { url: design.url, width: design.width, height: design.height, frameHeight: startHeightOf(design), buildHeight: design.buildHeight },
       box,
-      { grow: true, scheme: design.scheme ?? job.scheme, ownFocus: engine === 'firefox' },
+      // Chromium has its server answer the page's dialogs (server/browser.ts)
+      { grow: true, scheme: design.scheme ?? job.scheme, ownFocus: engine === 'firefox', noDialogs: engine === 'firefox' },
       async ({ frame, win }) => {
         const height = Number.parseFloat(frame.style.height)
         const report = { job: job.id, width: design.width, height, files: filesOf(win) }

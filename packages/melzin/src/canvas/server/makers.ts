@@ -310,7 +310,9 @@ export function pictureMakers(options: MakersOptions): PictureMakers {
         const { targetInfos } = await cdp.send<{ targetInfos: { targetId: string; type: string; url: string }[] }>('Target.getTargets')
         const tab = targetInfos.find((info) => info.type === 'page' && makerOf(info.url) === maker)
         if (tab === undefined) throw new Error(`no tab makes pictures as maker ${maker}`)
-        return (await cdp.send<{ sessionId: string }>('Target.attachToTarget', { targetId: tab.targetId, flatten: true })).sessionId
+        const { sessionId } = await cdp.send<{ sessionId: string }>('Target.attachToTarget', { targetId: tab.targetId, flatten: true })
+        await cdp.send('Page.enable', {}, sessionId) // for the dialogs that its designs open (launchBrowser)
+        return sessionId
       })()
       session.catch(() => pictures.sessions.delete(maker))
       pictures.sessions.set(maker, session)
